@@ -22,6 +22,18 @@ public static class AimViewVerification
    var ring=AimView.Ring(fov);bool Dark(double x,double y)=>PovSightVerification.Ray(ring,fov,(int)(960+x*960),(int)(540+y*960)).Length>0;
    Require(AimView.Middle(ring,fov).Covered==0&&!Dark(0,.45)&&!Dark(.45,0)&&Dark(.6,0)&&Dark(.999,0)&&Dark(.999,.56)&&Dark(-.999,-.56)&&Dark(0,.55),"The view through a scope is open in the middle and dark to the corners at "+fov.ToString(System.Globalization.CultureInfo.InvariantCulture)+" degrees");
    Require(PovSightVerification.Ray(ring,fov,960,540+(int)(960*1.7)).Length>0,"The dark reaches past an upright picture too");
+   var thin=AimView.Ring(fov,false);Require(AimView.Middle(thin,fov).Covered==0&&thin.Children.Count==1&&PovSightVerification.Ray(thin,fov,1700,540).Length==0,"A scope without a housing leaves the view around its ring open");
+  }
+  // ---- the game's own picture of a scope: a made-up card, solid between 0.5 of its half side and a frame around it
+  static byte[] Card(int side,Func<double,byte> at){var pixels=new byte[side*side*4];for(var y=0;y<side;y++)for(var x=0;x<side;x++){var i=(y*side+x)*4;var r=Math.Sqrt(Math.Pow(x-(side-1)/2d,2)+Math.Pow(y-(side-1)/2d,2))/(side/2d);pixels[i]=at(r);pixels[i+1]=(byte)(x*255/side);pixels[i+2]=(byte)(y*255/side);pixels[i+3]=255;}return pixels;}
+  var plate=Card(64,_=>20);var hole=ScopePicture.Of("made up",plate,64,64,Card(128,r=>r is >.5 and <.9?(byte)255:(byte)0),128,128,.3333f);
+  Require(hole is{Clear:>.47 and <.53}&&ScopePicture.Of("made up",plate,64,64,Card(64,_=>255),64,64,.3333f) is null&&ScopePicture.Of("made up",plate,64,64,Card(64,_=>0),64,64,.3333f) is null&&ScopePicture.Of("made up",plate,64,64,new byte[64*32*4],64,32,.3333f) is null,"A scope picture that is closed in the middle, empty or not square is not used");
+  foreach(var fov in new[]{5d,15,41.2})
+  {
+   var card=hole!.Model(fov);var part=(GeometryModel3D)card.Children.Single();var mesh=(MeshGeometry3D)part.Geometry;var tall=AimView.RingDistance*Math.Tan(fov*Math.PI/360)*2*9/16;
+   Require(AimView.Middle(card,fov).Covered==0&&Math.Abs(mesh.Positions.Min(p=>Math.Sqrt(p.Y*p.Y+p.Z*p.Z))/tall-AimView.RingRadius)<.03&&mesh.Positions.All(p=>p.X==AimView.RingDistance),"The card is open in the middle and its lens as large as the plain ring at "+fov.ToString(System.Globalization.CultureInfo.InvariantCulture)+" degrees");
+   var corner=Enumerable.Range(0,mesh.Positions.Count).MinBy(i=>mesh.TextureCoordinates[i].X+mesh.TextureCoordinates[i].Y);Require(mesh.Positions[corner] is{Y:>0,Z:>0},"and its upper left corner is up and to the left");
+   Require(NativeCosmeticMaterials.TryGet(part.Material,out var cut)&&cut is{BlendMode:1,Clip:>.33f and <.34f}&&part.Material is DiffuseMaterial{Brush:ImageBrush{ImageSource:System.Windows.Media.Imaging.BitmapSource{PixelWidth:64}}},"It is cut out by its mask");
   }
   // ---- what covers the middle
   static GeometryModel3D Plate(double x,double half,Color colour,double beside=0){var mesh=new MeshGeometry3D{Positions=[new(x,beside-half,-half),new(x,beside+half,-half),new(x,beside+half,half),new(x,beside-half,half)],TriangleIndices=[0,1,2,0,2,3]};return new(mesh,new DiffuseMaterial(new SolidColorBrush(colour)));}
@@ -34,7 +46,7 @@ public static class AimViewVerification
   SightRules.Look(log,2000,0,"Agent","Warden",.03,new(9,4,8.5));SightRules.Look(log,3000,0,"Agent","Warden",.03,new(9,4,8.5));SightRules.Look(log,4000,0,"Agent","Ghost",null,new(9,0,null));
   Require(log.Rows().Select(r=>(r.Rule,r.Subject)).Order().SequenceEqual([("sight-cover","Warden"),("sight-line","Warden")]),"A sight beside the crosshair and a covered view are one fault each for a gun");
   // ---- a gun an ability gives: its own aiming point, zoom and aimed hands
-  using(var given=System.Text.Json.JsonDocument.Parse("""{"rig":{"code":"MadeGun","sight":{"bone":"Rail","translation_ue_cm":[-5,1,4]}},"bare":{"code":"Bow"},"broken":{"sight":{"bone":"Rail","translation_ue_cm":[1,2]}},"zoom_levels":[{"world_fov":41.2,"first_person_fov":5}]}""")))
+  using(var given=System.Text.Json.JsonDocument.Parse("""{"rig":{"code":"MadeGun","sight":{"bone":"Rail","translation_ue_cm":[-5,1,4]}},"bare":{"code":"Bow"},"broken":{"sight":{"bone":"Rail","translation_ue_cm":[1,2]}},"zoom_levels":[{"world_fov":41.2,"first_person_fov":5}]}"""))
   {
    var root=given.RootElement;Require(PovRigAnimation.OwnSight(root.GetProperty("rig")) is{Bone:"Rail",Point:{X:-.05f,Y:.04f,Z:.01f}}&&PovRigAnimation.OwnSight(root.GetProperty("bare")) is null&&PovRigAnimation.OwnSight(root.GetProperty("broken")) is null,"The gun of an ability names its aiming point; a bow and an incomplete entry have none");
    Require(RecordedAim.ReadLevels(root) is[var step]&&step==new RecordedAim.Lens(41.2,5)&&RecordedAim.ReadLevels(root.GetProperty("bare")).Length==0,"and how far it zooms");

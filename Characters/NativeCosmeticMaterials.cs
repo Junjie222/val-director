@@ -213,7 +213,7 @@ internal static class NativeCosmeticMaterials
   }
   return null;
  }
- static string? PinDescriptor(JsonElement descriptor,string directory)
+ internal static string? PinDescriptor(JsonElement descriptor,string directory)
  {
   if(!TextureDescriptor(descriptor))return null;
   var relative=descriptor.GetProperty("file").GetString();if(string.IsNullOrWhiteSpace(relative)||Path.IsPathRooted(relative))throw new InvalidDataException("Native material texture path is invalid.");
@@ -307,6 +307,12 @@ internal static class NativeCosmeticMaterials
   while(small&&Math.Max(width,height)>512)(pixels,width,height)=Halved(pixels,width,height);
   var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);image.Freeze();
   var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();return brush;
+ }
+ // A lit surface cut out by the alpha of a picture that is already in memory (straight colour, as Texture makes it).
+ internal static Material Cutout(string name,byte[] bgra,int width,int height,float clip)
+ {
+  var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,bgra,width*4);image.Freeze();var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();
+  var material=new DiffuseMaterial(brush);material.Freeze();lock(bindings)bindings.Add(material,new(name,null,null,null,null,1,Math.Clamp(clip,.0001f,.9999f),false,Vector3.One,Vector3.Zero,1,"none","Cut out by its own mask.",default));return material;
  }
  internal static Material? Create(JsonElement descriptor,string directory)
  {

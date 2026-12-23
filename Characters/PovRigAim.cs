@@ -6,6 +6,10 @@ namespace ValorantMvm;
 // The aiming point of a gun: the bone ScopeTarget of its folded sight or of its scope.
 internal sealed partial class PovRigAnimation
 {
+ // The game's own scope picture of each gun that has one, read when it is first looked through.
+ readonly Dictionary<string,(JsonElement Gun,string Root)> scopeRows=new(StringComparer.Ordinal);readonly Dictionary<string,ScopePicture?> scopeCards=new(StringComparer.Ordinal);
+ internal bool HasScopePictures=>scopeRows.Values.Any(r=>r.Gun.TryGetProperty("scope_picture",out _));
+ ScopePicture? ScopeCard(string code)=>scopeCards.TryGetValue(code,out var known)?known:scopeCards[code]=scopeRows.TryGetValue(code,out var row)?ScopePicture.Read(code,row.Gun,row.Root):null;
  // Where it is in the plain aiming pose, seen from the eye: metres, x forward, y up, z sideways. Null for a gun without one.
  NVector3? AimedSight(Rig arm,Trs[] armLocal,Rig gun,Trs[] gunLocal,Clip? gunBasis,Clip? coreBasis,SightModel? sight)
  {
