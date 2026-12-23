@@ -20,6 +20,9 @@ sealed partial class RecordedPlayers
  internal sealed record AbilityAttachmentContext(int Player,long TimeMs,string Agent,int CharacterGuid,Func<string,Matrix4x4?> BodyBone);
  internal static Func<AbilityAttachmentContext,IReadOnlyList<Part>>? AbilityPartsSelector;
  internal static Func<AbilityAttachmentContext,bool>? AbilityReplacesWeaponSelector;
+ // Clips of this library laid over a recorded player's locomotion while it holds the spike, the defuser or a totem (SpikePresentation).
+ internal readonly record struct HeldLayer(string Clip,double Seconds,double Weight,bool Upper,bool Loop);
+ internal static Func<int,long,IReadOnlyList<HeldLayer>>? HeldPoseSelector;
  sealed record Clip(string Name,int Offset,int Frames,float Length,float Rate,string Keyed,bool Additive,string AdditiveType,int Reference,int ReferenceFrame,string Unsafe);
   internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity)
   {
@@ -416,6 +419,8 @@ sealed partial class RecordedPlayers
   if(air=="Landing")Add(pose,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_JumpLandAdd":"TP_Core_JumpLandAdd_UB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false);
   var action=ActionAt(state);var actionWeight=action is null?0:ActionWeight(action,state.TimeMs);if(action is not null)Replace(pose,action.Clip,(state.TimeMs-action.Start)/1000f,actionWeight,true,false);
   if(state.Actor is { } performer&&AuthoredPlay(state,performer) is { } play)ApplyPreset(pose,play,1-move);
+  if(state.Actor is null&&state.Weapon.Length==0&&HeldPoseSelector?.Invoke(state.Player,state.TimeMs) is {Count:>0} held)foreach(var layer in held)if(clips.GetValueOrDefault(layer.Clip) is { } laid)
+  {if(laid.Additive)Add(pose,laid,(float)layer.Seconds,(float)layer.Weight,layer.Loop);else Replace(pose,laid,(float)layer.Seconds,(float)layer.Weight,layer.Upper,layer.Loop);}
   var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;
   if(ads>0&&clips.GetValueOrDefault(prefix+(pitch>=0?"AltAimN_UB":"AltAimS_UB")) is { } sighted)
   {

@@ -72,7 +72,7 @@ foreach($runner in $runners)
 }
 if(!$SkipPython -and $python -and (!$Only -or $Only -contains 'Python'))
 {
- foreach($folder in 'tests','tools/agentkit','tools/animkit','tools/audiokit','tools/mapkit','tools/photographic','tools/povkit','tools/replaykit','tools/vfxkit')
+ foreach($folder in 'tests','tools/agentkit','tools/animkit','tools/audiokit','tools/mapkit','tools/photographic','tools/povkit','tools/replaykit','tools/spikekit','tools/vfxkit')
  {
   $label='python-'+($folder -replace '/','-');Add-Result $label (Invoke-Tool $label $python @('-B','-m','unittest','discover','-s',$folder,'-p','test_*.py'))
  }

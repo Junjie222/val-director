@@ -17,6 +17,7 @@ internal static class PresentationBindings
   GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
   RecordedPlayers.AbilityPartsSelector=null;
   RecordedPlayers.AbilityReplacesWeaponSelector=null;
+  RecordedPlayers.HeldPoseSelector=null;
  }
  internal static void Configure()
  {
@@ -28,6 +29,13 @@ internal static class PresentationBindings
   if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
   if(AbilityData.Available)RecordedPlayers.AbilityPartsSelector=ThirdPersonAbilityAttachments.Select;
   if(AbilityData.Available)RecordedPlayers.AbilityReplacesWeaponSelector=ThirdPersonAbilityAttachments.ReplacesWeapon;
+  if(SpikeLibrary.Available)
+  {
+   // The spike, the defuser and empty hands, where no ability claims the hands.
+   var hands=GeneralPovWeapon.AbilitySelector;GeneralPovWeapon.AbilitySelector=hands is null?SpikePresentation.Hands:frame=>hands(frame)??SpikePresentation.Hands(frame);
+   var held=RecordedPlayers.AbilityPartsSelector;RecordedPlayers.AbilityPartsSelector=held is null?SpikePresentation.BodyParts:context=>[..held(context),..SpikePresentation.BodyParts(context)];
+   RecordedPlayers.HeldPoseSelector=SpikePresentation.BodyPose;
+  }
   if(CosmeticData.Available)
   {
    var cosmetics=CosmeticData.LoadBundled();

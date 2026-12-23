@@ -23,6 +23,8 @@ static class PreparedCharacters
  internal static string? Body => Part("body", "library-manifest.json");
  internal static string? Guns => Part("guns", "pov-manifest.json");
  internal static string? Creatures => Part("creatures", "creatures.json");
+ // The spike, the defuser and what empty hands do (spike-manifest.json); null = this set was made without them.
+ internal static string? Spike => Part("spike", SpikeLibrary.ManifestFile);
  static string? Part(string name, string file) => Root is { } root && File.Exists(Path.Combine(root, name, file)) ? Path.Combine(root, name) : null;
  internal static void Rediscover() { lock (gate) newest = default; }
  internal static string? Find(IEnumerable<string> packRoots)
@@ -51,6 +53,8 @@ static class PreparedCharacters
   var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();
   // So are the animations of ability creatures, which need the meshes of the app's effects bundle; the manifest's "creatures" says what was made.
   var creatures = Path.Combine(root, "creatures", "creatures.json"); if (File.Exists(creatures)) AbilityCreatures.Load(Path.GetDirectoryName(creatures)!, creatures);
+  // So is the spike: a set without it names it in the same list.
+  if (Directory.Exists(Path.Combine(root, "spike"))) { Check(Path.Combine(root, "spike", SpikeLibrary.ManifestFile), SpikeLibrary.Schema).Dispose(); SpikeLibrary.Read(Path.Combine(root, "spike")).Document.Dispose(); }
   var agents = m.GetProperty("agents").EnumerateArray().Select(a => a.GetString() ?? "").ToArray(); if (agents.Length == 0) throw new InvalidDataException("No agent was prepared.");
   foreach (var agent in agents)
   {

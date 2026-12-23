@@ -23,7 +23,7 @@ The user needs no .NET SDK and no Python. The tools run on the .NET 10 Desktop R
 - `files`: `{path, sha256, bytes}` for every file in the folder except this one. A missing, changed or added file stops the run before anything is read.
 - `supported_inputs`: the tested game versions. It may be empty.
 
-Paths the exporters rely on: the kits in `scripts` (`mapkit`, `agentkit`, `animkit`, `povkit`) and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
+Paths the exporters rely on: the kits in `scripts` (`mapkit`, `agentkit`, `animkit`, `povkit`, `spikekit`) and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
 
 ## Tested and not tested
 
@@ -69,9 +69,9 @@ The **Agents and guns** button prepares the default third-person body, first-per
 
 1. `Mappings.exe`, as above.
 2. `installed_native_build_scan.py`, as above.
-3. `agentkit/prepare_characters.py --out <run>/pass --pack <run>/packs/characters/candidate --build-scan <run>/build-scan.json [--effects <app>/source-vfx]`: one listing of the game's packages, the body animations (`animkit`), the guns (`povkit`), then every agent (`agentkit`).
+3. `agentkit/prepare_characters.py --out <run>/pass --pack <run>/packs/characters/candidate --build-scan <run>/build-scan.json [--effects <app>/source-vfx]`: one listing of the game's packages, the body animations (`animkit`), the guns (`povkit`), the spike (`spikekit`), then every agent (`agentkit`).
 
-The set goes to `<workspace>/packs/characters/generated-<id>`: `body/`, `guns/`, `agents/<Code>/` and `characters-manifest.json` (schema `mvm-characters-1`), which lists every file with its size and SHA-256. It is added only when that list matches the folder exactly and Director's own readers accept each agent. An agent whose files cannot be exported is left out and named in the result; without the body animations, the guns or any agent nothing is added. The weapon sight in `guns/sights/` (`mvm-pov-sights-1`) is optional: a set without it gives the reason under `guns_left_out`, and the result names it.
+The set goes to `<workspace>/packs/characters/generated-<id>`: `body/`, `guns/`, `agents/<Code>/` and `characters-manifest.json` (schema `mvm-characters-1`), which lists every file with its size and SHA-256. It is added only when that list matches the folder exactly and Director's own readers accept each agent. An agent whose files cannot be exported is left out and named in the result; without the body animations, the guns or any agent nothing is added. The weapon sight in `guns/sights/` (`mvm-pov-sights-1`) is optional: a set without it gives the reason under `guns_left_out`, and the result names it. So is `spike/` (`mvm-prepared-spike-1`): the spike, the defuser and what empty hands hold, with their clips.
 
 When the app folder holds an effects bundle (`source-vfx/native-vfx.json`) with the meshes of Gekko's Wingman and Thrash, the set also gets `creatures/` (`mvm-ability-creatures-1`): their animations, made for those exact mesh files. The manifest's `creatures` lists what was made and what was left out, with the reason. A copy without such a bundle draws no ability creatures, so nothing is made for it.
 
