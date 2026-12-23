@@ -16,6 +16,7 @@
 *.glb
 *.gltf
 *.bin
+!tools/audiokit/SoundAssetExport/packed_codebooks_aoTuV_603.bin
 *.pak
 *.ucas
 *.utoc

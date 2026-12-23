@@ -56,6 +56,7 @@ $runners=@(
  @{Name='PhotographicWorkflow';Runs=@(,@(,(Out-Path 'photographic-workflow')))},
  @{Name='PreparationStorage';Runs=@(,@($dll,(Out-Path 'preparation-storage'),"$python"))},
  @{Name='ProjectCheckpoints';Runs=@(,@(,(Out-Path 'project-checkpoints')))},
+ @{Name='SoundExport';Runs=@(,@(,(Out-Path 'sound-export')))},
  @{Name='ReleaseReadiness';Runs=@(,@(,(Out-Path 'release-readiness')))})
 New-Item -ItemType Directory (Out-Path 'bone')|Out-Null
 foreach($runner in $runners)

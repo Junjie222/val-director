@@ -1,4 +1,30 @@
-# Decoder audio observations
+# Sound tools
+
+## Gun and footstep sounds
+
+`prepare_sounds.py` makes the clips the Studio plays for shots, reloads, drawn guns, footsteps, jumps and landings, from your own installation:
+
+```
+python -B tools/audiokit/prepare_sounds.py --out <work-folder> --pack <new-folder> --build-scan <build-scan.json>
+```
+
+**Agents and guns** in Director's Prepare window runs it as its last step; a set without sounds is still a complete set. By hand it needs the
+map kit's environment variables (see `../agentkit/README.md`) and `MVM_SOUND_EXPORT`, the program built from `SoundAssetExport`.
+
+- The game's effects name their sound events, and the sound banks say what each event plays. Banks and recorded sounds are read where they lie
+  unencrypted in the `.pak` files, so no key is needed. What cannot be read that way is named under `missing` in `sounds-manifest.json`.
+- `--archive-key-from-input` reads an archive key you type yourself from standard input and opens the missing files with it. The key is not
+  shipped, saved, logged or put on a command line.
+- A sound that lies in an archive without a name is found by the exact size its bank states, and only beside enough others of the same gun or
+  shoe. Where more than one entry fits, none is taken.
+- Each agent has its own steps, as its class in the game names them. The ground is not told apart yet: every step has the bank's usual ground.
+- Clips are made from the levels, delays and variants of the banks for a listener close by. Distance, direction and the choice of variant are
+  the app's, so the mix is close to the game's and not the same.
+- Not covered: skins, abilities, music and voices.
+
+The finished folder is game-derived data for the PC it was made on.
+
+## Decoder audio observations
 
 `capture_decoded_observations.py` preserves bounded schema-9 decoded effect RPC
 observations, including their original payload and native clock fields. It reads
@@ -13,7 +39,7 @@ Output is exclusive, contained beneath the supplied app root, and pins both inpu
 files. Paths through symlinks or junctions, duplicate JSON keys, nonfinite numbers,
 oversized records and mismatched event counts are rejected. Inputs are read-only.
 
-## What this does not establish
+### What this does not establish
 
 The distinct `mvm-decoded-audio-observations-1` schema is diagnostic evidence,
 **not** `mvm-native-audio-events-1`, a native audio bank, or a playable Studio layer.
