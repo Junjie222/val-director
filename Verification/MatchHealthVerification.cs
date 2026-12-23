@@ -62,7 +62,7 @@ static class MatchHealthVerification
   var hole=Walk(floor,add=>{Fill(add);for(var i=0;i<3;i++){add(i*500,1,0,new(600,600,0),true);add(50000+i*500,2,40000,new(610,590,0),true);}});
   check(Of(hole,"map-floor") is [{Samples:6}]&&Of(hole,"no-floor").Length==0,"Two lives over the same hole are one map fault, not two body faults");
   var moved=Walk(new([Plane(1000,-30)]),add=>{for(var i=0;i<120;i++)add(i*500,i%3,0,new(-800+i*10,i%7*90,0),true);});check(Of(moved,"map-fit") is [{Value:>29.9 and <30.1}]&&Of(moved,"map-floor").All(r=>r.Certainty=="follows from map-fit"),"A map 30 cm too low is one map fault that explains the rest");
-  var plain=Walk(new([Plane(1000,-30)]),add=>{for(var i=0;i<60;i++)add(i*500,1,0,new(-800+i*10,0,0),true);},true);check(Status(plain,"map-fit")=="not checked"&&Of(plain,"floating").All(r=>r.Severity=="needs eyes"),"On the flat stand-in map the floor proves nothing");
+  var plain=Walk(new([Plane(1000,-30)]),add=>{for(var i=0;i<60;i++)add(i*500,1,0,new(-800+i*10,0,0),true);},true);check(plain.Rows().Length==0&&new[]{"map-fit","map-floor","floating","underground","no-floor"}.All(r=>Status(plain,r)=="not checked"),"On the flat stand-in map the floor proves nothing");
  }
  static void Hits(Action<bool,string> check)
  {
@@ -76,8 +76,8 @@ static class MatchHealthVerification
   static PoseWatch.Sample S(long t,double turn,double[] limbs,double speed=0,double least=1,double most=1)=>new(t,2,"Agent",turn,limbs,speed,false,least,most,"Idle");
   var log=new HealthLog();var w=new PoseWatch(log);w.Add(S(0,1,[1,1]));w.Add(S(500,60,[60,20]));w.Add(S(1000,1,[1,1]));check(Of(log,"bind-pose").Length==0,"One sample near the built-in pose is no fault");
   w.Add(S(1500,1,[1,1]));w.Add(S(2000,1,[1,1]));check(Of(log,"bind-pose") is [{Player:2,StartMs:1500,EndMs:2000}],"Staying in the built-in pose is one fault with its time");
-  log=new();w=new(log);for(var i=0;i<4;i++)w.Add(S(i*500,40,[40,30],300));check(Of(log,"frozen") is [{Samples:3}],"Running with still legs is a fault");
-  log=new();w=new(log);for(var i=0;i<4;i++)w.Add(S(i*500,40+i,[40+i,30-i],300));w.Add(S(9000,40,[40,30]));w.Add(S(9500,40,[40,30]));check(Status(log,"frozen")=="no fault found","Moving legs, and standing still, are no fault");
+  log=new();w=new(log);for(var i=0;i<3;i++)w.Stride(S(i*1000,40,[40,30],300),S(i*1000+140,40,[40,30],300));check(Of(log,"frozen") is [{Samples:3}],"Running with still legs is a fault");
+  log=new();w=new(log);for(var i=0;i<4;i++)w.Stride(S(i*500,40,[40,30],300),S(i*500+140,46,[46,24],300));w.Stride(S(9000,40,[40,30]),S(9140,40,[40,30]));check(Status(log,"frozen")=="no fault found","Moving legs, and standing still, are no fault");
   w.Add(S(12000,40,[40,30],0,.2));check(Of(log,"joint-scale") is [{Value:.2}],"A joint shrunk to a fifth is a torn body");
   log=new();w=new(log);w.Add(S(0,2,[2]),"arms-bind");w.Add(S(200,2,[2]),"arms-bind");check(Of(log,"arms-bind").Length==1&&Status(log,"bind-pose")=="not checked","First-person arms have their own rule");
  }
@@ -169,7 +169,7 @@ static class MatchHealthVerification
     }
    }
    var players=new JsonArray();for(var p=0;p<2;p++)players.Add(new JsonObject{["index"]=p,["character_guid"]=100+p,["player_state_guid"]=200+p,["agent_codename"]=p==0?"Hunter":"Wushu",["agent_name"]="x",["agent_name_inferred"]=false,["team"]=p==0?"A":"B",["team_inferred"]=false,["is_recording_player"]=false,["color_argb"]=4293368917,["label"]="Player #"+p,
-    ["track_samples"]=Samples,["track_first_ms"]=0,["track_last_ms"]=T(Samples-1),["alive"]=new JsonArray(new JsonArray(0,p==1?4999:8999)),["pov_bands"]=new JsonArray(new JsonArray(0,Duration,0)),["crouch_held_toggles"]=new JsonArray(),
+    ["track_samples"]=Samples,["track_first_ms"]=0,["track_last_ms"]=T(Samples-1),["alive"]=new JsonArray(new JsonArray(0,p==1?4999:8999)),["pov_bands"]=new JsonArray(new JsonArray(0,p==1?4999:8999,1),new JsonArray(p==1?5000:9000,Duration,0)),["crouch_held_toggles"]=new JsonArray(),
     ["equipment"]=new JsonArray(new JsonArray(0,300+p,"Vandal","/Game/Equippables/Guns/Rifles/AK/AssaultRifle_AK","recorded class short name","NewCurrentEquippable")),["shot_times_ms"]=new JsonArray(),["possessing_other_pawn"]=new JsonArray()});
    var events=new JsonArray(new JsonObject{["time_ms"]=0,["kind"]="RoundStart",["player"]=-1,["other_player"]=-1,["label"]="RoundStart"});
    foreach(var k in kills){events.Add(new JsonObject{["time_ms"]=k.Time,["kind"]="Kill",["player"]=k.Killer,["other_player"]=k.Victim,["label"]="Kill"});events.Add(new JsonObject{["time_ms"]=k.Time,["kind"]="Death",["player"]=k.Victim,["other_player"]=k.Killer,["label"]="Death"});}

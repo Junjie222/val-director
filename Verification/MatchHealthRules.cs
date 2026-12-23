@@ -31,10 +31,11 @@ static class HealthLimits
   CorpseFloorCm=L("corpse_floor",45,"cm","a body lying 3 s after its death has its hips within this height of the floor"),
   CorpsePushCm=L("corpse_push",165,"cm","the placement solver may move a body 170 cm; at its end it found no room"),
   BindTurnDeg=L("bind_turn",5,"degrees","every arm and leg joint within this of the model's built-in pose"),
-  FrozenTurnDeg=L("frozen_turn",.5,"degrees","largest joint turn between two samples while running"),
+  FrozenTurnDeg=L("frozen_turn",.5,"degrees","largest joint turn within 140 ms while running"),
   FrozenSpeed=L("frozen_speed",100,"cm/s","slower than this a body may hold still"),
   ScaleLeast=L("joint_scale_least",.5,"factor","a joint shrunk below this tears the mesh"),ScaleMost=L("joint_scale_most",1.5,"factor","a joint grown above this tears the mesh"),
   HitCm=L("hit",45,"cm","one recorded bullet hit this far from the drawn bone the game named"),
+  HitBackMs=L("hit_back",160,"ms","the game judges a hit where the shooter saw the runner, a moment before it arrives; the body is looked at up to this much earlier"),
   HitMedianCm=L("hit_median",30,"cm","median over 5 or more hits of one agent and state"),
   HitCount=L("hit_count",5,"hits","fewer hits than this say nothing about an agent"),
   HitOffsetCm=L("hit_offset",20,"cm","length of the median offset when all hits lie to the same side"),
@@ -57,6 +58,9 @@ sealed class HealthLog
  readonly Dictionary<string,Tally> rules=new(StringComparer.Ordinal);readonly Dictionary<(string,int,string),int> last=[];readonly List<HealthFault> rows=[];readonly Dictionary<(string,string),int> once=[];
  Tally Of(string rule){if(!HealthRules.Titles.ContainsKey(rule))throw new ArgumentException("Unknown health rule: "+rule);if(!rules.TryGetValue(rule,out var t))rules[rule]=t=new();return t;}
  internal void Checked(string rule,long count=1)=>Of(rule).Checked+=count;
+ // Every number a rule compared, for the calibration part of the report.
+ readonly SortedDictionary<string,List<double>> measured=new(StringComparer.Ordinal);internal IReadOnlyDictionary<string,List<double>> Measured=>measured;
+ internal void Look(string rule,double value){Checked(rule);if(!double.IsFinite(value))return;if(!measured.TryGetValue(rule,out var list))measured[rule]=list=[];list.Add(value);}
  internal void Skip(string rule,string why,long count=1){var t=Of(rule);t.Skipped+=count;t.Why[why]=t.Why.GetValueOrDefault(why)+count;}
  static bool Worse(HealthFault a,HealthFault b)=>a.Value is { } x&&b.Value is { } y&&(a.Limit is { } limit&&x<limit&&y<limit?x<y:Math.Abs(x)>Math.Abs(y));
  internal void Add(HealthFault f)
@@ -99,7 +103,7 @@ static class HealthRules
   ["bind-pose"]="Bodies in their built-in default pose",["arms-bind"]="First-person arms in their built-in default pose",["frozen"]="Bodies that slide without moving their legs",["joint-scale"]="Torn bodies",["hit-bone"]="Recorded hits that miss the drawn body",["hit-offset"]="Bodies whose recorded hits all lie to one side",
   ["map-fit"]="Map and match do not fit together",["map-floor"]="Places where the map has no right floor",["floating"]="Floating bodies",["underground"]="Bodies in the ground",["no-floor"]="Bodies with nothing below them",["misplaced"]="Bodies away from their recorded place",["corpse"]="Dead bodies in the air or stuck",["corpse-gone"]="Dead bodies that are not shown",
   ["gun-place"]="Guns not placed in the hand",["right-hand"]="Holding hand off the gun",["support-hand"]="Support hand off the gun",["barrel"]="Gun not pointing where the player aims",["muzzle"]="Muzzle away from the recorded firing point",["tp-aim"]="Aiming players who keep the gun low",
-  ["pov-gun"]="First-person gun not on screen",["pov-hand"]="First-person hand off the gun",["pov-missing"]="First person without hands or gun",["sight"]="Aiming without a sight or scope",
+  ["pov-aim"]="Aiming that first person does not show",["pov-gun"]="First-person gun not on screen",["pov-hand"]="First-person hand off the gun",["pov-missing"]="First person without hands or gun",["sight"]="Aiming without a sight or scope",
   ["shot"]="Shots without a firing movement",["kill"]="Kills whose victim does not fall",["equip"]="Gun changes that are not shown",["reload"]="Reloads that are not shown",["kill-gun"]="Kills with another gun than the one held",
   ["actor-far"]="Ability objects away from their recorded place",["actor-floating"]="Placed ability objects in the air",["actor-buried"]="Ability objects inside walls",["ability-path"]="Projectiles that fly through walls",
   ["picture-hole"]="Holes in the map",["picture-black"]="Black patches",["picture-normals"]="Surfaces with broken shading",["picture-body"]="Players missing from the picture",["picture-hands"]="Hands or gun missing from the picture",["picture-lens"]="View blocked by the own gun",
@@ -122,12 +126,12 @@ sealed class FloorWatch(HealthLog log)
  internal sealed record Sample(long TimeMs,int Player,string Agent,long LifeStartMs,Point3D Feet,bool Standing,double? GapCm);
  sealed record Flag(Sample At,string Rule);
  readonly Dictionary<int,(List<Sample> Run,string Rule)> runs=[];readonly List<Flag> flags=[];readonly List<double> gaps=[];readonly HashSet<(int,int)> walked=[],empty=[];
- internal IReadOnlyList<double> Gaps=>gaps;internal int WalkedCells=>walked.Count;internal int EmptyCells=>empty.Count;
+ long looked;internal IReadOnlyList<double> Gaps=>gaps;internal int WalkedCells=>walked.Count;internal int EmptyCells=>empty.Count;
  static (int,int) Cell(Point3D p,double size)=>((int)Math.Floor(p.X/size),(int)Math.Floor(p.Y/size));
  internal void Add(Sample s)
  {
   if(!s.Standing){runs.Remove(s.Player);return;}
-  foreach(var rule in new[]{"floating","underground","no-floor"})log.Checked(rule);
+  looked++;
   walked.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));if(s.GapCm is { } gap)gaps.Add(gap);else empty.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));
   var bad=s.GapCm is not { } g?"no-floor":g>HealthLimits.FloorGapCm?"floating":g<-HealthLimits.FloorGapCm?"underground":"";
   if(bad.Length==0){runs.Remove(s.Player);return;}
@@ -154,10 +158,9 @@ sealed class FloorWatch(HealthLog log)
  // flat = the app shows a plain ground instead of the real map, so its floor proves nothing.
  internal void Finish(bool flat)
  {
-  if(flat)
-  {foreach(var rule in new[]{"map-fit","map-floor"})log.Skip(rule,"the flat stand-in map is shown");}
+  if(flat){foreach(var rule in new[]{"map-fit","map-floor","floating","underground","no-floor"})log.Skip(rule,"the flat stand-in map is shown");return;}
   var follows="";
-  if(!flat&&gaps.Count>=50)
+  if(gaps.Count>=50)
   {
    log.Checked("map-fit",gaps.Count);var median=HealthRules.Median(gaps);var within=gaps.Count(g=>Math.Abs(g)<=HealthLimits.FloorGapCm)/(double)gaps.Count;
    if(Math.Abs(median)>HealthLimits.MapFitMedianCm||within<HealthLimits.MapFitShare)
@@ -166,9 +169,9 @@ sealed class FloorWatch(HealthLog log)
     log.Add(new("map-fit","wrong","exact",0,0,-1,"","floor of the map against all standing players",Math.Abs(median)>HealthLimits.MapFitMedianCm?median:within,Math.Abs(median)>HealthLimits.MapFitMedianCm?HealthLimits.MapFitMedianCm:HealthLimits.MapFitShare,gaps.Count,0,$"median gap {median:0.0} cm; {within:P1} of standing samples within {HealthLimits.FloorGapCm:0} cm"));
    }
   }
-  else if(!flat)log.Skip("map-fit","fewer than 50 standing samples with a floor",Math.Max(1,gaps.Count));
+  else log.Skip("map-fit","fewer than 50 standing samples with a floor",Math.Max(1,gaps.Count));
+  foreach(var rule in new[]{"floating","underground","no-floor"})log.Checked(rule,looked);
   var used=new HashSet<Flag>(ReferenceEqualityComparer.Instance);
-  if(!flat)
   {
    log.Checked("map-floor",walked.Count);
    foreach(var g in Places())
@@ -178,7 +181,7 @@ sealed class FloorWatch(HealthLog log)
     log.Add(new("map-floor","wrong",follows.Length>0?"follows from map-fit":"exact",g.Min(f=>f.At.TimeMs),g.Max(f=>f.At.TimeMs),-1,"",$"{(g[0].Rule=="no-floor"?"no floor":g[0].Rule=="floating"?"floor too low":"floor too high")} near {Place(worst.At.Feet)}",worst.At.GapCm,HealthLimits.FloorGapCm,g.Count(),worst.At.TimeMs,$"{g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()} separate lives have the same problem here{follows}"));
    }
   }
-  foreach(var f in flags)if(!used.Contains(f))log.Add(Row(f,flat||follows.Length>0?"needs eyes":"wrong",(flat?"on the flat stand-in map":"measured down from the recorded place")+follows));
+  foreach(var f in flags)if(!used.Contains(f))log.Add(Row(f,follows.Length>0?"needs eyes":"wrong","measured down from the recorded place"+follows));
  }
 }
 
@@ -189,7 +192,7 @@ sealed class HitWatch(HealthLog log)
  readonly List<Hit> hits=[];internal IReadOnlyList<Hit> Hits=>hits;
  internal void Add(Hit h)
  {
-  hits.Add(h);log.Checked("hit-bone");
+  hits.Add(h);log.Look("hit-bone",h.DistanceCm);
   if(h.DistanceCm>HealthLimits.HitCm)log.Add(new("hit-bone","wrong","exact",h.TimeMs,h.TimeMs,h.Player,h.Agent,h.State+" / "+h.Bone,h.DistanceCm,HealthLimits.HitCm,1,h.TimeMs,$"the replay's hit point on {h.Bone} is {h.DistanceCm:0} cm from the drawn bone ({Side(h.BodyOffset)})"));
  }
  internal static string Side(Vector3D v)
@@ -217,10 +220,10 @@ sealed class HitWatch(HealthLog log)
 sealed class PoseWatch(HealthLog log)
 {
  internal sealed record Sample(long TimeMs,int Player,string Agent,double LimbTurnDeg,double[] LimbAngles,double SpeedCmPerS,bool Air,double LeastScale,double MostScale,string Clip);
- readonly Dictionary<int,(long Time,int Run)> bind=[];readonly Dictionary<int,Sample> before=[];
+ readonly Dictionary<int,(long Time,int Run)> bind=[];
  internal void Add(Sample s,string rule="bind-pose")
  {
-  log.Checked(rule);
+  log.Look(rule,s.LimbTurnDeg);
   if(s.LimbTurnDeg<HealthLimits.BindTurnDeg)
   {
    var run=bind.TryGetValue(s.Player,out var old)&&s.TimeMs-old.Time<=HealthLimits.MergeGapMs?old.Run+1:1;bind[s.Player]=(s.TimeMs,run);
@@ -229,12 +232,14 @@ sealed class PoseWatch(HealthLog log)
   else bind.Remove(s.Player);
   if(rule!="bind-pose")return;
   log.Checked("joint-scale");if(s.LeastScale<HealthLimits.ScaleLeast||s.MostScale>HealthLimits.ScaleMost){var low=s.LeastScale<HealthLimits.ScaleLeast;log.Add(new("joint-scale","wrong","exact",s.TimeMs,s.TimeMs,s.Player,s.Agent,"joint size",low?s.LeastScale:s.MostScale,low?HealthLimits.ScaleLeast:HealthLimits.ScaleMost,1,s.TimeMs,"a joint of the drawn body is scaled far away from 1"));}
-  if(before.TryGetValue(s.Player,out var prior)&&s.TimeMs-prior.TimeMs is >=250 and <=1100&&s.SpeedCmPerS>HealthLimits.FrozenSpeed&&prior.SpeedCmPerS>HealthLimits.FrozenSpeed&&!s.Air&&!prior.Air&&prior.LimbAngles.Length==s.LimbAngles.Length&&s.LimbAngles.Length>0)
-  {
-   log.Checked("frozen");var moved=s.LimbAngles.Zip(prior.LimbAngles,(a,b)=>Math.Abs(a-b)).Max();
-   if(moved<HealthLimits.FrozenTurnDeg)log.Add(new("frozen","wrong","exact",prior.TimeMs,s.TimeMs,s.Player,s.Agent,"running without leg movement",moved,HealthLimits.FrozenTurnDeg,1,s.TimeMs,$"moving at {s.SpeedCmPerS:0} cm/s, joints changed {moved:0.00} degrees"));
-  }
-  before[s.Player]=s;
+ }
+ // Two moments of one stride. Looked at half a second apart, a runner is back in the same step, so the second moment has to come much sooner.
+ internal const int StrideMs=140;
+ internal void Stride(Sample first,Sample then)
+ {
+  if(first.Air||then.Air||first.SpeedCmPerS<=HealthLimits.FrozenSpeed||then.SpeedCmPerS<=HealthLimits.FrozenSpeed||first.LimbAngles.Length==0||first.LimbAngles.Length!=then.LimbAngles.Length)return;
+  var moved=first.LimbAngles.Zip(then.LimbAngles,(a,b)=>Math.Abs(a-b)).Max();log.Look("frozen",moved);
+  if(moved<HealthLimits.FrozenTurnDeg)log.Add(new("frozen","wrong","exact",first.TimeMs,then.TimeMs,first.Player,first.Agent,"running without leg movement",moved,HealthLimits.FrozenTurnDeg,1,first.TimeMs,$"moving at {first.SpeedCmPerS:0} cm/s, no joint turned more than {moved:0.00} degrees in {then.TimeMs-first.TimeMs} ms"));
  }
 }
 
