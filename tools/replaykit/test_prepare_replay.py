@@ -429,6 +429,17 @@ class PreparationTests(unittest.TestCase):
         error=self.worker.child_failure('build_match',log)
         self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
         self.assertEqual(self.worker.user_message(error,'build_match'),sentence)
+        for stage, reason, expected in (
+                ('metadata', 'Replay info magic mismatch: expected 1, got 2.', 'This file is not a VALORANT replay.'),
+                ('decode', 'Error while parsing replay data chunk: ReadBytes failed with EndOfArchive. Position=7, Length=8.', 'damaged or incomplete')):
+            log.write_text('progress 38\nprogress 39\n'+json.dumps({'status': 'failed', 'reason': reason})+'\n')
+            error=self.worker.child_failure(stage,log)
+            self.assertIn(expected, self.worker.user_message(error, stage))
+            self.assertNotIn('Retry', self.worker.user_message(error, stage))
+            # While an unknown version is tried the same stop still counts against the version.
+            self.assertTrue(sys.modules['prepare_match'].about_version(error))
+        log.write_text(json.dumps({'status': 'failed', 'reason': 'something else'})+'\n')
+        self.assertIn('Retry', self.worker.user_message(self.worker.child_failure('decode', log), 'decode'))
         log.write_text('ValueError: damaged required file\n')
         self.assertNotIsInstance(self.worker.child_failure('build_match',log),self.worker.UnsupportedReplayLayout)
 

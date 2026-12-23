@@ -857,13 +857,19 @@ class ReplayRefused(UnsupportedReplayLayout):
     for_user = True
 
 
+class ReplayDamaged(ValueError):
+    """The decoder could not read the file itself. Trying again cannot help, so the sentence says what can.
+
+    Not marked for_user: while an unknown game version is tried, the same stop can come from the version."""
+
+
 REPORT = 'Choose Retry, and if it stops again use Copy details to report it.'
 
 
 def user_message(error, stage):
     """One clear sentence on why this replay cannot open, then what to do. The technical text stays in error_detail and the logs."""
     text = str(error)
-    if isinstance(error, (ReplayRefused, VersionRefused)):
+    if isinstance(error, (ReplayRefused, VersionRefused, ReplayDamaged)):
         return text
     if isinstance(error, UnsupportedReplayLayout):
         return 'Valorant Director cannot read how this match was recorded. Use Copy details to report it.'
@@ -885,7 +891,17 @@ def child_failure(stage,log):
         tail=stream.read().decode('utf-8',errors='replace')
     marker='ValueError: unsupported replay layout: '
     refused='ReplayRefused: '
-    for line in reversed(tail.splitlines()):
+    lines=tail.splitlines()
+    if stage in ('metadata','decode') and lines and lines[-1].startswith('{'):
+        try:
+            reason=json.loads(lines[-1]).get('reason') or ''
+        except ValueError:
+            reason=''
+        if 'Replay info magic mismatch' in reason:
+            return ReplayDamaged("This file is not a VALORANT replay. Choose a .vrf file from VALORANT's Demos folder.")
+        if 'EndOfArchive' in reason:
+            return ReplayDamaged('This replay file is damaged or incomplete. Download it again in VALORANT, or choose another replay.')
+    for line in reversed(lines):
         if line.startswith(refused):
             return ReplayRefused(line[len(refused):].strip())
         if line.startswith(marker):
@@ -1366,6 +1382,9 @@ def prepare(request, tools_path, status_path, result_path):
         elif result.get('stage') == 'build_match':
             result['error_code'] = 'unsupported_replay_layout'
             result['retry_needed'] = False
+        if isinstance(error,ReplayDamaged):
+            result['error_code']='replay_file_damaged'
+            result['retry_needed']=False
         if 'desktop byte limit' in str(error):
             result['error_code']='desktop_product_limit'
             result['retry_needed']=False
