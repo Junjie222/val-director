@@ -59,19 +59,27 @@ internal static class SpikeVerification
   try
   {
    var set=Encoding.UTF8.GetBytes("""
-   {"schema":"mvm-native-vfx-1","materials":{"/Test/M_Dot":{"blend":"EBlendMode::BLEND_Translucent","shading":"EMaterialShadingModel::MSM_Unlit","textures":{}}},"meshes":{},
-    "particles":{"/Test/Dot":{"emitters":[{"emitter":"Dot","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectPath":"/Test/M_Dot.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},
+   {"schema":"mvm-native-vfx-1","materials":{"/Test/M_Dot":{"blend":"EBlendMode::BLEND_Translucent","shading":"EMaterialShadingModel::MSM_Unlit","textures":{}},"/Test/Radianite_Explosion_Dome":{"blend":"EBlendMode::BLEND_Translucent","shading":"EMaterialShadingModel::MSM_Unlit","textures":{}}},"meshes":{},
+    "particles":{"/Test/Dot":{"emitters":[SHELL,{"emitter":"Dot","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectPath":"/Test/M_Dot.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},
      "spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,
      "modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[2],"Op":1,"EntryCount":1,"EntryStride":1}}}}]}]}},
     "actors":{"DETONATION":{"components":[{"name":"Blast","type":"ParticleSystemComponent","particle":"/Test/Dot"}],"scalars":{"InitialLifeSpan":10}}}}
-   """.Replace("DETONATION",NativeVfxScene.SpikeDetonation));
+   """.Replace("SHELL","""
+   {"emitter":"Shell","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectPath":"/Test/Radianite_Explosion_Dome.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},
+     "spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,
+     "modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[1],"Op":1,"EntryCount":1,"EntryStride":1}}}},
+      {"type":"ParticleModuleColorOverLife","properties":{"ColorOverLife":{"Table":{"Values":[1,1,1],"Op":1,"EntryCount":1,"EntryStride":3}},"AlphaOverLife":{"Table":{"TimeScale":1,"Values":[1,0],"Op":1,"EntryCount":2,"EntryStride":1}}}},
+      {"type":"ParticleModuleParameterDynamic","properties":{"DynamicParams":[{"ValueMethod":"EEmitterDynamicParameterValue::EDPV_UserSet","ParamValue":{"Table":{"TimeScale":1,"Values":[-2,1],"Op":1,"EntryCount":2,"EntryStride":1}}}]}}]}
+   """).Replace("DETONATION",NativeVfxScene.SpikeDetonation));
    File.WriteAllBytes(Path.Combine(folder,"native-vfx.json"),set);File.WriteAllText(Path.Combine(folder,"manifest.json"),JsonSerializer.Serialize(new Dictionary<string,string>{["native-vfx.json"]=Convert.ToHexStringLower(SHA256.HashData(set))}));
    NativeVfxScene.SpikeForChecks=(Data(Match),new NativeVfx(folder));
    foreach(var (view,parts) in new (string,Func<ReplayFrame,IReadOnlyList<NativeVfxScene.Part>>)[]{("raster",NativeVfxScene.RasterWorld),("traced",f=>NativeVfxScene.World(f))})
    {
-    IReadOnlyList<NativeVfxScene.Part> At(long time)=>parts(new(time,new CameraPose(-300,0,0,0,0,0,90),0,0,false,false,"spike-check"));var seen=At(165_500);
+    IReadOnlyList<NativeVfxScene.Part> At(long time)=>parts(new(time,new CameraPose(-300,0,0,0,0,0,90),0,0,false,false,"spike-check"));var seen=At(166_500);
     double Middle(int axis){var v=seen[0].Vertices;var n=0;var sum=0d;for(var i=axis;i<v.Length;i+=12){sum+=v[i];n++;}return sum/n;}
     check(seen.Count==1&&seen[0].Source.StartsWith(NativeVfxScene.SpikeDetonation,StringComparison.Ordinal)&&Math.Abs(Middle(0)-1)<.01&&Math.Abs(Middle(1)+2)<.01&&Math.Abs(Middle(2)-3)<.01&&At(164_900).Count==0&&At(168_000).Count==0&&At(67_100).Count==0,"the explosion is drawn at its recorded place and time in the "+view+" view, and an effect the set does not have is not");
+    float Shell(long time)=>At(time).SingleOrDefault(p=>p.Source.EndsWith(" / Shell",StringComparison.Ordinal))?.Alpha??0;
+    check(Shell(165_300)==0&&Math.Abs(Shell(165_500)-.5f)<.001f&&Math.Abs(Shell(165_900)-1)<.001f,"the blast's shell comes up with its own parameter and does not fade by the module's default in the "+view+" view");
    }
   }
   finally{NativeVfxScene.SpikeForChecks=null;Directory.Delete(folder,true);}
