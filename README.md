@@ -42,7 +42,7 @@ For stills, **Render > Quality > Photographic / realistic still** combines rewor
   <img src="assets/screenshots/studio.png" width="100%" alt="The Valorant Director Studio: campath keys on the left, the shot camera viewport in the middle, Scene properties on the right, and the match timeline with every player, rounds, kills and deaths along the bottom">
 </p>
 
-Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and Camera, Scene, Look and Overlays properties on the right. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
+Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and the properties on the right, under Camera, Look, World, Objects, Skins and Overlays. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
 
 <table>
   <tr>
@@ -117,6 +117,10 @@ Moment effects are authored art; only their timing and positions come from the r
 ## Offline and local only
 
 Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. The Studio makes no network connections of its own. `Start Valorant Director.cmd` downloads Microsoft's .NET runtime if you agree to it, and **Updates** opens the release page in your browser. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
+
+## Blender
+
+If you'd rather work in Blender, Valorant Blender is in progress. It will load a replay there with the players already moving. It isn't ready yet. For now the Director can export its camera as a Blender script.
 
 ## Building
 
