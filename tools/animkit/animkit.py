@@ -29,6 +29,8 @@ RULES = [  # (pattern on the path below ShooterGame/Content/, tag; \1 is the wea
     (re.compile(r'Characters/([A-Za-z0-9]+)/S0/.+/3P/Anims/[^/]*Death[^/]*\Z'), 'agent-death:\\1'),  # an agent's own ability deaths
     (re.compile(r'Equippables/(Melee)/S0/3P/.+\Z'), 'weapon:\\1'),
     (re.compile(r'Equippables/Guns/[^/]+/([^/]+)/S0/3P/.+\Z'), 'weapon:\\1'),
+    (re.compile(r'Equippables/(Bomb)/S0/3P/Anims/TP_[^/]+\Z'), 'weapon:\\1'),  # how a body carries, plants and defuses the spike
+    (re.compile(r'Equippables/(Totems)/[^/]+/3P/Anims/TP_[^/]+\Z'), 'weapon:\\1'),  # and what it holds in empty hands
 ]
 LIMIT = 5000
 
