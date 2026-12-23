@@ -324,10 +324,10 @@ def attach_point(facts, name, note):
     return {'name': name, 'bone': b, 'rotation_ue_quat': [0, 0, 0, 1], 'translation_ue_cm': [0, 0, 0], 'scale': [1, 1, 1], 'evidence': note + ' (bone)'} if b else None
 
 
-def origin(facts):
-    """The place of a held model itself, told from its first bone: an effect that states no point of the model sits there."""
+def origin(facts, note):
+    """The place of a held model itself, told from its first bone."""
     bone = facts['Bones'][0]; x, y, z, w = bone['RotationUEQuat']; back = [-x, -y, -z, w]
-    return {'name': bone['Name'], 'bone': bone['Name'], 'rotation_ue_quat': back, 'translation_ue_cm': turned(back, [-v for v in bone['TranslationUECm']]), 'scale': [1, 1, 1], 'evidence': 'The effect states that it has no attach point: the origin of the equipment mesh'}
+    return {'name': bone['Name'], 'bone': bone['Name'], 'rotation_ue_quat': back, 'translation_ue_cm': turned(back, [-v for v in bone['TranslationUECm']]), 'scale': [1, 1, 1], 'evidence': note}
 
 
 def stage(source, exported, abilities, files):
@@ -383,7 +383,10 @@ def stage(source, exported, abilities, files):
             system = source.name(p['particle'])
             if p.get('runtime'): left.append({'class': name, 'particle': system, 'reason': 'its place is chosen by script at run time'}); continue
             on = None; target = 'camera' if p.get('camera') else p.get('target')
-            if target != 'camera' and (target == 'gun' or p['kind'] == 'effect') and record.get('rig'): on = origin(rig_facts) if p['attach'] == 'None' and p['kind'] == 'effect' else attach_point(rig_facts, p['attach'], 'Attach point on the equipment mesh'); target = 'gun' if on else target
+            if target != 'camera' and (target == 'gun' or p['kind'] == 'effect') and record.get('rig'):
+                if p['attach'] == 'None' or target == 'gun' and not p['attach']: on = origin(rig_facts, 'The effect names no attach point: the origin of the equipment mesh')
+                else: on = attach_point(rig_facts, p['attach'], 'Attach point on the equipment mesh') or (origin(rig_facts, 'The equipment mesh has no such point, so the effect sits at its origin (best guess)') if target == 'gun' else None)
+                target = 'gun' if on else target
             if target == 'gun' and not on and not a['mesh'] and p['attach'] and p['attach'] != 'Root': on = on_model(exported, arms_facts, a['agent'], '1P', p['attach'], 'Attach point on the hands, as the ability holds nothing (best guess)'); target = 'arms' if on else target
             elif target not in ('camera', 'gun'): target = 'arms'; on = on_model(exported, arms_facts, a['agent'], '1P', p['attach'] or ('Root' if p['kind'] == 'spawn' else None), 'Attach point on the hands')
             if target != 'camera' and on is None: left.append({'class': name, 'particle': system, 'reason': f"attach point {p['attach']!r} was not found" if p['attach'] else 'the class does not say where it sits'}); continue
