@@ -5,7 +5,7 @@
 The world scene leaves these out: their actors sit in gameplay levels, and a replay says when they are there. One GLB is built per actor
 whose state a replay records, and per frame around such a door (CHANGING), placed where the level puts it. Actors whose state is not read from replays (UNREAD) are listed
 in the evidence and stay out: drawing them could be wrong. Small breakable props (SMALL) are part of the world scene, except in levels it
-leaves out: those are built here. Objects that differ only in their place share one GLB.
+leaves out: those are built here. Objects that differ only in place, turn and size share one GLB.
 Geometry and materials go through the same scene builder as the world (mk_assemble), with its approximations."""
 import hashlib
 import json
@@ -47,21 +47,23 @@ def level_actors(census, code):
 
 
 def level_rows(components, meshes):
-    """(pivot, yaw, scene rows): the actor's parts relative to where it stands, so the app lights it there. A breakable stands where its whole
-    mesh stands (the place a replay names), anything else in the middle of its parts, unturned."""
+    """(pivot, yaw, size, scene rows): the actor's parts relative to where it stands, so the app lights it there. A breakable stands where its
+    whole mesh stands (the place a replay names), as large as that is; anything else in the middle of its parts, unturned."""
     whole = next((c for c in components if c['Component'] == 'Original_Mesh'), None)
     pivot = [round(v, 2) for v in whole['TranslationUECm']] if whole else [round(sum(c['TranslationUECm'][i] for c in components) / len(components), 2) for i in range(3)]
     x, y, z, w = whole['RotationUEQuat'] if whole else (0, 0, 0, 1)
     yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-    back = matmul(quat_matrix([0, 0, -math.sin(yaw / 2), math.cos(yaw / 2)], [0, 0, 0], [1, 1, 1]), quat_matrix([0, 0, 0, 1], [-v for v in pivot], [1, 1, 1]))
+    size = whole['Scale3D'][0] if whole and min(whole['Scale3D']) > 1e-3 and max(whole['Scale3D']) - min(whole['Scale3D']) < 1e-4 else 1
+    back = matmul(quat_matrix([0, 0, -math.sin(yaw / 2), math.cos(yaw / 2)], [0, 0, 0], [1 / size] * 3), quat_matrix([0, 0, 0, 1], [-v for v in pivot], [1, 1, 1]))
     rows = []
     for c in components:
         materials, _ = effective_materials(c, meshes[c['Mesh']])
         own = matmul(back, quat_matrix(c['RotationUEQuat'], c['TranslationUECm'], c['Scale3D']))
         for m in c.get('InstanceMatrices') or [None]:
             matrix = own if m is None else matmul(own, transpose(m))
-            rows.append(part_row(c['Component'], len(rows), c['Mesh'], materials, [[round(v, 3 if n == 3 else 6) + 0.0 for n, v in enumerate(line)] for line in matrix]))
-    return pivot, round(math.degrees(yaw), 4), rows
+            # A millimetre is enough, and copies placed all over a map come out as one mesh.
+            rows.append(part_row(c['Component'], len(rows), c['Mesh'], materials, [[round(v, 1 if n == 3 else 4) + 0.0 for n, v in enumerate(line)] for line in matrix]))
+    return pivot, round(math.degrees(yaw), 4), round(size, 6), rows
 
 
 def part_row(component, number, mesh, materials, matrix):
@@ -95,9 +97,9 @@ def objects(out, map_path):
     fetch([dict(kind='static_mesh', path=m, materials=False, materialProperties=False) for m in sorted({c['Mesh'] for rows in actors.values() for c in rows})], 'meshes')
     plan = []
     for (_, owner), components in sorted(actors.items()):
-        pivot, yaw, rows = level_rows(components, census['Meshes'])
+        pivot, yaw, size, rows = level_rows(components, census['Meshes'])
         move = next((m for rx, m in MOVES if rx.search(components[0]['OwnerClass'])), {})
-        plan.append((dict(actor_name=owner, location=pivot, rotation=[0, yaw, 0], scale=[1, 1, 1], **move), rows))
+        plan.append((dict(actor_name=owner, location=pivot, rotation=[0, yaw, 0], scale=[size] * 3, **move), rows))
     fetch(material_items([m for _, rows in plan for r in rows for m in r['materials']], index['passed']), 'materials')
     # ---- one GLB per object
     pack = target / 'pack'

@@ -34,7 +34,8 @@ def census():
                             part('StaticMeshActor_7', 'DroppableDoorCover_C', 'Frame', [0, 0, 400]),
                             part('WindowShieldA', 'WindowShield_C', 'Shield', [5, 5, 5]), part('RespawningGlass_0', 'RespawningGlass_C', 'Left', [1000, 200, 50], level=OLD),
                             part('Ground', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/Ground', ART), part('Pot', 'BP_Breakable_Pot_C', 'Original_Mesh', [0, 0, 0], level=ART),
-                            *[part(name, 'BP_Breakable_Salt_C', piece, [at[0], at[1], at[2] + up], mesh, EXTRA, turn) for name, at, turn in (('Salt1', [10, 0, 0], [0, 0, 0, 1]), ('Salt2', [50, 60, 70], QUARTER))
+                            *[dict(part(name, 'BP_Breakable_Salt_C', piece, [at[0], at[1], at[2] + up * size], mesh, EXTRA, turn), Scale3D=[size] * 3)
+                              for name, at, turn, size in (('Salt1', [10, 0, 0], [0, 0, 0, 1], 1), ('Salt2', [50, 60.004, 70.0031], QUARTER, 2))
                               for piece, up, mesh in (('Original_Mesh', 0, DOOR), ('Hat', 30, GLASS))]])
 
 
@@ -100,7 +101,7 @@ class MapObjectTests(unittest.TestCase):
         nodes = Glb.read(out / 'objects' / 'pack' / glass['file']).doc['nodes']
         self.assertEqual([[round(v, 6) for v in n['matrix'][12:15]] for n in nodes], [[-.5, 0, 0], [.5, 0, 0]])
         # The pot stands in an art level, so the world scene has it; the salt figures stand in a level the world leaves out, and share one mesh.
-        self.assertEqual([(o['actor_name'], o['location'], o['rotation']) for o in (salt, turned)], [('Salt1', [10, 0, 0], [0, 0, 0]), ('Salt2', [50, 60, 70], [0, 90, 0])])
+        self.assertEqual([(o['actor_name'], o['location'], o['rotation'], o['scale']) for o in (salt, turned)], [('Salt1', [10, 0, 0], [0, 0, 0], [1] * 3), ('Salt2', [50, 60, 70], [0, 90, 0], [2] * 3)])
         self.assertEqual((salt['file'], report['meshes']), (turned['file'], 4))
         nodes = Glb.read(out / 'objects' / 'pack' / salt['file']).doc['nodes']
         self.assertEqual([[round(v, 6) for v in n['matrix'][12:15]] for n in nodes], [[0, 0, 0], [0, .3, 0]])
