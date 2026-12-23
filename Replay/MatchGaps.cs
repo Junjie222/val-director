@@ -44,7 +44,7 @@ static class MatchGaps
    yield return map.HasSourceLighting?new(Light,"map light",guess,"The map's own sun, sky and baked light in this app's renderer."):new(Light,"map light",missing,"The map is drawn in plain colours.");
   }
   if(!pack.VersionTested)yield return new(Version,"not tested",guess,"This game version was not tested with this app.");
-  yield return new(Movement,"positions, aim, shots and kills",exact);
+  foreach(var row in ForRecorded(match))yield return row;
   yield return new(Animation,"body and gun animation",guess,"The game's own animations, chosen by movement and actions.");
   yield return !match.Players.All(p=>MatchTeams.Known(p.Team))?new(Teams,"teams",missing):match.Players.Any(p=>p.TeamInferred)?new(Teams,"teams",guess,"Worked out from spawn sides and kills."):new(Teams,"teams",exact);
   var agents=match.Players.Select(p=>p.AgentCodename).Distinct().Count();var plain=pack.StandIns?.Agents??[];
@@ -85,6 +85,16 @@ static class MatchGaps
    }
   }
   yield return pack.NativeAudio is null?new(Sounds,"voices and ability sounds",missing):new(Sounds,"voices and ability sounds",guess,"The game's own sound files at their recorded times.");
+ }
+ // What the preparation left out of this match, and the deaths whose killer it could not find, in one short line.
+ internal static IEnumerable<MatchGap> ForRecorded(MatchData match)
+ {
+  const string text="positions, aim, shots and kills";var left=match.LeftOut;var alone=match.Deaths.Count(d=>d.Killer<0);
+  string[] kinds=[..new[]{(N:left.Kills,One:"kill"),(N:left.Deaths,One:"death"),(N:left.Shots,One:"shot"),(N:left.Hits,One:"hit"),(N:left.Ultimates,One:"ultimate"),(N:left.Plants,One:"spike plant"),(N:left.Defuses,One:"spike defuse")}.Where(k=>k.N>0).Select(k=>Count(k.N,k.One))];
+  string[] notes=[..new[]{alone>0?Count(alone,"death")+" without a known killer.":"",kinds.Length>0?"Left out: "+string.Join(", ",kinds)+".":""}.Where(n=>n.Length>0)];
+  yield return notes.Length==0?new(Movement,text,GapMark.Exact):new(Movement,text,GapMark.BestGuess,string.Join(" ",notes));
+  if(left.Agents.Count==0)yield break;var names=string.Join(", ",left.Agents.Where(a=>a.Length>0).Select(AgentDisplayNames.Name));
+  yield return new(Movement,Count(left.Agents.Count,"player"),GapMark.Missing,(names.Length>0?names+": ":"")+"no movement was recorded.");
  }
  // without: the agents of the match whose ability effects are not prepared.
  internal static IEnumerable<MatchGap> ForAbilities(bool recorded,bool effects,IReadOnlyCollection<string> without)

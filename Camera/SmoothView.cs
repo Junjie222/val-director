@@ -55,7 +55,7 @@ internal sealed class SmoothView
  CameraPose? Raw(int player,long t,bool fromClip)=>fromClip?clip.MotionPose(t).Pose:match.PovCamera(player,t,103);
  IEnumerable<(long Start,long End)> Coverage(int player)
  {var times=match.SampleTimes(player);long start=times[0];foreach(var (prev,next) in match.Cuts(player)){yield return(start,prev);start=next;}yield return(start,times[^1]);}
- bool Boundary(int player,long after,long upTo)=>match.Rounds.Any(r=>r.StartMs>after&&r.StartMs<=upTo)||match.Kills.Any(k=>k.Victim==player&&k.TimeMs>after&&k.TimeMs<=upTo);
+ bool Boundary(int player,long after,long upTo)=>match.Rounds.Any(r=>r.StartMs>after&&r.StartMs<=upTo)||match.Deaths.Any(k=>k.Victim==player&&k.TimeMs>after&&k.TimeMs<=upTo);
  static bool Continuous(CameraPose? a,CameraPose? b)=>a is not null&&b is not null&&Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Y-b.Y)*(a.Y-b.Y)+(a.Z-b.Z)*(a.Z-b.Z))<=30&&Math.Abs(CameraMath.Wrap(a.Yaw-b.Yaw))<=3&&Math.Abs(a.Pitch-b.Pitch)<=3;
  Span[] Build(int player)
  {
@@ -105,7 +105,7 @@ internal sealed class SmoothView
   return result.ToArray();
  }
  string StartReason(int player,long a)=>match.Rounds.Any(r=>a>=r.StartMs&&a-r.StartMs<=3000)?"round start":match.AliveIntervals(player).Any(x=>x.Start==a)?"alive":match.Cuts(player).Any(c=>c.Next==a)?"coverage cut":"POV start";
- string EndReason(int player,long b)=>match.Kills.Any(k=>k.Victim==player&&k.TimeMs>b&&k.TimeMs-b<=1)?"death":match.Rounds.Any(r=>r.EndMs==b)?"round end":match.Cuts(player).Any(c=>c.Prev==b)?"coverage cut":"POV end";
+ string EndReason(int player,long b)=>match.Deaths.Any(k=>k.Victim==player&&k.TimeMs>b&&k.TimeMs-b<=1)?"death":match.Rounds.Any(r=>r.EndMs==b)?"round end":match.Cuts(player).Any(c=>c.Prev==b)?"coverage cut":"POV end";
  static Span Make(List<long> t,List<CameraPose> poses,int a,int b,string startReason,string endReason)
  {
   var n=b-a+1;var s=new Span{Start=t[a],End=t[b],T=new long[n],X=new double[n],Y=new double[n],Z=new double[n],Yaw=new double[n],Pitch=new double[n],StartReason=startReason,EndReason=endReason};

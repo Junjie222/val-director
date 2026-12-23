@@ -258,7 +258,7 @@ class SourceLifecycleValidationTests(unittest.TestCase):
                 with self.subTest(rows=rows,**options):
                     data=self.built(envelope_rows=rows,**options)
                     self.assertNotIn('deaths_without_kill',data);self.assertEqual(len(data['kills']),len(options))
-                    self.assertEqual(self.read('manifest.json')['left_out'],{'deaths_without_a_matching_fatal_hit':1})
+                    self.assertEqual(self.read('manifest.json')['left_out'],{'death_of_an_unknown_player':1,'deaths_without_a_matching_fatal_hit':1})
 
     def test_a_death_recorded_twice_is_one_death(self):
         for time_ms in (92,100,101,102):

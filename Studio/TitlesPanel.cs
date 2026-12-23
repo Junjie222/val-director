@@ -48,7 +48,7 @@ sealed partial class StudioWindow
  }
  void StoreTitles(CineTitles value){project.Titles=value.IsDefault?null:value;dirty=true;titlesPanel?.Sync();Refresh();}
  ImageSource? GunOutline(string code){if(!gunOutlines.TryGetValue(code,out var outline))gunOutlines[code]=outline=gpu.PlayerSource?.GunOutline(code);return outline;}
- // Kills with the names and team colours the rest of the Studio uses, in time order.
+ // Kills with the names and team colours the rest of the Studio uses, in time order. A death without a known killer has a row with its victim only.
  FeedKill[] FeedKills()
  {
   var of=(object?)sandboxFeed??match;if(feedKills is not null&&ReferenceEquals(feedKillsOf,of))return feedKills;feedKillsOf=of;
@@ -57,7 +57,7 @@ sealed partial class StudioWindow
    var known=killer>=0&&killer!=victim;var ability=weapon.StartsWith("Ability_",StringComparison.Ordinal);var code=ability?null:GeneralPovWeapon.EquipmentCode(weapon);string Name(int i)=>sandboxFeed is { } sb?sb.Name(i):TimelineInk.Agent(match.Players[i].Label);uint Colour(int i)=>sandboxFeed is { } sb?sb.TeamColor(i):TimelineInk.TeamColor(match.Players[i].Team);
    return new(time,known?killer:-1,known?Name(killer):"",known?Colour(killer):0,Name(victim),Colour(victim),code is {Length:>0} and not "Melee"?code:null,ability?weapon.Contains("Melee",StringComparison.Ordinal)?"Knife":"Ability":weapon is "" or "Unknown"?"✕":DisplayWeapon(weapon),headshot,wallbang);
   }
-  return feedKills=sandboxFeed is { } feed?[..feed.Kills.Where(k=>k.Victim>=0).Select(k=>Kill(k.TimeMs,k.Killer,k.Victim,k.Weapon,k.Headshot,false)).OrderBy(k=>k.TimeMs)]:[..match.Kills.Where(k=>k.Victim>=0&&k.Victim<match.Players.Count&&k.Killer<match.Players.Count).Select(k=>Kill(k.TimeMs,k.Killer,k.Victim,k.Weapon,k.Headshot,k.Wallbang)).OrderBy(k=>k.TimeMs)];
+  return feedKills=sandboxFeed is { } feed?[..feed.Kills.Where(k=>k.Victim>=0).Select(k=>Kill(k.TimeMs,k.Killer,k.Victim,k.Weapon,k.Headshot,false)).OrderBy(k=>k.TimeMs)]:[..match.Deaths.Where(k=>k.Victim>=0&&k.Victim<match.Players.Count&&k.Killer<match.Players.Count).Select(k=>Kill(k.TimeMs,k.Killer,k.Victim,k.Weapon,k.Headshot,k.Wallbang)).OrderBy(k=>k.TimeMs)];
  }
  int TitlesPlayer=>sandboxFeed is null?player:SelectedSandboxIndex;
  FrameTitles.Row[] FeedRows(CineTitles t,double ms,int who)=>t.KillFeed?FrameTitles.RowsAt(FeedKills(),ms,t.SelectedPlayerOnly?who:-1):[];

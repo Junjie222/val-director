@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -240,6 +241,14 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(match['players_left_out'], [dict(character_guid=1003, player_state_guid=2003, agent_codename='Agent3', reason='no recorded movement')])
         self.assertEqual((match['kills'][0]['killer'], match['kills'][0]['victim']), (0, 1))
         self.assertEqual(self.tracks_header()[2], 9)
+
+    def test_the_app_reads_the_counters_under_the_names_they_are_written(self):
+        root = Path(__file__).resolve().parents[2]
+        reader = (root / 'Replay/MatchData.cs').read_text(encoding='utf-8').split('internal static MatchLeftOut Read(')[1].split('Agents=agents')[0]
+        names = re.findall(r'"([a-z_]+)"', reader)
+        written = Path(build_stream_match.__file__).read_text(encoding='utf-8')
+        self.assertEqual(len(names), 10)
+        self.assertEqual([name for name in names if f"'{name}'" not in written], [])
 
     def test_player_without_movement_but_with_recorded_actions_is_never_dropped(self):
         with self.assertRaisesRegex(ValueError, 'recorded actions but no movement'):

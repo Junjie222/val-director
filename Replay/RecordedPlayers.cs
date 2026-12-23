@@ -73,7 +73,7 @@ sealed partial class RecordedPlayers
  internal RecordedPlayers(string root,MatchData source)
  {
    var replay=ReplayPacks.Active;
-   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
+   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Deaths.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
    var manifestPath=Path.Combine(root,"players-manifest.json");
    // A copy without bodies of its own takes everything from what was prepared on this PC: the agents as packs, the clips from PreparedCharacters.
    var hasBundled=File.Exists(manifestPath);
@@ -391,7 +391,7 @@ sealed partial class RecordedPlayers
    var native=nativeDeaths.AtDeath(death.Victim,death.TimeMs);
    if(native is {MontageGuid:>0,MontageObjectPath:{ } path}&&deathMontages.TryGetValue(path,out var montage)&&montage.Segments.All(s=>clips.ContainsKey(s.Sequence)))return(montage.Segments[0].Sequence,montage,"recorded native montage / "+montage.BlendEvidence+"; "+montage.At(0).TailPolicy,native.FatalRpcTimeMs);
    if(native is null&&NativeVfxScene.RecordedDeathAnimation(death.Victim,death.TimeMs) is { } recorded&&clips.ContainsKey(recorded))return(recorded,null,"recorded native VFX montage name / inferred 110 ms blend; held tail without native physics",death.TimeMs);
-  var side="Front";if(match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
+  var side="Front";if(death.Killer>=0&&match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
   {var v=killer.NativeRootCm-victim.NativeRootCm;var radians=victim.ViewYawDeg*Math.PI/180;var forward=v.X*Math.Cos(radians)-v.Y*Math.Sin(radians);var right=-v.X*Math.Sin(radians)-v.Y*Math.Cos(radians);side=Math.Abs(forward)>=Math.Abs(right)?forward>=0?"Front":"Back":right>=0?"Right":"Left";}
    var name=$"TP_Core_Death_{(death.Headshot?"Head":"Body")}_{side}_SM";return(clips.ContainsKey(name)?name:"TP_Core_Death_BodyN_Small",null,native is null?"inferred fallback: no recorded native death montage":"inferred fallback: recorded montage unavailable "+(native.MontageObjectPath??"GUID "+native.MontageGuid),death.TimeMs);
  }

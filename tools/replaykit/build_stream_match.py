@@ -734,6 +734,7 @@ def main():
     # The victim is dead all the same; who did it and with what is not claimed.
     unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in deaths_without_kill(odd_deaths,[(r['time_ms'],r['victim_guid']) for r in relations],idx)]
     odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
+    named={*idx,*(p['character_guid'] for p in left_out)};odd['death_of_an_unknown_player']+=sum(len(x['words'])!=2 or x['words'][1] not in named for x in odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}
         need(all(available(g,t) and (g not in lifecycle or t<lifecycle[g]['destroyed_ms']) for g in (k,v)),
