@@ -18,9 +18,16 @@ internal sealed partial class RecordedPlayers
  internal static string SourceOf(string? root)
  {
   if(root is null)return "unknown";var build=ReplayPacks.Active.Build;static bool Same(string a,string b)=>string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),StringComparison.OrdinalIgnoreCase);
-  if(ReplayPacks.AgentsForBuild(build).FirstOrDefault(p=>Same(p.Root,root)) is { } own)return own.ReplayBuilds is null?"pack without a game version":"this game version";
+  if(ReplayPacks.AgentsForBuild(build).FirstOrDefault(p=>Same(p.Root,root)) is { } own)return own.ReplayBuilds is not null?"this game version":MadeFrom(own.Root) is { } made?made==build?"this game version":"another game version":"pack without a game version";
   return ReplayPacks.AgentsForOtherBuilds(build).Any(p=>Same(p.Root,root))?"another game version":"bundled";
  }
+ // Agents made on this PC lie in <set>/agents/<name>; the list of the whole set names the game version they were made from.
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string?> madeFrom=new(StringComparer.OrdinalIgnoreCase);
+ internal static string? MadeFrom(string root)=>madeFrom.GetOrAdd(root,static folder=>
+ {
+  try{var list=Path.Combine(Path.GetFullPath(Path.Combine(folder,"..","..")),PreparedCharacters.Manifest);if(!File.Exists(list))return null;using var doc=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(list));return doc.RootElement.TryGetProperty("game_version",out var version)?version.GetString():null;}
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException){return null;}
+ });
  internal IEnumerable<string> GunCodes=>weapons.Keys;
  // The gun whose third-person hold and movements this gun borrows, or null when it has its own.
  internal string? BorrowedHold(string code){if(code is "" or "Melee")return null;var family=Family(code);var own=code switch{"DMR"=>"Dmr","DoubleSniper"=>"Doublesniper",_=>code};return family==own?null:family;}
