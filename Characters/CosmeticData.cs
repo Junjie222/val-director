@@ -30,7 +30,9 @@ public sealed class CosmeticData
  sealed record Weapon(long Spawn,long Close,Appearance[] Appearances,Owner[] Owners);
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly int[] characterGuids;
  // Every resolved carried-appearance tuple in the replay, earliest first (the playback prewarm list).
- public IReadOnlyList<string> TupleKeysByFirstUse()=>weapons.Values.SelectMany(w=>w.Appearances.Where(a=>a.Tuple is not null).Select(a=>(a.Time,a.Tuple!.Key))).GroupBy(x=>x.Key,StringComparer.Ordinal).OrderBy(g=>g.Min(x=>x.Time)).Select(g=>g.Key).ToArray();
+ public IReadOnlyList<CosmeticAssetTuple> TuplesByFirstUse()=>weapons.Values.SelectMany(w=>w.Appearances.Where(a=>a.Tuple is not null).Select(a=>(a.Time,Tuple:a.Tuple!))).GroupBy(x=>x.Tuple.Key,StringComparer.Ordinal).OrderBy(g=>g.Min(x=>x.Time)).Select(g=>g.First().Tuple).ToArray();
+ public IReadOnlyList<string> TupleKeysByFirstUse()=>TuplesByFirstUse().Select(t=>t.Key).ToArray();
+ public CosmeticAssetTuple? Tuple(string? key)=>key is null?null:(tuples??=TuplesByFirstUse().ToDictionary(t=>t.Key,StringComparer.Ordinal)).GetValueOrDefault(key);Dictionary<string,CosmeticAssetTuple>? tuples;
  public long DurationMs{get;}public int WeaponCount=>weapons.Count;public int AssetTupleCount{get;}public IReadOnlyList<int> CharacterGuids=>characterGuids;
  CosmeticData(Equip[][] eq,Dictionary<int,Weapon> w,int[] chars,long duration,int tupleCount){equipment=eq;weapons=w;characterGuids=chars;DurationMs=duration;AssetTupleCount=tupleCount;}
  static readonly ReplayCache<CosmeticData> bundled=new();
@@ -106,5 +108,7 @@ public sealed class CosmeticData
   return new(e.Actor,a.Tuple,a.Skin,a.Level,a.Chroma,a.Charm,a.CharmLevel,a.Attachments,owner,e.Start,e.End,a.Time,a.Identity,
    a.Tuple is null?"Recorded unresolved appearance":"Recorded weapon skin, level and chroma; animation phase remains reconstructed");
  }
+ // The charm and its level on one weapon actor, held or on the ground.
+ public (string Charm,string Level)? CharmAt(int weaponGuid,long timeMs)=>weapons.TryGetValue(weaponGuid,out var w)&&Last(w.Appearances,timeMs,a=>a.Time) is>=0 and var i&&w.Appearances[i] is{Charm.Path:{ } charm,CharmLevel.Path:{ } level}?(charm,level):null;
  public int? EquipmentGuidAt(int player,long timeMs)=>At(player,timeMs)?.ActorGuid;
 }

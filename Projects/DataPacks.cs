@@ -251,7 +251,7 @@ static class ReplayPacks
  internal static void RediscoverInventory()=>RediscoverPacks(retryOnly:true);
  static void RediscoverPacks(bool retryOnly)
  {
-  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();
+  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();PreparedCosmetics.Rediscover();
   NativeVfxScene.RediscoverRecordedWorld(retryOnly);
  }
  internal static IEnumerable<string> AssetRoots(string appRoot)
