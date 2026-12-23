@@ -396,6 +396,13 @@ class MatchTeamTests(unittest.TestCase):
         self.assertEqual((teams(match), sides(match), winners(match)), ('AAAAABBBBB', 'AABB', 'BABA'))
 
     # --- the validator ---
+    def test_the_last_frame_may_be_rounded_past_the_duration_by_a_millisecond(self):
+        for late, fine in ((1, True), (2, False)):
+            with self.subTest(late):
+                made = self.played(); made.group(made.start[-1] + ROUND_MS - 1 + late, 26, '/Game/GameModes/Made/MadeGameState.MadeGameState_C', dict(StateRemainingTime=1))
+                if fine: made.build()
+                else: self.assertRaisesRegex(ValueError, 'event time bounds', made.build)
+
     def test_the_validator_rejects_changed_teams_sides_winners_and_scores(self):
         made = self.played(); made.reports(); made.build()
         def swap(data): data['players'][0]['team'], data['players'][9]['team'] = 'B', 'A'

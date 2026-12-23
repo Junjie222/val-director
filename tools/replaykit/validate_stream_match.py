@@ -194,7 +194,7 @@ def validate_source_evidence(d,mf,gf,require,recorded):
         kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid');payload=recorded_payload(row,unread)
         if kind=='export_group_received':recorded.read(row,t,g,payload)
         if source['schema_version']==9: payload=payload_guids(payload)
-        require(type(t) is int and 0<=t<=d['duration_ms'],'source event time bounds')
+        require(type(t) is int and 0<=t<=d['duration_ms']+1,'source event time bounds')  # The last frame's time is rounded up, the duration is not.
         if kind=='actor_spawned' and g in primary:
             spawned[g].append(dict(time_ms=t,channel=row.get('channel'),event_line=event_count));spawn_classes[g]=row.get('replication_class_path')
         elif kind=='actor_closed' and g in primary:
