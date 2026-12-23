@@ -54,6 +54,7 @@ sealed class SetupWindow : Window
   {Feature:"Preparation workspace"}=>"Working folder is unavailable.",
   {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"VALORANT was not found. Choose its folder in Prepare map.",
   {Feature:"Map preparation",State:ReadinessState.Missing}=>"Map tools are not installed.",
+  {Feature:"Map preparation",State:ReadinessState.Error,NextAction:ReadinessAction.Instructions}=>"The map tools are not complete. Unzip the download again.",
   {NextAction:ReadinessAction.ChooseFfmpeg}=>"Needs ffmpeg. MP4 (H.264) works without it.",
   {Feature:"Photographic GPU stills",NextAction:ReadinessAction.ChooseBlender}=>"Blender was not found.",
   {Feature:"Photographic GPU stills",State:ReadinessState.Unsupported}=>"No supported Cycles GPU was found.",

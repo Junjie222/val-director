@@ -54,7 +54,7 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"This copy of Director has no map tools. Maps you already have keep working.",ReadinessAction.Instructions,maps));
   else if(options.MapSelection is null)items.Add(await CheckAsync("Map preparation",async token=>
   {
-   using var tools=await MapPreparationBundle.OpenToolsAsync(options.AppRoot,token);
+   using var tools=await MapPreparationBundle.OpenToolsAsync(options.AppRoot,token,contents:false);
    return options.FindGame() is { } game?new("Map preparation",ReadinessState.Ready,"Map tools are available and VALORANT was found. Each map is checked while it is built.",ReadinessAction.PrepareMap,tools.Version+"\n"+game.Folder+" ("+game.FoundBy+")")
     :new("Map preparation",ReadinessState.Missing,"VALORANT was not found on this PC. Choose its folder in Prepare map.",ReadinessAction.PrepareMap,tools.Version);
   },cancellation));
