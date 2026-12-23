@@ -102,6 +102,11 @@ static class PlayerScreenVerification
   var quiet=Pack(m=>{m["preparation"]=Receipt();m["absent_layers"]=new JsonObject{["blinds"]="Nobody was flashed or nearsighted in this replay.",["map_objects"]="No ultimate orb, breakable wall or moving door was recorded in this replay.",["dropped_weapons"]="This layer could not be built for this replay; the rest of the match is complete."};});
   var calm=For(quiet,null);check(Mark(calm,MatchGaps.Blinds)==GapMark.Exact&&Mark(calm,MatchGaps.Orbs)==GapMark.Exact&&Mark(calm,MatchGaps.Dropped)==GapMark.Missing&&Mark(calm,MatchGaps.Map)==GapMark.Missing,"Nothing recorded is not the same as missing");
   check(MatchGapsLine.PrepareTarget(flat,pack)==("Lotus","/Game/Maps/Jam/Jam")&&MatchGapsLine.PrepareTarget([Missing(MatchGaps.Agents,"1 agent")],pack).Package==MapPreparationPlan.Characters,"Prepare opens on the missing map, else on the agents and guns");
+  // The map names a door whose state no replay tells, and a shield this replay does name.
+  var known=Match(Array.Empty<int>(),new object[]{new{actor_name="WindowShieldA",start_ms=0,end_ms=100_000,breaks=new object[]{new object?[]{10,null}}}},Array.Empty<int>());
+  var silent=MapObjectAssets.Read(Json(new{schema=MapObjectAssets.Schema,codename="Test",objects=Array.Empty<int>(),not_read=new[]{"TimedDoor_1","WindowShieldA"}}),"","test");
+  File.WriteAllText(Path.Combine(sample.Root,"objects.json"),"{}");var heard=For(Pack(m=>{m["preparation"]=Receipt();m["layers"]!["map_objects"]=new JsonObject{["file"]="objects.json",["sha256"]=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("{}"u8))};}),null,objects:known,assets:silent);
+  check(heard.Single(r=>r.Kind==MatchGaps.Doors)is{Mark:GapMark.Missing,Text:"1 moving door"}&&heard.Single(r=>r.Kind==MatchGaps.Walls)is{Mark:GapMark.Missing,Text:"1 breakable wall"},"A door whose state no replay tells is named as missing once");
   // Rows any part may add: one per kind and mark, the latest wins.
   const string kind="Check";var changes=0;void Count()=>changes++;MatchGaps.Changed+=Count;
   try
