@@ -31,6 +31,7 @@ SCHEMA, JOB, CHARACTERS = 'mvm-effects-set-1', 'effect-export-job/1', 'ShooterGa
 EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
 # The packages outside the agents' folders that gun_effects.py looks for.
 LISTED = [CHARACTERS, gun_effects.GUNS, *(f'ShooterGame/Content/{folder}/' for folder in ('Environment/PhysicalMaterials', 'Equippables/Bomb', 'GameModes/Bomb', 'GameObjects/CollectibleOrbs', 'Blueprints/Environment', 'Gear'))]
+FOE = re.compile(r'_FOE(?=(_VFX)?\.uasset$)', re.I)  # the enemy-coloured twin of an effect; scripts choose it, so no exported property names it
 SKELETONS = [CHARACTERS + '_Core/1P/Models/FP_Core_Skeleton.uasset', CHARACTERS + '_Core/3P/Models/Core_Skeleton.uasset']
 SUPPLEMENT = 'ability-3p/supplement.json'  # held poses, casts and held models as others see them; the app reads the list ability_supplements
 COMMON = '_Common'  # what belongs to no agent; the app loads a bundle whose name starts with _ for every match
@@ -50,7 +51,12 @@ def chosen(codes, wanted):
 def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': LISTED}
 
 
-def classes_job(code): return {'schema': JOB, 'folders': [f'{CHARACTERS}{code}/'], 'exclude': EXCLUDE, 'roots': SKELETONS, 'follow': True}
+def enemy_coloured(code, paths):
+    """The agent's packages that are the enemy's colour of another one."""
+    known = {path.lower() for path in paths}; return [path for path in paths if path.startswith(f'{CHARACTERS}{code}/') and FOE.search(path) and FOE.sub('', path).lower() in known and not any(re.search(rule, path) for rule in EXCLUDE)]
+
+
+def classes_job(code, paths=()): return {'schema': JOB, 'folders': [f'{CHARACTERS}{code}/'], 'exclude': EXCLUDE, 'roots': sorted({*SKELETONS, *enemy_coloured(code, paths)}), 'follow': True}
 
 
 def common_job(paths): return {'schema': JOB, 'folders': gun_effects.FOLDERS, 'exclude': gun_effects.EXCLUDE, 'roots': sorted({*gun_effects.roots(paths), *SKELETONS}), 'follow': True}
@@ -87,7 +93,7 @@ def common(run, version, effect):
 def agent(run, code, version, effect):
     """Exports and builds one agent; returns None, or why it could not be made."""
     folder = run.out / 'agents' / code; listing = run.out / 'listing' / 'listing.json'; stamp = scripts()
-    if problem := export(run, effect, classes_job(code), folder / 'classes', 90): return problem
+    if problem := export(run, effect, classes_job(code, read_json(listing)['Paths']), folder / 'classes', 90): return problem
     if current(folder / 'finished', stamp): return None
     plan = folder / 'clips.plan.json'; plan.unlink(missing_ok=True)
     code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, plan])
