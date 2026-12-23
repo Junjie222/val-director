@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace ValorantMvm;
 
 // The Prepare map window without the window, for long runs from a console and for checks:
-//   Valorant-Director.exe --prepare-map <new result.json> <map name or package> [--install <folder>] [--mappings <file.usmap>] [--wait-minutes <n>] [--no-graphics-check] [--keep-work-files]
+//   Valorant-Director.exe --prepare-map <new result.json> <map name or package, or "agents"> [--install <folder>] [--mappings <file.usmap>] [--wait-minutes <n>] [--no-graphics-check] [--keep-work-files]
 // Same service, limits and checks as the window. Progress lines go to <result.json>.log. Exit 0: the map was added; 1: it was not; 2: wrong use.
 static class MapPreparationCommand
 {
@@ -26,6 +26,7 @@ static class MapPreparationCommand
      default: Say("Unknown argument: " + args[i]); return 2;
     }
    var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Name.Equals(args[2], StringComparison.OrdinalIgnoreCase) || m.Package.Equals(args[2], StringComparison.OrdinalIgnoreCase));
+   if (args[2].Equals("agents", StringComparison.OrdinalIgnoreCase) || args[2] == MapPreparationPlan.Characters) known = (MapPreparationPlan.CharactersName, MapPreparationPlan.Characters);
    var package = known.Package ?? args[2]; var problem = "VALORANT was not found. Name its folder with --install.";
    var game = install is null ? GameInstallFinder.Find() : GameInstallFinder.FromChoice(install, out problem);
    if (game is null) result = new(false, problem, null, null);

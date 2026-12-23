@@ -73,6 +73,17 @@ Keep a change small and say what you tested. Do not commit game files, replays, 
 
 By contributing you agree that your contribution is licensed under GPL-3.0-or-later, the same as the rest of the project.
 
+## Release zip
+
+One command makes the zip a user downloads:
+
+```powershell
+./tools/Build-Release.ps1 -OutputDirectory .local/release/try-1 -Exporters "<output folder of tools/Build-Exporters.ps1>"
+./tests/Release/Test-CleanMachine.ps1 -Zip "<the zip>" -Results test-results/clean-1 -WorkRoot "<a folder outside your user profile>"
+```
+
+The zip runs on a PC with nothing installed: it carries one .NET runtime for the app and its tools, and Python for replay and map preparation. Without `-Exporters` or `-MapTools` it is complete except for Prepare map, which then says that it has no tools. `tools/release/check_release.py` refuses game files, data made from them, local paths, names, e-mail addresses and keys, and writes `release-files.json` with every file's size and SHA-256; on Home the app reports files that went missing. The second command unpacks the zip into an empty profile, starts it and takes pictures of the first screens; look at them. Neither command publishes anything. The build job on GitHub runs both.
+
 ## Pre-alpha candidate builds
 
 `tools/Build-Prealpha.ps1` builds the full Studio as a Windows x64 candidate (framework-dependent by default: it runs on Microsoft's .NET 10 Desktop Runtime; `-SelfContained` bundles the runtime instead) and copies an explicitly supplied, hash-checked portable preparation bundle. It does not trim features, include game assets, replace an installation, or publish a release. Use a new output directory below this checkout, such as `.local/prealpha/candidate-1`.

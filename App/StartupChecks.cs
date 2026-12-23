@@ -21,6 +21,8 @@ static class StartupChecks
  internal static IReadOnlyList<StartupIssue>? IssuesForChecks;internal static bool? EnvironmentOffForChecks;
  static readonly bool environmentOff=EnvironmentOff(Environment.GetEnvironmentVariable);
  internal static bool EnvironmentOff(Func<string,string?> env)=>env("MVM_STARTUP_CHECKS_OFF")=="1";
+ // Set by --check-start, which is off-screen and looks at this PC all the same.
+ internal static bool RunForChecks;
  internal static bool Enabled(bool offscreen,bool supplied)=>!(EnvironmentOffForChecks??environmentOff)&&(!offscreen||supplied);
  static Task<IReadOnlyList<StartupIssue>>? running;static GlProbeResult? probe;static readonly object gate=new();
  internal static GlProbeResult? LastProbe{get{lock(gate)return probe;}set{lock(gate)probe=value;}}
@@ -28,7 +30,7 @@ static class StartupChecks
  // Starts the checks once (no-op when they are off); Home awaits Issues.
  internal static void Start(string outputFolder)
  {
-  if(!Enabled(NativePlacement.Offscreen,IssuesForChecks is not null))return;
+  if(!Enabled(NativePlacement.Offscreen,IssuesForChecks is not null||RunForChecks))return;
   lock(gate)running??=Task.Run(()=>Run(outputFolder));
  }
  internal static Task<IReadOnlyList<StartupIssue>> Issues
@@ -42,9 +44,12 @@ static class StartupChecks
   var issues=new List<StartupIssue>();
   var gl=RunProbe(4,Gl41?1:6);lock(gate)probe=gl;
   if(gl.Vendor is not null)CrashReporter.NoteGpu(gl.Vendor,gl.Renderer,gl.Version,"startup");
+  if(PcChecks.FilesIssue(AppContext.BaseDirectory) is { } files)issues.Add(files);
   if(GlIssue(gl,Gl41) is { } g)issues.Add(g);else if(TracingIssue(gl) is { } t)issues.Add(t);
+  if(PcChecks.SlowCardIssue(gl.Renderer) is { } card)issues.Add(card);
+  if(PcChecks.FolderIssue(AppContext.BaseDirectory) is { } folder)issues.Add(folder);
   if(EncoderIssue(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"),new PhotographicSettings().LoadFfmpeg()) is { } e)issues.Add(e);
-  if(OutputIssue(outputFolder) is { } o)issues.Add(o);
+  if(OutputIssue(outputFolder) is { } o)issues.Add(o);else if(PcChecks.DriveIssue(outputFolder) is { } drive)issues.Add(drive);
   return issues;
  }
  // ---------- OpenGL ----------

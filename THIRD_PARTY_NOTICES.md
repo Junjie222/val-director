@@ -152,7 +152,7 @@ The exporters under `tools/mapkit`, `tools/agentkit` and `tools/animkit` use the
 
 | Component | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |
-| CUE4Parse, CUE4Parse-Conversion, changed by `tools/dependencies/cue4parse-valorant.patch` | commit `7afcbb323c9fd9445d5452856b18b1d732d2dccd` | Apache-2.0 | Copyright (c) 2026 FabianFG; see its `NOTICE` for the code it contains | https://github.com/FabianFG/CUE4Parse |
+| CUE4Parse, CUE4Parse-Conversion, changed by `tools/dependencies/cue4parse-valorant.patch`, with the archive keys of other games replaced with zeros | commit `7afcbb323c9fd9445d5452856b18b1d732d2dccd` | Apache-2.0 | Copyright (c) 2026 FabianFG; see its `NOTICE` for the code it contains | https://github.com/FabianFG/CUE4Parse |
 | Its NuGet packages | see `licenses/README.txt` in the built folder | MIT, Apache-2.0 or BSD-2-Clause | listed there per package | listed there per package |
 | SkiaSharp and `libSkiaSharp.dll` | 2.88.9 | MIT; Skia and its parts under the terms in `licenses/skiasharp.nativeassets.win32` | Microsoft Corporation; Google Inc. and the Skia authors | https://github.com/mono/SkiaSharp |
 | ACL and RTM (only in builds with animation export) | commits `414689d5cff4286a7898487a46dc5e48005d38da`, `d7982f2b2524feeb322f424b29cf43df30b5d5b7` | MIT | Copyright (c) Nicholas Frechette and contributors | https://github.com/nfrechette/acl |
@@ -162,7 +162,7 @@ CPython's licence file is `python/LICENSE.txt` in each tools folder that carries
 
 ## Not bundled
 
-- **The .NET runtime** is not included in the default build. A self-contained build carries it in the app folder, in `replay-tools/decoder` and in `map-tools/dotnet`; it is licensed by Microsoft, and its licence files belong next to it. The default build runs on Microsoft's .NET 10 Desktop Runtime for Windows x64, which is installed separately and licensed by Microsoft. `Start Valorant Director.cmd` offers to download and install it from Microsoft when it is missing, or see https://dotnet.microsoft.com/download/dotnet/10.0.
+- **The .NET runtime** is not part of the source. A release zip carries Microsoft's .NET 10 Desktop Runtime (x64) in `map-tools/dotnet`, unchanged, with Microsoft's `LICENSE.txt` and `ThirdPartyNotices.txt` next to it. A build without it runs on an installed one; `Start Valorant Director.cmd` offers to download that from Microsoft, or see https://dotnet.microsoft.com/download/dotnet/10.0.
 - **FFmpeg** is not included. MP4 (H.264) movies are written by Windows' own encoder when there is no ffmpeg. H.265, QuickTime ProRes and videos on in-world screens run an `ffmpeg.exe` that you supply yourself: chosen under Setup, on `PATH`, or in a `media` folder next to the app. FFmpeg is licensed separately by its authors (LGPL/GPL, depending on the build); see https://ffmpeg.org/legal.html. PNG and OpenEXR sequences need no external tools.
 - **Python** is not part of the Studio itself; the tools folders of a release may carry the embeddable package listed above. The replay-header reader in `tools`, used only by the older project window, runs on an installed Python 3.11 or later (a python.org install, or `python.exe` on `PATH`) and uses only its standard library.
 - **VALORANT game data and replays** are not included and are never distributed by this project. VALORANT and all of its assets are the property of Riot Games, Inc.

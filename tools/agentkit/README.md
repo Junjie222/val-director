@@ -2,7 +2,7 @@
 
 Builds an agent pack from your own installation: the agent's default third-person body and first-person arms, their skeletons and source base-colour textures, plus declared third-person normal maps, with an `agents-manifest.json` (`mvm-agent-pack-1`) that pins every file. Studio loads packs from a `packs` folder next to the app or from a folder listed in `MVM_DATA_ROOTS`.
 
-This is a source pipeline, not yet an automatic workflow in the app. It ships no game assets and no native reader dependencies. Packs are game-derived data for local use only: never distribute them.
+`prepare_characters.py` runs this kit for every agent together with the animation and gun kits; it is what **Agents and guns** in Director's Prepare window starts (see `../mapkit/APP-PREPARATION-CONTRACT.md`). `agentkit.py` makes one agent by hand. The kit ships no game assets and no native reader dependencies. Packs are game-derived data for local use only: never distribute them.
 
 ## What it covers
 

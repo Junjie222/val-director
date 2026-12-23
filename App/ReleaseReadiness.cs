@@ -54,7 +54,7 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"This copy of Director has no map tools. Maps you already have keep working.",ReadinessAction.Instructions,maps));
   else if(options.MapSelection is null)items.Add(await CheckAsync("Map preparation",async token=>
   {
-   using var tools=await MapPreparationBundle.OpenToolsAsync(options.AppRoot,token);
+   using var tools=await MapPreparationBundle.OpenToolsAsync(options.AppRoot,token,contents:false);
    return options.FindGame() is { } game?new("Map preparation",ReadinessState.Ready,"Map tools are available and VALORANT was found. Each map is checked while it is built.",ReadinessAction.PrepareMap,tools.Version+"\n"+game.Folder+" ("+game.FoundBy+")")
     :new("Map preparation",ReadinessState.Missing,"VALORANT was not found on this PC. Choose its folder in Prepare map.",ReadinessAction.PrepareMap,tools.Version);
   },cancellation));
@@ -74,12 +74,14 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   string? blender=null;BlenderFinding? finding=null;
   var status=await CheckAsync("Photographic GPU stills",async token=>
   {
+   // First, so nobody installs Blender for a pack this copy does not have.
+   var materials=Path.Combine(options.AppRoot,"assets","photographic-materials");
+   if(!File.Exists(Path.Combine(materials,"manifest.json")))return new("Photographic GPU stills",ReadinessState.Missing,"Needs a separate material pack that is not in this copy. All other stills and movies work without it.",ReadinessAction.Instructions,"Not found: "+Path.Combine(materials,"manifest.json"));
    var configured=options.Environment("MVM_BLENDER_EXE");if(string.IsNullOrWhiteSpace(configured))configured=options.Settings.LoadBlender();
    blender=string.IsNullOrWhiteSpace(configured)?PhotographicRender.DiscoverBlender(options.ProgramsRoot):Path.IsPathFullyQualified(configured)&&File.Exists(configured)?Path.GetFullPath(configured):null;
    if(blender is null)return new("Photographic GPU stills",ReadinessState.Missing,"Locate Blender with Cycles, then recheck. Native stills remain available.",ReadinessAction.ChooseBlender,configured??"Blender was not found.");
    var script=Path.Combine(options.AppRoot,"tools","photographic","render_scene.py");
    if(!File.Exists(script))throw new FileNotFoundException("The photographic renderer is missing from this application. Restore the application files.",script);
-   var materials=Path.Combine(options.AppRoot,"assets","photographic-materials");
    await ValidateMaterialsAsync(materials,token);
    var root=PhotographicStorage.ResolveRoot(options.Environment,options.LocalApplicationData);
    if(options.FolderProblem(root) is { } problem)throw new IOException("Photographic working storage cannot be written: "+problem);

@@ -51,6 +51,14 @@ else
 {
  $checkout=Join-Path $work 'CUE4Parse';Checkout 'CUE4Parse' $Source $checkout $pin
  $patch=Join-Path $recipe 'cue4parse-valorant.patch';Run 'Apply the VALORANT build patch' 'git' @('-C',$checkout,'apply','--whitespace=nowarn',$patch)
+ # The source holds archive keys of other games. No key belongs in a release, and these tools read VALORANT only.
+ $blanked=0
+ foreach($file in Get-ChildItem -LiteralPath (Join-Path $checkout 'CUE4Parse'),(Join-Path $checkout 'CUE4Parse-Conversion') -Recurse -File -Filter *.cs)
+ {
+  $text=[IO.File]::ReadAllText($file.FullName);$keys=[regex]::Matches($text,'new FAesKey\("0x[0-9A-Fa-f]{64}"\)').Count
+  if($keys){[IO.File]::WriteAllText($file.FullName,[regex]::Replace($text,'new FAesKey\("0x[0-9A-Fa-f]{64}"\)','new FAesKey(new byte[32])'));$blanked+=$keys}
+ }
+ if($blanked -ne 4){throw "Expected 4 archive keys of other games in the pinned source, found $blanked."}
  foreach($name in 'CUE4Parse','CUE4Parse-Conversion'){Copy-Item -LiteralPath (Join-Path $recipe "$name.packages.lock.json") -Destination (Join-Path $checkout "$name/packages.lock.json")}
  $project=Join-Path $checkout 'CUE4Parse-Conversion/CUE4Parse-Conversion.csproj'
  Run 'Restore locked packages' 'dotnet' (@('restore',$project,'--locked-mode','-p:RestorePackagesWithLockFile=true','--disable-build-servers')+$sources)
@@ -64,7 +72,7 @@ else
  foreach($name in 'LICENSE','NOTICE'){Copy-Item -LiteralPath (Join-Path $checkout $name) -Destination (Join-Path $licenses 'CUE4Parse')}
  Copy-Item -LiteralPath $patch -Destination (Join-Path $licenses 'CUE4Parse/CHANGES.patch')
  $components=New-Object System.Collections.Generic.List[object]
- $components.Add([ordered]@{name='CUE4Parse, CUE4Parse-Conversion';version=$pin;licence='Apache-2.0';copyright='Copyright (c) 2026 FabianFG';project='https://github.com/FabianFG/CUE4Parse';changes='CHANGES.patch in licenses/CUE4Parse'})
+ $components.Add([ordered]@{name='CUE4Parse, CUE4Parse-Conversion';version=$pin;licence='Apache-2.0';copyright='Copyright (c) 2026 FabianFG';project='https://github.com/FabianFG/CUE4Parse';changes='CHANGES.patch in licenses/CUE4Parse; archive keys of other games replaced with zeros'})
  $lock=Get-Content -LiteralPath (Join-Path $recipe 'CUE4Parse-Conversion.packages.lock.json') -Raw|ConvertFrom-Json
  # Packages whose package file names only a licence address.
  $known=@{'K4os.Compression.LZ4'='MIT';'K4os.Compression.LZ4.Streams'='MIT';'K4os.Hash.xxHash'='MIT';'VGAudio'='MIT'};$holders=@{'OodleSharp'='Copyright (c) 2026 NotOfficer';'OggVorbisEncoder'='Steve Lillis';'Serilog.Sinks.Console'='Copyright (c) Serilog Contributors';'Fmod5Sharp'='Copyright (c) 2021 Sam Byass'}
@@ -85,12 +93,13 @@ else
   $aclSource=if($local){Join-Path (Resolve-Path -LiteralPath $Source).Path 'CUE4Parse-Natives/ACL/external/acl'}else{'https://github.com/nfrechette/acl.git'};$rtmSource=if($local){Join-Path $aclSource 'external/rtm'}else{'https://github.com/nfrechette/rtm.git'}
   if(Test-Path $acl){Remove-Item -LiteralPath $acl -Recurse -Force};Checkout 'ACL' $aclSource $acl $aclPin
   $rtm=Join-Path $acl 'external/rtm';if(Test-Path $rtm){Remove-Item -LiteralPath $rtm -Recurse -Force};Checkout 'RTM' $rtmSource $rtm $rtmPin
-  $cmake=Get-Command cmake -ErrorAction SilentlyContinue|ForEach-Object{$_.Source}
-  if(!$cmake){$studio=& (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath;$cmake=Join-Path $studio 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'}
-  if(!(Test-Path $cmake)){throw 'The animation decoder needs CMake and the Visual Studio C++ tools.'}
-  Run 'Configure the animation decoder' $cmake @('-S',$native,'-B',(Join-Path $native 'builddir'),'-A','x64')
-  Run 'Build the animation decoder' $cmake @('--build',(Join-Path $native 'builddir'),'--config','Release','--target','install','--parallel','1')
-  Copy-Item -LiteralPath (Join-Path $native 'bin/Release/CUE4Parse-Natives.dll') -Destination $bundle
+  $studio=& (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+  if(!$studio){throw 'The animation decoder needs the Visual Studio C++ tools.'}
+  # Two source files, so no CMake. /MT keeps the C++ runtime inside the DLL: nobody has to install one to use it.
+  $script=Join-Path $native 'build-decoder.cmd'
+  [IO.File]::WriteAllLines($script,@('@echo off','cd /d "%~dp0" || exit /b 1','set TEMP=.','set TMP=.',"call `"$studio\VC\Auxiliary\Build\vcvars64.bat`" || exit /b 1",'cl /nologo /LD /O2 /MT /EHsc /std:c++14 /DNDEBUG /DWITH_ACL /DWIN_EXPORT /I ACL\external\acl\includes /I ACL\external\acl\external\rtm\includes /I common ACL\ACL.cpp Features.cpp /Fe:CUE4Parse-Natives.dll /link /Brepro || exit /b 1'),(New-Object Text.UTF8Encoding $false))
+  Push-Location -LiteralPath $native;try{Run 'Build the animation decoder' $env:ComSpec @('/d','/c','.\build-decoder.cmd')}finally{Pop-Location} # by name, and TEMP=. inside: cmd misreads paths with brackets
+  Copy-Item -LiteralPath (Join-Path $native 'CUE4Parse-Natives.dll') -Destination $bundle
   foreach($pair in @(@('ACL',$acl,$aclPin,'https://github.com/nfrechette/acl'),@('RTM',$rtm,$rtmPin,'https://github.com/nfrechette/rtm'))){New-Item -ItemType Directory (Join-Path $licenses $pair[0])|Out-Null;Copy-Item -LiteralPath (Join-Path $pair[1] 'LICENSE') -Destination (Join-Path $licenses $pair[0]);$components.Add([ordered]@{name=$pair[0];version=$pair[2];licence='MIT';copyright='Copyright (c) Nicholas Frechette and contributors';project=$pair[3];files=@('CUE4Parse-Natives.dll')})}
  }
  $lines=@('Asset reader libraries used by the exporters. The licence texts are in the folders beside this file;','CUE4Parse/NOTICE holds the MIT, Apache 2.0 and BSD 2-Clause texts for the packages listed without a folder of their own.','')+@($components|ForEach-Object{"$($_.name) $($_.version)`r`n  $($_.licence). $($_.copyright)`r`n  $($_.project)"})

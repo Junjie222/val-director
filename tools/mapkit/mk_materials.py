@@ -83,7 +83,7 @@ def textool(command, items, work, tag):
             if p.exists():
                 p.rename(p.with_name(p.name + f'.stale-{int(os.path.getmtime(p))}'))
         job.write_text(text, encoding='utf-8')
-        r = subprocess.run([str(TEXTOOL), command, plain_path(job), plain_path(report)], capture_output=True, text=True)
+        r = subprocess.run([str(TEXTOOL), command, plain_path(job), plain_path(report)], capture_output=True, text=True, errors='replace')
         if not report.exists():
             raise SystemExit(f'TexTool {command} failed: {r.stdout[-1000:]} {r.stderr[-1000:]}')
         doc = read_json(report)

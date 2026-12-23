@@ -9,7 +9,7 @@ using static ValorantMvm.LoaderTheme;
 
 namespace ValorantMvm;
 
-// Builds one map from the installed game, on this PC only. Safe to ship without map-tools: it then says so and starts nothing.
+// Builds one map, or the agents and guns, from the installed game, on this PC only. Safe to ship without map-tools: it then says so and starts nothing.
 sealed class MapPreparationWindow : Window
 {
  readonly TextBox install = Field(), mappings = Field(), package = Field(), displayName = Field();
@@ -25,13 +25,13 @@ sealed class MapPreparationWindow : Window
 
  internal MapPreparationWindow(Window owner)
  {
-  Owner = owner; Title = "Prepare map"; Width = 720; Height = 650; MinWidth = 600; MinHeight = 560;
+  Owner = owner; Title = "Prepare map"; Width = 720; Height = Math.Min(760, SystemParameters.WorkArea.Height); MinWidth = 600; MinHeight = 560;
   WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13;
   InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   cancel = Push("Close", false, out cancelLabel);
   var page = new StackPanel { Margin = new Thickness(28) };
   page.Children.Add(new TextBlock { Text = "Prepare map", FontFamily = Display, FontSize = 28, Foreground = TextB, Margin = new Thickness(0, 0, 0, 12) });
-  page.Children.Add(Note("Builds a map from your installed game. Close VALORANT first. This can take hours and needs 15 GB of free disk space."));
+  page.Children.Add(Note("Builds a map, or the agents and guns, from your installed game. Close VALORANT first. This can take hours and needs 15 GB of free disk space."));
   page.Children.Add(inputs);
   Row("VALORANT folder", install, () => { var dialog = new OpenFolderDialog { Title = "Choose the folder VALORANT is installed in", Multiselect = false }; if (dialog.ShowDialog(this) == true) ChooseGame(dialog.FolderName); }, "The folder that contains ShooterGame, normally Riot Games\\VALORANT\\live.");
   found.Margin = new Thickness(0, 5, 0, 0); found.Visibility = Visibility.Collapsed; inputs.Children.Add(found);
@@ -39,20 +39,29 @@ sealed class MapPreparationWindow : Window
   var mapTitle = Note("Map"); mapTitle.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(mapTitle);
   var presets = new WrapPanel();
   foreach (var (name, path) in MapPreparationPlan.Maps) { var preset = Push(name, false, out _); preset.Height = 32; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.Click += () => { package.Text = path; displayName.Text = name; }; presets.Children.Add(preset); }
+  var characters = Push(MapPreparationPlan.CharactersName, false, out _); characters.Height = 32; characters.MinWidth = 0; characters.Margin = new Thickness(0, 0, 8, 8); characters.ToolTip = "The default body, arms and guns of every agent. One run covers them all."; characters.Click += () => { package.Text = MapPreparationPlan.Characters; displayName.Text = MapPreparationPlan.CharactersName; }; presets.Children.Add(characters);
   inputs.Children.Add(presets);
   Row("Map package", package, null, "The map's own path in the game files. The buttons above fill it in."); package.Text = "/Game/Maps/Rook/Rook";
   Row("Name in Director", displayName, null); displayName.Text = "Corrode";
-  status.Margin = new Thickness(0, 18, 0, 8); page.Children.Add(status); page.Children.Add(detail);
+  // What happens and the buttons stay in sight on a small screen; only the choices scroll.
+  var footer = new StackPanel { Margin = new Thickness(28, 0, 28, 28) }; page.Margin = new Thickness(28, 28, 28, 0);
+  status.Margin = new Thickness(0, 18, 0, 8); footer.Children.Add(status); footer.Children.Add(detail);
   if (!toolsInstalled)
+  {
    status.Text = "This copy of Director has no map tools, so it cannot build maps. Maps you already have keep working.";
+   inputs.Visibility = detail.Visibility = prepare.Visibility = copy.Visibility = Visibility.Collapsed; MinHeight = 0; Height = 280;
+  }
   var buttons = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
-  buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); page.Children.Add(buttons);
+  buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); footer.Children.Add(buttons);
   copy.IsEnabled = false; prepare.IsEnabled = toolsInstalled; prepare.Click += async () => await StartAsync();
   cancel.Click += () => { if (cancellation is null) Close(); else { cancellation.Cancel(); status.Text = "Stopping…"; cancel.IsEnabled = false; } };
   copy.Click += () => { try { Clipboard.SetText(details); } catch (System.Runtime.InteropServices.ExternalException) { } };
   Closing += ClosingWindow; Loaded += async (_, _) => await FindGameAsync();
-  Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+  DockPanel.SetDock(footer, Dock.Bottom);
+  Content = new DockPanel { Children = { footer, new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
  }
+ // The map a replay on Home was played on.
+ internal void Select((string Name, string Package) map) { package.Text = map.Package; displayName.Text = map.Name; }
  // Capture checks only: shows the window off-screen, writes its client area to a new PNG and closes it.
  internal void CaptureTo(string path)
  {
@@ -124,7 +133,7 @@ sealed class MapPreparationWindow : Window
  internal static MapPreparationOptions Options(bool graphicsCheck = true, bool keepWorkFiles = false) => new()
  {
   AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck, KeepWorkFiles = keepWorkFiles,
-  ValidateInventoryAsync = ValidateInventoryAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
+  ValidateInventoryAsync = ValidateInventoryAsync, ValidateCharactersAsync = ValidateCharactersAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
  };
  void ClosingWindow(object? sender, CancelEventArgs args)
  {
@@ -139,6 +148,11 @@ sealed class MapPreparationWindow : Window
   if (map is null || map.Placeholder || map.NativePackage != package || map.ReplayBuilds is not [var supported] || supported != build)
    throw new InvalidDataException("The completed map did not pass Studio's exact native-build inventory checks. No map was installed.");
   return Task.CompletedTask;
+ }
+ static async Task<string> ValidateCharactersAsync(string folder, string build, CancellationToken token)
+ {
+  var (agents, missing) = await PreparedCharacters.ValidateAsync(folder, build, token).ConfigureAwait(false);
+  return agents + (agents == 1 ? " agent" : " agents") + " and the guns" + (missing.Length == 0 ? "" : " (without " + string.Join(", ", missing) + ")");
  }
  internal const string LowMemory = "Building a map needs at least 2 GB of free memory. Close other programs and try again.";
  static MapPreparationGate HostResources()

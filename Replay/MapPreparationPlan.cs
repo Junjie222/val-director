@@ -14,6 +14,8 @@ static class MapPreparationPlan
   ("Corrode", "/Game/Maps/Rook/Rook"), ("Fracture", "/Game/Maps/Canyon/Canyon"), ("Haven", "/Game/Maps/Triad/Triad"), ("Icebox", "/Game/Maps/Port/Port"),
   ("Lotus", "/Game/Maps/Jam/Jam"), ("Pearl", "/Game/Maps/Pitt/Pitt"), ("Split", "/Game/Maps/Bonsai/Bonsai"), ("Sunset", "/Game/Maps/Juliett/Juliett")
  ];
+ // Not a map: the default body, arms and guns of every agent, prepared the same way and kept under packs/characters.
+ internal const string Characters = "/Game/Characters", CharactersName = "Agents and guns";
  internal static MapPreparationStep Mappings(MapPreparationBundle bundle, string attempt) =>
   new("Read the game's data layout", bundle.Tools["mappings"], [bundle.Executable, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json")], attempt, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json"));
  internal static string MappingsFile(string attempt) => Path.Combine(attempt, "game.usmap");
@@ -26,6 +28,9 @@ static class MapPreparationPlan
   var census = Path.Combine(pass, "census", "census.json"); var provenance = Path.Combine(attempt, "primary-asset", "provenance.json");
   var scan = BuildScanFile(attempt); var archive = Path.Combine(attempt, "archive-receipt.json");
   MapPreparationStep Python(string stage, string role, string? output, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt, output is null ? [] : [output]);
+  // First, because every later file is recorded against the installed game version it names.
+  var version = Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan);
+  if (selection.IsCharacters) return [version, Python("Export and pack the agents and guns", "characters", null, "--out", pass, "--pack", PackDirectory(attempt, true), "--build-scan", scan)];
   // PowerShell's -File cannot receive a native string[] correctly. Single-quote every value
   // and escape embedded quotes; no user text is evaluated as PowerShell syntax.
   static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
@@ -33,8 +38,7 @@ static class MapPreparationPlan
   var command = "$ErrorActionPreference='Stop'; & " + Quote(bundle.Tools["guard"]) + " -Exe " + Quote(bundle.Tools["export"]) + " -Arguments @(" + string.Join(',', nativeArgs.Select(Quote)) + ") -TimeoutMinutes 30; exit $LASTEXITCODE";
   return
   [
-   // First, because every later file is recorded against the installed game version it names.
-   Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan),
+   version,
    Python("Build geometry, lighting, environment, sky and materials", "mapkit", null, "run", "--map", selection.NativePackage, "--out", pass, "--display-name", selection.DisplayName),
    new("Read the map's own record", Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], attempt, Path.Combine(attempt, "primary-asset")),
    Python("Check the game files against their signed list", "archive_sample", archive, "--install-root", selection.InstallRoot, "--census", census, "--provenance", provenance, "--build-scan", scan, "--output", archive),
@@ -42,7 +46,7 @@ static class MapPreparationPlan
    Python("Pack the map", "package_map", PackDirectory(attempt), "--pass-dir", pass, "--name", selection.DisplayName, "--output-root", attempt, "--out", PackDirectory(attempt), "--compatibility-evidence", evidence)
   ];
  }
- internal static string PackDirectory(string attempt) => Path.Combine(attempt, "packs", "maps", "candidate");
+ internal static string PackDirectory(string attempt, bool characters = false) => Path.Combine(attempt, "packs", characters ? "characters" : "maps", "candidate");
  internal static string MetadataJob(MapPreparationSelection selection)
  {
   var code = selection.NativePackage.Split('/')[3];

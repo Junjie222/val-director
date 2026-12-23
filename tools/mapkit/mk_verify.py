@@ -283,7 +283,7 @@ def run_scenecheck(glb_path, folder):
     while (folder / f'scenecheck-{glb_path.stem}-r{n}.json').exists():
         n += 1
     report = folder / f'scenecheck-{glb_path.stem}-r{n}.json'
-    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report)], capture_output=True, text=True, timeout=3600)
+    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report)], capture_output=True, text=True, errors='replace', timeout=3600)
     if not report.exists():
         raise SystemExit('SceneCheck wrote no report: ' + (result.stdout + result.stderr)[-1500:])
     info = exe.parent / 'BUILD-INFO.json'

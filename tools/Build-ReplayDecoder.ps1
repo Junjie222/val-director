@@ -1,7 +1,8 @@
-#requires -Version 7.0
+#requires -Version 5.1
 # Source-built decoder + provenance receipt. Does not install, publish, or read replay/game data.
 # Framework-dependent by default (runs on the .NET 10 runtime the Studio already needs); -SelfContained bundles the runtime.
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$ValidateOnly,[switch]$SelfContained)
+# -RuntimePath names a .NET folder relative to the decoder's own folder; the decoder starts on it when it is there.
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$ValidateOnly,[switch]$SelfContained,[string]$RuntimePath)
 $ErrorActionPreference='Stop'
 $checkout=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $source=(Resolve-Path (Join-Path $PSScriptRoot 'replay-decoder')).Path
@@ -17,7 +18,7 @@ for($ancestor=[IO.DirectoryInfo]::new($output);$null -ne $ancestor;$ancestor=$an
 function Source-Pins {
  $rows=@(Get-ChildItem -LiteralPath $source -Recurse -File -Force|Where-Object {$_.FullName -notmatch '[\\/](bin|obj|\.git)[\\/]'}|Sort-Object FullName|ForEach-Object{
   if($_.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Decoder source cannot contain links.'}
-  [ordered]@{path=[IO.Path]::GetRelativePath($source,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+  [ordered]@{path=$_.FullName.Substring($source.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
  })
  return ,$rows
 }
@@ -29,6 +30,8 @@ $env:TEMP=$temp;$env:TMP=$temp;$env:DOTNET_CLI_HOME=Join-Path $checkout '.local/
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false';$env:DOTNET_PROCESSOR_COUNT='1';$env:DOTNET_GCHeapHardLimit='0x40000000'
 New-Item -ItemType Directory -Path $output|Out-Null
 $project=Join-Path $source 'DecoderCli.csproj';$config=Join-Path $source 'NuGet.Config';$published=Join-Path $output 'publish'
+# The SDK takes this list only from the environment.
+if($RuntimePath){$env:AppHostDotNetSearch='AppRelative;Global';$env:AppHostRelativeDotNet=$RuntimePath}else{Remove-Item Env:AppHostDotNetSearch,Env:AppHostRelativeDotNet -ErrorAction SilentlyContinue}
 & dotnet restore $project -r win-x64 --locked-mode --configfile $config --disable-build-servers -p:RestorePackagesWithLockFile=true -v:minimal
 if($LASTEXITCODE){throw 'Pinned dependency restore failed; no build receipt was produced.'}
 & dotnet publish $project -c Release -r win-x64 --self-contained $(if($SelfContained){'true'}else{'false'}) --no-restore --disable-build-servers -m:1 -p:UseSharedCompilation=false -p:DebugType=None -p:DebugSymbols=false -o $published -v:minimal
@@ -36,7 +39,7 @@ if($LASTEXITCODE){throw 'Decoder build failed; no build receipt was produced.'}
 $after=Source-Pins
 if(($before|ConvertTo-Json -Depth 4 -Compress) -cne ($after|ConvertTo-Json -Depth 4 -Compress)){throw 'Decoder source changed during build; do not use this output.'}
 $files=@(Get-ChildItem -LiteralPath $published -Recurse -File|Where-Object {$_.Extension -ne '.pdb'}|Sort-Object FullName|ForEach-Object{
- [ordered]@{path=[IO.Path]::GetRelativePath($published,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+ [ordered]@{path=$_.FullName.Substring($published.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
 })
 $receipt=[ordered]@{
  schema='director-decoder-build-receipt-1';upstream_commit='df428f6ca4ce050589f77ff0cbb545787440f341'

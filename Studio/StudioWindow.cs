@@ -2179,7 +2179,7 @@ static class StudioStartup
  internal static async Task RunAsync(Application app,string? argument,Action<int> exit,Func<StudioWindow,Task>? opened)
  {
   app.ShutdownMode=ShutdownMode.OnExplicitShutdown;var store=LoaderLaunch.Store;var bundled=StudioLauncher.Bundled();const StringComparison ic=StringComparison.OrdinalIgnoreCase;
-  if(opened is null&&!NativePlacement.Offscreen)AutomaticReplayImport.Start(app);
+  if(opened is null&&(!NativePlacement.Offscreen||StartupChecks.RunForChecks))AutomaticReplayImport.Start(app);
   string? projectArg=argument?.EndsWith(CineProjectStore.Extension,ic)==true?argument:null,shotArg=argument?.EndsWith(".mvmshot.json",ic)==true?argument:null,demoArg=argument?.EndsWith(".vrf",ic)==true?argument:null,takeArg=OpenableFiles.Kind(argument)==OpenableKind.Take?argument:null;
   var studioOpen=false;Action onClosed=()=>app.Dispatcher.BeginInvoke(()=>{if(!studioOpen)exit(0);});LoaderLaunch.Closed+=onClosed;
   try{await Loop();}finally{LoaderLaunch.Closed-=onClosed;AutomaticReplayImport.Stop();}
@@ -2192,7 +2192,12 @@ static class StudioStartup
    if(direct)
    {
     direct=false;
-    if(projectArg is null&&takeArg is null)choice=new LoaderChoice(bundled.Path,null,null,null);
+    if(projectArg is null&&takeArg is null)
+    {
+     // A camera take was made with the first replay, which only a development copy holds.
+     if(!bundled.Supported){pendingError="This camera take belongs to a replay that is not in this copy of Director. Open the project it was saved in instead.";shotArg=null;continue;}
+     choice=new LoaderChoice(bundled.Path,null,null,null);
+    }
     else
     {
      using var opening=new CancellationTokenSource();Action closeOpening=()=>opening.Cancel();LoaderLaunch.Closed+=closeOpening;
@@ -2230,7 +2235,10 @@ static class StudioStartup
     var requested=demoArg is not null&&!demos.Any(d=>string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(d.Path),ic))?StudioLauncher.Inspect(demoArg):null;
     try{var shown=LoaderLaunch.ShowAsync(demos,StudioLauncher.Inspect,requested);if(pendingError is not null){LoaderLaunch.Fail(pendingError);pendingError=null;}choice=await shown;}
     catch(OperationCanceledException){return;}
-    catch(InvalidOperationException){if(projectArg is not null){exit(1);return;}choice=new LoaderChoice(bundled.Path,null,null,null);fallback=true;}// No saved project may fall back to an unrelated replay.
+    catch(InvalidOperationException error)
+    {
+     if(projectArg is not null||!bundled.Supported){if(!NativePlacement.Offscreen)ErrorDialog.Show(null,"Could not open the start screen",error.Message,error);exit(1);return;}
+     choice=new LoaderChoice(bundled.Path,null,null,null);fallback=true;}// No saved project may fall back to an unrelated replay.
     if(choice is null){exit(0);return;}
    }
    StudioWindow? window=null;

@@ -12,6 +12,12 @@ import sys
 from pathlib import Path
 
 
+# A folder or another program can have letters that the PC's code page lacks. Such a letter in a line of text must not end a run.
+for stream in (sys.stdout, sys.stderr):
+    if stream is not None and hasattr(stream, 'reconfigure'):
+        stream.reconfigure(errors='backslashreplace')
+
+
 def configured_path(setting):
     value = os.environ.get(setting)
     return Path(value) if value and value.strip() else None
@@ -93,13 +99,13 @@ def short_level(level_package, code):
 
 def valorant_running():
     """The two game executables only; Studio names do not count as the game."""
-    out = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout.upper()
+    out = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace').stdout.upper()
     return '"VALORANT.EXE"' in out or '"VALORANT-WIN64-SHIPPING.EXE"' in out
 
 
 def valorant_named_processes():
     """Exact game executable names reported by tasklist."""
-    rows = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout.splitlines()
+    rows = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace').stdout.splitlines()
     return sorted({r.split('","')[0].strip('"') for r in rows if r.split('","')[0].strip('"').upper() in ('VALORANT.EXE', 'VALORANT-WIN64-SHIPPING.EXE')})
 
 
@@ -124,7 +130,7 @@ def run_locked(exe, arguments, timeout_minutes=60):
     quote = lambda s: "'" + plain_path(s).replace("'", "''") + "'"
     command = f"& {quote(RUN_LOCKED)} -Exe {quote(exe)} -Arguments @({','.join(quote(a) for a in arguments)}) -TimeoutMinutes {int(timeout_minutes)}"
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                            capture_output=True, text=True, timeout=timeout_minutes * 60 + 2400)  # the guard may first wait for memory and for its turn
+                            capture_output=True, text=True, errors='replace', timeout=timeout_minutes * 60 + 2400)  # the guard may first wait for memory and for its turn
     lines = (result.stdout or '').splitlines() + (result.stderr or '').splitlines()
     code = None
     for line in lines:
