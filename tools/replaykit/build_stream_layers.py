@@ -543,7 +543,56 @@ class Spike(Layer):
         return {'coordinates': 'ue_source_cm'} | body, {name: len(rows) for name, rows in body.items()}
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike)
+class Blinds(Layer):
+    """Who could not see, when, and through what."""
+    name, file, schema = 'blinds', 'blinds.json', 'mvm-blinds-1'
+    basis = ('Recorded flash and nearsight hits on players. end_basis says whether the end itself was recorded or is the recorded duration '
+             'added to the start.')
+    NEEDLES = (b'BlindManagerComponent', b'"valorant_flash_player_hit"', b'"valorant_nearsight_player_')
+    ENDED, LASTS, LIFE = 'recorded_end', 'recorded_duration', 'causing_actor_closed'
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.flashes, self.nearsights, self.ends, self.active = [], [], {}, collections.defaultdict(list)
+
+    def observe(self, row, line):
+        kind = row['type']
+        if kind == 'valorant_flash_player_hit':
+            self.flashes.append((row['time_ms'], guid(row['target_character_net_guid']), guid(row['causing_actor_net_guid']) or guid(row.get('flash_actor_net_guid')),
+                                 row.get('flash_kind'), row.get('blind_id'), row.get('initial_duration_seconds')))
+        elif kind == 'valorant_nearsight_player_hit':
+            self.nearsights.append((row['time_ms'], guid(row['target_character_net_guid']), guid(row['nearsight_actor_net_guid']),
+                                    row.get('nearsight_kind'), row.get('effect_id'), row.get('configured_duration_seconds')))
+        elif kind == 'valorant_nearsight_player_effect_ended':
+            self.ends[row['effect_id'], row['applied_time_ms'], guid(row['target_character_net_guid'])] = row['time_ms']
+        elif kind == 'export_group_received' and 'BlindManagerComponent' in (row.get('export_group_path') or '') and 'ActiveBlinds' in (row.get('payload') or {}):
+            self.active[guid(row['actor_net_guid'])].append((row['time_ms'], {blind.get('BlindId') for blind in row['payload']['ActiveBlinds'] or []}))
+
+    def reduce(self):
+        world, rows = self.world, []
+        for kind, hits in (('flash', self.flashes), ('nearsight', self.nearsights)):
+            for time, target, cause, source, key, seconds in hits:
+                if target not in world.native: continue  # a creature or decoy was hit
+                if kind == 'flash': ended = next((when for when, blinds in self.active[target] if when > time and key not in blinds), None)
+                else: ended = self.ends.get((key, time, target))
+                lasts = time + round(number(seconds) * 1000) if seconds is not None else None
+                actor = world.actor(cause, time)
+                # A recorded end long after the duration belongs to something else; the duration then stands.
+                if ended is not None and (kind == 'nearsight' or lasts is None or ended <= lasts + 250): end, basis = ended, self.ENDED
+                elif lasts is not None: end, basis = lasts, self.LASTS
+                elif actor and actor.close: end, basis = actor.close[0], self.LIFE
+                else: end = None
+                if end is None or end <= time:
+                    self.lost['end_not_recorded'] += 1
+                    continue
+                owner, _ = world.player_of(cause, time)
+                rows.append({'player': world.native[target].player, 'start_ms': time, 'end_ms': min(end, world.duration), 'kind': kind, 'end_basis': basis,
+                             'cause': source if isinstance(source, str) else None, 'actor_guid': cause or None, 'actor_class': actor.path if actor else None, 'by_player': owner})
+        rows.sort(key=lambda row: (row['start_ms'], row['player']))
+        return {'blinds': rows}, {kind: sum(row['kind'] == kind for row in rows) for kind in ('flash', 'nearsight')}
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds)
 
 
 def lines(path, expected, statistics, budget):

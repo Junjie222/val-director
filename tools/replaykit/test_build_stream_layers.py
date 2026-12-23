@@ -319,4 +319,31 @@ class SpikeTests(LayerCase):
         self.assertEqual(data['exploded'], [{'time_ms': 4000, 'x': 1, 'y': 2, 'z': 13}])
 
 
+class BlindTests(LayerCase):
+    def flash(self, time, target, key, seconds=1.5):
+        self.x.row('valorant_flash_player_hit', time, None, target_character_net_guid=target, target_subject='not-for-the-file', causing_actor_net_guid=500,
+                   flash_kind='fixture_flash', blind_id=key, initial_duration_seconds=seconds)
+
+    def near(self, time, target, effect, seconds=None):
+        self.x.row('valorant_nearsight_player_hit', time, None, target_character_net_guid=target, nearsight_actor_net_guid=501,
+                   nearsight_kind=None, effect_id=effect, configured_duration_seconds=seconds, duration_until_removed=seconds is None)
+
+    def test_ends_are_recorded_or_the_recorded_duration(self):
+        self.x.spawn(900, 500, SKILL + 'Projectile_Flash'); self.x.export(900, 500, 'X', {'Instigator': ref(101)})
+        self.x.spawn(900, 501, SKILL + 'Projectile_Near')
+        self.x.spawn(900, 502, SKILL + 'Pawn_Decoy')
+        blinds = lambda time, *keys: self.x.export(time, 100, '/Script/ShooterGame.BlindManagerComponent', {'ActiveBlinds': [{'BlindId': key} for key in keys]}, is_actor=False)
+        self.flash(1000, 100, 1); blinds(1000, 1); blinds(2000, 2); blinds(2500)
+        self.flash(5000, 100, 7, 2)
+        self.flash(5000, 502, 8)
+        self.near(6000, 101, 40); self.x.row('valorant_nearsight_player_effect_ended', 6700, None, effect_id=40, applied_time_ms=6000, target_character_net_guid=101)
+        self.near(7000, 101, 41); self.x.close(7400, 501)
+        data = self.build()['blinds']
+        self.assertEqual([(row['player'], row['start_ms'], row['end_ms'], row['kind'], row['end_basis'], row['by_player']) for row in data['blinds']], [
+            (0, 1000, 2000, 'flash', 'recorded_end', 1), (0, 5000, 7000, 'flash', 'recorded_duration', 1),
+            (1, 6000, 6700, 'nearsight', 'recorded_end', None), (1, 7000, 7400, 'nearsight', 'causing_actor_closed', None)])
+        self.assertEqual(data['blinds'][0]['actor_class'], SKILL + 'Projectile_Flash')
+        self.assertNotIn('not-for-the-file', json.dumps(data))
+
+
 if __name__ == "__main__": unittest.main()
