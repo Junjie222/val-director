@@ -207,7 +207,7 @@ def observe(path, expected_events, pawns, statistics):
     opener = gzip.open if path.suffix == '.gz' else open
     budget, hasher = Budget(), hashlib.sha256()
     spawns, classes, closes, inventory = {}, {}, collections.defaultdict(list), collections.defaultdict(list)
-    contexts, names, instigators, reused = collections.defaultdict(set), {}, {}, False
+    contexts, names, instigators, reused = collections.defaultdict(set), {}, {}, []
     arena_plays = []
     total, count = 0, 0
     with opener(path, 'rb') as stream:
@@ -224,10 +224,11 @@ def observe(path, expected_events, pawns, statistics):
             kind = row.get('type')
             if kind == 'actor_spawned':
                 actor = row['actor_net_guid']
-                if actor in classes:
-                    reused = True
-                    continue
                 class_path, archetype = row.get('replication_class_path') or '', row.get('archetype_path') or ''
+                if actor in classes:
+                    if considered(class_path, archetype):
+                        reused.append({key: row.get(key) for key in SPAWN_FIELDS})
+                    continue
                 classes[actor] = class_path or archetype.replace('Default__', '')
                 if considered(class_path, archetype):
                     spawns[actor] = {key: row.get(key) for key in SPAWN_FIELDS}
@@ -269,7 +270,6 @@ def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manife
 
     Each file pins the ones before it, so the order here is the order of the hash chain.
     """
-    refuse(not found['reused'], 'A decoded actor GUID is spawned more than once; GUID reuse is unsupported.')
     source, duration = match['source_replay_sha256'], match['duration_ms']
     pawns, primary, possessions = roster(match)
     closes, contexts, instigators = found['closes'], found['contexts'], found['instigators']
@@ -318,6 +318,8 @@ def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manife
                         'position_basis': 'recorded_spawn_transform_only_no_undecoded_motion_invented',
                         'effect_context_character_guid': owners[0] if len(owners) == 1 else 0,
                         'association_basis': 'recorded_effect_context_on_character' if len(owners) == 1 else 'unresolved'})
+    repeated = [{'actor_guid': spawn['actor_net_guid'], 'start_ms': spawn['time_ms'],
+                 'reason': 'actor id spawned again; only its first lifetime is kept'} for spawn in found['reused']]
     objects.sort(key=lambda row: (row['start_ms'], row['actor_guid']))
 
     equipment = []
@@ -355,7 +357,7 @@ def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manife
              'source_events_uncompressed_sha256': events_sha256, 'source_manifest_sha256': manifest_sha256,
              'generator_sha256': generator_sha256, 'pawn_to_player': {str(k): v for k, v in sorted(pawns.items())},
              'counts': {'objects': len(objects), 'equipment': len(equipment), 'realms': len(realms), 'kinds': kinds},
-             'skipped_objects': skipped, 'unplaced_realm_effects': unplaced, 'limits': limits}
+             'skipped_objects': skipped, 'unplaced_realm_effects': unplaced, 'repeated_spawns': repeated, 'limits': limits}
     files[AUDIT] = encode(audit)
     data = {'schema': SCHEMA, 'source_replay_sha256': source, 'duration_ms': duration,
             'source_events_sha256': events_sha256, 'source_match_data_sha256': digest(match_bytes),

@@ -288,14 +288,14 @@ class AbilityLayerTests(unittest.TestCase):
         self.assertEqual((rows[500]['effect_context_character_guid'], rows[500]['association_basis']), (0, 'unresolved'))
         self.assertNotIn('600', self.load('ability-reduction-evidence.json')['instigators'])
 
-    def test_actor_guid_reuse_withholds_the_layer_after_a_complete_traversal(self):
-        self.events.append(spawn(800, 500, PROJECTILE, TURN))
+    def test_a_repeated_actor_id_keeps_the_first_lifetime_and_notes_the_other(self):
+        self.events += [spawn(800, 500, PROJECTILE, TURN), close(900, 500), spawn(810, 2, '/Game/Characters/_Core/BaseReplayController')]
         report = self.run_case()
-        self.assertEqual(report['status'], 'withheld')
-        self.assertIn('GUID reuse', report['reason'])
-        self.assertTrue(report['inputs']['events']['completed'])
-        self.assertEqual(sorted(self.files()), ['manifest.json'])
-        self.assertFalse(any(key in report for key in ('output', 'counts', 'presentation', 'evidence')))
+        self.assertEqual(report['status'], 'reduced')
+        self.assertEqual([(row['start_ms'], row['end_ms_exclusive']) for row in self.load('ability-data.json')['objects'] if row['actor_guid'] == 500],
+                         [(10, 40)])
+        self.assertEqual(self.load('ability-port-audit.json')['repeated_spawns'],
+                         [dict(actor_guid=500, start_ms=800, reason='actor id spawned again; only its first lifetime is kept')])
 
     def test_replay_without_ability_rows_withholds_the_layer(self):
         self.events = self.events[:3]
