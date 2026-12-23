@@ -48,15 +48,15 @@ internal sealed class IsoCoverPresentation
   }
   parts=decoded.ToArray();Need(Parts==1&&Triangles==2704,"source geometry no longer matches native wall mesh");
  }
- internal IReadOnlyList<RecordedPlayers.Instance> Sample(AbilityData data,AbilityData.Object arena,long timeMs)
+ internal IReadOnlyList<RecordedPlayers.Instance> Sample(AbilityData data,AbilityData.Object arena,long timeMs)=>Place(data,arena,timeMs,parts,"iso_cover_native_mesh_inferred_phase_native_patterned_emission");
+ internal static IReadOnlyList<RecordedPlayers.Instance> Place(AbilityData data,AbilityData.Object arena,long timeMs,RecordedPlayers.Part[] parts,string pose)
  {
   if(Environment.GetEnvironmentVariable("MVM_ABILITY_COVERS_OFF")=="1")return [];
-  var intervals=data.RealmIntervals.Where(x=>x.ArenaGuid==arena.ActorGuid).ToArray();if(intervals.Length==0)return [];
-  var anchor=intervals.Min(x=>x.StartMs);var end=intervals.Max(x=>x.EndMsInclusive);
+  if(parts.Length==0||data.RealmUseAt(arena.ActorGuid,timeMs) is not { } use)return [];var (anchor,end)=use;
   if(timeMs<anchor+StartRelativeMs||timeMs>=anchor+EndRelativeMs||timeMs>end)return [];
   // Recorded cover actors are unclosed level children. Association uses their
   // native local placement near this arena; a second unvisited arena stays empty.
   return data.WorldObjects.Where(x=>x.Kind=="iso_cover"&&x.Active(timeMs)&&Math.Abs(x.LocationCm.Z-arena.LocationCm.Z)<.01&&Math.Pow(x.LocationCm.X-arena.LocationCm.X,2)+Math.Pow(x.LocationCm.Y-arena.LocationCm.Y,2)<1000d*1000)
-   .Select(x=>new RecordedPlayers.Instance(x.ActorGuid,-1,x.LocationCm,x.YawDeg,parts,parts.Length,0,x.ClassPath,"iso_cover_native_mesh_inferred_phase_native_patterned_emission")).ToArray();
+   .Select(x=>new RecordedPlayers.Instance(x.ActorGuid,-1,x.LocationCm,x.YawDeg,parts,parts.Length,0,x.ClassPath,pose)).ToArray();
  }
 }
