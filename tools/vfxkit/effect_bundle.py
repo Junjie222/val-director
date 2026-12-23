@@ -23,13 +23,22 @@ MAX_PICTURE, MAX_SIDE, MAX_MESH = 32 << 20, 4096, 64 << 20  # what the program a
 def number(value): return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def graph_switches(cached):
+    """{name: value} of a graph's static switches: the parameter names of kind 7 beside their values."""
+    names = [p.get('Name') for p in (cached.get('RuntimeEntries[7]') or {}).get('ParameterInfoSet') or []]; values = cached.get('StaticSwitchValues') or []
+    return dict(zip(names, values)) if len(names) == len(values) else {}
+
+
 class Bundle:
     def __init__(self, source):
         self.s = source; self.materials = {}; self.particles = {}; self.meshes = {}; self.actors = {}; self.fxc_spawns = {}; self.missing = {}; self.visiting = set(); self.hud = {}
 
     def need(self, path, kind):
         path = package_of(path)
-        if path and path.startswith(('/Game/', '/Engine/')): self.missing.setdefault(path, (kind, self.s.error(path)))
+        if path and path.startswith(('/Game/', '/Engine/')) and '/Console/' not in path: self.missing.setdefault(path, (kind, self.s.error(path) or ('not a flat picture' if kind == 'texture' else '')))
+
+    def parent(self, path):
+        found = self.s.name(self.s.parent(path)); return found if found and found.startswith('/Game/') and found != path else None  # a native parent is not part of a bundle
 
     def picture(self, path): return self.s.kind(path) == 'texture' and self.s.file(path, '.png') is not None
     def model(self, path): return self.s.kind(path) == 'mesh' and self.s.file(path, '.glb') is not None
@@ -40,7 +49,7 @@ class Bundle:
         if not path: return None
         path = self.s.name(path)
         if path in self.materials: return path
-        chain = []; at = path; textures = {}; named = {}; described = {}; scalars = {}; vectors = {}; switches = {}; low = ({}, {}, {}); blend = shading = clip = two_sided = dynamic = expression = None
+        chain = []; at = path; textures = {}; named = {}; described = {}; scalars = {}; vectors = {}; switches = {}; low = ({}, {}, {}); blend = shading = clip = two_sided = dynamic = expression = None; graph = {}
         for _ in range(10):
             data = self.s.main(at) if self.s.kind(at) == 'material' else None
             if data is None: self.need(at, 'material'); chain.append({'path': at, 'missing': True}); break
@@ -56,7 +65,7 @@ class Bundle:
                 for name, value in (values.get(key) or {}).items(): into.setdefault(name, value)
             for name, value in (about.get('Textures') or {}).items():
                 found = package_of(value) if isinstance(value, str) else None
-                if found and name != leaf(found): described.setdefault(name, self.s.name(found))
+                if found and name != leaf(found) and not (name.startswith('PM_') and found.startswith('/Engine/')): described.setdefault(name, self.s.name(found))
             # An instance's override counts only when its flag is set; a set flag without a value means the engine's default.
             if root:
                 if clip is None: clip = props.get('OpacityMaskClipValue', 0.3333)
@@ -64,8 +73,8 @@ class Bundle:
                 blend = blend or props.get('BlendMode') or 'EBlendMode::BLEND_Opaque'; shading = shading or props.get('ShadingModel') or 'EMaterialShadingModel::MSM_DefaultLit'
                 for texture in data.get('ReferencedTextures') or []:
                     found = reference(texture)
-                    if found: textures.setdefault('__referenced__' + leaf(found), self.s.name(found))
-                cached = data.get('CachedExpressionData') or {}
+                    if found and not found.startswith('/Engine/'): textures.setdefault('__referenced__' + leaf(found), self.s.name(found))  # the engine's own grids and test pictures only fill unused inputs
+                cached = data.get('CachedExpressionData') or {}; graph = graph_switches(cached)
                 if isinstance(cached.get('DynamicParameterNames'), list): dynamic = [str(x) for x in cached['DynamicParameterNames']]
                 if cached.get('DynamicParameterNames') or cached.get('FunctionInfos'):
                     expression = {'dynamic_parameters': list(cached.get('DynamicParameterNames') or []), 'functions': sorted({reference((f or {}).get('Function')) for f in cached.get('FunctionInfos') or []} - {None})}
@@ -84,6 +93,7 @@ class Bundle:
             if not self.picture(found): self.need(found, 'texture')
         result = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit', 'scalars': scalars, 'vectors': vectors,
                   'textures': {k: v for k, v in textures.items() if self.picture(v)}, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': {k: v for k, v in named.items() if self.picture(v)}}
+        if graph: result['switch_defaults'] = graph  # what the graph uses for a switch no instance states
         if expression: result['expression'] = expression
         if dynamic is not None: result['dynamic_names'] = dynamic
         self.materials[path] = result; return path
@@ -189,8 +199,8 @@ class Bundle:
         for found in list(fxc.values()): self.actor(found)
         duration = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
         if number(duration): scalars['DurationMagnitude'] = duration
-        parent = self.s.name(self.s.parent(path))
-        if parent and parent.startswith('/Game/') and parent != path:
+        parent = self.parent(path)
+        if parent:
             self.actor(parent); base = self.actors.get(parent) or {'missing': True}
             if not base.get('missing'):
                 own = {c['name']: c for c in components}; merged = []
@@ -235,7 +245,7 @@ class Bundle:
         if path in self.fxc_spawns: return self.fxc_spawns[path]
         self.fxc_spawns[path] = None
         if not self.s.objects(path): self.need(path, 'class'); return None
-        parent = self.s.name(self.s.parent(path)); base = self.container_spawns(parent, depth + 1) if parent and parent.startswith('/Game/') and parent != path and depth < 8 else None
+        parent = self.parent(path); base = self.container_spawns(parent, depth + 1) if parent and depth < 8 else None
         entries = {e['component']: dict(e) for e in (base or {}).get('spawners', [])}
         for item in self.s.objects(path):
             name = item['Name']; kind = item['Type'] or ''; props = (item.get('Data') or {}).get('Properties') or {}; spawner = next((k for k in SPAWNERS if kind.startswith(k)), None)
