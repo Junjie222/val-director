@@ -153,6 +153,7 @@ internal sealed partial class NativeVfx
    var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
    var states=Field(a.Value,"states").ValueKind==JsonValueKind.Array?a.Value.GetProperty("states").EnumerateArray().Select(x=>new State(Text(x,"name")??"",Num(x,"timer"),Field(x,"effects").ValueKind==JsonValueKind.Array?x.GetProperty("effects").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[])).ToArray():[];
    var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
+   if(fxc.Remove("FXC_SmokeLoop",out var smokeLoop))fxc.TryAdd("FXC_SmokeIntroLoop",smokeLoop);// the smoke parent class renamed it (13.08 to 13.11)
    var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
    actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
@@ -1028,6 +1029,8 @@ internal sealed partial class NativeVfx
  // Param_01 the brighter violet motif; selecting the latter is an explicit inferred graph role using its native HDR value.
  // The generic name filter otherwise returns white and erases that authored colour across the giant arena motifs.
  static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB"),("/SEQ_X_SkyPattern_MAT","Param_01")];
+ // Whether SurfaceFor has a surface for this material, without reading its pictures.
+ internal bool HasSurface(string? material,bool audit)=>material is not null&&materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true&&!(audit&&AuditSuppressed(m) is not null);
  internal Surface? SurfaceFor(string? material)
  {
   if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
