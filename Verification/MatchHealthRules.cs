@@ -41,7 +41,7 @@ static class HealthLimits
   HitOffsetCm=L("hit_offset",20,"cm","length of the median offset when all hits lie to the same side"),
   RightHandCm=L("right_hand",12,"cm","wrist of the holding hand to the gun's box"),SupportHandCm=L("support_hand",5,"cm","support hand from the place the gun's own hold gives it"),
   BarrelDeg=L("barrel",25,"degrees","third-person barrel from the recorded aim while standing still or firing"),
-  MuzzleCm=L("muzzle",150,"cm","third-person muzzle from the recorded firing point"),
+  MuzzleCm=L("muzzle",60,"cm","third-person muzzle beside the recorded line of fire, however long the gun is"),
   PovAxisDeg=L("pov_axis",70,"degrees","first-person gun this far off the view centre is not on screen"),PovHandCm=L("pov_hand",12,"cm","first-person holding wrist to the gun's box"),
   AdsFull=L("ads_full",.95,"share","fully aimed"),AdsRunMs=L("ads_run",250,"ms","aiming this long without a sight is seen"),AdsBody=L("ads_body",.9,"share","third-person raised hold while the replay says fully aimed"),
   ActorFarCm=L("actor_far",100,"cm","a drawn ability object this far from its recorded place"),ActorFloatingCm=L("actor_floating",40,"cm","a placed ability object above the floor"),ActorBuriedCm=L("actor_buried",10,"cm","surfaces on all six sides within this"),PathThroughCm=L("path_through",50,"cm","a projectile path that crosses a wall this long before its end"),
@@ -112,6 +112,15 @@ static class HealthRules
  internal static string Clock(long ms)=>$"{ms/60000}:{ms/1000%60:00}.{ms%1000:000}";
  internal static double Median(IEnumerable<double> values){var v=values.Order().ToArray();return v.Length==0?double.NaN:v.Length%2==1?v[v.Length/2]:(v[v.Length/2-1]+v[v.Length/2])/2;}
  internal static double Percentile(IEnumerable<double> values,double share){var v=values.Order().ToArray();return v.Length==0?double.NaN:v[Math.Clamp((int)Math.Ceiling(share*v.Length)-1,0,v.Length-1)];}
+ // How far a muzzle lies along the recorded line of fire (which starts at the eye) and beside it.
+ internal static (double Along,double Beside) FromLine(Point3D p,Point3D start,Vector3D along){along.Normalize();var d=p-start;var a=Vector3D.DotProduct(d,along);return(a,(d-along*a).Length);}
+ // A flight that goes through a surface well before it ends: the distance left at the first crossing. The first stretch leaves the hand and is not judged.
+ internal static double? FlightThroughWall(Func<double,Point3D> at,Func<Point3D,Vector3D,double,double?> first,double clear=100,int steps=24)
+ {
+  var p=Enumerable.Range(0,steps+1).Select(i=>at(i/(double)steps)).ToArray();var left=new double[steps+1];for(var i=steps-1;i>=0;i--)left[i]=left[i+1]+(p[i+1]-p[i]).Length;
+  for(var i=0;i<steps;i++){var d=p[i+1]-p[i];var length=d.Length;if(length<1e-6||left[0]-left[i+1]<=clear)continue;d.Normalize();if(first(p[i],d,length) is { } hit&&left[0]-left[i]+hit>clear)return left[i]-hit;}
+  return null;
+ }
  internal static double Angle(Vector3D a,Vector3D b)=>a.LengthSquared<1e-12||b.LengthSquared<1e-12?double.NaN:Vector3D.AngleBetween(a,b);
  // The distance from a point to a limb: the line from one joint to the next.
  internal static double ToSegment(Point3D p,Point3D a,Point3D b){var d=b-a;var t=d.LengthSquared<1e-9?0:Math.Clamp(Vector3D.DotProduct(p-a,d)/d.LengthSquared,0,1);return(p-(a+d*t)).Length;}
