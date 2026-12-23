@@ -38,6 +38,7 @@ namespace ValorantMvm;
 //    game's opaque 3.4 m smoke, a solid masked core, wind streaks that fade edge-on; the opposite reading leaves a see-through ring between
 //    the 1.5 m core and the rim and holes the masked core). MVM_JETT_FRESNEL_RIM=1 restores that rim-weighted reading (shells unfaded).
 //  8 fresnel rim outline opacity.
+//  9 plain ball for a smoke whose materials have no translation (PlainSmoke.cs); a stand-in, nothing native but size, times and team colour.
 // Texture reads decode sRGB exactly where the game's sampler does (slot 13.z bits 32/64/128/256 for A/B/noise/LUT, NativeSmoke.cs).
 // ScrollUV, WPO wobble/pulse, depth fade, refraction and the decal/VAT emitters are not modelled.
 sealed partial class GpuWorldRenderer
@@ -47,6 +48,9 @@ sealed partial class GpuWorldRenderer
   float smkCon(float x,float c){return clamp((x-0.5)*(1.0+c)+0.5,0.0,1.0);}
   vec3 smkLut(sampler2D l,float x,float row,bool lin){vec3 c=textureLod(l,vec2(clamp(x,0.004,0.996),row),0.0).rgb;return lin?smkLin(c):c;}
   vec4 smkRead(sampler2D s,vec2 uv,bool lin){vec4 c=SMK(s,uv);return lin?vec4(smkLin(c.rgb),c.a):c;}
+  float smkHash(vec3 c){c=fract(c*0.3183099+vec3(0.71,0.113,0.419));c*=17.0;return fract(c.x*c.y*c.z*(c.x+c.y+c.z));}
+  float smkNoise(vec3 x){vec3 i=floor(x),w=fract(x);w=w*w*(3.0-2.0*w);
+   return mix(mix(mix(smkHash(i),smkHash(i+vec3(1,0,0)),w.x),mix(smkHash(i+vec3(0,1,0)),smkHash(i+vec3(1,1,0)),w.x),w.y),mix(mix(smkHash(i+vec3(0,0,1)),smkHash(i+vec3(1,0,1)),w.x),mix(smkHash(i+vec3(0,1,1)),smkHash(i+vec3(1,1,1)),w.x),w.y),w.z);}
   vec4 smokeLook(sampler2D ta,sampler2D tb,sampler2D tl,sampler2D tn,vec4 p[16],vec2 uv,vec3 N,vec3 V,vec3 P,float time){
    int fam=int(p[13].x+0.5);float t=time*p[13].w;bool shell=mod(p[13].z,2.0)>0.5;
    bool dA=mod(floor(p[13].z/32.0),2.0)>0.5,dB=mod(floor(p[13].z/64.0),2.0)>0.5,dN=mod(floor(p[13].z/128.0),2.0)>0.5,dL=mod(floor(p[13].z/256.0),2.0)>0.5;
@@ -93,6 +97,9 @@ sealed partial class GpuWorldRenderer
     float thr=1.0-p[8].x*dis;float sh=max(p[8].y,0.01);float o=smoothstep(thr-sh,thr+sh,B+p[7].w)*C*p[8].z*pa;
     if(shell)return vec4(col*pc,rim?o:o*fa*fb);o=clamp(o*fa*fb,0.0,1.0);return vec4(col*pc*o,o);}
    if(fam==8){float o=clamp(pow(f,p[7].y)*p[7].x*(1.0-p[7].z*pow(f,p[7].w))*p[8].x*pa,0.0,1.0);return vec4(p[3].rgb*pc*o,o);}
+   if(fam==9){// plain ball: no native texture is known; soft drifting mottling, darker below, the particles' team colour on the rim
+    vec3 q=N*2.6+vec3(0.0,0.0,-t*0.05);float n=0.55*smkNoise(q)+0.3*smkNoise(q*2.3+7.1)+0.15*smkNoise(q*5.1+t*0.08);
+    vec3 col=p[3].rgb*(0.8+0.2*h)*(0.72+0.56*n);col=mix(col*pc,team,clamp(tw*f*f,0.0,1.0));return vec4(col,1.0);}
    return vec4(0.0);}
   """;
  // Raster: inserted before the fragment shader's main(); FX mode 4 calls smokeFragment (colour and dual-source blend factor).
