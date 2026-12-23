@@ -73,7 +73,7 @@ static class MatchHealthAudit
    shots=ShotEvents.LoadBundled();floors=new(log);hits=new(log);
    Stage("missing data",Layers);Stage("agents",Agents);Stage("guns",Guns);Stage("sounds",Sounds);
    if(!o.NoMap)await StageAsync("map model",async()=>{scene=await ReplayViewerLauncher.LoadMapSceneAsync(map!);WorldRays.Bind(scene);floor=new(scene.Model.Children.OfType<GeometryModel3D>().Select(m=>m.Geometry).OfType<MeshGeometry3D>());});
-   Stage("walk",Walk);Stage("shots",Shots);Stage("kills",Kills);Stage("gun changes",Equips);Stage("skins",Skins);Stage("first person",FirstPerson);Stage("aiming",Aiming);Stage("ability coverage",AbilityCoverage);Stage("ability places",AbilityPlaces);Stage("surfaces",Surfaces);
+   Stage("walk",Walk);Stage("shots",Shots);Stage("kills",Kills);Stage("gun changes",Equips);Stage("skins",Skins);Stage("first person",FirstPerson);Stage("aiming",Aiming);Stage("ability coverage",AbilityCoverage);Stage("ability places",AbilityPlaces);Stage("ability flights",Flights);Stage("surfaces",Surfaces);
    floors.Finish(Flat||o.NoMap);hits.Finish();
    Stage("comparison",()=>parity=[..MatchHealthParity.Stored(pack,match,bodies,shots),..o.Raw is null?[]:MatchHealthParity.Raw(o.Raw,pack,match,bodies,weapons,shots,(cm,_)=>hitDistances.Add(cm)).Select(r=>r with{What=r.What+" (from the replay itself)"})]);
    if(o.Pictures)await StageAsync("pictures",Pictures);else foreach(var rule in HealthRules.Titles.Keys.Where(k=>k.StartsWith("picture-",StringComparison.Ordinal)))log.Skip(rule,o.Cpu?"checked without a window":o.NoMap?"the map was left out":"no pictures were asked for");
@@ -217,7 +217,7 @@ static class MatchHealthAudit
      if(GeneralPovWeapon.EquipmentCode(s.Weapon)is null){log.Checked("shot");log.Once(new("shot","missing","exact",s.TimeMs,s.TimeMs,s.Shooter,agent,s.Weapon,null,null,1,s.TimeMs,"this gun belongs to an ability and is not shown, so nothing in the hands fires"));}
      else if(shown&&(next is not {IsDead:false}||match.EquipmentAt(s.Shooter,after)!=s.Weapon))log.Skip("shot","the shooter died or changed the gun within 30 ms");
      else EventRules.Fire(log,new(s.TimeMs,s.Shooter,agent,s.Weapon,shown?bodies.FireLayersForChecks(s.Shooter,after).Count:0,shown));
-     if(shown&&bodies.MuzzleAt(s.ShooterGuid,s.TimeMs) is { } tip){var far=(tip-s.OriginCm).Length;log.Look("muzzle",far);if(far>HealthLimits.MuzzleCm)log.Add(new("muzzle","wrong","exact",s.TimeMs,s.TimeMs,s.Shooter,agent,s.Weapon,far,HealthLimits.MuzzleCm,1,s.TimeMs,$"muzzle {far:0} cm from the recorded firing point"));}
+     if(shown&&bodies.MuzzleAt(s.ShooterGuid,s.TimeMs) is { } tip){var (along,beside)=HealthRules.FromLine(tip,s.OriginCm,s.Direction);log.Look("muzzle",beside);if(beside>HealthLimits.MuzzleCm||along<0)log.Add(new("muzzle","wrong","exact",s.TimeMs,s.TimeMs,s.Shooter,agent,s.Weapon,beside,HealthLimits.MuzzleCm,1,s.TimeMs,$"muzzle {beside:0} cm beside the recorded line of fire, {Math.Abs(along):0} cm {(along<0?"behind":"in front of")} the eye"));}
      else log.Skip("muzzle","no body or no gun model at this shot");
     }
     foreach(var i in s.Impacts)
@@ -382,8 +382,7 @@ static class MatchHealthAudit
   }
   void AbilityPlaces()
   {
-   log.Skip("ability-path","the flight paths have no question the app can answer from outside");
-   if(abilities is null||WorldRays.Current is not { } rays||Flat){foreach(var rule in new[]{"actor-far","actor-floating","actor-buried"})log.Skip(rule,abilities is null?"no recorded abilities in this match":Flat?"the flat stand-in map is shown":"the map model was not loaded");return;}
+   if(abilities is null||WorldRays.Current is not { } rays||Flat){foreach(var rule in new[]{"actor-far","actor-floating","actor-buried","ability-path"})log.Skip(rule,abilities is null?"no recorded abilities in this match":Flat?"the flat stand-in map is shown":"the map model was not loaded");return;}
    foreach(var g in abilities.PresentationWorldObjects.Where(x=>x.Kind=="world_object"&&!x.PresentationAnchorOnly).GroupBy(x=>x.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
    {
     var name=g.Key.Split('/')[^1].Split('.')[0];foreach(var x in g.OrderBy(x=>x.StartMs).Take(6))HealthWalk.Try(log,"ability place",x.StartMs,()=>
@@ -396,6 +395,18 @@ static class MatchHealthAudit
      log.Checked("actor-floating");var below=local.First(x.LocationCm+new Vector3D(0,0,5),new(0,0,-1),HealthLimits.FloorRangeCm);if(below is null||below-5>HealthLimits.ActorFloatingCm)log.Once(new("actor-floating","needs eyes","exact",x.StartMs,x.EndMsExclusive,player,agent,name,below-5,HealthLimits.ActorFloatingCm,1,t,$"recorded {(below is null?"with no floor below":$"{below-5:0} cm above the floor")}; many objects hang in the air on purpose"));
     });
    }
+  }
+  // The app works out a flight between the recorded throw and the recorded landing; one that goes through a wall is a wrong guess.
+  void Flights()
+  {
+   if(abilities is null||WorldRays.Current is not { } rays||Flat)return;
+   foreach(var g in abilities.PresentationWorldObjects.Where(x=>x.Kind=="projectile"&&!x.PresentationAnchorOnly).GroupBy(x=>x.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))foreach(var x in g)HealthWalk.Try(log,"ability flight",x.StartMs,()=>
+   {
+    if(match.IsOutsidePlayArea(x.LocationCm)){log.Skip("ability-path","outside the map");return;}if(NativeVfxScene.ImpactFor(abilities,x) is not { } end){log.Skip("ability-path","no recorded landing");return;}
+    var seconds=Math.Max(.001,(end.StartMs-x.StartMs)/1000d);var a=x.LocationCm;var local=rays.Region(a+(end.LocationCm-a)*.5,(end.LocationCm-a).Length*.5+500);
+    var left=HealthRules.FlightThroughWall(s=>{var p=NativeVfxScene.Flight(x,end,s*seconds).Position;return new(p.X,-p.Y,p.Z);},local.First);if(left is not { } far){log.Look("ability-path",0);return;}log.Look("ability-path",far);
+    if(far>HealthLimits.PathThroughCm){var player=x.ContextCharacterGuid>0?match.IndexOfGuid(x.ContextCharacterGuid):-1;log.Once(new("ability-path","wrong","best guess",x.StartMs,end.StartMs,player,Agent(player),g.Key.Split('/')[^1].Split('.')[0],far,HealthLimits.PathThroughCm,1,x.StartMs,$"the guessed flight goes through a wall {far:0} cm before its recorded end"));}
+   });
   }
   // Large map surfaces near the played places that have no picture.
   void Surfaces()

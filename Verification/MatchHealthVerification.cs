@@ -83,6 +83,9 @@ static class MatchHealthVerification
  }
  static void Events(Action<bool,string> check)
  {
+  var (along,beside)=HealthRules.FromLine(new(160,30,40),new(0,0,0),new(2,0,0));check(Math.Abs(along-160)<1e-9&&Math.Abs(beside-50)<1e-9&&HealthRules.FromLine(new(-20,0,0),new(0,0,0),new(1,0,0)).Along==-20,"A muzzle is measured along and beside the line of fire, so a long gun is no fault");
+  double? Wall(double x,Point3D from,Vector3D d,double range)=>d.X>1e-9&&(x-from.X)/d.X is >=0 and { } hit&&hit<=range?hit:null;double? Through(double wall)=>HealthRules.FlightThroughWall(s=>new(1000*s,0,0),(p,d,r)=>Wall(wall,p,d,r));
+  check(Through(600) is >399.9 and <400.1&&Through(995) is >4.9 and <5.1&&Through(1500) is null&&Through(40) is null&&HealthRules.FlightThroughWall(_=>new(5,5,5),(_,_,_)=>0) is null,"A flight through a wall gives the distance left; the first metre, the landing and a throw that stays put do not count");
   var log=new HealthLog();for(var i=0;i<3;i++)EventRules.Fire(log,new(i*4000,0,"Agent","Vandal",i==1?0:2,true));EventRules.Fire(log,new(90000,0,"Agent","Vandal",0,false));
   EventRules.Kill(log,5000,1,"Agent",true,"Death_Front",true,true);EventRules.Kill(log,15000,2,"Agent",false,"",true,true);EventRules.Reload(log,1000,3000,0,"Agent","Vandal",false);EventRules.Equip(log,700,0,"Agent","Vandal","AK","AK",true);
   check(log.Rows().Length==3&&Of(log,"shot") is [{StartMs:4000}]&&Of(log,"kill") is [{Player:2}]&&Of(log,"reload").Length==1,"Three shots, two kills and a reload with one miss each give exactly three faults");
