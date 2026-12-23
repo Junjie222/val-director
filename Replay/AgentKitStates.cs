@@ -19,7 +19,7 @@ namespace ValorantMvm;
 //                 Both edges are recorded; the cast-to-orb linkage is inferred. Without a unique matching orb: cast start + 3 s
 //                 (inferred). Death/round boundaries cap inferred states. A replay-end bound never proves consumption.
 //  Dismiss can link the unique soul orb whose recorded close equals her E start. Ambiguous closes remain unlinked.
-//  Soul orbs and Leer eyes are recorded world actors (position and lifetime); without the native bundle their look is reconstructed.
+//  Soul orbs and Leer eyes are recorded world actors (position and lifetime); with the native effects switched off (MVM_NATIVE_VFX_OFF=1) their look is reconstructed.
 static class AgentKitStates
 {
  internal const string Reyna="Vampire";
@@ -181,12 +181,11 @@ static class AgentKitStates
  }
  internal static IEnumerable<RecordedPlayers.Instance> WorldActors(AbilityData data,long timeMs)
  {
-  if(!Enabled||Environment.GetEnvironmentVariable("MVM_REYNA_ACTORS_OFF")=="1")yield break;
+  // Only when the game's own effects are switched off. An orb or eye whose effect is not prepared is named as missing instead of shown as a ball.
+  if(!Enabled||Environment.GetEnvironmentVariable("MVM_REYNA_ACTORS_OFF")=="1"||Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1")yield break;
   orbPart??=Sphere(11,Color.FromRgb(214,150,255));eyePart??=Sphere(22,Color.FromRgb(150,52,255));
-  var native=NativeVfxScene.Enabled?NativeVfx.LoadBundled():null;
   foreach(var o in data.PresentationWorldObjects.Where(o=>o.Active(timeMs)))
   {
-   if(native?.ActorFor(o.ClassPath) is {Components.Length:>0})continue;
    if(IsSoulOrb(o))yield return new(o.ActorGuid,-1,o.LocationCm,0,[orbPart],1,0,o.ClassPath,"reyna_soul_orb_reconstructed");
    else if(o.ClassPath.Contains("Vampire_4_NearsightAOE_Source",StringComparison.Ordinal))yield return new(o.ActorGuid,-1,o.LocationCm,0,[eyePart],1,0,o.ClassPath,"reyna_leer_eye_reconstructed");
   }

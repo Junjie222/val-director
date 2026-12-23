@@ -44,7 +44,10 @@ static class WorldEffectsVerification
  {
   using var match=new Opened("AB",["Vampire","Wushu"],[Thing(1,Orb,"world_object",100,200,50,1000,4000)]);
   require(AbilityPresentation.Available&&!AbilityPresentation.IsoAssets,"Recorded abilities are shown without Iso's private files");
-  var world=AbilityPresentation.LoadBundled();require(world.RealmParts==0&&world.Sample(At(2000,0,0,0)) is [{Pose:"reyna_soul_orb_reconstructed",Root:{X:100,Y:-200,Z:50}}]&&world.Sample(At(4000,0,0,0)).Count==0,"Reyna's soul orb is shown at its recorded place for its recorded time");
+  var world=AbilityPresentation.LoadBundled();require(world.RealmParts==0&&world.Sample(At(2000,0,0,0)).Count==0,"Reyna's soul orb without its prepared effect is left out, not shown as a ball");
+  var off=Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");
+  try{require(world.Sample(At(2000,0,0,0)) is [{Pose:"reyna_soul_orb_reconstructed",Root:{X:100,Y:-200,Z:50}}]&&world.Sample(At(4000,0,0,0)).Count==0,"With the game's own effects switched off the orb is a ball at its recorded place for its recorded time");}
+  finally{Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",off);}
  }
  // Two arenas stand for the whole match; both ultimates of the match are fought in the first one.
  const string Ult="/Game/Characters/Sequoia/S0/Ability_X/",ArenaClass=Ult+"Actor_Sequoia_X_StandardArena";
