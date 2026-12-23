@@ -18,7 +18,7 @@ The user needs no .NET SDK and no Python. The tools run on the .NET 10 Desktop R
 `map-tools/preparation-tools.json` (schema `mvm-map-preparation-tools-1`) describes the folder:
 
 - `version`: SHA-256 over the program files. Test receipts name it.
-- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`, `characters`, `character_export`, `animation_export`.
+- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`, `characters`, `character_export`, `animation_export`. Three more are optional: `effects`, `cosmetics` and `sounds`. `Build-MapTools.ps1` names them when the checkout has `vfxkit/prepare_effects.py`, `skinkit/prepare_cosmetics.py` or `audiokit/prepare_sounds.py`. The Studio switches a part off, with the reason, when its tool is not named.
 - `dependency_root` and `renderer_root`: the exporters' libraries, and the folder AtlasCheck loads its OpenGL binding from.
 - `files`: `{path, sha256, bytes}` for every file in the folder except this one. A missing, changed or added file stops the run before anything is read.
 - `supported_inputs`: the tested game versions. It may be empty.
@@ -77,11 +77,44 @@ When the app folder holds an effects bundle (`source-vfx/native-vfx.json`) with 
 
 Director uses the newest set: the agents as agent packs, the body animations and guns where its own `source-players` and `source-pov` folders hold none, and the creature animations where `source-vfx/creatures` is missing. `MVM_PREPARED_CHARACTERS_OFF=1` ignores prepared sets. Skins, ability effects and sounds are not part of it.
 
+## Abilities, skins and sounds
+
+These use the same service, limits, receipts and resume rules. After the mappings and the game version there is one step:
+
+| Word | Command | Goes to | List |
+| --- | --- | --- | --- |
+| `effects` | `prepare_effects.py --out <run>/pass --pack <run>/packs/effects/candidate --build-scan <run>/build-scan.json` | `packs/effects/generated-<id>` | `effects-manifest.json`, schema `mvm-effects-1` |
+| `sounds` | `prepare_sounds.py` with the same arguments, `packs/audio/candidate` | `packs/audio/generated-<id>` | `sounds-manifest.json`, schema `mvm-sounds-1` |
+| `skins` | `prepare_cosmetics.py` with the same arguments, `packs/cosmetics/candidate`, and `--tuples <run>/wanted.json` | one folder per skin: `packs/cosmetics/<key>` | `cosmetics-manifest.json`, schema `mvm-cosmetics-1` |
+
+`wanted.json` (schema `mvm-cosmetic-tuples-1`) lists the skins a match needs: `tuples: [{key, skin, level, chroma}]`, taken from `asset_tuples` in the replay's cosmetics layer. Default skins, skins that are already here and skins this game version could not give are not in it. A key has letters and digits only, 64 at most.
+
+The list in the finished folder has:
+
+- `schema`, and `game_version`: the version named in `build-scan.json`.
+- `made`: the names of what was made. For skins these are the keys, and each has a folder `<key>/cosmetic-manifest.json`. An empty list means the run failed.
+- `left_out`: `[{part, reason}]`. For skins `part` is the key. The reason is one plain sentence.
+- `files`: `{path, bytes, sha256}` for every file in the folder except the list itself, with forward slashes. A missing, changed or added file refuses the set.
+
+A line `PROGRESS Exporting part 2 of 9` on the output is shown to the user and moves the bar. Exit code 75 means that something outside the run was in the way; the same command goes on later. Any other code is a failure, and the last line on the error output is shown. The variables are the ones `prepare_characters.py` reads (`MVM_PAKS`, `MVM_USMAP`, `MVM_BUNDLE`, `MVM_RUN_LOCKED`, `MVM_CHARACTER_EXPORT`, `MVM_ANIMATION_EXPORT`, `MVM_TEXTOOL`).
+
+Skins that an earlier match brought stay as they are. The list of each run is kept as `packs/cosmetics/list-<id>.json`.
+
+## Prepare this match
+
+The button on a replay's card looks up what is missing for that match and makes it in this order: map, agents and guns, skins, abilities, sounds. Each part is an ordinary run as described above. **Pause** stops the part under way; everything finished stays, and **Resume** goes on. A part that fails does not hold up the others, and is named at the end.
+
 ## Running it without the window
 
 ```powershell
 ./Valorant-Director.exe --prepare-map <new result.json> Bind
 ./Valorant-Director.exe --prepare-map <new result.json> agents
+./Valorant-Director.exe --prepare-map <new result.json> effects
+./Valorant-Director.exe --prepare-map <new result.json> sounds
+./Valorant-Director.exe --prepare-map <new result.json> skins --replay <replay.vrf>
+./Valorant-Director.exe --prepare-map <new result.json> match --replay <replay.vrf>
 ```
+
+`skins` and `match` need a replay that Director has read before.
 
 This uses the same service, limits and checks as the window. `--install <folder>` and `--mappings <file>` replace the automatic choices, `--wait-minutes <n>` waits for free memory first, and `--no-graphics-check` leaves out the one check that opens a hidden OpenGL window (the run then records it as skipped), and `--keep-work-files` keeps the pass of a finished run. Progress goes to `<result.json>.log`. It is a window program: wait for the process to end before reading the result.

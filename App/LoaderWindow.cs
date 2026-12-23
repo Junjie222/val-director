@@ -690,7 +690,7 @@ sealed partial class LoaderWindow : Window
   {
    var codes=(demo.UnsupportedReason??"").Split(':')[^1].Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
    var names=codes.Select(AgentDisplayNames.Name);
-   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+". Prepare map makes all agents and guns in one run.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
+   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+". Prepare this match makes all agents and guns in one run.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
   }
   var words=(demo.UnsupportedReason??"").Split([' ','.',',',';',':'],StringSplitOptions.RemoveEmptyEntries);
   foreach(var map in MapPreparationPlan.Maps)if(words.Contains(map.Package[(map.Package.LastIndexOf('/')+1)..],StringComparer.OrdinalIgnoreCase))return($"The match is read. It was played on {map.Name}, which has to be prepared once from your game.",map);
@@ -736,7 +736,7 @@ sealed partial class LoaderWindow : Window
   {
    if(!ok&&preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)
    {
-    var prepare=Link("Prepare map","\uE707","prepare-map-"+index);prepare.Margin=new(0,10,0,0);prepare.Click+=()=>{var window=new MapPreparationWindow(this);if(Needs(demo).Map is { } map)window.Select(map);window.ShowDialog();};right.Children.Add(prepare);
+    var prepare=Link("Prepare this match","\uE707","prepare-map-"+index);prepare.Margin=new(0,10,0,0);prepare.Click+=()=>new MatchPreparationWindow(this,demo).ShowDialog();right.Children.Add(prepare);
    }
    if(!ok)
    {
@@ -745,7 +745,7 @@ sealed partial class LoaderWindow : Window
    action.Click+=()=>{if(terminal)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);};right.Children.Add(action);
    }
    var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
-   if(ok&&demo.CanPrepareMore){var more=Link("Prepare map","\uE707","prepare-more-"+index);more.Click+=()=>new MapPreparationWindow(this).ShowDialog();right.Children.Add(more);}
+   if(ok){var more=Link("Prepare this match","\uE707","prepare-more-"+index);more.Click+=()=>new MatchPreparationWindow(this,demo).ShowDialog();right.Children.Add(more);}
   }
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);
@@ -1156,6 +1156,12 @@ sealed partial class LoaderWindow : Window
  }
  // Headless capture of the window content (off-screen, no screen pixels read), clipped to the Windows 11 corner radius.
  internal void CaptureMapPreparation(string path)=>new MapPreparationWindow(this).CaptureTo(path);
+ // Invented facts: a map under way, agents that are ready, skins still to make and no tools for the rest.
+ internal void CaptureMatchPreparation(string path)
+ {
+  var facts=new MatchFacts("",MapPreparationPlan.Maps[0],false,true,[new("a1","Gun_One_PrimaryAsset","",""),new("b2","Gun_Two_PrimaryAsset","","")],false,false,new HashSet<string>(["mapkit","characters","cosmetics"]));var steps=MapPreparationMatch.Steps(facts);
+  var window=new MatchPreparationWindow(this,"A match on Abyss",(_,_)=>facts);window.Show([..steps.Select(s=>s.Key=="map"?s with{State=MatchStepState.Working,Progress=0.4,Text="Step 3 of 7: Exporting part 20 of 69."}:s)]);MapPreparationWindow.Capture(window,path);
+ }
  internal void Capture(string path)
  {
   frame.UpdateLayout();var dpi=VisualTreeHelper.GetDpi(frame);double w=frame.ActualWidth,h=frame.ActualHeight;

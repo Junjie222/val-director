@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ValorantMvm;
@@ -46,18 +45,7 @@ static class PreparedCharacters
  // each agent pack. Returns the agents it holds and the ones the run left out.
  internal static async Task<(int Agents, string[] Missing)> ValidateAsync(string root, string build, CancellationToken token)
  {
-  var path = Path.Combine(root, Manifest); if (new FileInfo(path).Length > 16 << 20) throw new InvalidDataException("The list of prepared agents and guns is too large.");
-  using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false)); var m = document.RootElement;
-  if (m.GetProperty("schema").GetString() != Schema || m.GetProperty("game_version").GetString() != build) throw new InvalidDataException("The prepared agents and guns belong to another game version or format.");
-  var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(path) };
-  foreach (var file in m.GetProperty("files").EnumerateArray())
-  {
-   var target = MapPreparationFiles.Relative(root, file.GetProperty("path").GetString() ?? "");
-   await using var stream = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-   if (!named.Add(target) || stream.Length != file.GetProperty("bytes").GetInt64() || !MapPreparationFiles.SameSha(Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)), file.GetProperty("sha256").GetString()))
-    throw new InvalidDataException("A prepared file is listed twice or differs from its list: " + Path.GetFileName(target));
-  }
-  if (MapPreparationFiles.Tree(root).FirstOrDefault(f => !named.Contains(f)) is { } extra) throw new InvalidDataException("A prepared file is missing from its list: " + Path.GetFileName(extra));
+  using var document = await MapPreparationAssetFiles.OpenAsync(root, Manifest, Schema, build, token).ConfigureAwait(false); var m = document.RootElement;
   Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1").Dispose(); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1").Dispose();
   // The weapon sight is optional; a set without it names it under guns_left_out.
   var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();

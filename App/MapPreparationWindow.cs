@@ -39,7 +39,13 @@ sealed class MapPreparationWindow : Window
   var mapTitle = Note("Map"); mapTitle.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(mapTitle);
   var presets = new WrapPanel();
   foreach (var (name, path) in MapPreparationPlan.Maps) { var preset = Push(name, false, out _); preset.Height = 32; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.Click += () => { package.Text = path; displayName.Text = name; }; presets.Children.Add(preset); }
-  var characters = Push(MapPreparationPlan.CharactersName, false, out _); characters.Height = 32; characters.MinWidth = 0; characters.Margin = new Thickness(0, 0, 8, 8); characters.ToolTip = "The default body, arms and guns of every agent. One run covers them all."; characters.Click += () => { package.Text = MapPreparationPlan.Characters; displayName.Text = MapPreparationPlan.CharactersName; }; presets.Children.Add(characters);
+  // The skins belong to a match, so they are prepared from its card.
+  var tools = toolsInstalled ? MapPreparationAssetFiles.Tools(AppContext.BaseDirectory) : [];
+  foreach (var assets in MapPreparationAssets.All.Where(a => !a.ByList))
+  {
+   var preset = Push(assets.Name, false, out _); preset.Height = 32; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.IsEnabled = tools.Contains(assets.Role); ToolTipService.SetShowOnDisabled(preset, true);
+   preset.ToolTip = !preset.IsEnabled ? assets.Missing : assets == MapPreparationAssets.Characters ? "The default body, arms and guns of every agent. One run covers them all." : "One run covers every agent and gun."; preset.Click += () => { package.Text = assets.Package; displayName.Text = assets.Name; }; presets.Children.Add(preset);
+  }
   inputs.Children.Add(presets);
   Row("Map package", package, null, "The map's own path in the game files. The buttons above fill it in."); package.Text = "/Game/Maps/Rook/Rook";
   Row("Name in Director", displayName, null); displayName.Text = "Corrode";
@@ -63,21 +69,22 @@ sealed class MapPreparationWindow : Window
  // The map a replay on Home was played on.
  internal void Select((string Name, string Package) map) { package.Text = map.Package; displayName.Text = map.Name; }
  // Capture checks only: shows the window off-screen, writes its client area to a new PNG and closes it.
- internal void CaptureTo(string path)
+ internal void CaptureTo(string path) => Capture(this, path);
+ internal static void Capture(Window window, string path)
  {
   if (!NativePlacement.Offscreen) throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
-  ShowActivated = false; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.Manual; Left = NativePlacement.Left; Top = NativePlacement.Top; Show(); UpdateLayout();
-  var root = (FrameworkElement)Content; var dpi = VisualTreeHelper.GetDpi(root); double w = root.ActualWidth, h = root.ActualHeight; var bounds = new Rect(0, 0, w, h);
+  window.ShowActivated = false; window.ShowInTaskbar = false; window.WindowStartupLocation = WindowStartupLocation.Manual; window.Left = NativePlacement.Left; window.Top = NativePlacement.Top; window.Show(); window.UpdateLayout();
+  var root = (FrameworkElement)window.Content; var dpi = VisualTreeHelper.GetDpi(root); double w = root.ActualWidth, h = root.ActualHeight; var bounds = new Rect(0, 0, w, h);
   var visual = new DrawingVisual();
   using (var dc = visual.RenderOpen())
   {
-   dc.DrawRectangle(Background, null, bounds);
+   dc.DrawRectangle(window.Background, null, bounds);
    dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds, ViewportUnits = BrushMappingMode.Absolute, Viewport = bounds, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, bounds);
   }
   var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w * dpi.DpiScaleX), (int)Math.Ceiling(h * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32); bitmap.Render(visual);
   var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
   using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) encoder.Save(file);
-  Close();
+  window.Close();
  }
  async Task FindGameAsync()
  {
@@ -133,7 +140,7 @@ sealed class MapPreparationWindow : Window
  internal static MapPreparationOptions Options(bool graphicsCheck = true, bool keepWorkFiles = false) => new()
  {
   AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck, KeepWorkFiles = keepWorkFiles,
-  ValidateInventoryAsync = ValidateInventoryAsync, ValidateCharactersAsync = ValidateCharactersAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
+  ValidateInventoryAsync = ValidateInventoryAsync, ValidateAssetsAsync = ValidateAssetsAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
  };
  void ClosingWindow(object? sender, CancelEventArgs args)
  {
@@ -149,8 +156,9 @@ sealed class MapPreparationWindow : Window
    throw new InvalidDataException("The completed map did not pass Studio's exact native-build inventory checks. No map was installed.");
   return Task.CompletedTask;
  }
- static async Task<string> ValidateCharactersAsync(string folder, string build, CancellationToken token)
+ static async Task<string> ValidateAssetsAsync(MapPreparationAssets assets, string folder, string build, CancellationToken token)
  {
+  if (assets != MapPreparationAssets.Characters) return await MapPreparationAssetFiles.ValidateAsync(assets, folder, build, token).ConfigureAwait(false);
   var (agents, missing) = await PreparedCharacters.ValidateAsync(folder, build, token).ConfigureAwait(false);
   return agents + (agents == 1 ? " agent" : " agents") + " and the guns" + (missing.Length == 0 ? "" : " (without " + string.Join(", ", missing.Select(AgentDisplayNames.Name)) + ")");
  }
@@ -183,9 +191,9 @@ sealed class MapPreparationWindow : Window
   return false;
  }
  static TextBox Field() => new() { Foreground = TextB, Background = PanelB, BorderBrush = LineHiB, CaretBrush = TextB, SelectionBrush = AccentB, Padding = new Thickness(7), MinHeight = 34, Style = new Style(typeof(TextBox)) };
- static TextBlock Note(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, Foreground = MutedB, Style = new Style(typeof(TextBlock)) };
+ internal static TextBlock Note(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, Foreground = MutedB, Style = new Style(typeof(TextBlock)) };
  // The start screen's two button kinds (filled primary, outlined secondary) without its page registry.
- static Pressable Push(string label, bool primary, out Tracked text)
+ internal static Pressable Push(string label, bool primary, out Tracked text)
  {
   var fill = primary ? Live(LoaderTheme.Text) : Live(Ink, 0); var border = Live(primary ? LoaderTheme.Text : LineHi);
   text = new Tracked(label, 12, 0.16, FontWeights.Bold, FontStretches.SemiCondensed, primary ? InkB : TextB) { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };

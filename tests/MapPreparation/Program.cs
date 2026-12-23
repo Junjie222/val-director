@@ -47,6 +47,7 @@ using(var agents=await MapPreparationBundle.OpenAsync(app,selection with{NativeP
  Check("Agents and guns run their own kit after the version is read",stages.Count==2&&stages[0].Arguments.Contains(agents.Tools["build_scan"])&&stages[1].Arguments.Contains(agents.Tools["characters"])&&stages[1].Arguments.Contains(Path.Combine(attempt,"packs","characters","candidate"))&&!stages[1].Arguments.Contains("--effects")&&!agents.Tested&&agents.Support=="Not tested with this game version.");
  Check("The effects bundle is named when the app has one",MapPreparationPlan.Create(agents,selection with{NativePackage=MapPreparationPlan.Characters},attempt,"effects")[1].Arguments.TakeLast(2).SequenceEqual(["--effects","effects"]));
 }
+foreach(var assets in MapPreparationAssets.All.Skip(1))await Refuses(assets.Name+" without their tool are refused in plain words",async()=>{using var b=await MapPreparationBundle.OpenAsync(app,selection with{NativePackage=assets.Package},CancellationToken.None);},assets.Missing);
 using(var other=await MapPreparationBundle.OpenAsync(app,selection with{NativePackage="/Game/Maps/Duality/Duality"},CancellationToken.None))Check("A tested version may prepare a map that was not tested",!other.Tested&&other.Support=="This map was not tested with this game version."&&!other.NeedsMappings);
 foreach(var listed in new[]{true,false})
 {
@@ -97,14 +98,14 @@ if(publish is not null)
 {
  var workspace=Path.Combine(root,"workspace");var attempt=Path.Combine(workspace,".map-preparation",new string('a',32));var staged=MapPreparationPlan.PackDirectory(attempt);Directory.CreateDirectory(staged);File.WriteAllText(Path.Combine(staged,"map-manifest.json"),"synthetic validated map");
  var outside=Path.Combine(root,"external-map");Directory.CreateDirectory(outside);File.WriteAllText(Path.Combine(outside,"owner.txt"),"preserve");
- var refusedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,outside,false});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){refusedMove=true;}
+ var refusedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,outside,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){refusedMove=true;}
  Check("Map publication refuses an external staged folder before writes",refusedMove&&File.Exists(Path.Combine(outside,"owner.txt"))&&!Directory.Exists(Path.Combine(workspace,"packs")));
  var externalBefore=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",Path.Combine(workspace,"packs","maps","empty-assets"));
- try{var protectedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,staged,false});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){protectedMove=true;}Check("Publication independently refuses protected map destination before rename",protectedMove&&Directory.Exists(staged)&&!Directory.Exists(Path.Combine(workspace,"packs")));}
+ try{var protectedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){protectedMove=true;}Check("Publication independently refuses protected map destination before rename",protectedMove&&Directory.Exists(staged)&&!Directory.Exists(Path.Combine(workspace,"packs")));}
  finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",externalBefore);}
  if(Directory.Exists(staged))
  {
-  var destination=(string)publish.Invoke(null,new object[]{app,workspace,attempt,staged,false})!;
+  var destination=(string)publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!})!;
   Check("Generated map is atomically published under writable workspace",destination==Path.Combine(workspace,"packs","maps","generated-"+new string('a',32),"map-manifest.json")&&File.ReadAllText(destination)=="synthetic validated map"&&!Directory.Exists(staged)&&!Directory.Exists(Path.Combine(app,"packs")));
  }
 }

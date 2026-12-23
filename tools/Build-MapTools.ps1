@@ -34,7 +34,7 @@ Add-File (Join-Path $tools 'mappings/LICENSE.txt') 'tools/Mappings/LICENSE.txt'
 
 # Scripts. The kits and replaykit stay side by side, and the three version scripts stay together: they import each other by place.
 Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File|Where-Object{($_.Extension -eq '.py' -and $_.Name -notlike 'test_*') -or $_.Name -in 'run-locked.ps1','resize_png.ps1'}|ForEach-Object{Add-File $_.FullName "scripts/mapkit/$($_.Name)"}
-foreach($kit in 'agentkit','animkit','povkit'){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
+foreach($kit in @('agentkit','animkit','povkit')+@('vfxkit','skinkit','audiokit'|Where-Object{Test-Path (Join-Path $tools $_)})){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
 Add-File (Join-Path $tools 'replaykit/make_map_pack.py') 'scripts/replaykit/make_map_pack.py'
 foreach($name in 'installed_native_build_scan.py','native_archive_sample.py','map_compatibility_evidence.py'){Add-File (Join-Path $tools $name) "scripts/$name"}
 
@@ -62,6 +62,11 @@ function Copy-Pinned([string]$source,[string]$target)
  Copy-Item -LiteralPath $source -Destination $path;$sha=Sha $path;if($expected[$target] -and $expected[$target] -ne $sha){throw "This file changed after it was built: $target"}
  return [ordered]@{path=$target;sha256=$sha;bytes=(Get-Item -LiteralPath $path).Length}
 }
+$roles=[ordered]@{mappings='tools/Mappings/Mappings.exe';mapkit='scripts/mapkit/mapkit.py';package_map='scripts/mapkit/package_generated_map.py';build_scan='scripts/installed_native_build_scan.py';archive_sample='scripts/native_archive_sample.py';compatibility='scripts/map_compatibility_evidence.py'
+  export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'
+  characters='scripts/agentkit/prepare_characters.py';character_export='tools/CharacterAssetExport/CharacterAssetExport.exe';animation_export='tools/AnimationAssetExport/AnimationAssetExport.exe'}
+# Abilities, skins and sounds: named only when this checkout has them. The Studio switches the ones that are not named off.
+foreach($extra in @('effects','vfxkit/prepare_effects.py'),@('cosmetics','skinkit/prepare_cosmetics.py'),@('sounds','audiokit/prepare_sounds.py')){if(Test-Path -LiteralPath (Join-Path $tools $extra[1])){$roles[$extra[0]]="scripts/$($extra[1])"}}
 $files=@($copies|Sort-Object target|ForEach-Object{Copy-Pinned $_.source $_.target})
 # The version names the program files. Test receipts name this version, so they are left out of it.
 $hash=[Security.Cryptography.SHA256]::Create();$text=($files|ForEach-Object{"$($_.sha256) $($_.path)`n"}) -join ''
@@ -78,9 +83,7 @@ if($Tested)
  Get-ChildItem -LiteralPath $folder -Recurse -File|Where-Object{$_.Name -ne 'tested-inputs.json'}|ForEach-Object{$files+=Copy-Pinned $_.FullName "tested/$($_.FullName.Substring($folder.Length+1).Replace('\','/'))"}
 }
 $manifest=[ordered]@{schema='mvm-map-preparation-tools-1';version=$toolVersion;python='python/python.exe'
- tools=[ordered]@{mappings='tools/Mappings/Mappings.exe';mapkit='scripts/mapkit/mapkit.py';package_map='scripts/mapkit/package_generated_map.py';build_scan='scripts/installed_native_build_scan.py';archive_sample='scripts/native_archive_sample.py';compatibility='scripts/map_compatibility_evidence.py'
-  export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'
-  characters='scripts/agentkit/prepare_characters.py';character_export='tools/CharacterAssetExport/CharacterAssetExport.exe';animation_export='tools/AnimationAssetExport/AnimationAssetExport.exe'}
+ tools=$roles
  dependency_root='dependencies';renderer_root='tools/AtlasCheck';self_contained=[bool]$SelfContained;supported_inputs=$rows;files=$files}
 [IO.File]::WriteAllText((Join-Path $staging 'preparation-tools.json'),($manifest|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $false))
 if($SelfContained)

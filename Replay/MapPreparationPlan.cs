@@ -14,12 +14,13 @@ static class MapPreparationPlan
   ("Corrode", "/Game/Maps/Rook/Rook"), ("Fracture", "/Game/Maps/Canyon/Canyon"), ("Haven", "/Game/Maps/Triad/Triad"), ("Icebox", "/Game/Maps/Port/Port"),
   ("Lotus", "/Game/Maps/Jam/Jam"), ("Pearl", "/Game/Maps/Pitt/Pitt"), ("Split", "/Game/Maps/Bonsai/Bonsai"), ("Summit", "/Game/Maps/Plummet/Plummet"), ("Sunset", "/Game/Maps/Juliett/Juliett")
  ];
- // Not a map: the default body, arms and guns of every agent, prepared the same way and kept under packs/characters.
- internal const string Characters = "/Game/Characters", CharactersName = "Agents and guns";
+ // Not a map: the default body, arms and guns of every agent, prepared the same way and kept under packs/characters. The other kinds are in MapPreparationAssets.
+ internal static readonly string Characters = MapPreparationAssets.Characters.Package, CharactersName = MapPreparationAssets.Characters.Name;
  internal static MapPreparationStep Mappings(MapPreparationBundle bundle, string attempt) =>
   new("Read the game's data layout", bundle.Tools["mappings"], [bundle.Executable, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json")], attempt, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json"));
  internal static string MappingsFile(string attempt) => Path.Combine(attempt, "game.usmap");
  internal static string WorkFolder(string attempt) => Path.Combine(attempt, "pass");
+ internal static string ListFile(string attempt) => Path.Combine(attempt, "wanted.json");
  internal static string BuildScanFile(string attempt) => Path.Combine(attempt, "build-scan.json");
  internal static IReadOnlyList<MapPreparationStep> Create(MapPreparationBundle bundle, MapPreparationSelection selection, string attempt, string? effects = null)
  {
@@ -30,7 +31,9 @@ static class MapPreparationPlan
   MapPreparationStep Python(string stage, string role, string? output, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt, output is null ? [] : [output]);
   // First, because every later file is recorded against the installed game version it names.
   var version = Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan);
-  if (selection.IsCharacters) return [version, Python("Export and pack the agents and guns", "characters", null, ["--out", pass, "--pack", PackDirectory(attempt, true), "--build-scan", scan, .. (effects is null ? Array.Empty<string>() : new[] { "--effects", effects })])];
+  if (selection.Assets is { } assets)
+   return [version, Python(assets.Step, assets.Role, null, ["--out", pass, "--pack", PackDirectory(attempt, assets), "--build-scan", scan,
+    .. (effects is null ? Array.Empty<string>() : ["--effects", effects]), .. (assets.ByList ? new[] { "--tuples", ListFile(attempt) } : [])])];
   // PowerShell's -File cannot receive a native string[] correctly. Single-quote every value
   // and escape embedded quotes; no user text is evaluated as PowerShell syntax.
   static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
@@ -46,7 +49,7 @@ static class MapPreparationPlan
    Python("Pack the map", "package_map", PackDirectory(attempt), "--pass-dir", pass, "--name", selection.DisplayName, "--output-root", attempt, "--out", PackDirectory(attempt), "--compatibility-evidence", evidence)
   ];
  }
- internal static string PackDirectory(string attempt, bool characters = false) => Path.Combine(attempt, "packs", characters ? "characters" : "maps", "candidate");
+ internal static string PackDirectory(string attempt, MapPreparationAssets? assets = null) => Path.Combine(attempt, "packs", assets?.Folder ?? "maps", "candidate");
  internal static string MetadataJob(MapPreparationSelection selection)
  {
   var code = selection.NativePackage.Split('/')[3];
