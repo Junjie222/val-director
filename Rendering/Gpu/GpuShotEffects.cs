@@ -188,12 +188,12 @@ sealed partial class GpuWorldRenderer
  internal static IReadOnlyList<ShotEffectPart> WorldShotGeometry(ReplayFrame frame,ShotEvents events,MatchData match,Func<int,long,Point3D?>? muzzleAt=null)
  {
   var parts=new List<ShotEffectPart>();
-  if(NativeMuzzlePresentation.Available)parts.AddRange(NativeWorldMuzzleGeometry(frame,events,match,muzzleAt));
+  var muzzles=NativeMuzzlePresentation.Available?NativeMuzzlePresentation.LoadBundled():null;if(muzzles is not null)parts.AddRange(NativeWorldMuzzleGeometry(frame,events,match,muzzleAt));
   var nativeHits=NativeHitPresentation.Available;if(nativeHits)parts.AddRange(NativeWorldHitGeometry(frame,events));
   foreach(var shot in events.ActiveAt(frame.TimeMs))
   {
    if(!ShotHasCoverage(shot,frame.TimeMs,match))continue;var own=shot.ShooterGuid==frame.PovBodyGuid;var muzzle=(!own?muzzleAt?.Invoke(shot.ShooterGuid,frame.TimeMs):null)??InferredWorldMuzzle(shot);var attachedWeapon=GeneralPovWeapon.EquipmentCode(match.EquipmentAt(shot.Shooter,frame.TimeMs))==GeneralPovWeapon.EquipmentCode(shot.Weapon);
-   if(!NativeMuzzlePresentation.Available&&!own&&attachedWeapon&&ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.MuzzleDurationMs) is >=0 and var flash)
+   if(muzzles?.Covers(shot.EffectId)!=true&&!own&&attachedWeapon&&ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.MuzzleDurationMs) is >=0 and var flash)
    {
     var strength=1-flash;var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);var outer=new ShotMeshBuilder();outer.Flash(muzzle,shot.Direction,26*(.7+.3*strength),7*(.55+.45*strength),shot.EffectId,eye);parts.Add(outer.Part(ShotPalette(1,strength),"muzzle",shot.EffectId));
     var core=new ShotMeshBuilder();core.Flash(muzzle,shot.Direction,15,3.1,shot.EffectId,eye);parts.Add(core.Part(ShotPalette(0,strength),"muzzle-core",shot.EffectId));
@@ -255,10 +255,10 @@ sealed partial class GpuWorldRenderer
    return [aOuter.Part(ShotPalette(1,1-actorPhase),"pov-muzzle",-100001,false),aCore.Part(ShotPalette(0,1-actorPhase),"pov-muzzle-core",-100002,false)];
   }
   if(frame.PovCharacterGuid<=0)return [];
-  if(NativeMuzzlePresentation.Available)return NativePovMuzzleGeometry(frame,weaponRoot,events,match,muzzleSocket);
-  var shot=events.LastForGuid(frame.PovCharacterGuid,frame.TimeMs,ShotEvents.MuzzleDurationMs);if(shot is null||!ShotHasCoverage(shot,frame.TimeMs,match)||GeneralPovWeapon.EquipmentCode(frame.Equipment)!=GeneralPovWeapon.EquipmentCode(shot.Weapon))return [];
+  var native=NativeMuzzlePresentation.Available?NativePovMuzzleGeometry(frame,weaponRoot,events,match,muzzleSocket):[];
+  var shot=events.LastForGuid(frame.PovCharacterGuid,frame.TimeMs,ShotEvents.MuzzleDurationMs);if(shot is null||!ShotHasCoverage(shot,frame.TimeMs,match)||GeneralPovWeapon.EquipmentCode(frame.Equipment)!=GeneralPovWeapon.EquipmentCode(shot.Weapon)||NativeMuzzlePresentation.Available&&NativeMuzzlePresentation.LoadBundled().Covers(shot.EffectId))return native;
   var phase=ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.MuzzleDurationMs);var muzzle=muzzleSocket??GeneralPovWeapon.MuzzleFor(weaponRoot)??InferredPovMuzzle(weaponRoot);var direction=new Vector3D(1,0,0);var outer=new ShotMeshBuilder();outer.Flash(muzzle,direction,21,5.3,shot.EffectId,new(0,0,0));var core=new ShotMeshBuilder();core.Flash(muzzle,direction,12,2.6,shot.EffectId,new(0,0,0));
-  return [outer.Part(ShotPalette(1,1-phase),"pov-muzzle",shot.EffectId),core.Part(ShotPalette(0,1-phase),"pov-muzzle-core",shot.EffectId)];
+  return [..native,outer.Part(ShotPalette(1,1-phase),"pov-muzzle",shot.EffectId),core.Part(ShotPalette(0,1-phase),"pov-muzzle-core",shot.EffectId)];
  }
  GpuMesh ShotMesh(ShotEffectPart part)
  {
