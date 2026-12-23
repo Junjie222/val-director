@@ -39,6 +39,7 @@ internal sealed class PovRigAnimation
  {
   internal bool FromSourceMelee {get;init;}
   internal Clip? SourceReference {get;set;}
+  internal bool[]? ScaleFaults {get;set;}
  }
  readonly string root;readonly MatchData match;readonly long[][] continuityCuts;readonly PovMotion motion;readonly PovRecoil recoil;readonly Dictionary<string,Rig> agents=new(StringComparer.Ordinal),guns=new(StringComparer.Ordinal),abilityRigs=new(StringComparer.Ordinal);
  readonly List<Clip> clips=new();readonly float[] data;readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<string,(Model3DGroup Model,PoseInfo Info)> cache=new();readonly Queue<string> order=new();
@@ -506,6 +507,9 @@ internal sealed class PovRigAnimation
       }
      }
      bank.RemoveAll(c=>c.Additive&&c.SourceReference is null);
+     // The same doubled default scale as in the app's own clips, see IdentifyDefaultScaleFaults.
+     foreach(var clip in bank.Where(c=>c.Additive))clip.ScaleFaults=DoubledScale(clip,clip.SourceReference!);
+     foreach(var clip in bank.Where(c=>c.Name.EndsWith("_Frame0",StringComparison.Ordinal)))clip.ScaleFaults??=bank.FirstOrDefault(c=>c.Target==clip.Target&&c.Name==clip.Name[..^7])?.ScaleFaults;
      var byName=bank.ToLookup(c=>(c.Target,c.Name));
      var lengths=new Dictionary<string,double>(StringComparer.Ordinal);
      foreach(var action in stClone.EnumerateObject())
@@ -718,17 +722,22 @@ internal sealed class PovRigAnimation
   // Recognise only the exact constant 2x-reference signature; authored varying scale is untouched.
   foreach(var c in clips.Where(x=>x.Additive))
   {
-   if(defaultScaleFaults.ContainsKey(c.Name))continue;var r=clips.FirstOrDefault(x=>x.Target==c.Target&&x.Name==c.Reference);if(r is null)continue;var faults=new bool[c.Bones.Length];
-   for(var b=0;b<c.Bones.Length;b++)
-   {
-    var ri=Array.IndexOf(r.Bones,c.Bones[b]);if(ri<0)continue;var at=r.Offset+(Math.Clamp(c.ReferenceFrame,0,r.Frames-1)*r.Bones.Length+ri)*10;var exact=true;
-    for(var f=0;f<c.Frames&&exact;f++){var k=c.Offset+(f*c.Bones.Length+b)*10;for(var axis=7;axis<10;axis++)if(Math.Abs(data[at+axis])<1e-6||Math.Abs(data[k+axis]-2*data[at+axis])>2e-5){exact=false;break;}}faults[b]=exact;
-   }
-   if(faults.Any(x=>x))defaultScaleFaults.Add(c.Name,faults);
+   if(defaultScaleFaults.ContainsKey(c.Name))continue;var r=clips.FirstOrDefault(x=>x.Target==c.Target&&x.Name==c.Reference);if(r is null)continue;
+   if(DoubledScale(c,r) is { } faults)defaultScaleFaults.Add(c.Name,faults);
   }
   foreach(var c in clips.Where(x=>x.Name.EndsWith("_Frame0",StringComparison.Ordinal)))if(defaultScaleFaults.TryGetValue(c.Name[..^7],out var faults))defaultScaleFaults.TryAdd(c.Name,faults);
  }
- Trs Value(Clip c,int bone,int frame){var buf=c.Buffer??data;var i=c.Offset+(frame*c.Bones.Length+bone)*10;var q=new NQuaternion(buf[i],buf[i+2],buf[i+1],-buf[i+3]);var t=new NVector3(buf[i+4],buf[i+6],buf[i+5])*.01f;var s=new NVector3(buf[i+7],buf[i+9],buf[i+8]);if(defaultScaleFaults.TryGetValue(c.Name,out var faults)&&faults[bone])s*=.5f;return new(q.LengthSquared()>1e-12f?NQuaternion.Normalize(q):NQuaternion.Identity,t,s);}
+ bool[]? DoubledScale(Clip c,Clip r)
+ {
+  float[] from=c.Buffer??data,rest=r.Buffer??data;var faults=new bool[c.Bones.Length];
+  for(var b=0;b<c.Bones.Length;b++)
+  {
+   var ri=Array.IndexOf(r.Bones,c.Bones[b]);if(ri<0)continue;var at=r.Offset+(Math.Clamp(c.ReferenceFrame,0,r.Frames-1)*r.Bones.Length+ri)*10;var exact=true;
+   for(var f=0;f<c.Frames&&exact;f++){var k=c.Offset+(f*c.Bones.Length+b)*10;for(var axis=7;axis<10;axis++)if(Math.Abs(rest[at+axis])<1e-6||Math.Abs(from[k+axis]-2*rest[at+axis])>2e-5){exact=false;break;}}faults[b]=exact;
+  }
+  return faults.Any(x=>x)?faults:null;
+ }
+ Trs Value(Clip c,int bone,int frame){var buf=c.Buffer??data;var i=c.Offset+(frame*c.Bones.Length+bone)*10;var q=new NQuaternion(buf[i],buf[i+2],buf[i+1],-buf[i+3]);var t=new NVector3(buf[i+4],buf[i+6],buf[i+5])*.01f;var s=new NVector3(buf[i+7],buf[i+9],buf[i+8]);if((c.FromSourceMelee?c.ScaleFaults:defaultScaleFaults.GetValueOrDefault(c.Name)) is { } faults&&faults[bone])s*=.5f;return new(q.LengthSquared()>1e-12f?NQuaternion.Normalize(q):NQuaternion.Identity,t,s);}
   static double Smooth(double value){value=Math.Clamp(value,0,1);return value*value*(3-2*value);}
   static Trs Mix(Trs a,Trs b,double weight){var w=(float)Math.Clamp(weight,0,1);return new(NQuaternion.Normalize(NQuaternion.Slerp(a.Q,b.Q,w)),NVector3.Lerp(a.T,b.T,w),NVector3.Lerp(a.S,b.S,w));}
   Trs Value(Clip c,int bone,double frame){var first=Math.Clamp((int)Math.Floor(frame),0,c.Frames-1);var next=Math.Min(c.Frames-1,first+1);return Mix(Value(c,bone,first),Value(c,bone,next),frame-first);}
