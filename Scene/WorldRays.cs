@@ -91,7 +91,7 @@ internal sealed class WorldRays
 // MVM_CORPSE_CONTACT_OFF=1 restores the unadjusted recorded anchor.
 internal static class CorpseContact
 {
- internal const double MarginCm=4,MaximumPushCm=170,MaximumDropCm=800,MaximumLiftCm=45,FloorClearanceCm=12,MaximumStandLiftCm=60,InsideMarginCm=40,SlideCm=60,SlideMarginCm=40;
+ internal const double MarginCm=4,MaximumPushCm=170,MaximumDropCm=800,MaximumLiftCm=45,FloorClearanceCm=12,MaximumStandLiftCm=60,InsideMarginCm=40,SlideCm=60,SlideMarginCm=40,EdgeDropCm=35;
  internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_CORPSE_CONTACT_OFF")!="1";
  internal readonly record struct Bone(Vector3D Offset,bool Torso);
  // feet: the body's presentation root (floor point under the capsule). bones: final posed bones relative to feet, in native cm.
@@ -133,6 +133,14 @@ internal static class CorpseContact
    var moved=new Vector3D(offset.X+push.X*step,offset.Y+push.Y*step,0);if(moved.Length>MaximumPushCm)break;
    offset.X=moved.X;offset.Y=moved.Y;
    if(rays.First(new Point3D(feet.X+offset.X,feet.Y+offset.Y,capsule.Z+offset.Z),new(0,0,-1),MaximumDropCm+100) is { } floor&&floor-100>FloorClearanceCm)offset.Z-=floor-100;
+  }
+  // A body does not lie in the air past an edge: it goes back toward its feet, which stand on a floor, until all of its torso has one below.
+  if(torso.Length>0&&rays.First(feet+offset+new Vector3D(0,0,100),new(0,0,-1),100+EdgeDropCm) is not null)
+  {
+   int Held(Vector3D by)=>torso.Count(b=>{var p=feet+offset+by;return rays.First(new(p.X+b.Offset.X,p.Y+b.Offset.Y,p.Z+MaximumLiftCm+40),new(0,0,-1),MaximumLiftCm+40+EdgeDropCm) is not null;});
+   var reach=new Vector3D(torso.Average(b=>b.Offset.X),torso.Average(b=>b.Offset.Y),0);var length=reach.Length;var most=Held(default);var best=new Vector3D();
+   if(length>1)for(var back=20d;most<torso.Length;back+=20){var by=reach*(-Math.Min(back,length)/length);var held=Held(by);if(held>most){most=held;best=by;}if(back>=length)break;}
+   offset+=best;
   }
   var lift=0d;var placed=feet+offset;
   foreach(var bone in bones.Where(b=>b.Torso))
