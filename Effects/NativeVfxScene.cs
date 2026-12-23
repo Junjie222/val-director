@@ -136,6 +136,7 @@ internal static partial class NativeVfxScene
    if(claimed is null)AddRecordedKitEffects(parts,vfx,frame,eye,notes);
    else AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,claimed);
    AddJettKnifeTrails(parts,vfx,frame,eye,notes);
+   AddMapObjects(parts,vfx,t,view);
   }
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
   if(SourceFilter is { } keep)
