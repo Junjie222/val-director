@@ -41,7 +41,7 @@ sealed partial class StudioWindow : Window
  readonly PovFeel feel;PovFeelPanel feelPanel=null!;readonly PivotMarker pivotMarker=new();PovFeel.Components? lastFeel;PovFeelSettings feelSettings=PovFeelSettings.Default;SortedDictionary<string,double>? feelSource;
  readonly SmoothView smooth;readonly ValueField smoothTightness=new("SmoothViewTightness",0,100,1,0,"%"),smoothMix=new("SmoothViewStabilization",0,100,1,0,"%"),smoothTilt=new("SmoothViewStrafeTilt",-SmoothView.MaxTiltDeg,SmoothView.MaxTiltDeg,.1,1,"°");CheckBox smoothToggle=null!,smoothAim=null!;readonly TextBlock smoothReadout=new();SmoothView.Result lastSmooth;
  readonly CheckBox showCampaths=new(){Content="Show campaths",IsChecked=true};readonly CheckBox cleanPlaybackBox=new(){Name="CleanPlaybackToggle",Content="Hide overlays while a cinematic plays"};MenuItem? cleanPlaybackItem;bool autoHideOverlays=StudioPreferences.AutoHideOverlaysInCinematic,cleanView;readonly CheckBox showTags=new(){Content="Player tags (recorded positions)",IsChecked=true},showCrosshair=new(){Content="Crosshair (VALORANT default)"};
- readonly ColumnDefinition leftColumn,rightColumn;readonly RowDefinition timelineRow;readonly UIElement[] sidePanels;readonly FrameworkElement[] lockable;readonly Button[] speedButtons;readonly TextBox customSpeed=new(){Name="PlaybackSpeedCustom"};readonly Menu menu;
+ readonly ColumnDefinition leftColumn,rightColumn;readonly RowDefinition timelineRow;readonly MatchGapsLine gapsLine;readonly UIElement[] sidePanels;readonly FrameworkElement[] lockable;readonly Button[] speedButtons;readonly TextBox customSpeed=new(){Name="PlaybackSpeedCustom"};readonly Menu menu;
  int tab;int player;long time;bool playing;double speed=1;readonly Stopwatch clock=new();long playFrom;bool pathPlayback;CameraPose? cinematicReturn;
  CameraPose freePose=new(0,0,0,0,0,0,PovFov);bool followPath;string? selectedKeyId;bool unsaved;long changes;bool dirty{get=>unsaved;set{unsaved=value;if(value)changes++;}}bool rendering;CancellationTokenSource? renderCts;bool uiHidden;bool updating;Window? infoWindow;
  bool looking,flyMode;Point lastMouse;Point? lockScreen;FrameworkElement? captured;readonly HashSet<Key> held=[];bool flying;readonly Stopwatch flyClock=new();Vector3D flyVelocity;double rollVelocity;
@@ -123,9 +123,11 @@ sealed partial class StudioWindow : Window
    Item("Work area start at playhead",G(KeyAction.SetWorkAreaStart),()=>seq.SetWorkAreaStart(time)),Item("Work area end at playhead",G(KeyAction.SetWorkAreaEnd),()=>seq.SetWorkAreaEnd(time)),Item("Work area: whole replay","",seq.ResetWorkArea),new Separator(),SlowKillsMenu());
   timelineMenu.SubmenuOpened+=(s,e)=>loopItem.IsChecked=seq.LoopEnabled;
   Top("Render",Item("Render…","F12",()=>RenderAsync().Forget(this)),Item("Render current frame (last settings)","Ctrl+F12",()=>RenderStillAsync().Forget(this)),Item("Render clips…","",()=>RenderClipsAsync().Forget(this)),Item("Photographic still…","",()=>RenderPhotographicStillAsync().Forget(this)));
-  Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("Replay info and limits","I",ShowInfo));
+  Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("What this match shows","",()=>MatchGapsWindow.Open(this)),Item("Replay info and limits","I",ShowInfo));
   // ---- top bar: menu, camera switch, search, view and Render in one row
-  var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};Grid.SetRow(toolbarBorder,1);root.Children.Add(toolbarBorder);
+  var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};
+  // Under the bar: what this match lacks, in one line. A scene without a match has nothing to say.
+  if(replay.SourceMap is null)MatchGaps.Collect(match);gapsLine=new(this,true);var top=new StackPanel{Children={toolbarBorder,gapsLine}};Grid.SetRow(top,1);root.Children.Add(top);
   var left=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(left,Dock.Left);toolbar.Children.Add(left);var right=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(right,Dock.Right);toolbar.Children.Add(right);left.Children.Add(menu);
   tabs.Focusable=false;tabs.Selected=tab;tabs.SelectionChanged+=i=>{if(!updating)Act(()=>SetTab(i));};tabs.SetToolTip(0,"Your own free camera: fly with RMB + WASD (or Tab for fly mode); "+G(KeyAction.AddKey)+" drops a key while the replay keeps playing");tabs.SetToolTip(1,"The selected player's recorded view");left.Children.Add(tabs);
   Button Tool(object content,string tip,Action action,string? style="Tool"){var b=new Button{Content=content,ToolTip=tip,Margin=new(2,0,0,0),Focusable=false};if(style is not null)b.Style=TryFindResource(style) as Style;b.Click+=(s,e)=>Act(action);return b;}
@@ -1286,7 +1288,7 @@ sealed partial class StudioWindow : Window
  }
  void SetPanels(bool hidden)
  {
-  if(!uiHidden&&hidden&&timelineRow.ActualHeight>0)timelinePanelHeight=timelineRow.ActualHeight;uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;
+  if(!uiHidden&&hidden&&timelineRow.ActualHeight>0)timelinePanelHeight=timelineRow.ActualHeight;uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;gapsLine.Shown=!hidden;
  }
  void ShowKeybinds(){var d=new KeybindsDialog(this);if(NativePlacement.Offscreen){d.WindowStartupLocation=WindowStartupLocation.Manual;d.Left=NativePlacement.Left;d.Top=NativePlacement.Top;}d.ShowDialog();SyncSpeed();UpdateReadouts();}
  static T? AbilityInfoData<T>(Func<T> load) where T:class

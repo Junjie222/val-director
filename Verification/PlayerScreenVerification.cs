@@ -5,7 +5,7 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // CPU only, made-up data: the flash and nearsight layer, how they look over time, map objects (orbs, walls, doors) with their prepared
-// meshes. No replay, game data, window or installed preview is read.
+// meshes, and the rows and the one line about what a match lacks. No replay, game data, window or installed preview is read.
 static class PlayerScreenVerification
 {
  static readonly string replay=new('a',64),mesh=new('b',64),other=new('c',64);
@@ -16,7 +16,7 @@ static class PlayerScreenVerification
  public static IReadOnlyList<string> Run()
  {
   var checks=new List<string>();void Check(bool ok,string name){if(!ok)throw new InvalidOperationException("Player screen check failed: "+name);checks.Add(name);}
-  Blinds(Check);Objects(Check);return checks;
+  Blinds(Check);Objects(Check);Gaps(Check);return checks;
  }
  static void Blinds(Action<bool,string> check)
  {
@@ -84,5 +84,32 @@ static class PlayerScreenVerification
    check(odd.Rows.Count==0&&odd.Skipped==4,"Rows without a place, a name or a time are left out and counted");
   }
   finally{Directory.Delete(folder,true);}
+ }
+ static void Gaps(Action<bool,string> check)
+ {
+  MatchGap Missing(string kind,string text)=>new(kind,text,GapMark.Missing);
+  check(MatchGaps.Line([Missing(MatchGaps.Map,"Haven map"),new(MatchGaps.Light,"map light",GapMark.BestGuess),Missing(MatchGaps.Skins,"2 skins"),Missing(MatchGaps.Sounds,"gun sounds")])=="Missing for this match: Haven map, 2 skins, gun sounds","The line names what is missing and nothing else");
+  check(MatchGaps.Line([new(MatchGaps.Map,"Haven",GapMark.Exact)])is null&&MatchGaps.Line([])is null,"Nothing missing, no line");
+  check(MatchGaps.Line(Enumerable.Range(1,8).Select(i=>Missing("k"+i,"t"+i)))=="Missing for this match: t1, t2, t3, t4 and 4 more","A long list stays one line");
+  using var sample=new ReplayRosterVerification.Sample("AAB",[]);ReplayPack Pack(Action<JsonObject>? change=null)=>sample.Read(change);
+  var match=sample.Load();JsonObject Receipt(params string[] agents)=>new(){["schema"]="mvm-replay-preparation-receipt-1",["map_inventory"]=null,["version_tested"]=false,["stand_ins"]=new JsonObject{["map"]=sample.FlatMap(),["agents"]=new JsonArray([..agents.Select(a=>(JsonNode)a)])}};
+  var pack=Pack(m=>m["preparation"]=Receipt("Wushu"));var none=PlayerBlinds.LoadFor(pack);var nothing=MatchMapObjects.LoadFor(pack,[]);
+  MatchGap[] For(ReplayPack p,MapPack? map,int skins=0,int plain=0,PlayerBlinds? blinds=null,MatchMapObjects? objects=null,MapObjectAssets? assets=null)=>[..MatchGaps.For(p,map,match,skins,plain,false,blinds??none,objects??nothing,assets??MapObjectAssets.None)];
+  GapMark? Mark(MatchGap[] rows,string kind)=>rows.Where(r=>r.Kind==kind).Select(r=>(GapMark?)r.Mark).DefaultIfEmpty(null).Max();
+  var flat=For(pack,pack.StandIns!.FlatMap);
+  check(flat.Single(r=>r.Kind==MatchGaps.Map)is{Mark:GapMark.Missing,Text:"Lotus map"} map&&map.Note.Contains("flat",StringComparison.Ordinal)&&MatchGaps.Line(flat)!.StartsWith("Missing for this match: Lotus map, 1 agent",StringComparison.Ordinal),"A match on its flat map says so first");
+  check(flat.Where(r=>r.Kind==MatchGaps.Agents).Select(r=>r.Mark).ToHashSet().SetEquals([GapMark.Missing,GapMark.Exact])&&Mark(flat,MatchGaps.Teams)==GapMark.Exact&&Mark(flat,MatchGaps.Skins)==GapMark.Missing&&Mark(flat,MatchGaps.Sounds)==GapMark.Missing&&Mark(flat,MatchGaps.Blinds)==GapMark.Missing&&Mark(flat,MatchGaps.Version)==GapMark.BestGuess,"Agents, teams, skins, sounds, flashes and an untested game version are listed");
+  var quiet=Pack(m=>{m["preparation"]=Receipt();m["absent_layers"]=new JsonObject{["blinds"]="Nobody was flashed or nearsighted in this replay.",["map_objects"]="No ultimate orb, breakable wall or moving door was recorded in this replay.",["dropped_weapons"]="This layer could not be built for this replay; the rest of the match is complete."};});
+  var calm=For(quiet,null);check(Mark(calm,MatchGaps.Blinds)==GapMark.Exact&&Mark(calm,MatchGaps.Orbs)==GapMark.Exact&&Mark(calm,MatchGaps.Dropped)==GapMark.Missing&&Mark(calm,MatchGaps.Map)==GapMark.Missing,"Nothing recorded is not the same as missing");
+  check(MatchGapsLine.PrepareTarget(flat,pack)==("Lotus","/Game/Maps/Jam/Jam")&&MatchGapsLine.PrepareTarget([Missing(MatchGaps.Agents,"1 agent")],pack).Package==MapPreparationPlan.Characters,"Prepare opens on the missing map, else on the agents and guns");
+  // Rows any part may add: one per kind and mark, the latest wins.
+  const string kind="Check";var changes=0;void Count()=>changes++;MatchGaps.Changed+=Count;
+  try
+  {
+   MatchGaps.Clear(kind);changes=0;MatchGaps.Add(kind,"3 things",GapMark.Missing);MatchGaps.Add(kind,"2 things",GapMark.Missing);MatchGaps.Add(kind,"2 things",GapMark.Missing);MatchGaps.Add(kind,"1 thing",GapMark.Exact);
+   check(MatchGaps.Rows.Where(r=>r.Kind==kind).Select(r=>r.Text).SequenceEqual(["1 thing","2 things"])&&changes==3,"A row is replaced by a later one of its kind and mark, and only a change is announced");
+   MatchGaps.Clear(kind);check(MatchGaps.Rows.All(r=>r.Kind!=kind)&&changes==4,"A kind can be taken back");
+  }
+  finally{MatchGaps.Changed-=Count;MatchGaps.Clear(kind);}
  }
 }

@@ -21,7 +21,7 @@ sealed class ClipsDialog:Window
  internal ClipsDialog(Window owner,Source source,ClipPick? only=null)
  {
   this.source=source;Owner=owner;Title="Render clips";Width=760;Height=620;MinWidth=640;MinHeight=420;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;Background=(Brush)Application.Current.FindResource("Panel");StudioWindow.DarkTitle(this);
-  var root=new DockPanel();Content=root;var footer=new DockPanel{Margin=new(16,10,16,14)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+  var root=new DockPanel();Content=root;var gaps=new MatchGapsLine(this,false);DockPanel.SetDock(gaps,Dock.Top);root.Children.Add(gaps);var footer=new DockPanel{Margin=new(16,10,16,14)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
   var actions=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);actions.Children.Add(new Button{Content="Cancel",MinWidth=90,IsCancel=true});
   go=new Button{Name="ClipsConfirm",Content="Render",MinWidth=110,IsDefault=true,Margin=new(6,0,0,0),Style=Application.Current.TryFindResource("Primary") as Style};go.Click+=(s,e)=>Accept();actions.Children.Add(go);summary.Foreground=Props.Muted;footer.Children.Add(summary);
   var grid=new Grid{Margin=new(10,8,10,0)};grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=new GridLength(12)});grid.ColumnDefinitions.Add(new(){Width=new GridLength(320)});root.Children.Add(grid);
