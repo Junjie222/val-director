@@ -93,19 +93,21 @@ sealed partial class NativeReplayAudioSession
   var sounds=OpenBank(bankFolder);var gunfireBytes=ReadBytes(gunfirePath,MaxGunfireBytes,default);using var fire=JsonDocument.Parse(gunfireBytes);
   GunClips? Find(string gun,string mode)=>mode.Length>0?sounds.Find("weapons",gun,"modes",mode):sounds.Find("weapons",gun);
   static string Field(JsonElement shot,string name)=>shot.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
-  var added=new List<AudioEvent>();var missing=new Dictionary<string,int>(StringComparer.Ordinal);var bursts=new Dictionary<(int Shooter,string Gun),long>();int total=0,sounded=0,unplaced=0;
+  var added=new List<AudioEvent>();var missing=new Dictionary<string,int>(StringComparer.Ordinal);var bursts=new Dictionary<(int Shooter,string Gun),long>();int total=0,sounded=0,unplaced=0,borrowed=0;
   foreach(var shot in fire.RootElement.GetProperty("events").EnumerateArray())
   {
    total++;var gun=Field(shot,"weapon");var ms=shot.GetProperty("t_ms").GetInt64();var guid=shot.TryGetProperty("shooter_guid",out var id)&&id.ValueKind==JsonValueKind.Number?id.GetInt32():0;
-   var effect=Field(shot,"effect_class");var mode=Field(shot,"fire_mode");var clips=(effect.Length>0?Find(gun,effect):null)??(mode.Length>0?Find(gun,mode):null)??Find(gun,"");
+   var effect=Field(shot,"effect_class");var mode=Field(shot,"fire_mode");var own=effect.Length>0?Find(gun,effect)??Find(gun,ClassPackage(effect)):null;var clips=own??(mode.Length>0?Find(gun,mode):null)??Find(gun,"");
    if(clips is null){var name=gun.Length>0?gun:"unknown gun";missing[name]=missing.GetValueOrDefault(name)+1;continue;}
    var start=checked(ms*TimelineSampleRate/1000);if(start<0||start>DurationFrames||guid<=0){unplaced++;continue;}
-   sounded++;
+   sounded++;if(own is null&&IsSkinShot(effect))borrowed++;
    if(clips.Burst){var again=bursts.TryGetValue((guid,gun),out var last)&&ms-last is >=0 and <BurstGapMs;bursts[(guid,gun)]=ms;if(again)continue;}
    if(clips.First.Length>0)added.Add(new("weapon-first-"+total,clips.First[total%clips.First.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,true,null,null,null,null),AudioFamily.Weapons));
    if(clips.Third.Length>0)added.Add(new("weapon-third-"+total,clips.Third[total%clips.Third.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,false,null,null,null,null,ThirdPersonOnly:true),AudioFamily.Weapons,WeaponFarCm));
   }
   if(added.Count>0){SetEvents(events.Where(e=>e.Family!=AudioFamily.Weapons).Concat(added));WeaponBankSha256=sounds.Sha256;GunfireSha256=Hash(gunfireBytes);if(ResolutionPolicyId==ShotsPolicyId){BankSha256=WeaponBankSha256;CapturedEventsSha256=GunfireSha256;}}
-  return new(total,sounded,unplaced,[..missing.OrderByDescending(m=>m.Value).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value))]);
+  return new(total,sounded,unplaced,[..missing.OrderByDescending(m=>m.Value).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value))]){Borrowed=borrowed};
  }
+ // A skin brings its own fire effects in a folder below its gun: /Game/Equippables/Guns/<kind>/<gun>/<skin>/. S0 is the plain gun itself.
+ internal static bool IsSkinShot(string effect)=>effect.StartsWith("/Game/Equippables/Guns/",StringComparison.OrdinalIgnoreCase)&&effect.Split('/') is { Length: >7 } parts&&!parts[6].Equals("S0",StringComparison.OrdinalIgnoreCase);
 }

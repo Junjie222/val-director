@@ -139,6 +139,7 @@ static class MatchGaps
   if(guns is null||guns.Shots>0&&guns.Sounded==0){yield return new(GunSounds,"gun sounds",GapMark.Missing,text);yield break;}
   yield return new(GunSounds,"gun sounds",GapMark.BestGuess,"The game's own sounds at the recorded times.\n"+text);
   if(guns.Missing.Count>0)yield return new(GunSounds,"sounds of "+Count(guns.Missing.Count,"gun"),GapMark.Missing,string.Join(", ",guns.Missing.Select(g=>g.Gun)));
+  if(guns.Borrowed>0)yield return new(GunSounds,"own sound of "+Count(guns.Borrowed,"skin shot"),GapMark.Missing,"The plain gun is heard instead.");
  }
  // problem null = it is drawn.
  internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);
