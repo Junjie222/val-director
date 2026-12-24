@@ -1,0 +1,317 @@
+diff --git a/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs b/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
+index 4125390..fe2e934 100644
+--- a/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
++++ b/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
+@@ -30,6 +30,9 @@ public class ClassNetCacheDescriptor
+     /// <summary>A function of an optional table that cannot be read is dropped and listed instead of ending the traversal.</summary>
+     public virtual bool Optional => false;
+ 
++    /// <summary>Nothing else depends on this table: a payload whose framing cannot be read is dropped and listed as well.</summary>
++    public virtual bool OptionalFraming => false;
++
+     public virtual IReadOnlyList<RpcDescriptor> FunctionFields => _functionFields ?? [];
+ }
+ 
+diff --git a/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs b/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs
+index 9a465f2..b36ba9c 100644
+--- a/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs
++++ b/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs
+@@ -3,4 +3,10 @@ namespace Replay.Models.Descriptors;
+ public interface IReplayPathAliasProvider
+ {
+     string? GetAlternatePath(string path);
++
++    /// <summary>
++    /// The class name of a subobject that a replay names without its class, for families whose members are named after their
++    /// class. The class itself is then looked up among the function tables of the replay.
++    /// </summary>
++    string? GetSubobjectClassName(string objectName) => null;
+ }
+diff --git a/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs b/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs
+index 0fbd48d..dcb88e7 100644
+--- a/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs
++++ b/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs
+@@ -13,6 +13,7 @@ internal sealed class ContentBlockPathResolver
+     private readonly Dictionary<ulong, string> _actorClassPathByChannel = [];
+     private readonly Dictionary<uint, string> _subobjectExportGroupPathByClassNetGuid = [];
+     private readonly Dictionary<uint, string> _subobjectClassPathByClassNetGuid = [];
++    private readonly Dictionary<string, string> _subobjectClassPathByName = new(StringComparer.Ordinal);
+     private long _catalogRevision;
+ 
+     public ContentBlockPathResolver(NetGuidCache netGuidCache, ExportBindingRegistry bindingRegistry)
+@@ -101,7 +102,46 @@ internal sealed class ContentBlockPathResolver
+         }
+ 
+         var leafName = GetLeafName(objectPath);
+-        return _bindingRegistry.GetSubobjectClassPath(leafName);
++        return _bindingRegistry.GetSubobjectClassPath(leafName) ?? ResolveSubobjectByFunctionTable(leafName);
++    }
++
++    // A replay sends the function table of a class before its first call, under the full path of the class.
++    private string? ResolveSubobjectByFunctionTable(string objectName)
++    {
++        if (_subobjectClassPathByName.TryGetValue(objectName, out var known))
++        {
++            return known;
++        }
++
++        if (_bindingRegistry.GetSubobjectClassName(objectName) is not { } className)
++        {
++            return null;
++        }
++
++        string? match = null;
++        var suffix = "." + className + ReplayPath.ClassNetCacheSuffix;
++        foreach (var candidate in _netGuidCache.ExportGroupsByPath.Values)
++        {
++            var path = candidate.PathName;
++            if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || path == match)
++            {
++                continue;
++            }
++
++            if (match is not null)
++            {
++                return null;
++            }
++
++            match = path;
++        }
++
++        if (match is null)
++        {
++            return null;
++        }
++
++        return _subobjectClassPathByName[objectName] = match[..^ReplayPath.ClassNetCacheSuffix.Length];
+     }
+ 
+     private string? ResolveCachedActorExportGroupPath(ActorChannelState channel)
+@@ -355,6 +395,7 @@ internal sealed class ContentBlockPathResolver
+         _actorClassPathByChannel.Clear();
+         _subobjectExportGroupPathByClassNetGuid.Clear();
+         _subobjectClassPathByClassNetGuid.Clear();
++        _subobjectClassPathByName.Clear();
+         _catalogRevision = _bindingRegistry.CatalogRevision;
+     }
+ }
+diff --git a/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs b/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs
+index ee326db..020895b 100644
+--- a/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs
++++ b/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs
+@@ -67,6 +67,9 @@ public sealed class ExportBindingRegistry
+ 
+     internal string? GetAlternatePath(string path) => _catalogIndex.PathAliasProvider?.GetAlternatePath(path);
+ 
++    internal string? GetSubobjectClassName(string objectName) =>
++        _catalogIndex.PathAliasProvider?.GetSubobjectClassName(objectName);
++
+     internal long CatalogRevision => _catalogRevision;
+ 
+     public ReplayReleaseVersion? ReleaseVersion => _releaseVersion;
+diff --git a/src/Replay.Unreal/Parsing/FieldPayloadParser.cs b/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
+index fe6e9e9..48b47bf 100644
+--- a/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
++++ b/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
+@@ -9,6 +9,9 @@ namespace Replay.Unreal.Parsing;
+ 
+ public class FieldPayloadParser
+ {
++    // The name a whole table is dropped under when its framing cannot be read.
++    private const string UnreadableTable = "functions";
++
+     public DecodedPayloadResult ParseContentPayload(
+         FBitArchive payload,
+         BoundExportGroup boundGroup,
+@@ -84,10 +87,21 @@ public class FieldPayloadParser
+         BoundClassNetCache boundCache,
+         ref FieldDecodeContext context)
+     {
++        var (path, optional) = (context.ExportGroupPath, boundCache.SourceDescriptor.OptionalFraming && context.Diagnostics is not null);
++        if (optional && context.Diagnostics!.IsDropped(path, UnreadableTable))
++        {
++            return [];
++        }
++
+         try
+         {
+             return ParseClassNetCachePayloadCore(payload, boundCache, ref context);
+         }
++        catch (Exception exception) when (optional && IsUnreadable(exception))
++        {
++            context.Diagnostics!.Drop(path, UnreadableTable, exception.Message, context.CurrentTimeSeconds);
++            return [];
++        }
+         catch (ArchiveReadException exception)
+         {
+             throw InvalidPayload(context, exception);
+diff --git a/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs b/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
+index 7f03fd2..b19ec7d 100644
+--- a/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
++++ b/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
+@@ -213,6 +213,8 @@ public static class ValorantDescriptors
+         catalog.Add(new BaseReplayControllerDescriptor());
+         catalog.Add(new BaseReplayControllerClassNetCacheDescriptor());
+         catalog.Add(new BombGameStateClassNetCacheDescriptor());
++        catalog.Add(new VoiceLineClassNetCacheDescriptor());
++        catalog.Add(new TimedBombClassNetCacheDescriptor());
+         catalog.Add(new BombObjectiveClassNetCacheDescriptor());
+         catalog.Add(new PhoenixPresenceDescriptor(PhoenixPresenceDescriptor.HotHands));
+         catalog.Add(new PhoenixPresenceDescriptor(PhoenixPresenceDescriptor.RunItBack));
+diff --git a/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs b/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
+index aa13a8a..e422660 100644
+--- a/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
++++ b/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
+@@ -15,6 +15,14 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
+     {
+     }
+ 
++    private const string VoiceComponent = "VOComponent";
++
++    // Voice components are named after their class. The announcers of the two sides share one class.
++    public string? GetSubobjectClassName(string objectName) =>
++        objectName.EndsWith(VoiceComponent, StringComparison.OrdinalIgnoreCase) ? objectName + "_C"
++        : objectName.EndsWith("Announcer", StringComparison.OrdinalIgnoreCase) ? "Announcer" + VoiceComponent + "_C"
++        : null;
++
+     public string? GetAlternatePath(string path)
+     {
+         const string cacheSuffix = "_ClassNetCache";
+@@ -39,6 +47,12 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
+             if (statePath is not null) return isCache ? statePath + cacheSuffix : statePath;
+         }
+ 
++        // Every agent speaks through a class of its own over the functions of one base class. Fields bind by name.
++        if (classPath.EndsWith(VoiceComponent + "_C", StringComparison.OrdinalIgnoreCase) && classPath != VoiceLineClassNetCacheDescriptor.ClassPath)
++        {
++            return isCache ? VoiceLineClassNetCacheDescriptor.ClassPath + cacheSuffix : VoiceLineClassNetCacheDescriptor.ClassPath;
++        }
++
+         const string coreSegment = "/_Core/";
+         const string charactersRoot = "/Game/Characters/";
+ 
+diff --git a/src/Replay.Valorant/GameState/VoiceLineDescriptors.cs b/src/Replay.Valorant/GameState/VoiceLineDescriptors.cs
+new file mode 100644
+index 0000000..65162b6
+--- /dev/null
++++ b/src/Replay.Valorant/GameState/VoiceLineDescriptors.cs
+@@ -0,0 +1,119 @@
++using Replay.Models.Descriptors;
++using Replay.Models.Net;
++using Replay.Unreal.Parsing;
++
++namespace Replay.Valorant.GameState;
++
++/// <summary>
++/// The voice lines the server had played: every agent and the two announcers have a component of their own class over the
++/// same two functions. The handles come from the replay. Nothing else is read from these tables, so they never end an export.
++/// </summary>
++public sealed class VoiceLineClassNetCacheDescriptor : ClassNetCacheDescriptor<VoiceLineClassNetCacheDescriptor>
++{
++    public const string ClassPath = "/Game/Audio/VOComponent/BaseVOComponent.BaseVOComponent_C";
++    public override string Path => ClassPath + "_ClassNetCache";
++    public override bool Optional => true;
++    public override bool OptionalFraming => true;
++
++    protected override void Configure()
++    {
++        AddFunction<VoiceLineToAllParameters>("TriggerVOLineToAll", VoiceLineToAllParameters.ExportPath, ExportCategory.Effects);
++        AddFunction<VoiceLineToTeamParameters>("TriggerVOLineToTeam", VoiceLineToTeamParameters.ExportPath, ExportCategory.Effects);
++    }
++}
++
++/// <summary>A flag or a range that is not in the payload has its zero value: a replay leaves those out.</summary>
++public sealed class VoiceLineToAllParameters : ExportGroupDescriptor<VoiceLineToAllParameters>, IDecodedPayloadEventEmitter
++{
++    public const string ExportPath = VoiceLineClassNetCacheDescriptor.ClassPath + ":TriggerVOLineToAll";
++    public override string Path => ExportPath;
++    public override ExportCategory Categories => ExportCategory.Effects;
++    public override ExportGroupKind Kind => ExportGroupKind.ClassNetCache;
++    public override FieldStreamGrammar Grammar => FieldStreamGrammar.FunctionParameters;
++    public override bool Optional => true;
++    public NetObjectReference? Event { get; set; }
++    public bool? ToSelf { get; set; }
++    public bool? ToAllies { get; set; }
++    public bool? ToEnemies { get; set; }
++    public double? StartRange { get; set; }
++    public double? InitialDelay { get; set; }
++
++    /// <summary>The name of the component that speaks; it tells the two announcers apart.</summary>
++    public string? Component { get; set; }
++
++    protected override void Configure()
++    {
++        AddProperty(x => x.Event).ObjectNetGuid();
++        AddProperty(x => x.ToSelf).Bool();
++        AddProperty(x => x.ToAllies).Bool();
++        AddProperty(x => x.ToEnemies).Bool();
++        AddProperty("Must Be in Range to Start", x => x.StartRange).Double();
++        AddProperty(x => x.InitialDelay).Double();
++    }
++
++    public void EmitDecodedEvents(ref FieldDecodeContext context)
++    {
++        if (context.NetGuidCache is not { } names || !names.TryGetPath(context.ObjectNetGuid.Value, out var name)) return;
++        Component = name;
++        MarkDecoded(nameof(Component));
++    }
++}
++
++public sealed class VoiceLineToTeamParameters : ExportGroupDescriptor<VoiceLineToTeamParameters>, IDecodedPayloadEventEmitter
++{
++    public const string ExportPath = VoiceLineClassNetCacheDescriptor.ClassPath + ":TriggerVOLineToTeam";
++    public override string Path => ExportPath;
++    public override ExportCategory Categories => ExportCategory.Effects;
++    public override ExportGroupKind Kind => ExportGroupKind.ClassNetCache;
++    public override FieldStreamGrammar Grammar => FieldStreamGrammar.FunctionParameters;
++    public override bool Optional => true;
++    public NetObjectReference? Event { get; set; }
++    public bool? ToSelf { get; set; }
++    public bool? ToAllies { get; set; }
++    public bool? ToSpecificAllies { get; set; }
++    public double? StartRange { get; set; }
++    public double? InitialDelay { get; set; }
++
++    /// <inheritdoc cref="VoiceLineToAllParameters.Component"/>
++    public string? Component { get; set; }
++
++    protected override void Configure()
++    {
++        AddProperty(x => x.Event).ObjectNetGuid();
++        AddProperty(x => x.ToSelf).Bool();
++        AddProperty(x => x.ToAllies).Bool();
++        AddProperty(x => x.ToSpecificAllies).Bool();
++        AddProperty("MustBeInRangeToStart", x => x.StartRange).Double();
++        AddProperty(x => x.InitialDelay).Double();
++    }
++
++    public void EmitDecodedEvents(ref FieldDecodeContext context)
++    {
++        if (context.NetGuidCache is not { } names || !names.TryGetPath(context.ObjectNetGuid.Value, out var name)) return;
++        Component = name;
++        MarkDecoded(nameof(Component));
++    }
++}
++
++/// <summary>How fast the planted spike beeps from now on: 0 normal, 1 fast, 2 faster, 3 fastest, 4 about to go off, 5 stopped.</summary>
++public sealed class TimedBombClassNetCacheDescriptor : ClassNetCacheDescriptor<TimedBombClassNetCacheDescriptor>
++{
++    public override string Path => TimedBombDescriptor.ExportPath + "_ClassNetCache";
++    public override bool Optional => true;
++    public override bool OptionalFraming => true;
++
++    protected override void Configure() =>
++        AddFunction<MulticastBeepParameters>("MulticastBeep", MulticastBeepParameters.ExportPath, ExportCategory.GameState);
++}
++
++public sealed class MulticastBeepParameters : ExportGroupDescriptor<MulticastBeepParameters>
++{
++    public const string ExportPath = "/Game/GameModes/Bomb/PlantedBomb.PlantedBomb_C:MulticastBeep";
++    public override string Path => ExportPath;
++    public override ExportCategory Categories => ExportCategory.GameState;
++    public override ExportGroupKind Kind => ExportGroupKind.ClassNetCache;
++    public override FieldStreamGrammar Grammar => FieldStreamGrammar.FunctionParameters;
++    public override bool Optional => true;
++    public byte? BombTickState { get; set; }
++    protected override void Configure() => AddProperty(x => x.BombTickState).EnumRemainingBits();
++}

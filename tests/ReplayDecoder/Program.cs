@@ -1,11 +1,14 @@
 using CliReader.JsonExport;
 using Replay.Encoding.Archives;
+using Replay.Encoding.Net;
 using Replay.Models.Descriptors;
 using Replay.Models.Errors;
 using Replay.Models.Events;
 using Replay.Models.Net;
 using Replay.Models.Replay;
 using Replay.Models.Results;
+using Replay.Unreal.Bunches;
+using Replay.Unreal.Channels;
 using Replay.Unreal.Parsing;
 using Replay.Unreal.Readers;
 using Replay.Valorant.Descriptors;
@@ -89,6 +92,22 @@ calls = Call(new Bits().Function(3, new Bits().Checksum().Field(0, new Bits().Ra
 Check("an unreadable function drops itself only", calls is [{ Name: "ClientRoundStart" }] && collector.TotalDiagnosticCount == 0 && collector.DroppedFields.Single() is { FieldName: "MulticastEndRound" } gone && gone.ExportGroupPath == cachePath);
 calls = Call(new Bits().Function(3, end).Function(2, start));
 Check("a dropped function stays out later on", calls is [{ Name: "ClientRoundStart" }] && collector.DroppedFields.Count == 1);
+
+// Voice lines: each agent speaks through a class of its own, and the replay names the component only by its own name.
+const string voices = "/Game/Audio/VOComponent/CharacterVOComponents/", spoken = VoiceLineToAllParameters.ExportPath; var guids = new NetGuidCache(); var bindings = new ExportBindingRegistry(ValorantDescriptors.CreateCatalog(), releaseVersion: release);
+void Send(uint index, string path, uint length, params (uint, string)[] fields) { var table = Table(path, length, fields); bindings.OnExportGroupAdded(guids.AddExportGroup(new() { PathName = path, PathNameIndex = index, NetFieldExports = table.NetFieldExports })); }
+Send(1, spoken, 15, (0, "Event"), (2, "ToSelf"), (3, "ToAllies"), (4, "ToEnemies"), (7, "Must Be in Range to Start"), (8, "AkSwitchArray"));
+Send(2, voices + "AudMadeUpVoComponent.AudMadeUpVOComponent_C_ClassNetCache", 8, (1, "TriggerVOLineToAll"), (2, "TriggerVOLineToTeam")); Send(3, voices + "AnnouncerVOComponent.AnnouncerVOComponent_C_ClassNetCache", 8, (1, "TriggerVOLineToAll"));
+guids.SetNetGuidPath(70, "AudMadeUpVOComponent"); guids.SetNetGuidPath(72, "DefenderAnnouncer"); guids.SetNetGuidPath(74, "ViewTarget"); guids.SetNetGuidPath(76, "AudUnseenVOComponent"); guids.SetNetGuidPath(91, "/Game/WwiseAudio/Events/VO/Play_VO_MadeUp.Play_VO_MadeUp");
+var resolver = new ContentBlockPathResolver(guids, bindings); string? ClassOf(uint guid) => resolver.ResolveClassPath(new() { ObjectNetGuid = new(guid), IsStablyNamed = true }, new());
+Check("a voice component is found by its own name, whatever its case", ClassOf(70) == voices + "AudMadeUpVoComponent.AudMadeUpVOComponent_C");
+Check("both announcers share one class", ClassOf(72) == voices + "AnnouncerVOComponent.AnnouncerVOComponent_C");
+Check("other components stay unknown, and so does a voice whose table was not sent", ClassOf(74) is null && ClassOf(76) is null);
+collector = new(); IReadOnlyList<DecodedRpcInvocation> Say(uint guid, Bits payload) { var context = new FieldDecodeContext { Diagnostics = collector, NetGuidCache = guids, ObjectNetGuid = new(guid), ExportGroupPath = ClassOf(guid), ReplayReleaseVersion = release }; return parser.ParseClassNetCachePayload(payload.Reader(), bindings.GetBoundCache(ClassOf(guid)!)!, ref context); }
+var words = Say(70, new Bits().Function(1, new Bits().Checksum().Field(0, new Bits().Packed(91)).Field(2, new Bits().Raw(1, 1)).Field(3, new Bits().Raw(1, 1)).Field(7, new Bits().Raw(BitConverter.DoubleToUInt64Bits(2500), 64)).Field(8, new Bits().Raw(5, 40)).End()));
+Check("a voice line names its sound, its hearers and its range", words is [{ Name: "TriggerVOLineToAll", Payload: VoiceLineToAllParameters { Event: { NetGuid: 91, Path: "/Game/WwiseAudio/Events/VO/Play_VO_MadeUp.Play_VO_MadeUp" }, ToSelf: true, ToAllies: true, ToEnemies: null, StartRange: 2500, Component: "AudMadeUpVOComponent" } }] && collector.DroppedFields.Count == 0);
+Check("the announcer of a side is known by its name", Say(72, new Bits().Function(1, new Bits().Checksum().Field(0, new Bits().Packed(91)).End())) is [{ Payload: VoiceLineToAllParameters { Component: "DefenderAnnouncer" } }]);
+Check("a voice table that cannot be framed costs only itself", Say(70, new Bits().Raw(1, 3).Packed(5000).Int(1)).Count == 0 && collector.TotalDiagnosticCount == 0 && collector.DroppedFields.Single() is { FieldName: "functions" } && Say(70, new Bits()).Count == 0 && Say(72, new Bits().Function(1, new Bits().Checksum().Field(0, new Bits().Packed(91)).End())).Count == 1);
 
 // The last frame lies up to a millisecond past the replay's own length.
 float At(float seconds) => ReplayEventTime.Within(new ActorClosed(seconds, 1, 2, 3, default), 852844).TimeSeconds;

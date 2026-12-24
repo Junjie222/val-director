@@ -9,6 +9,9 @@ namespace Replay.Unreal.Parsing;
 
 public class FieldPayloadParser
 {
+    // The name a whole table is dropped under when its framing cannot be read.
+    private const string UnreadableTable = "functions";
+
     public DecodedPayloadResult ParseContentPayload(
         FBitArchive payload,
         BoundExportGroup boundGroup,
@@ -84,9 +87,20 @@ public class FieldPayloadParser
         BoundClassNetCache boundCache,
         ref FieldDecodeContext context)
     {
+        var (path, optional) = (context.ExportGroupPath, boundCache.SourceDescriptor.OptionalFraming && context.Diagnostics is not null);
+        if (optional && context.Diagnostics!.IsDropped(path, UnreadableTable))
+        {
+            return [];
+        }
+
         try
         {
             return ParseClassNetCachePayloadCore(payload, boundCache, ref context);
+        }
+        catch (Exception exception) when (optional && IsUnreadable(exception))
+        {
+            context.Diagnostics!.Drop(path, UnreadableTable, exception.Message, context.CurrentTimeSeconds);
+            return [];
         }
         catch (ArchiveReadException exception)
         {

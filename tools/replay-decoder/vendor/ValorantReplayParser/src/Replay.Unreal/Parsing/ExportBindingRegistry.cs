@@ -67,6 +67,9 @@ public sealed class ExportBindingRegistry
 
     internal string? GetAlternatePath(string path) => _catalogIndex.PathAliasProvider?.GetAlternatePath(path);
 
+    internal string? GetSubobjectClassName(string objectName) =>
+        _catalogIndex.PathAliasProvider?.GetSubobjectClassName(objectName);
+
     internal long CatalogRevision => _catalogRevision;
 
     public ReplayReleaseVersion? ReleaseVersion => _releaseVersion;

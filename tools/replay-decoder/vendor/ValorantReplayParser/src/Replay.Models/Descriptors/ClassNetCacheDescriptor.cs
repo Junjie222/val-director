@@ -30,6 +30,9 @@ public class ClassNetCacheDescriptor
     /// <summary>A function of an optional table that cannot be read is dropped and listed instead of ending the traversal.</summary>
     public virtual bool Optional => false;
 
+    /// <summary>Nothing else depends on this table: a payload whose framing cannot be read is dropped and listed as well.</summary>
+    public virtual bool OptionalFraming => false;
+
     public virtual IReadOnlyList<RpcDescriptor> FunctionFields => _functionFields ?? [];
 }
 

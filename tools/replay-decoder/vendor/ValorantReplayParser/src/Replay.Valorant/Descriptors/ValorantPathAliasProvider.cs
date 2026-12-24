@@ -15,6 +15,14 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
     {
     }
 
+    private const string VoiceComponent = "VOComponent";
+
+    // Voice components are named after their class. The announcers of the two sides share one class.
+    public string? GetSubobjectClassName(string objectName) =>
+        objectName.EndsWith(VoiceComponent, StringComparison.OrdinalIgnoreCase) ? objectName + "_C"
+        : objectName.EndsWith("Announcer", StringComparison.OrdinalIgnoreCase) ? "Announcer" + VoiceComponent + "_C"
+        : null;
+
     public string? GetAlternatePath(string path)
     {
         const string cacheSuffix = "_ClassNetCache";
@@ -37,6 +45,12 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
                 : classPath.EndsWith("PlayerState_C", StringComparison.Ordinal) ? BombPlayerStatePath
                 : null;
             if (statePath is not null) return isCache ? statePath + cacheSuffix : statePath;
+        }
+
+        // Every agent speaks through a class of its own over the functions of one base class. Fields bind by name.
+        if (classPath.EndsWith(VoiceComponent + "_C", StringComparison.OrdinalIgnoreCase) && classPath != VoiceLineClassNetCacheDescriptor.ClassPath)
+        {
+            return isCache ? VoiceLineClassNetCacheDescriptor.ClassPath + cacheSuffix : VoiceLineClassNetCacheDescriptor.ClassPath;
         }
 
         const string coreSegment = "/_Core/";
