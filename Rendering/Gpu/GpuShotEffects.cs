@@ -189,7 +189,7 @@ sealed partial class GpuWorldRenderer
  {
   var parts=new List<ShotEffectPart>();
   var muzzles=NativeMuzzlePresentation.Available?NativeMuzzlePresentation.LoadBundled():null;if(muzzles is not null)parts.AddRange(NativeWorldMuzzleGeometry(frame,events,match,muzzleAt));
-  var nativeHits=NativeHitPresentation.Available;if(nativeHits)parts.AddRange(NativeWorldHitGeometry(frame,events));
+  var nativeHits=NativeHitPresentation.Available;if(nativeHits)parts.AddRange(NativeWorldHitGeometry(frame,events,match));
   foreach(var shot in events.ActiveAt(frame.TimeMs))
   {
    if(!ShotHasCoverage(shot,frame.TimeMs,match))continue;var own=shot.ShooterGuid==frame.PovBodyGuid;var muzzle=(!own?muzzleAt?.Invoke(shot.ShooterGuid,frame.TimeMs):null)??InferredWorldMuzzle(shot);var attachedWeapon=GeneralPovWeapon.EquipmentCode(match.EquipmentAt(shot.Shooter,frame.TimeMs))==GeneralPovWeapon.EquipmentCode(shot.Weapon);
@@ -218,7 +218,7 @@ sealed partial class GpuWorldRenderer
     {
      if(nativeHits||frame.HidesPlayer(impact.VictimPlayer))continue;
      var bodyPhase=ShotEvents.Phase(shot,frame.TimeMs,impact.Killed?ShotEvents.BodyKillImpactDurationMs:ShotEvents.BodyImpactDurationMs);if(bodyPhase<0)continue;
-     var mist=new ShotMeshBuilder();var n=impact.Normal;var side=Vector3D.CrossProduct(n,Math.Abs(n.Z)>.9?new(0,1,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(side,n);var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);var center=impact.PointCm+n*.8;
+     var mist=new ShotMeshBuilder();var n=impact.Normal;var side=Vector3D.CrossProduct(n,Math.Abs(n.Z)>.9?new(0,1,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(side,n);var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);var center=ShotEvents.OnBody(impact,shot.TimeMs,(player,time)=>match.Sample(player,time)?.NativeRootCm)+n*.8;
      // Damage locations are recorded. Directional droplets and their random phase
      // are restrained reconstruction: no enlarged death fireball or opaque star.
      mist.SoftParticle(center+n*(bodyPhase*2),eye,up,3.5+bodyPhase*2,4+bodyPhase*2);

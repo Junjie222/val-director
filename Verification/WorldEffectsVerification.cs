@@ -36,8 +36,16 @@ static class WorldEffectsVerification
  public static IReadOnlyList<string> Run()
  {
   var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
-  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ReadByTwoThreads(Require);ShotsOnWalls(Require);
+  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ReadByTwoThreads(Require);ShotsOnWalls(Require);HitsAfterATeleport(Require);
   return lines;
+ }
+ // A player is hit at 1010 ms where he stood until his teleport at 1000 ms, 12 m away.
+ static void HitsAfterATeleport(Action<bool,string> require)
+ {
+  Point3D? Root(int player,long time)=>player!=1||time<0?null:time<1000?new(0,0,100):new(1200,0,300);
+  ShotEvents.Impact Hit(double x,double y,double z,int victim=1)=>new(new(x,y,z),new(1,0,0),101,victim,"Spine4","normal",40,false,false,500,0);
+  require(ShotEvents.OnBody(Hit(5,20,160),1010,Root)==new Point3D(1205,20,360),"A hit judged at the place a teleported player just left splashes on his body where he is");
+  require(ShotEvents.OnBody(Hit(5,20,160),900,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(1205,20,360),1010,Root)==new Point3D(1205,20,360)&&ShotEvents.OnBody(Hit(5,20,160),1500,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(5,20,160,-1),1010,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(5,20,160),1010,(_,_)=>null)==new Point3D(5,20,160),"Every other hit stays at its recorded point");
  }
  // Reyna's orb has nothing to do with Iso's private files, which no downloaded copy holds.
  static void WithoutIsoFiles(Action<bool,string> require)
