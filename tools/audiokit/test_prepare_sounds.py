@@ -316,6 +316,16 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual({label: {n: row['events'][0] for n, row in numbers.items()} for label, numbers in kills.items()}, {'plain': {'0': 'Play_Kill_Made'}, high: {'1': 'Play_Kill_Shiny_1', '2': 'Play_Kill_Shiny_2'}})
         self.assertNotIn('third', [side for row in kills['plain'].values() for side in row if side == 'third' and row[side]]); self.assertIn('kill', listed['weapons']['Vandal']['skins'][low]['plain']); self.assertNotIn('kill', listed['weapons']['Vandal']['skins'][high]['plain'])
 
+    def test_a_banner_names_the_kill_of_the_round_and_takes_the_rest_from_the_one_it_is_made_from(self):
+        field = 'Properties.KillBannerData.Sound_{}_47_9B1F.ObjectName'.format
+        rows = [linked(BANNERS + 'Base/KillBannerData_Base', events=[('D', 'C', field('OverKill'), 'Play_Sixth'), ('D', 'C', field('PentaKill'), 'Play_Fifth')], parent=BANNERS + 'Made_Parent.Made_Parent_C'),
+                linked(BANNERS + 'Made_Parent', events=[('D', 'C', field('Appear'), 'Play_Appear'), ('D', 'C', field('Kill'), 'Play_First'), ('D', 'C', field('DoubleKill'), 'Play_Second'), ('D', 'C', field('PentaKill'), 'Play_Music')])]
+        effects = kit.Effects(rows)
+        self.assertEqual(kit.kills_of(effects, [BANNERS + 'Base/KillBannerData_Base']), {1: 'Play_First', 2: 'Play_Second', 5: 'Play_Fifth', 6: 'Play_Sixth'})
+
+    def test_the_beat_is_the_beep_whose_longer_form_ends_the_count(self):
+        self.assertEqual(kit.beat_of([('', 'Play_Made_Beep_Long'), ('', 'Play_Made_Beep')]), {0: 'Play_Made_Beep'}); self.assertEqual(kit.beat_of([('', 'Play_Beep_One')]), {0: 'Play_Beep_One'}); self.assertIn('Play_Beep_Other', kit.beat_of([('', 'Play_Beep_One'), ('', 'Play_Beep_Other')]))
+
     def test_what_the_packages_do_not_name_is_said_to_be_not_found(self):
         self.scene = [linked(kit.SPIKE[1], imports=['Play_Beep_One', 'Play_Beep_Other'])]; manifest, listed = self.scenic()
         self.assertEqual(listed['unfound'], {'spike beep': kit.SEVERAL + 'Play_Beep_One, Play_Beep_Other', 'spike charge': kit.NOT_FOUND, 'kill sound': kit.NOT_FOUND}); self.assertNotIn('spike', listed); self.assertNotIn('kills', listed)

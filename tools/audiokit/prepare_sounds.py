@@ -82,6 +82,7 @@ GAME_PATH, EVENT_NAME = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+'), re.compile(r'
 # The planted spike's class plays its beat, and this effect the five steps of its charge; the effect holds their times too (seconds after the plant).
 SPIKE, CHARGE, CHARGE_AT = ('/Game/GameModes/Bomb/TimedBomb', '/Game/GameModes/Bomb/PlantedBomb'), '/Game/GameModes/Bomb/FXC_Bomb_Ticking_Effects', {1: 25.0, 2: 35.0, 3: 38.0, 4: 41.0, 5: 43.6}
 # A skin's class names the data of its kill banner. The plain one has a usual name, looked for below this folder.
+KILLS = {None: 1, 'Double': 2, 'Triple': 3, 'Quadra': 4, 'Penta': 5, 'Over': 6}  # which kill of a round a banner's sound belongs to
 BANNER_FOLDER, BANNER_NAME = 'ShooterGame/Content/UI/InGame/', r'/KillBanner/(?:[^/]*/)*KillBannerData(?:_?(?:Base|Default|Standard|Core|Generic|Classic))?\.uasset$'
 SCENE_LINKS, SCENE_ROUNDS = r'SkinAttachment|Levels\[|KillBannerData', 12
 # Parts of an effect that say who hears them. The replay does not hold the answer, so their sound is not played to everybody.
@@ -307,22 +308,40 @@ def one_of(said):
     return SEVERAL + ', '.join(events[:8]) + ('' if len(events) <= 8 else f' and {len(events) - 8} more')
 
 
+def beat_of(said):
+    """The spike's beep. The game also names a longer form of it, `<name>_Long`, for the end of the count: the name both begin with is the beat."""
+    events = sorted({event for _, event in said}, key=len)
+    return {0: events[0]} if len(events) > 1 and all(event.startswith(events[0] + '_') for event in events[1:]) else one_of(said)
+
+
+def kills_of(effects, banners):
+    """{number of the kill in a round: event} of a kill banner, or the reason why none can be chosen. A banner names a sound for each kill, and what it
+    does not set itself comes from the banner it is made from."""
+    for banner in banners:
+        named = {}
+        for row in effects.chain(banner):
+            for event in row['Events']:
+                if (found := re.search(r'\.Sound_(Double|Triple|Quadra|Penta|Over)?Kill_', event.get('Property') or '')) and event['Event'].lower().startswith('play'): named.setdefault(KILLS[found[1]], event['Event'])
+        if named: return named
+    return one_of(effects.plays(banners))
+
+
 def scene_clips(wanted, effects):
     """The clips of the spike's beat and charge and of kills, what has none with its reason, and the skins whose kill sounds like the plain gun's."""
     clips, unfound, plain = {}, {}, []
-    beat = [(field, event) for field, event in effects.plays(SPIKE) if re.search('Beep|Tick', event, re.I)]; made = one_of(beat)
+    beat = [(field, event) for field, event in effects.plays(SPIKE) if re.search('Beep|Tick', event, re.I)]; made = beat_of(beat)
     if isinstance(made, str) or 0 not in made: unfound['spike beep'] = made if isinstance(made, str) else SEVERAL + ', '.join(made.values())
     else: clips['spike-beep'] = {'place': ('spike', 'beep'), 'first': [(made[0], 0.0)], 'third': [(made[0], 0.0)], 'most': 1}
     charge = one_of([(field, event) for field, event in effects.plays([CHARGE]) if re.search('Stage', event, re.I)]); charge = {} if isinstance(charge, str) else {step: event for step, event in charge.items() if step in CHARGE_AT}
     for step, event in charge.items(): clips[f'spike-charge-{step}'] = {'place': ('spike', 'charge', str(step)), 'first': [(event, 0.0)], 'third': [(event, 0.0)], 'most': 1, 'after_ms': round(CHARGE_AT[step] * 1000)}
     if not charge: unfound['spike charge'] = NOT_FOUND
-    usual = one_of(effects.plays(sorted((game_path(path) for path in effects.packages if re.search(BANNER_NAME, path, re.I)), key=lambda name: (len(name), name))))
+    usual = kills_of(effects, sorted((game_path(path) for path in effects.packages if re.search(BANNER_NAME, path, re.I)), key=lambda name: (len(name), name)))
     def kill(label, slug, made):
         for number, event in made.items(): clips[f'{slug}-{number}'] = {'place': ('kills', label, str(number)), 'first': [(event, 0.0)], 'third': [], 'most': 1}
     if isinstance(usual, str): unfound['kill sound'] = usual
     else: kill('plain', 'kill', usual)
     for skin in dressed(wanted):
-        worn, _ = worn_class(effects, skin['skin'], skin['level']); banner = worn and effects.link(worn, 'KillBannerData'); made = one_of(effects.plays([banner])) if banner else None
+        worn, _ = worn_class(effects, skin['skin'], skin['level']); banner = worn and effects.link(worn, 'KillBannerData'); made = kills_of(effects, [banner]) if banner else None
         if isinstance(made, dict) and made != usual: kill(skin['level'], short(skin['level']) + '-kill', made)
         elif isinstance(made, str): unfound['kill sound ' + skin['level'].rsplit('/', 1)[-1].removesuffix('_PrimaryAsset')] = made
         else: plain.append(skin['level'])
