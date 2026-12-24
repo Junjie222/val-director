@@ -60,6 +60,20 @@ def rpc(kind="play", time=100, actor=100, component=201, channel=5, **fields):
 
 
 class RecordedEffectsTests(unittest.TestCase):
+    def test_recorded_ability_resource_counts_follow_the_ability_actor(self):
+        def count(time, actor, payload):
+            return {"type": "export_group_received", "time_ms": time, "actor_net_guid": actor, "packet_id": time, "payload": payload,
+                    "export_group_path": "/Script/ShooterGame.BlueprintResourceVisualizationComponent"}
+        knives = lifetime(time=5, actor=600) | {"replication_class_path": "/Game/Characters/Fixture/S0/Ability_X/Ability_Fixture_X"}
+        gun = lifetime(time=5, actor=700) | {"replication_class_path": "/Game/Equippables/Guns/Test/Test"}
+        rows = [lifetime(), knives, gun, rpc("oneshot", 10, EffectContainerPackagePath=PACKAGE), count(20, 600, {"Ammo": 5, "MaxAmmo": 5}),
+                count(30, 600, {}), count(40, 600, {"Ammo": 4}), count(50, 600, {"Ammo": 4}), count(60, 600, {"Ammo": -1}),
+                count(2000, 600, {"Ammo": 3}), count(70, 700, {"Ammo": 9}), count(80, 600, {"Ammo": 0}),
+                rpc("oneshot", 2000, EffectContainerPackagePath=PACKAGE)]
+        layer, report = reduce_recorded_effects(rows, roster())
+        self.assertEqual([tuple(row.values()) for row in layer["resources"]], [(20, 600, 5, 5), (40, 600, 4, 5), (80, 600, 0, 5)])
+        self.assertEqual([report["counts"][key] for key in ("effects", "resources", "invalid_resource_rows", "outside_replay_time")], [1, 3, 2, 1])
+
     def test_only_exact_package_identity(self):
         rows = [lifetime(),
                 rpc("oneshot", 10, EffectContainerPackagePath=PACKAGE),

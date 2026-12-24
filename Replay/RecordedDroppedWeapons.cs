@@ -18,6 +18,8 @@ sealed class RecordedDroppedWeapons
  }
  readonly DroppedWeaponData data;
  readonly Func<string,string?,(RecordedPlayers.Part[]? Parts,string? Key,string Status)>? weaponParts;
+ // Adds what a gun wears (its buddy) to its parts: weapon id, time, parts.
+ internal Func<int,long,RecordedPlayers.Part[],RecordedPlayers.Part[]>? Dress {get;init;}
  readonly Dictionary<string,CachedActor> activeMeshes=new(StringComparer.Ordinal);
  long poseTime=long.MinValue,meshTime=long.MinValue;IReadOnlyList<Pose> poses=[];IReadOnlyList<WorldPart> meshes=[];
  internal int ActiveActorCacheCount=>activeMeshes.Count;
@@ -75,6 +77,7 @@ sealed class RecordedDroppedWeapons
    if(!activeMeshes.TryGetValue(actor.Id,out var cached)||cached.ClassPath!=classPath||cached.CosmeticKey!=key)
    {
     var selected=weaponParts(classPath,key);if(selected.Parts is not {Length:>0} parts){LastMissingMeshes++;continue;}
+    if(Dress is not null&&actor.EquippableAt(time) is { } weapon)parts=Dress(weapon,time,parts);
     cached=new(){ClassPath=classPath,CosmeticKey=key,AssetKey=data.ReplaySha256+"|"+classPath+"|"+(key??"default")+"|"+selected.Status,Status=selected.Status,Parts=parts};activeMeshes[actor.Id]=cached;
    }
    if(cached.World.Length==0||cached.Transform!=pose.Transform)

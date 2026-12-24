@@ -72,6 +72,16 @@ static class PreparationIdleChecks
     }
     finally{releaseFirst.Set();await firstExited.Task.WaitAsync(TimeSpan.FromSeconds(3));}
    }
+   // An installed pack from an older version: used as it is, until its replay is prepared again.
+   options=Options("prepare-again");
+   options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,InventoryProvider=()=>inventory,IsInstalledReplaySha=_=>true};
+   using(var service=new ReplayPreparationService(options,new ReadyWorker()))
+   {
+    var published=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);service.Published+=(_,_)=>published.TrySetResult();await Start(service,options);await service.RefreshAsync();
+    var item=service.Snapshot.Items.Single();check("An installed replay is not prepared by itself",item is{State:ReplayPreparationState.Ready,Stage:"installed"}&&!published.Task.IsCompleted);
+    service.PrepareAgain(item.SourcePath,item.Sha256!);await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    check("Prepare again prepares an installed replay with this version",service.Snapshot.Items.Single() is{State:ReplayPreparationState.Ready,Stage:not "installed"}&&File.Exists(Path.Combine(options.WorkspaceRoot!,"prepared-replays","records",item.Sha256+"-"+service.ToolVersion+".json")));
+   }
   }
   finally{serviceField.SetValue(null,previous);}
  }

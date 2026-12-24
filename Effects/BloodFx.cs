@@ -22,7 +22,7 @@ static class BloodFx
   var pelvis=players.BoneFrameAt(k.Victim,k.TimeMs+900,"Pelvis")?.Origin??match.Sample(k.Victim,k.TimeMs)?.NativeRootCm;
   if(pelvis is { } p&&rays.Hit(p+new Vector3D(0,0,40),new(0,0,-1),260) is { } floor&&floor.Normal.Z>.6){pool=p+new Vector3D(0,0,40-floor.Distance);poolN=floor.Normal;}
   Point3D? splat=null;Vector3D splatN=default;var distance=double.PositiveInfinity;
-  if(match.Sample(k.Killer,k.TimeMs) is { } killer&&match.Sample(k.Victim,k.TimeMs-30) is { } victim)
+  if(k.Killer>=0&&match.Sample(k.Killer,k.TimeMs) is { } killer&&match.Sample(k.Victim,k.TimeMs-30) is { } victim)
   {
    var eye=killer.NativeRootCm+new Vector3D(0,0,60);var chest=victim.NativeRootCm+new Vector3D(0,0,35);var dir=chest-eye;
    if(dir.Length>1){dir.Normalize();if(rays.Hit(chest,dir,MaxReachM*100) is { } wall){distance=wall.Distance;splat=chest+dir*distance;splatN=wall.Normal;}}
@@ -38,7 +38,7 @@ static class BloodFx
   {
    var reach=cfg.BloodSplatterReachM*100;
    if(!ReferenceEquals(boundRays,rays)||!ReferenceEquals(boundPack,ReplayPacks.Active)){placed.Clear();boundRays=rays;boundPack=ReplayPacks.Active;}
-   foreach(var k in match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))
+   foreach(var k in match.Deaths.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))
    {
     if(!placed.TryGetValue((k.Victim,k.TimeMs),out var at))placed[(k.Victim,k.TimeMs)]=at=Place(rays,match,players,k);
     var s=(timeMs-k.TimeMs)/1000d;var fade=1-Smooth(LifeS(cfg)-FadeS,LifeS(cfg),s);var amount=cfg.BloodAmount;

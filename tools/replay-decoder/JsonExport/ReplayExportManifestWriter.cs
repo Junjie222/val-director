@@ -133,6 +133,19 @@ internal sealed class ReplayExportManifestWriter
         }
 
         writer.WriteEndArray();
+        // Not a diagnostic: the match stays usable, and a consumer must treat these fields as not recorded.
+        writer.WriteStartArray("dropped_optional_fields");
+        foreach (var field in result.DroppedFields)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("export_group_path", field.ExportGroupPath);
+            writer.WriteString("field_name", field.FieldName);
+            writer.WriteString("message", field.Message);
+            writer.WriteNumber("time_seconds", field.TimeSeconds);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteCounts(Utf8JsonWriter writer, ReplayExportStatistics statistics)

@@ -28,6 +28,8 @@ IDENTITY = (0.0, 0.0, 0.0, 1.0)
 CODES = {'Doublesniper': 'DoubleSniper'}  # folder name -> the app's weapon code, where they differ
 ARMS_SKELETON = 'Characters/_Core/1P/Models/FP_Core_Skeleton'
 GUN_SKELETON = 'Equippables/Guns/_Core/Models/GN_Core_Skeleton'
+SCOPED = 'Equippables/Guns/_Core/Gun_Sniper'  # weapons derived from it show the picture of a scope towards the end of the aim
+HIP_FOV = 103.0  # the game's horizontal field of view from the hip; a zoom divides it
 MOVE_SLOTS = ('RunAnimSlot1P', 'CrouchWalkAnimSlot1P', 'WalkAnimSlot1P')
 GUN_MOVE_SLOTS = ('RunAnimSlotGun1P', 'CrouchWalkAnimSlotGun1P', 'WalkAnimSlotGun1P')
 STATE_NAMES = {'equip': ('Equip',), 'fire': ('Fire', 'FireAdd', 'Attack1'), 'reload': ('Reload',)}
@@ -219,6 +221,22 @@ class Stage:
         if omitted: record['omitted_materials'] = omitted
         return record
 
+    def scope_picture(self, root, name, relative, own=()):
+        """{'picture', 'mask', 'clip'} of the flat card a player looks through while the zoom of a scoped weapon is complete, or None. The
+        card's material is cut out: the blue channel of its AEM picture says where it is solid. own names the weapon's scope material, for a
+        card whose mesh names none."""
+        source = root / 'export' / (CONTENT + name + '.glb')
+        if not source.is_file(): return None
+        definitions = {path.stem: path for path in (root / 'export').rglob('*.json')}
+        for material in [*(item.get('name', '') for item in glb_document(source).get('materials', [])), *own]:
+            path = definitions.get(material); definition = load(path) if path else {}; textures = definition.get('Textures') or {}; parameters = definition.get('Parameters') or {}
+            files = [root / 'export' / (CONTENT + key + '.png') if key else None for key in (package(textures.get(role)) for role in ('Albedo', 'AEM'))]
+            if parameters.get('BlendMode') != 1 or not all(file and file.is_file() for file in files): continue
+            clip = ((parameters.get('Properties') or {}).get('BasePropertyOverrides') or {}).get('OpacityMaskClipValue')
+            return {'picture': self.copy(files[0], relative + '.png'), 'mask': self.copy(files[1], relative + '-mask.png'), 'clip': clip if isinstance(clip, (int, float)) and 0 < clip < 1 else 1 / 3,
+                    'source_package': CONTENT + name}
+        return None
+
     # ---- clips -------------------------------------------------------------------------------------------------------------
     def pack(self, target, key):
         """Appends one sequence's frames to the binary once and returns its record."""
@@ -237,11 +255,12 @@ class Stage:
             if norm < .5 or max(abs(values[at + 7]), abs(values[at + 8]), abs(values[at + 9])) < 1e-6: reliable[(at // FLOATS) % count] = False
             elif abs(norm - 1) >= .01: unit = False
         self.check('clip_values_finite_and_unit', unit and all(math.isfinite(value) for value in values), key)
-        additive = bool(document.get('IsAdditive')); reference = None
+        additive = bool(document.get('IsAdditive')); reference, own = None, False
         if additive:
-            reference_key = package(document.get('RefPoseSeq'))
-            reference = self.pack(target, reference_key) if reference_key in store.records else None
-            if self.check('additive_reference_in_export', reference is not None, key):
+            reference_key = package(document.get('RefPoseSeq')); own = reference_key.lower() == key.lower() if reference_key else False
+            self.packed[target, key] = None  # two clips that name each other end here
+            reference = {'name': document['Name'], 'keyed': bits(keyed), 'reliable': bits(reliable)} if own else self.pack(target, reference_key) if reference_key in store.records else None
+            if self.check('additive_reference_in_export', reference is not None, key) and not own:  # a clip measured from its own frame has the same base in both
                 modes = store.skeleton.get('BoneTranslationRetargeting') or ['Animation'] * count
                 # Inside an additive clip a base bone without keys in the reference pose is given an identity rotation (and a zero
                 # translation where the bone takes its translation from the animation); that only matters where the bind pose differs.
@@ -257,7 +276,7 @@ class Stage:
         record = {'name': document['Name'], 'byte_offset': offset, 'frames': frames, 'length': length, 'rate': (frames - 1) / length if frames > 1 else 0.0,
                   'bones': names, 'keyed': bits(keyed), 'reliable': bits(reliable), 'additive': additive, 'reference': reference['name'] if reference else None,
                   'reference_frame': int(document.get('RefFrameIndex') or 0), 'source_path': document['SourcePath'], 'source_sha256': store.hashes.get(node['File']),
-                  'skeleton': document['SkeletonPath'], 'additive_type': document.get('AdditiveAnimType'), '_reference': package(document.get('RefPoseSeq')) if reference else None}
+                  'skeleton': document['SkeletonPath'], 'additive_type': document.get('AdditiveAnimType'), '_reference': (key if own else reference_key) if reference else None}
         self.packed[target, key] = record
         return record
 
@@ -305,14 +324,29 @@ class Stage:
                 if rows: result[state] = effects(rows[0]['Properties'], key); break
         return result
 
+    def zoom(self, class_name):
+        """{'zoom_levels': [{'world_fov', 'first_person_fov'}], 'scope_from'} from a weapon's zoom component, nearest class first; {} for a
+        weapon that cannot aim. scope_from (0 to 1) is how far the zoom has come when the picture of a scope takes the weapon's place."""
+        layers = self.classes.named(class_name, 'ZoomMultiplier_GEN_VARIABLE'); number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+        steps = next((layer['ZoomLevelInfo'] for layer in layers if layer.get('ZoomLevelInfo')), None) or []
+        if not steps or not all(isinstance(step, dict) and number(step.get('Multiplier')) and 1 <= step['Multiplier'] <= 50 for step in steps): return {}
+        found = {'zoom_levels': [dict(world_fov=HIP_FOV / step['Multiplier'], **({'first_person_fov': float(step['Fov1P'])} if number(step.get('Fov1P')) and step['Fov1P'] > 1 and not step.get('bUseDefaultFov1P') else {})) for step in steps]}
+        if SCOPED in self.classes.chain(class_name):
+            share = next((settings['CosmeticZoomInTriggerPercent'] for settings in (layer.get('ZoomTransitionSettings') or {} for layer in layers) if number(settings.get('CosmeticZoomInTriggerPercent'))), None)
+            if share is not None and 0 < share <= 1: found['scope_from'] = float(share)
+        return found
+
     def weapon(self, name, row):
         code = CODES.get(name, name); mesh = row['mesh'][:-len('.uasset')]; root = self.meshes.get(name)
         if not self.check('weapon_mesh_exported', root is not None and (root / 'export' / (CONTENT + mesh + '.glb')).is_file(), name): return None, None
         candidates = [path[:-len('.uasset')] for path in row['classes'] if 'CharacterAnims1P' in ((self.classes.default_object(path[:-len('.uasset')]) or {}).get('Properties') or {})]
         if not self.check('one_weapon_class_with_animation_slots', len(candidates) == 1, name): return None, None
         class_name = candidates[0]
-        record = dict(code=code, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []
+        record = dict(code=code, class_path='/Game/' + class_name, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []  # class_path: how a replay names a gun on the ground
+        record.update(self.zoom(class_name))
         self.check('weapon_has_a_textured_material', bool(record['materials']), name)
+        for card in row.get('scope_pictures') or []:
+            if picture := self.scope_picture(root, card[:-len('.uasset')], f'attachments/{code}-scope', [Path(path).stem for path in row.get('scope_materials') or []]): record['scope_picture'] = picture
         parts = {path[:-len('.uasset')] for path in row['parts']}; static_magazine = False
         nodes = {(node.get('Properties') or {}).get('InternalVariableName'): node['Properties'] for owner in self.classes.chain(class_name) for node in self.classes.objects(owner) if node.get('Type') == 'SCS_Node'}
         for component in ('Magazine_1P', 'SecondaryMagazine_1P'):

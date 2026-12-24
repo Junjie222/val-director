@@ -22,11 +22,17 @@ internal static class AbilityViewmodels
 {
  internal sealed record Layer(string Target,string Clip,double Seconds,double Weight,string[] BoneFilter);
  internal sealed record Pose(string ArmsReference,string? ArmsIdle,double IdleSeconds,string? ArmsRun,string? ArmsWalk,string? ArmsCrouchWalk,string? GunBase,double GunBaseSeconds,bool GunBaseLoops,string? GunRun,IReadOnlyList<Layer> Layers,string[] HiddenComponents,string Phase,string Evidence)
- {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}internal int? ResourceCount{get;init;}}
+ {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}internal int? ResourceCount{get;init;}
+  // The hands of a gun looked through its sight, and how they walk and run then; null for everything that is not aimed.
+  internal string? ArmsAim{get;init;}internal string? ArmsAimRun{get;init;}internal string? ArmsAimWalk{get;init;}internal string? ArmsAimCrouchWalk{get;init;}}
  internal sealed record Segment(string Clip,double StartPos,double AnimStart,double AnimEnd,double Rate);
  internal sealed record Section(string Name,string Next,double Time);
  internal sealed record Montage(string Fxc,string Target,string Name,double Length,double RateScale,double PlayRate,double BlendIn,double BlendOut,bool AutoBlendOut,bool StopWithEffect,Segment[] Segments,Section[] Sections,string[] BoneFilter){internal double StartTime{get;init;}internal double[] MotionDirections{get;init;}=[];}
- internal sealed record Ability(string EquipmentClass,string Agent,string Library,IReadOnlyDictionary<string,string> Slots,Montage[] Montages,string? Rig,(string Component,string Fxc)[] Hides,Particle[] Particles);
+ internal sealed record Ability(string EquipmentClass,string Agent,string Library,IReadOnlyDictionary<string,string> Slots,Montage[] Montages,string? Rig,(string Component,string Fxc)[] Hides,Particle[] Particles)
+ {
+  // The set says that this ability holds a thing it could not make.
+  internal bool ThingMissing{get;init;}
+ }
  // A 1P particle component: its system, the socket it rides (arms, 1P mesh or camera) and its relative transform, in UE terms.
  internal sealed record Particle(string Fxc,string Component,string System,string Target,string? Bone,double[] SocketQ,double[] SocketT,double[] SocketS,double[] RelQ,double[] RelT,double[] RelS);
  internal sealed record HandEffect(Particle Spec,long PlayMs,long? StopMs,bool Continuous);
@@ -37,48 +43,38 @@ internal static class AbilityViewmodels
   internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
  }
  internal sealed record Surface(Vector3 Emission,bool Additive,string Evidence);
- static readonly object gate=new();static AbilityViewmodels.Data? bundled;static string? loadedDirectory;
+ static readonly object gate=new();static AbilityViewmodels.Data? bundled;static string? loadedDirectory;const string ListFile="ability-pov/ability-pov.json";
  static readonly ConditionalWeakTable<System.Windows.Media.Media3D.Material,Surface> surfaces=new();
- internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"ability-pov");
- internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPovPatchUsable;
+ internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPatchCompatible;
  internal static bool FxEnabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF")!="1";
- internal static bool Available
- {
-  get
-  {
-   var directory=NativeVfx.DataDirectory;
-   return NativeVfx.IsAbilityPovPatchUsable(directory)&&File.Exists(Path.Combine(directory,"ability-pov","ability-pov.json"));
-  }
- }
+ internal static bool Available=>EffectSets.FolderOf(ListFile) is not null;
  internal sealed class Data
  {
   internal required JsonDocument Document;internal required byte[] Animation;internal required IReadOnlyDictionary<string,Ability> Abilities;internal required IReadOnlyList<Effect> Effects;internal required IReadOnlyDictionary<string,double> RateScales;
+  // Where a rig's files are (by its code), and the other game version an ability was made from (by equipment class; absent = the match's own).
+  internal IReadOnlyDictionary<string,string> Folders{get;init;}=new Dictionary<string,string>();internal IReadOnlyDictionary<string,string> OtherVersion{get;init;}=new Dictionary<string,string>();
   internal JsonElement Root=>Document.RootElement;
  }
  // A bundle whose ability data fails its pins or schema leaves the layer off (LoadFailure says why); the POV keeps working.
  internal static string? LoadFailure{get;private set;}
  internal static Data? Load()
  {
-  var directory=NativeVfx.DataDirectory;
-  if(!NativeVfx.IsAbilityPovPatchUsable(directory))return null;
+  var folders=EffectSets.FoldersOf(ListFile);if(folders.Count==0)return null;
+  // The app's own match keeps every ability of its bundle; any other match loads the abilities of its agents only.
+  var roster=ReplayPacks.Active.BuiltIn?null:EffectSets.Current.Roster;var key=string.Join('|',folders)+"#"+(roster is null?"*":string.Join(',',roster.Order(StringComparer.OrdinalIgnoreCase)));
   lock(gate)
   {
-   if(string.Equals(loadedDirectory,directory,StringComparison.OrdinalIgnoreCase))return bundled;
-   loadedDirectory=directory;bundled=null;LoadFailure=null;
-   var povDirectory=Path.Combine(directory,"ability-pov");
-   if(!File.Exists(Path.Combine(povDirectory,"ability-pov.json")))return null;
-   try{return bundled=ReadBundle(directory,povDirectory);}catch(Exception error)when(error is InvalidDataException or IOException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure=error.Message;return null;}
+   if(string.Equals(loadedDirectory,key,StringComparison.OrdinalIgnoreCase))return bundled;
+   loadedDirectory=key;bundled=null;LoadFailure=null;var library=new PovLibrary(roster);
+   foreach(var folder in folders)try{library.Add(folder);}catch(Exception error)when(error is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure??=error.Message;}
+   if(library.Empty)return null;
+   try{return bundled=Read(library);}catch(Exception error)when(error is InvalidDataException or IOException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure=error.Message;return null;}
   }
  }
- static Data ReadBundle(string directory,string povDirectory)
+ internal static Data Read(PovLibrary library)
  {
   {
-   // Hash-pinned by the bundle's own manifest (the same self-describing manifest NativeVfx checks for native-vfx.json).
-   using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"manifest.json")));
-   var pinned=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var f in manifest.RootElement.GetProperty("files").EnumerateArray())pinned.TryAdd(f.GetProperty("file").GetString()!,f.GetProperty("sha256").GetString()!);
-   byte[] Read(string name){var bytes=File.ReadAllBytes(Path.Combine(povDirectory,name));if(!pinned.TryGetValue("ability-pov/"+name,out var want)||Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=want)throw new InvalidDataException("Ability viewmodel data changed after bundling: "+name);return bytes;}
-   var doc=JsonDocument.Parse(Read("ability-pov.json"));var root=doc.RootElement;if(root.GetProperty("schema").GetString()!="mvm-ability-pov-2")throw new InvalidDataException("Ability viewmodel schema changed.");
-   var bin=Read(root.GetProperty("animation_binary").GetProperty("file").GetString()!);if(bin.Length<16||!bin.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)||bin.Length%4!=0)throw new InvalidDataException("Ability viewmodel clip binary is invalid.");
+   var (doc,bin)=library.Build();var root=doc.RootElement;
    static string[] Strings(JsonElement e)=>e.ValueKind==JsonValueKind.Array?e.EnumerateArray().Select(x=>x.GetString()!).ToArray():[];
    static double[] D(JsonElement e,string name,params double[] fallback)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.Array?v.EnumerateArray().Select(x=>x.GetDouble()).ToArray():fallback;
    var abilities=new Dictionary<string,Ability>(StringComparer.Ordinal);
@@ -95,14 +91,18 @@ internal static class AbilityViewmodels
      return new Particle(p.GetProperty("fxc").GetString()!,p.GetProperty("component").GetString()!,p.GetProperty("particle").GetString()!,p.GetProperty("target").GetString()!,sk.ValueKind==JsonValueKind.Object?sk.GetProperty("bone").GetString():null,
       D(sk,"rotation_ue_quat",0,0,0,1),D(sk,"translation_ue_cm",0,0,0),D(sk,"scale",1,1,1),D(rel,"rotation_ue_quat",0,0,0,1),D(rel,"translation_ue_cm",0,0,0),D(rel,"scale",1,1,1));}).ToArray():[];
     if(particles.Any(p=>p.Target is not("arms" or "gun" or "camera")||p.Target!="camera"&&p.Bone is null||p.Target=="gun"&&rig is null))throw new InvalidDataException("Ability viewmodel particle attachment is invalid.");
-    var ability=new Ability(a.GetProperty("equipment_class").GetString()!,a.GetProperty("agent").GetString()!,a.GetProperty("library").GetString()!,a.GetProperty("slots").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!,StringComparer.Ordinal),montages,rig,hides.ToArray(),particles);
+    var ability=new Ability(a.GetProperty("equipment_class").GetString()!,a.GetProperty("agent").GetString()!,a.GetProperty("library").GetString()!,a.GetProperty("slots").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!,StringComparer.Ordinal),montages,rig,hides.ToArray(),particles){ThingMissing=a.TryGetProperty("mesh_missing",out var lost)&&lost.ValueKind==JsonValueKind.True};
     if(montages.Any(m=>m.Length<=0||m.Segments.Length==0||m.Sections.Length==0)||!ability.Slots.ContainsKey("arms_reference"))throw new InvalidDataException("Ability viewmodel montage data is incomplete: "+ability.EquipmentClass);abilities.Add(ability.EquipmentClass,ability);
    }
-   var effects=root.GetProperty("recorded_effects").EnumerateArray().Select(e=>new Effect(e.GetProperty("character_guid").GetInt32(),e.GetProperty("fxc").GetString()!,e.GetProperty("play_ms").GetInt64(),e.GetProperty("stop_ms").ValueKind==JsonValueKind.Number?e.GetProperty("stop_ms").GetInt64():null,e.GetProperty("continuous").GetBoolean())).OrderBy(e=>e.PlayMs).ToArray();
+   var effects=(root.TryGetProperty("recorded_effects",out var recorded)&&recorded.ValueKind==JsonValueKind.Array?recorded.EnumerateArray():default).Select(e=>new Effect(e.GetProperty("character_guid").GetInt32(),e.GetProperty("fxc").GetString()!,e.GetProperty("play_ms").GetInt64(),e.GetProperty("stop_ms").ValueKind==JsonValueKind.Number?e.GetProperty("stop_ms").GetInt64():null,e.GetProperty("continuous").GetBoolean())).OrderBy(e=>e.PlayMs).ToArray();
    var rates=root.GetProperty("clips").EnumerateArray().GroupBy(c=>c.GetProperty("name").GetString()!).ToDictionary(g=>g.Key,g=>g.First().TryGetProperty("rate_scale",out var rs)&&rs.ValueKind==JsonValueKind.Number?rs.GetDouble():1,StringComparer.Ordinal);
-   return new Data{Document=doc,Animation=bin,Abilities=abilities,Effects=effects,RateScales=rates};
+   return new Data{Document=doc,Animation=bin,Abilities=abilities,Effects=effects,RateScales=rates,Folders=library.Rigs,OtherVersion=library.OtherVersion};
   }
  }
+ // The held things that cannot be drawn, by the library code of their hands: not made, or their files cannot be read. An ability that
+ // holds nothing (an arms-only cast) is not one of them.
+ internal static HashSet<string> Itemless(IEnumerable<Ability> abilities,Func<string,bool> loaded,IEnumerable<string> failed)
+  =>[..abilities.Where(a=>a.ThingMissing||a.Rig is { } rig&&!loaded(rig)).Select(a=>a.Library),..failed.Where(code=>!loaded(code))];
  internal static bool Supports(string equipmentClass)=>Enabled&&Load() is { } d&&d.Abilities.ContainsKey(equipmentClass);
  // Native clips are replay-independent, but FXC play/stop observations are not.
  // The original bundle embeds Pearl's edges; another replay must provide its own
@@ -187,6 +187,7 @@ internal static class AbilityViewmodels
   }
   return result;
  }
+ internal static Pose WithAim(Pose pose,IReadOnlyDictionary<string,string> slots){string? S(string key)=>slots.GetValueOrDefault(key);return pose with{ArmsAim=S("arms_aim"),ArmsAimRun=S("arms_aim_run"),ArmsAimWalk=S("arms_aim_walk"),ArmsAimCrouchWalk=S("arms_aim_crouch_walk")};}
  internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment,IReadOnlyList<Effect>? recordedEffects=null)
  {
   if(!Enabled||Load() is not { } data||!data.Abilities.TryGetValue(equipment.ClassName,out var ability))return null;
@@ -216,11 +217,11 @@ internal static class AbilityViewmodels
   var top=instances.Where(i=>!i.Ended&&i.Weight>0&&i.Target=="arms").OrderBy(i=>i.StartMs).LastOrDefault();var phase=top is null?"idle":top.Montage;
   var evidence="Native 1P montages from recorded owner FXC play/stop edges ("+string.Join(", ",instances.Select(i=>i.Montage+"@"+i.StartMs+(i.StopMs is { } s?"-"+s:"")))+"); native BlendIn/BlendOut and sections; CDO idle/gait slots; "
    +"INFERRED: default attach socket, bow hold state after the draw montage, slot bone filters, arrow hidden from recorded release, particle attach targets; look aim offset, hand IK, anim-graph states and string-to-hand ModifyBone not evaluated";
-  if(NativeVfx.NearPatchBuild(NativeVfx.DataDirectory) is { } builtFor)evidence+="; ability library built for "+builtFor+" and not compared with this replay's patch";
+  if(data.OtherVersion.TryGetValue(ability.EquipmentClass,out var builtFor))evidence+="; ability library built for "+builtFor+" and not compared with this replay's patch";
   if(resourceCount is not null)evidence+="; replicated dagger resource count="+resourceCount+"; INFERRED numbered floating knife visibility from native ThrowFXCArray/socket order; native visibility bytecode unavailable";
   if(ability.Montages.Any(m=>m.MotionDirections.Length>0))evidence+="; INFERRED native directional montage selection from recorded root displacement and owner view yaw; no dash-direction wire byte recovered";
   var pose=new Pose(ability.Slots["arms_reference"],S("arms_idle"),held*Rate(S("arms_idle")),S("arms_run"),S("arms_walk"),S("arms_crouch_walk"),gunBase,gunSeconds,gunLoops,S("gun_run"),layers,hidden,phase,evidence){Effects=effects,BaseSeconds=held*Rate(ability.Slots["arms_reference"]),ResourceCount=resourceCount};
-  return new(ability.Library,phase,equipment.StartMs,false,evidence){Layered=pose};
+  return new(ability.Library,phase,equipment.StartMs,false,evidence){Layered=WithAim(pose,ability.Slots)};
  }
  // Reviewed in the viewmodel (ability-pov review sheets): native 1P particle systems and emitter materials whose material graph is not
  // translated well enough to show a hand's width from the lens. They are left out rather than approximated; each reason is the finding.

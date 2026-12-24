@@ -158,7 +158,13 @@ public class FieldPayloadParser
             DecodedPayloadResult result;
             var wasDecoded = true;
 
-            if (rpcFunction.Decoder is not null)
+            if (rpcFunction.Optional && (rpcFunction.Decoder is not null || rpcFunction.FunctionGroup is { Enabled: true }))
+            {
+                if (DecodeOptionalRpc(rpcPayload, rpcFunction, handle, ref context) is not { } optional)
+                    continue;
+                result = optional;
+            }
+            else if (rpcFunction.Decoder is not null)
             {
                 result = rpcFunction.Decoder.Decode(ref context, rpcPayload);
                 EnsureRpcPayloadConsumed(rpcPayload, rpcFunction.Name, handle);
@@ -194,6 +200,41 @@ public class FieldPayloadParser
 
         return invocations;
     }
+
+    private DecodedPayloadResult? DecodeOptionalRpc(
+        FBitArchive payload,
+        BoundRpcFunction function,
+        int handle,
+        ref FieldDecodeContext context)
+    {
+        var (path, categories, capture) = (context.ExportGroupPath, context.Categories, context.CaptureDiagnosticFields);
+        if (context.Diagnostics?.IsDropped(path, function.Name) == true) return null;
+        var outer = context.Diagnostics?.BeginOptional() ?? default;
+        DecodedPayloadResult? result = null;
+        string? failure = null;
+        try
+        {
+            result = function.Decoder is { } decoder
+                ? decoder.Decode(ref context, payload)
+                : ParseRepLayoutProperties(payload, function.FunctionGroup!, ref context, readPropertyChecksum: true);
+            EnsureRpcPayloadConsumed(payload, function.Name, handle);
+        }
+        catch (Exception exception) when (IsUnreadable(exception))
+        {
+            failure = exception.Message;
+        }
+
+        var warning = context.Diagnostics?.EndOptional(outer);
+        failure ??= warning;
+        if (failure is null) return result;
+        context.Diagnostics?.Drop(path, function.Name, failure, context.CurrentTimeSeconds);
+        (context.FieldName, context.Categories, context.CaptureDiagnosticFields) = (function.Name, categories, capture);
+        return null;
+    }
+
+    // What a wrong layout guess can raise. Limits of the caller and faults of this parser still end the traversal.
+    private static bool IsUnreadable(Exception exception) =>
+        exception is ArchiveReadException or OverflowException or InvalidOperationException or InvalidReplayDataException;
 
     private bool ParseProperty(
         FBitArchive payload,
@@ -232,16 +273,26 @@ public class FieldPayloadParser
             return false;
         }
 
-        var fieldPayload = payload.ReadSubArchive((int)payloadBits);
-        var decodedValue = fieldBinding.Decoder.Decode(ref context, fieldPayload);
-        if (!fieldPayload.AtEnd)
+        if (fieldBinding.Optional && context.Diagnostics?.IsDropped(context.ExportGroupPath, context.FieldName) == true)
         {
-            fieldPayload.EnsureFullyConsumed($"field '{fieldBinding.Name}' (handle {handle})");
+            payload.SkipBits(payloadBits);
+            return false;
+        }
+
+        var fieldPayload = payload.ReadSubArchive((int)payloadBits);
+        DecodedFieldValue decodedValue;
+        if (fieldBinding.Optional)
+        {
+            if (!TryDecodeOptional(fieldPayload, fieldBinding, handle, payloadObject, ref context, out decodedValue))
+                return false;
+        }
+        else
+        {
+            decodedValue = DecodeField(fieldPayload, fieldBinding, handle, payloadObject, ref context);
         }
 
         if (decodedValue.HasValue)
         {
-            DecodedValueAssigner.Assign(payloadObject, fieldBinding, decodedValue);
             decodedFieldCount++;
             diagnosticFields?.Add(new DecodedReplayField(
                 handle,
@@ -251,6 +302,54 @@ public class FieldPayloadParser
                 decodedValue));
         }
 
+        return false;
+    }
+
+    private static DecodedFieldValue DecodeField(
+        FBitArchive fieldPayload,
+        in FieldBinding fieldBinding,
+        int handle,
+        object payloadObject,
+        ref FieldDecodeContext context)
+    {
+        var decodedValue = fieldBinding.Decoder!.Decode(ref context, fieldPayload);
+        if (!fieldPayload.AtEnd)
+        {
+            fieldPayload.EnsureFullyConsumed($"field '{fieldBinding.Name}' (handle {handle})");
+        }
+
+        if (decodedValue.HasValue && context.Diagnostics?.OptionalFailed != true)
+            DecodedValueAssigner.Assign(payloadObject, fieldBinding, decodedValue);
+        return decodedValue;
+    }
+
+    private static bool TryDecodeOptional(
+        FBitArchive fieldPayload,
+        in FieldBinding fieldBinding,
+        int handle,
+        object payloadObject,
+        ref FieldDecodeContext context,
+        out DecodedFieldValue decodedValue)
+    {
+        // A nested layout moves these two while it reads, and does not restore them when it fails.
+        var (name, categories) = (context.FieldName, context.Categories);
+        var outer = context.Diagnostics?.BeginOptional() ?? default;
+        string? failure = null;
+        decodedValue = default;
+        try
+        {
+            decodedValue = DecodeField(fieldPayload, fieldBinding, handle, payloadObject, ref context);
+        }
+        catch (Exception exception) when (IsUnreadable(exception))
+        {
+            failure = exception.Message;
+        }
+
+        var warning = context.Diagnostics?.EndOptional(outer);
+        failure ??= warning;
+        if (failure is null) return true;
+        context.Diagnostics?.Drop(context.ExportGroupPath, name, failure, context.CurrentTimeSeconds);
+        (context.FieldName, context.Categories) = (name, categories);
         return false;
     }
 

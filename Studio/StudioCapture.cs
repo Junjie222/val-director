@@ -4,11 +4,11 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [parts] [replay.vrf of a prepared match]; parts: [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour|play|aim[=gun+gun]|movie[=seconds], or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
-static class StudioCapture
+static partial class StudioCapture
 {
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
  public static async Task RunAsync(string root,long timeMs,string mode="ui",string? replayPath=null)
@@ -63,6 +63,9 @@ static class StudioCapture
    if(parts.Contains("animations"))await Animations(w,root,Shot,timeMs,report);
    if(parts.Contains("editing"))await KeyEditing(w,Shot,timeMs,report);
    if(parts.Contains("clips"))await RenderedClips(w,root,timeMs,report);
+   if(parts.Contains("play"))await WholeMatch(w,Shot,report);
+   if(parts.FirstOrDefault(p=>p=="aim"||p.StartsWith("aim="))is { } aim)await Aimed(w,root,aim.Split('=').ElementAtOrDefault(1),report);
+   if(parts.FirstOrDefault(p=>p=="movie"||p.StartsWith("movie="))is { } movie)await Movie(w,timeMs,movie.Split('=').ElementAtOrDefault(1),report);
    if(parts.FirstOrDefault(p=>p=="tour"||p.StartsWith("tour="))is { } tour)await StudioTour.RunAsync(w,root,timeMs,tour.Split('=').ElementAtOrDefault(1),report);
    if(mode=="photographic-finish")
    {

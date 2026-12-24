@@ -6,6 +6,7 @@ namespace ValorantMvm;
 // The caller selects the Haven pack before running this check.
 internal static class HavenIsoPresentationVerification
 {
+ internal const string HavenReplaySha256="bd16ef1952fa90771513dca590873197b05d03986731677dff6a3b31ca480946";
  internal static int Run(string output)
  {
   if(File.Exists(output)||Directory.Exists(output))throw new IOException("Refusing to overwrite Haven Iso verification output.");
@@ -13,7 +14,7 @@ internal static class HavenIsoPresentationVerification
   var passed=false;string? failure=null;
   try
   {
-   Check(ReplayPacks.Active.ReplaySha256==HavenIsoPresentation.ReplaySha256,"Actual Haven replay identity");
+   Check(ReplayPacks.Active.ReplaySha256==HavenReplaySha256,"Actual Haven replay identity");
    var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();var entries=HavenIsoPresentation.BuildEntries(data,match);
    Check(match.Players[0].CharacterGuid==602&&match.Players[6].CharacterGuid==1214,"Both Iso pawns keep their recorded identities");
    Check(data.RealmIntervals.Count==0,"Regression exercises the pack without realm intervals");

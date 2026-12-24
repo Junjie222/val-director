@@ -8,6 +8,7 @@ namespace Replay.Valorant.GameState;
 public sealed class BombGameStateClassNetCacheDescriptor : ClassNetCacheDescriptor<BombGameStateClassNetCacheDescriptor>
 {
     public override string Path => "/Game/GameModes/Bomb/BombGameState.BombGameState_C_ClassNetCache";
+    public override bool Optional => true;
 
     protected override void Configure()
     {

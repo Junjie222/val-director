@@ -39,7 +39,7 @@ internal static class ThirdPersonAbilityAnimations
  internal sealed record Result(bool Applied,bool Arms,IReadOnlyList<Layer> Layers,string Evidence);
  static readonly Result None=new(false,false,[],"");
  static readonly Data incompatible=new();
- static readonly object gate=new();static Data? cached;static bool loaded;
+ static readonly object gate=new();static Data? cached;static string? loaded;
  static readonly List<string> failures=[];
  internal static string[] Failures{get{lock(gate)return failures.ToArray();}}
  static void Note(string message){lock(gate)if(failures.Count<64&&!failures.Contains(message))failures.Add(message);}
@@ -49,10 +49,19 @@ internal static class ThirdPersonAbilityAnimations
   if(!NativeVfx.AbilityPatchCompatible)return incompatible;
   lock(gate)
   {
-   if(loaded)return cached!;loaded=true;
-   try{return cached=ReadDirectory(NativeVfx.DataDirectory);}catch(Exception error)when(error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or OverflowException){Note(error.Message);return cached=new();}
+   var key=EffectSets.Current.Key;if(loaded==key)return cached!;loaded=key;var result=cached=new();
+   // An agent's third-person holds and casts come from the first set of the match that has them.
+   foreach(var s in EffectSets.Current.Sets)
+    try{Merge(result,ReadDirectory(s.Set.Root,EffectSets.Current.Roster));}catch(Exception error)when(error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or OverflowException){Note(error.Message);}
+   Index(result);return result;
   }
  }
+ internal static void Merge(Data into,Data from)
+ {
+  if(from.Routes.Count==0&&from.Bases.Count==0)return;var held=into.Routes.Select(r=>r.Agent).Concat(into.Bases.Select(b=>b.Agent)).ToHashSet(StringComparer.Ordinal);
+  foreach(var (name,clip) in from.Clips)into.Clips.TryAdd(name,clip);into.Routes.AddRange(from.Routes.Where(r=>!held.Contains(r.Agent)));into.Bases.AddRange(from.Bases.Where(b=>!held.Contains(b.Agent)));
+ }
+ internal static void Index(Data data)=>data.ByEffect=data.Routes.GroupBy(r=>r.Fxc).ToDictionary(g=>g.Key,g=>g.ToArray(),StringComparer.Ordinal);
  static string Text(JsonElement e,string n,string fallback="")=>e.TryGetProperty(n,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()!:fallback;
  static double Number(JsonElement e,string n,double fallback=0)=>e.TryGetProperty(n,out var v)&&v.ValueKind==JsonValueKind.Number?v.GetDouble():fallback;
  static bool Flag(JsonElement e,string n,bool fallback=false)=>e.TryGetProperty(n,out var v)&&v.ValueKind is JsonValueKind.True or JsonValueKind.False?v.GetBoolean():fallback;
@@ -64,11 +73,10 @@ internal static class ThirdPersonAbilityAnimations
   var info=new FileInfo(path);if(!info.Exists||info.Length<2||info.Length>maximum)throw new InvalidDataException("TP asset missing or exceeds bounded size: "+relative);
   var bytes=File.ReadAllBytes(path);if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=descriptor.GetProperty("sha256").GetString())throw new InvalidDataException("TP asset hash changed: "+relative);return bytes;
  }
- internal static Data ReadDirectory(string directory)
+ internal static Data ReadDirectory(string directory,IReadOnlySet<string>? roster=null)
  {
-  var result=new Data();var manifest=Path.Combine(directory,"manifest.json");if(!File.Exists(manifest))return result;
-  using var doc=JsonDocument.Parse(File.ReadAllBytes(manifest));if(!doc.RootElement.TryGetProperty("ability_supplements",out var supplements)||supplements.ValueKind!=JsonValueKind.Array)return result;
-  foreach(var item in supplements.EnumerateArray())
+  var result=new Data();if(EffectSets.Supplements(directory,roster) is not { } supplements)return result;
+  foreach(var item in supplements)
   {
    try
    {
@@ -77,7 +85,7 @@ internal static class ThirdPersonAbilityAnimations
    }
    catch(Exception error)when(error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or OverflowException){Note("TP supplement: "+error.Message);}
   }
-  result.ByEffect=result.Routes.GroupBy(r=>r.Fxc).ToDictionary(g=>g.Key,g=>g.ToArray(),StringComparer.Ordinal);return result;
+  Index(result);return result;
  }
  internal static void ReadSupplement(Data data,string directory,JsonElement root)
  {

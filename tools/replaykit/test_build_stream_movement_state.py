@@ -57,10 +57,12 @@ class MovementTests(unittest.TestCase):
         self.assertEqual(result['status'],'ready');self.assertEqual(result['non_roster_mode_observations'],1)
     def test_component_field_cannot_masquerade_as_actor(self):
         self.events[0]['is_actor']=False
-        with self.assertRaises(ValueError):self.run_case()
+        result=self.run_case()
+        self.assertEqual((result['status'],result['observed_rows'],result['dropped_rows']['invalid']),('ready',9,1))
     def test_boolean_not_a_byte(self):
         self.events[0]['payload']['ReplicatedMovementMode']=True
-        with self.assertRaises(ValueError):self.run_case()
+        result=self.run_case()
+        self.assertEqual((result['status'],result['observed_rows'],result['dropped_rows']['invalid']),('ready',9,1))
     def test_foreign_replay_rejected(self):
         self.match['source_replay_sha256']='c'*64
         with self.assertRaises(ValueError):self.run_case()
@@ -96,12 +98,12 @@ class MovementTests(unittest.TestCase):
         path.write_text(json.dumps(data))
         with self.assertRaises(ValueError):producer.validate_layer(path,self.match,producer.sha(self.root/'match.json'))
 
-    def test_observation_in_generation_gap_is_withheld(self):
+    def test_observation_in_generation_gap_is_dropped(self):
         self.match['players'][0]['actor_generations']=[dict(character_guid=100,start_ms=0,end_ms=499),dict(character_guid=999,start_ms=600,end_ms=1000)]
         self.events[0]['time_ms']=550
         result=self.run_case()
-        self.assertEqual(result['status'],'unavailable')
-        self.assertIn('outside canonical',result['reasons'][0])
+        self.assertEqual((result['status'],result['dropped_rows']['outside_pawn_lifetime']),('ready',1))
+        self.assertNotIn(550,[r['time_ms'] for r in self.evidence['raw_fields'] if r['actor']==100])
 
     def test_duplicate_generation_owner_rejected(self):
         self.match['players'][0]['actor_generations']=[dict(character_guid=100,start_ms=0,end_ms=499),dict(character_guid=101,start_ms=600,end_ms=1000)]
@@ -111,10 +113,12 @@ class MovementTests(unittest.TestCase):
         self.match['players'][0]['actor_generations']=[dict(character_guid=100,start_ms=0,end_ms=600),dict(character_guid=999,start_ms=600,end_ms=1000)]
         with self.assertRaises(ValueError):self.run_case()
 
-    def test_conflicting_same_time_modes_withheld(self):
+    def test_the_last_of_two_modes_in_one_millisecond_is_kept(self):
         event=dict(self.events[0]);event['payload']={'ReplicatedMovementMode':3}
         self.events.append(event)
-        self.assertEqual(self.run_case()['status'],'unavailable')
+        result=self.run_case()
+        self.assertEqual((result['status'],result['dropped_rows']['repeated_time']),('ready',1))
+        self.assertEqual([r['mode_raw'] for r in self.evidence['raw_fields'] if r['actor']==self.events[-1]['actor_net_guid'] and r['time_ms']==self.events[-1]['time_ms']],[self.events[-1]['payload']['ReplicatedMovementMode']])
     def test_null_optional_lifecycle_fields_preserve_default_span(self):
         self.match['players'][0]['actor_lifecycle']=None
         self.match['players'][0]['actor_generations']=None

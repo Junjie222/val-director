@@ -51,7 +51,7 @@ internal static class RecordedAbilityEffects
    Need(match.SourceMatchSha256==pack.MatchDataSha256&&match.DurationMs==pack.DurationMs,"source match identity");
   }
   var participants=root.GetProperty("participants").EnumerateArray().ToDictionary(p=>p.GetProperty("character_guid").GetInt32(),p=>p.GetProperty("player").GetInt32());
-  Need(MatchTeams.CountValid(participants.Count)&&participants.Count==(match?.Players.Count??MatchTeams.MaxPlayers)&&participants.Values.Order().SequenceEqual(Enumerable.Range(0,participants.Count)),"participant identities");
+  Need(MatchTeams.CountValid(participants.Count)&&participants.Count==(match?.Players.Count??(pack.BuiltIn?MatchTeams.MaxPlayers:pack.Counts.Players))&&participants.Values.Order().SequenceEqual(Enumerable.Range(0,participants.Count)),"participant identities");
   if(v2)Need(match!.Players.All(p=>participants.GetValueOrDefault(p.CharacterGuid,-1)==p.Index),"participant roster differs from source match");
   static int? I(JsonElement e,string name)=>e.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32():null;
   static double? D(JsonElement e,string name)=>e.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetDouble():null;

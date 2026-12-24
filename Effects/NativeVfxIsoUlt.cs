@@ -29,26 +29,47 @@ static partial class NativeVfxScene
  // sample, as the static cover is (inferred).
  const double CoverWallEventS=.8,CoverSelfDestructS=4.3;
  internal sealed record IsoUltTimes(int Caster,int Victim,int ArenaGuid,long ArrivalMs,long DepartureMs,string ArrivalBasis,string DepartureBasis)
- {internal bool HasDeparture{get;init;}=true;}
- // The recorded ult window: arrival = the recorded WhileInArena play on the caster (the teleport); departure = the caster's recorded
- // TeleportFromArena one-shot (the return windup). Null without a recorded ult.
- internal static IsoUltTimes? IsoUlt(NativeVfx vfx,AbilityData data,MatchData match)
- =>IsoUltForEffects(vfx.RecordedEffects,data,match);
- static IsoUltTimes? IsoUltForEffects(IReadOnlyList<NativeVfx.RecordedEffect> effects,AbilityData data,MatchData match)
+ {internal bool HasDeparture{get;init;}=true;internal long RealmStartMs{get;init;}}
+ // Every recorded ult of the match, by arrival: arrival = the recorded WhileInArena play on the caster (the teleport); departure = the
+ // caster's recorded TeleportFromArena one-shot (the return windup). RealmStartMs = the first recorded sample in the arena of this ult.
+ internal static IReadOnlyList<IsoUltTimes> IsoUlts(NativeVfx vfx,AbilityData data,MatchData match)=>IsoUltsForEffects(vfx.RecordedEffects,data,match);
+ // The first one, for checks and samples that need any ult. Null without a recorded ult.
+ internal static IsoUltTimes? IsoUlt(NativeVfx vfx,AbilityData data,MatchData match)=>IsoUlts(vfx,data,match).FirstOrDefault();
+ static readonly object isoUltGate=new();static (object Effects,object Data,object Match,IReadOnlyList<IsoUltTimes> Ults)? isoUlts;
+ internal static IReadOnlyList<IsoUltTimes> IsoUltsForEffects(IReadOnlyList<NativeVfx.RecordedEffect> effects,AbilityData data,MatchData match)
  {
-  var arrival=effects.FirstOrDefault(r=>r.Path==IsoWhileInArena&&r.Basis=="recorded"&&r.Player>=0&&r.Player<match.Players.Count&&match.Players[r.Player].AgentCodename=="Sequoia");if(arrival is null)return null;
-  var caster=arrival.Player;var victim=effects.Where(r=>r.Path==IsoWhileInArena&&r.Player!=caster&&r.OwnerActiveAt(arrival.TimeMs)&&arrival.OwnerActiveAt(r.TimeMs)&&Math.Abs(r.TimeMs-arrival.TimeMs)<50).Select(r=>r.Player).DefaultIfEmpty(-1).First();
-  var realm=data.RealmIntervals.FirstOrDefault(r=>r.Player==caster&&arrival.OwnerActiveAt(r.StartMs)&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000);if(realm is null)return null;
-  var windup=effects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.OwnerPawn==arrival.OwnerPawn&&r.TimeMs>arrival.TimeMs);
-  var hasDeparture=windup is not null||arrival.OwnerActiveAt(realm.EndMsInclusive);
-  var departure=windup?.TimeMs??arrival.LimitOwnerEnd(realm.EndMsInclusive);
-  return new(caster,victim,realm.ArenaGuid,arrival.TimeMs,departure,"recorded FXC_Sequoia_X_WhileInArena play on the caster",hasDeparture?"recorded FXC_Sequoia_X_TeleportFromArena one-shot on the caster":"caster pawn ended without a same-pawn departure"){HasDeparture=hasDeparture};
+  lock(isoUltGate)
+  {
+   if(isoUlts is { } kept&&ReferenceEquals(kept.Effects,effects)&&ReferenceEquals(kept.Data,data)&&ReferenceEquals(kept.Match,match))return kept.Ults;
+   var found=FindIsoUlts(effects,data,match);isoUlts=(effects,data,match,found);return found;
+  }
+ }
+ static IReadOnlyList<IsoUltTimes> FindIsoUlts(IReadOnlyList<NativeVfx.RecordedEffect> effects,AbilityData data,MatchData match)
+ {
+  var ults=new List<IsoUltTimes>();if(data.RealmIntervals.Count==0)return ults;
+  var inside=effects.Where(r=>r.Path==IsoWhileInArena&&r.Player>=0&&r.Player<match.Players.Count).OrderBy(r=>r.TimeMs).ToArray();var arrivals=inside.Where(r=>r.Basis=="recorded"&&match.Players[r.Player].AgentCodename=="Sequoia").ToArray();
+  static bool Together(NativeVfx.RecordedEffect a,NativeVfx.RecordedEffect b)=>a.Player!=b.Player&&a.OwnerActiveAt(b.TimeMs)&&b.OwnerActiveAt(a.TimeMs)&&Math.Abs(a.TimeMs-b.TimeMs)<50;
+  // An Iso captured by the other team's Iso arrives with him: the caster is the one who held the ult last (inferred).
+  long Held(NativeVfx.RecordedEffect a)=>effects.Where(r=>r.Path==IsoEquippedIdle&&r.Kind=="play"&&r.Player==a.Player&&r.OwnerPawn==a.OwnerPawn&&r.TimeMs<=a.TimeMs).Select(r=>r.TimeMs).DefaultIfEmpty(-1).Max();
+  for(var i=0;i<arrivals.Length;i++)
+  {
+   var arrival=arrivals[i];var caster=arrival.Player;var other=Array.FindIndex(arrivals,r=>Together(r,arrival));
+   if(other>=0){var later=Held(arrivals[other]).CompareTo(Held(arrival));if(later>0||later==0&&other<i)continue;}
+   var realm=data.RealmIntervals.FirstOrDefault(r=>r.Player==caster&&arrival.OwnerActiveAt(r.StartMs)&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000);if(realm is null)continue;
+   var started=data.RealmIntervals.Where(r=>r.ArenaGuid==realm.ArenaGuid&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000).Min(r=>r.StartMs);if(ults.Any(u=>u.Caster==caster&&u.RealmStartMs==started))continue;
+   var victim=inside.Where(r=>Together(r,arrival)).Select(r=>r.Player).DefaultIfEmpty(-1).First();
+   var next=arrivals.Where(r=>r.Player==caster&&r.TimeMs>realm.StartMs+1000).Select(r=>r.TimeMs).DefaultIfEmpty(long.MaxValue).Min();
+   var windup=effects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.OwnerPawn==arrival.OwnerPawn&&r.TimeMs>arrival.TimeMs&&r.TimeMs<next);
+   var hasDeparture=windup is not null||arrival.OwnerActiveAt(realm.EndMsInclusive);
+   var departure=windup?.TimeMs??arrival.LimitOwnerEnd(realm.EndMsInclusive);
+   ults.Add(new(caster,victim,realm.ArenaGuid,arrival.TimeMs,departure,"recorded FXC_Sequoia_X_WhileInArena play on the caster",hasDeparture?"recorded FXC_Sequoia_X_TeleportFromArena one-shot on the caster":"caster pawn ended without a same-pawn departure"){HasDeparture=hasDeparture,RealmStartMs=started});
+  }
+  return ults;
  }
  static Matrix3D IsoAt(Point3D native,double yawDeg)=>Trs((Vector3D)Ue(native),new(0,yawDeg,0),new(1,1,1));
  static bool? AllyOf(MatchData match,int owner,ReplayFrame frame)
  {
-  var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
-  return match.SameTeam(owner,viewer);
+  return ViewerSide.Ally(match,frame,owner);
  }
  static NativeVfx.Actor? Particles(NativeVfx.Actor? actor)=>actor is null?null:actor with{Components=actor.Components.Where(c=>c.Type=="ParticleSystemComponent"&&c.Visible).ToArray()};
  // Cover layers drawn natively: the radianite fleck bursts (instance texture Emissive_Base on the generic parent). Not drawn: Wall2/Wall3
@@ -73,7 +94,7 @@ static partial class NativeVfxScene
  {var kept=s.Emitters.Where(e=>UntranslatedParticle(e) is null).ToArray();return new(kept.Length==s.Emitters.Length?s:kept.Length==0?null:s with{Emitters=kept});}).Value;
  static void IsoUltWorld(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
  {
-  if(vfx.RecordedEffects.Count==0)return;var t=frame.TimeMs;var ult=IsoUlt(vfx,data,match);var cameraArena=data.ArenaForCamera(frame.Camera);
+  if(vfx.RecordedEffects.Count==0)return;var t=frame.TimeMs;var ults=IsoUlts(vfx,data,match);var cameraArena=data.ArenaForCamera(frame.Camera);
   // (a) the arena blueprint's own particle components (Waves, YellowThreads; the reference dome components are bHiddenInGame), running
   // from the recorded arena actor spawn; drawn only for a camera inside that arena, like the static realm. Static meshes stay static.
   // Player visibility: the arena and its dome/covers leave with the hidden caster; per-player layers with their player.
@@ -82,9 +103,11 @@ static partial class NativeVfxScene
    var m=IsoAt(arena.LocationCm,arena.YawDeg);AddActor(parts,vfx,arenaParticles,new(_=>m,(t-arena.StartMs)/1000d,double.PositiveInfinity,arena.ActorGuid,arena.ClassPath),true,eye,false);
    notes?.Add($"{arena.ClassPath} #{arena.ActorGuid}: native particle components from the recorded actor spawn (camera inside the arena)");
   }
-  if(ult is null)return;var arenaObject=data.WorldObjects.FirstOrDefault(o=>o.ActorGuid==ult.ArenaGuid);if(arenaObject is null)return;var at=IsoAt(arenaObject.LocationCm,arenaObject.YawDeg);
-  if(cameraArena?.ActorGuid==ult.ArenaGuid&&!frame.HidesPlayer(ult.Caster))
+  // Without any recorded stay in an arena the general recorded kit draws the ult's containers instead (AddRecordedKitEffects).
+  if(ults.Count==0)return;
+  if(cameraArena is { } arenaObject&&ults.LastOrDefault(u=>u.ArenaGuid==arenaObject.ActorGuid&&u.ArrivalMs<=t) is { } ult&&!frame.HidesPlayer(ult.Caster))
   {
+   var at=IsoAt(arenaObject.LocationCm,arenaObject.YawDeg);
    // (b) dome intro: FXC_Sequoia_X_ArenaIntro's Dome_Intro (SEQ_X_Map_Intro_PS, +19 cm), started at the recorded arrival and kept until
    // the recorded departure windup. Inferred: the intro has no recorded RPC, and its 1 s InitialLifeSpan is not applied (the dome's
    // event-spawned shield/motif particles live 500 s, so the component must outlive the container).
@@ -100,7 +123,7 @@ static partial class NativeVfxScene
    // (d) covers: FXC_Sequoia_X_ArenaWallVFX (SEQ_X_Wave_Idle_PS) at each recorded cover actor of this arena, from the native cover
    // timeline's wall event (0.8 s) to its self-destruct timer (4.3 s) after the inferred activation anchor. 'Wall Background' (Wall1) stays
    // with the static cover's dedicated translation unless MVM_ISO_NATIVE_COVER_WALL=1; the natively drawn layers are listed above.
-   var anchor=data.RealmIntervals.Where(r=>r.ArenaGuid==ult.ArenaGuid).Select(r=>r.StartMs).DefaultIfEmpty(ult.ArrivalMs).Min();var coverAge=(t-anchor)/1000d-CoverWallEventS;
+   var anchor=ult.RealmStartMs;var coverAge=(t-anchor)/1000d-CoverWallEventS;
    if(Environment.GetEnvironmentVariable("MVM_ABILITY_COVERS_OFF")!="1"&&coverAge>=0&&(t-anchor)/1000d<CoverSelfDestructS&&vfx.ActorFor(IsoWallVfx) is { } wallActor)
    {
     var layers=Environment.GetEnvironmentVariable("MVM_ISO_NATIVE_COVER_WALL")=="1"?[..IsoCoverNativeLayers,"Wall Background"]:IsoCoverNativeLayers;
@@ -133,7 +156,7 @@ static partial class NativeVfxScene
   // The corpse's hex dissolve on the same timeline is applied by the player renderer (AgentKitStates.CorpseEffect).
   foreach(var r in vfx.RecordedEffects.Where(r=>r.Kind=="death_override"&&r.Path==IsoLoserKill&&t>=r.TimeMs&&r.OwnerActiveAt(t)))
   {
-   if(frame.HidesPlayer(r.Player)||frame.HidesPlayer(ult.Caster)||vfx.ActorFor(IsoLoserKill) is not { } loser)continue;var life=NativeVfx.TimelineLength(loser,"DissolveTimeline")??4;var age=(t-r.TimeMs)/1000d;if(age>=life)continue;
+   if(frame.HidesPlayer(r.Player)||frame.HidesPlayer(ults.LastOrDefault(u=>u.ArrivalMs<=r.TimeMs&&(u.Victim==r.Player||u.Victim<0))?.Caster??-1)||vfx.ActorFor(IsoLoserKill) is not { } loser)continue;var life=NativeVfx.TimelineLength(loser,"DissolveTimeline")??4;var age=(t-r.TimeMs)/1000d;if(age>=life)continue;
    foreach(var h in loser.HudParticles.Where(h=>h.Perspective=="3P"&&h.AttachPoint is not null))
    {
     var bone=BodyBoneUe(r.Player,t,h.AttachPoint!)??(r.OwnerActiveAt(r.TimeMs-1)?CorpseRootUe(match,r.Player,r.TimeMs):null);if(bone is not { } b||vfx.System(h.Particle) is not { } system)continue;var m=Trs(h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1));m.Append(b);
@@ -146,8 +169,9 @@ static partial class NativeVfxScene
   foreach(var r in vfx.RecordedEffects.Where(r=>r.Kind=="at_location"&&r.Path==IsoMarker&&r.LocationUe is not null&&t>=r.TimeMs))
   {
    if(frame.HidesPlayer(r.Player))continue;
-   var realmEnd=data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)&&x.StartMs>=r.TimeMs-100).Select(x=>(long?)x.EndMsInclusive).Min();
-   var returned=vfx.RecordedEffects.Where(x=>x.Player==r.Player&&x.OwnerPawn==r.OwnerPawn&&x.TimeMs>r.TimeMs&&(x.Path==IsoForceCorpse||x.Path==IsoCorpseTimeout)).Select(x=>(long?)x.TimeMs).Min();
+   var again=vfx.RecordedEffects.Where(x=>x.Player==r.Player&&x.Kind=="at_location"&&x.Path==IsoMarker&&x.TimeMs>r.TimeMs+1000).Select(x=>(long?)x.TimeMs).Min()??long.MaxValue;// the player's next ult
+   var realmEnd=data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)&&x.StartMs>=r.TimeMs-100&&x.StartMs<again-100).Select(x=>(long?)x.EndMsInclusive).Min();
+   var returned=vfx.RecordedEffects.Where(x=>x.Player==r.Player&&x.OwnerPawn==r.OwnerPawn&&x.TimeMs>r.TimeMs&&x.TimeMs<again&&(x.Path==IsoForceCorpse||x.Path==IsoCorpseTimeout)).Select(x=>(long?)x.TimeMs).Min();
    var end=r.LimitOwnerEnd(returned??realmEnd??r.TimeMs);var hasReturn=r.OwnerPawn is null||returned is not null||realmEnd is { } re&&r.OwnerActiveAt(re);
    var ally=AllyOf(match,r.Player,frame);var key=ally==true?"AllyTemplate":"EnemyTemplate";var m=Trs((Vector3D)r.LocationUe!.Value,new(0,r.YawDeg,0),new(1,1,1));
    if(t<end&&vfx.ActorFor(IsoMarker)?.HudParticles.FirstOrDefault(h=>h.Key==key) is { } marker&&vfx.System(marker.Particle) is { } markerSystem)
@@ -174,7 +198,9 @@ static partial class NativeVfxScene
    parts.AddRange(list.Where(p=>!p.Source.EndsWith("/ TriangleCore_V2",StringComparison.Ordinal)));
   }
  }
- static long RealmStop(AbilityData data,NativeVfx.RecordedEffect r)=>data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max();
+ // End of the player's stay in the arena that belongs to this effect: the first one that ends after it, not one of a later ult.
+ internal static long RealmStop(AbilityData data,NativeVfx.RecordedEffect r)
+ {var own=data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)&&x.StartMs<=r.TimeMs+30000).ToArray();return own.Where(x=>x.EndMsInclusive>=r.TimeMs).Select(x=>(long?)x.EndMsInclusive).Min()??own.Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max();}
  // Camera-attached HUD particles of the recorded containers on the POV player (screen transitions, suppression). End: the recorded stop
  // (continuous), else the container's InitialLifeSpan (one-shot); the HUD component's ParticleDuration bounds activation (inferred
  // meaning). Comp_FXC_HUD_Particle's class defaults DestroyHUD_OnFXC_Stop/End (native, true) remove the HUD particles at that end;

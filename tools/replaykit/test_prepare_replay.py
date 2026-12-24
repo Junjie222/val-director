@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -412,6 +413,19 @@ class PreparationTests(unittest.TestCase):
             (match/name).write_bytes(b'{}')
         weapon = self.root/'weapon.json'
         weapon.write_bytes(b'{}')
+        # A made-up match of 70 minutes: ten players, 128 samples a second, 25 bytes a sample.
+        for path, size in ((match/'player-tracks.bin', 70*60*128*10*25), (weapon, 40<<20)):
+            with path.open('r+b') as stream:
+                stream.truncate(size)
+        self.worker.verify_desktop_sizes(match, weapon)
+        with (match/'player-tracks.bin').open('r+b') as stream:
+            stream.truncate((256<<20)+1)
+        with self.assertRaisesRegex(ValueError, 'desktop byte limit exceeded: player-tracks'):
+            self.worker.verify_desktop_sizes(match, weapon)
+        with (match/'player-tracks.bin').open('r+b') as stream:
+            stream.truncate(2)
+        reducer_memory = sys.modules['prepare_match'].reducer_memory
+        self.assertEqual((reducer_memory(20<<20), reducer_memory(120<<20)), (350<<20, 1050<<20))
         with (match/'gunfire.json').open('r+b') as stream:
             stream.truncate(16<<20)
         with self.assertRaisesRegex(ValueError, 'desktop byte limit exceeded: gunfire'):
@@ -429,6 +443,17 @@ class PreparationTests(unittest.TestCase):
         error=self.worker.child_failure('build_match',log)
         self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
         self.assertEqual(self.worker.user_message(error,'build_match'),sentence)
+        for stage, reason, expected in (
+                ('metadata', 'Replay info magic mismatch: expected 1, got 2.', 'This file is not a VALORANT replay.'),
+                ('decode', 'Error while parsing replay data chunk: ReadBytes failed with EndOfArchive. Position=7, Length=8.', 'damaged or incomplete')):
+            log.write_text('progress 38\nprogress 39\n'+json.dumps({'status': 'failed', 'reason': reason})+'\n')
+            error=self.worker.child_failure(stage,log)
+            self.assertIn(expected, self.worker.user_message(error, stage))
+            self.assertNotIn('Retry', self.worker.user_message(error, stage))
+            # While an unknown version is tried the same stop still counts against the version.
+            self.assertTrue(sys.modules['prepare_match'].about_version(error))
+        log.write_text(json.dumps({'status': 'failed', 'reason': 'something else'})+'\n')
+        self.assertIn('Retry', self.worker.user_message(self.worker.child_failure('decode', log), 'decode'))
         log.write_text('ValueError: damaged required file\n')
         self.assertNotIsInstance(self.worker.child_failure('build_match',log),self.worker.UnsupportedReplayLayout)
 
@@ -462,7 +487,7 @@ class PipelineTests(unittest.TestCase):
             source_sha256=self.worker.sha(self.fixture.vrf), source_bytes=self.fixture.vrf.stat().st_size,
             tool_version='fixture', app_root=str(self.root), attempt_root=str(self.root/'attempt'),
             publish_root=str(self.root/'cache/packs'), inventory=self.inventory())
-        self.mode = ''
+        self.mode, self.stopped_stage, self.stop_text = '', None, 'build: child failed; see fixture.log'
         self.candidates, self.readable_as, self.tried = [], None, []
         owner = self
         real_runner = self.worker.Runner
@@ -473,6 +498,9 @@ class PipelineTests(unittest.TestCase):
                         log=self.work/'build_match.log'
                         log.write_text('ValueError: unsupported replay layout: fixture unimplemented lifecycle\n')
                         raise owner.worker.child_failure(stage,log)
+                    if stage == owner.stopped_stage:
+                        (self.work/'movement').mkdir(exist_ok=True)
+                        raise ValueError(owner.stop_text)
                     if stage == 'validate_match' and owner.mode == 'validator_failure':
                         raise ValueError('fixture validator refused')
                     return super().run(stage, command, timeout, memory)
@@ -605,6 +633,27 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(restart['cache_reused'], restart)
         self.assertEqual(restart['stages'], [])
 
+    def test_a_layer_whose_builder_stops_is_missing_and_the_match_still_opens(self):
+        self.record_abilities()
+        layers = dict(build_recorded_effects=('recorded-effects', 'recorded_effects'), build_movement_state=('movement', 'movement_state'),
+                      build_typed_abilities=('typed-abilities', None), build_ability_layer=('ability-layer', 'abilities'),
+                      build_layers=('layers', 'spike'))
+        for index, (stage, (folder, layer)) in enumerate(layers.items()):
+            with self.subTest(stage=stage):
+                self.stopped_stage = stage
+                self.request['publish_root'] = str(self.root/f'cache-{index}/packs')
+                result = self.prepare('-' + stage)
+                self.assertEqual(result['status'], 'ready', result)
+                receipt = Path(result['prepared_manifest_path']).parent/folder/'manifest.json'
+                self.assertEqual((self.worker.load(receipt)['schema'], [p.name for p in receipt.parent.iterdir()]), ('mvm-absent-layer-1', ['manifest.json']))
+                if layer:
+                    self.assertIn('could not be built', self.worker.load(result['published_manifest_path'])['absent_layers'][layer])
+                self.stopped_stage = None
+                self.assertTrue(self.prepare('-again-' + stage)['cache_reused'])
+        self.stopped_stage, self.stop_text = 'build_movement_state', 'waiting_for_resources: this PC is almost out of memory'
+        self.request['publish_root'] = str(self.root/'cache-resources/packs')
+        self.assertEqual(self.prepare('-resources')['status'], 'waiting_for_resources')
+
     def test_typed_diagnostic_repin_cannot_claim_render_support(self):
         result = self.prepare()
         self.assertEqual(result['status'], 'ready', result)
@@ -643,6 +692,68 @@ class PipelineTests(unittest.TestCase):
                 pin['sha256'] = 'a'*64
         self.assertNotEqual(original, self.worker.recipe_digest(self.worker.prepared_recipe(tools)))
 
+    def record_rows(self, *rows):
+        path, manifest = self.fixture.export/'events.ndjson', self.fixture.export/'manifest.json'
+        with path.open('a', encoding='utf-8') as stream:
+            stream.writelines(json.dumps(row, separators=(',', ':')) + '\n' for row in rows)
+        value = self.worker.load(manifest)
+        value['counts']['events'] += len(rows)
+        manifest.write_text(json.dumps(value))
+
+    def test_recorded_extras_reach_the_pack_and_a_changed_one_is_not_reused(self):
+        self.record_rows(dict(type='actor_spawned', time_ms=100, packet_id=1, actor_net_guid=7000, channel=9, actor_path=None, archetype_path=None,
+                              replication_class_path='/Game/GameObjects/CollectibleOrbs/UltPointOrb', location=dict(x=1, y=2, z=3), rotation=None, scale=None, velocity=None))
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        published = Path(result['published_manifest_path'])
+        pack = self.worker.load(published)
+        self.assertEqual({key: pack['layers']['map_objects'][key] for key in ('file', 'counts')}, {'file': 'source-map-objects/map-objects.json',
+            'counts': {'orbs': 1, 'orbs_picked_up': 0, 'walls': 0, 'walls_broken': 0, 'doors': 0}})
+        self.assertIn('map_objects', result['coverage'])
+        self.assertEqual(pack['absent_layers']['blinds'], 'Nobody was flashed or nearsighted in this replay.')
+        self.assertEqual(pack['absent_layers']['cosmetics'], self.worker.UNAVAILABLE['cosmetics'])
+        self.assertTrue(self.prepare('-again')['cache_reused'])
+        checkpoint = Path(result['prepared_manifest_path']).parent
+        receipt = self.worker.load(checkpoint/'layers/manifest.json')
+        receipt['layers']['map_objects']['counts']['orbs'] = 2
+        (checkpoint/'layers/manifest.json').write_text(json.dumps(receipt))
+        value = self.worker.load(checkpoint/'prepared-match.json')
+        pin = next(pin for pin in value['files'] if pin['path'] == 'layers/manifest.json')
+        pin.update(sha256=self.worker.sha(checkpoint/'layers/manifest.json'), bytes=(checkpoint/'layers/manifest.json').stat().st_size)
+        (checkpoint/'prepared-match.json').write_text(json.dumps(value))
+        with self.assertRaisesRegex(ValueError, 'recorded extra differs from its receipt: map_objects'):
+            self.worker.verify_prepared(checkpoint, self.request, value['recipe'])
+
+    COSMETICS_FIXTURE = '''
+import argparse, hashlib, json, pathlib
+p = argparse.ArgumentParser()
+for name in ('export', 'match', 'weapon-state', 'out'): p.add_argument('--' + name, type=pathlib.Path)
+a = p.parse_args(); sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+match = json.loads(a.match.read_text())
+raw = json.dumps(dict(schema='mvm-source-cosmetics-1', source_replay_sha256=match['source_replay_sha256'], duration_ms=match['duration_ms'],
+    players=[dict(index=q['index'], character_guid=q['character_guid']) for q in match['players']], weapons=[{}], asset_tuples=[])).encode()
+a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
+(a.out/'manifest.json').write_text(json.dumps(dict(source_replay_sha256=match['source_replay_sha256'], builder=dict(sha256=sha(pathlib.Path(__file__))),
+    inputs=dict(export_manifest=sha(a.export/'manifest.json'), match=sha(a.match), weapon_state=sha(a.weapon_state)),
+    output=dict(file='cosmetic-data.json', sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)))))
+'''
+
+    def test_weapon_skins_are_used_when_the_tools_hold_their_builder_and_never_stop_the_match(self):
+        script = self.bundle/'build_stream_cosmetics.py'
+        script.write_text(self.COSMETICS_FIXTURE)
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        self.assertIn('build_cosmetics', [stage['stage'] for stage in result['stages']])
+        pack = self.worker.load(result['published_manifest_path'])
+        self.assertEqual(pack['layers']['cosmetics']['counts']['weapons'], 1)
+        self.assertNotIn('cosmetics', pack['absent_layers'])
+        self.assertTrue(self.prepare('-again')['cache_reused'])
+        script.write_text('raise ValueError("fixture has no skins")')
+        self.request['publish_root'] = str(self.root/'cache-2/packs')
+        result = self.prepare('-stopped')
+        self.assertEqual(result['status'], 'ready', result)
+        self.assertIn('could not be built', self.worker.load(result['published_manifest_path'])['absent_layers']['cosmetics'])
+
     def record_abilities(self, presentation=True):
         """Add recorded ability rows to the synthetic decoded stream; the real reducers then run on them."""
         path = self.fixture.export/'events.ndjson'
@@ -679,11 +790,11 @@ class PipelineTests(unittest.TestCase):
         layer, supplement = pack['layers']['abilities'], pack['layers']['ability_presentation']
         self.assertEqual(json.dumps(layer), json.dumps({'file': 'source-abilities/ability-data.json',
             'sha256': self.worker.sha(published.parent/'source-abilities/ability-data.json'),
-            'counts': {'objects': 1, 'equipment': 0, 'realms': 0, 'kinds': {'projectile': 1}}}))
+            'counts': {'objects': 2, 'equipment': 0, 'realms': 0, 'kinds': {'projectile': 1, 'world_object': 1}}}))
         self.assertEqual(json.dumps(supplement), json.dumps({
             'file': 'source-abilities/ability_presentation/ability-presentation.json',
             'sha256': self.worker.sha(published.parent/'source-abilities/ability_presentation/ability-presentation.json'),
-            'counts': {'actors': 1, 'owners': 1}}))
+            'counts': {'actors': 0, 'owners': 1}}))
         self.assertEqual({name for name in pins if name.startswith('source-abilities/')},
             {'source-abilities/'+name for name in {'ability-data.json'} | self.ABILITY_SUPPLEMENT})
         self.assertEqual((pins[layer['file']]['sha256'], pins[supplement['file']]['sha256']), (layer['sha256'], supplement['sha256']))
@@ -693,7 +804,7 @@ class PipelineTests(unittest.TestCase):
             self.assertIn(name, pack['preparation']['coverage'])
         data = self.worker.load(published.parent/layer['file'])
         self.assertEqual([(row['actor_guid'], row['kind'], row['start_ms'], row['end_ms_exclusive']) for row in data['objects']],
-            [(5000, 'projectile', 120, 180)])
+            [(5000, 'projectile', 120, 180), (5001, 'world_object', 130, data['duration_ms'] + 1)])
         self.assertEqual(data['source_match_data_sha256'], pins['source-match/match-data.json']['sha256'])
         checkpoint = {pin['path']: pin for pin in self.worker.load(result['prepared_manifest_path'])['files']}
         self.assertEqual({name for name in checkpoint if name.startswith('ability-layer/')},
@@ -778,7 +889,7 @@ class PipelineTests(unittest.TestCase):
         receipt_path, layer_path = prepared/'ability-layer/manifest.json', prepared/'ability-layer/ability-data.json'
         original_receipt, original_layer = receipt_path.read_bytes(), layer_path.read_bytes()
         receipt = json.loads(original_receipt)
-        receipt['counts']['objects'] = 2
+        receipt['counts']['objects'] = 3
         receipt_path.write_text(json.dumps(receipt))
         repin('ability-layer/manifest.json')
         with self.assertRaisesRegex(ValueError, 'ability layer checkpoint counts mismatch'):
@@ -825,13 +936,17 @@ class PipelineTests(unittest.TestCase):
         saved, data_path = edited('abilities', lambda data: data['objects'][0].update(kind='world_object'))
         with self.assertRaisesRegex(ValueError, 'invalid actor identity, class or kind'):
             self.worker.verify_pack(path, self.request)
+        # The same pack is still good evidence of the earlier map and agent choice for newer tools.
+        newer = self.request | {'tool_version': 'fixture-newer-rules'}
+        self.assertEqual(self.worker.prior_version_pack(path, newer)[0]['preparation'], json.loads(original)['preparation'])
         data_path.write_bytes(saved)
+        self.assertEqual(self.worker.prior_version_pack(path, newer), (None, None))
         saved, data_path = edited('ability_presentation', lambda data: data['owners'][0].update(context_character_guid=1001))
         with self.assertRaisesRegex(ValueError, 'lacks recorded character or possession proof'):
             self.worker.verify_pack(path, self.request)
         data_path.write_bytes(saved)
         pack = json.loads(original)
-        pack['layers']['abilities']['counts']['objects'] = 2
+        pack['layers']['abilities']['counts']['objects'] = 3
         path.write_text(json.dumps(pack))
         with self.assertRaisesRegex(ValueError, 'cached ability layer counts mismatch'):
             self.worker.verify_pack(path, self.request)
@@ -889,7 +1004,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue({'decode', 'build_ability_layer', 'stage_pack'} <= set(stages), stages)
         published = self.worker.load(path)
         self.assertEqual(published['tool_version'], 'fixture-with-ability-layer')
-        self.assertEqual(published['layers']['abilities']['counts']['objects'], 1)
+        self.assertEqual(published['layers']['abilities']['counts']['objects'], 2)
         self.assertNotIn('abilities', published['absent_layers'])
         self.assertEqual(len(list((Path(self.request['publish_root']).parent/'history').rglob('replay-manifest.json'))), 1)
 
@@ -950,7 +1065,7 @@ class PipelineTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result['status'], 'ready', result)
         self.assertEqual([s['stage'] for s in result['stages']], ['metadata','decode','envelope','build_match','validate_match',
-            'build_weapon_state','build_recorded_effects','build_movement_state','build_typed_abilities','build_ability_layer','stage_pack'])
+            'build_weapon_state','build_recorded_effects','build_movement_state','build_typed_abilities','build_ability_layer','build_layers','stage_pack'])
         self.assertEqual(result['counts']['track_samples'], 20)
         manifest = self.worker.load(result['published_manifest_path'])
         self.assertEqual(manifest['map']['codename'], 'FixtureMap')
@@ -1332,11 +1447,33 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_known_but_never_tested_version_is_marked_and_a_tested_one_is_not(self):
-        self.assertIs(self.prepare()['version_tested'], True)
+        for version, tested in (('13.08', True), ('13.11', True), ('13.10', False)):
+            with self.subTest(version=version):
+                self.set_build(version)
+                self.request['publish_root'] = str(self.root/('cache-'+version)/'packs')
+                result = self.prepare('-'+version)
+                self.assertEqual((result['status'], result['version_tested']), ('ready', tested), result)
+                self.assertEqual(result['message'].endswith('Not tested with this game version.'), not tested)
+
+    def test_a_match_prepared_before_its_version_was_tested_is_no_longer_marked(self):
         self.set_build('13.11')
-        self.request['publish_root'] = str(self.root/'cache-13-11/packs')
-        result = self.prepare('-13-11')
-        self.assertEqual((result['status'], result['version_tested']), ('ready', False), result)
+        real = self.request['inventory']
+        for name, inventory in (('map', real), ('flat-map', self.stand_in_inventory(maps=[]))):
+            with self.subTest(name=name):
+                self.request.update(inventory=inventory, publish_root=str(self.root/('cache-'+name)/'packs'))
+                with patch.object(self.worker, 'TESTED_VERSIONS', frozenset()):
+                    first = self.prepare('-'+name)
+                    self.assertEqual((first['status'], first['version_tested']), ('ready', False), first)
+                self.assertIs(self.worker.load(first['published_manifest_path'])['preparation']['version_tested'], False)
+                again = self.prepare('-again-'+name)
+                self.assertEqual((again['status'], again['version_tested'], again['stages']), ('ready', True, []), again)
+                self.assertNotIn('Not tested', again['message'])
+
+    def test_the_app_lists_the_same_tested_versions(self):
+        text = (ROOT / 'Projects/DataPacks.cs').read_text(encoding='utf-8')
+        listed = re.search(r'TestedVersions=\[([^\]]*)\];', text).group(1)
+        self.assertEqual({'++Ares-Core+release-' + version for version in json.loads('[' + listed + ']')},
+                         self.worker.TESTED_VERSIONS)
 
     def test_partial_parser_never_runs_builders_or_publishes(self):
         self.mode = 'partial_parser'

@@ -2,22 +2,25 @@
 
 Read-only inputs; no native application/GPU required. Streams are never expanded.
 Roster identity, movement, damage, shots and inventory come from decoded fields.
-Team membership, replay owner, round winner, bones, cosmetics and first-person
-weapon animation are never inferred. Missing channels remain explicitly absent.
+Teams, sides, round winners and the score are written with their source: recorded,
+inferred from round starts, spike and kills, or unknown. Replay owner, bones, cosmetics
+and first-person weapon animation are never inferred. Missing channels remain explicitly absent.
 """
 # Embedded Python does not add a script directory to its isolated search path.
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
-import argparse, array, base64, bisect, collections, ctypes, gzip, hashlib
-import json, math, os, pathlib, struct, sys, time
+import argparse, array, base64, bisect, collections, ctypes, gzip, hashlib, itertools
+import json, math, os, pathlib, re, struct, sys, time
 
 MAX_LINE = 16 << 20
 MEMORY_LIMIT = 350 << 20
 GAP_MS = 250
 TELEPORT_CM = 1000
 ULT_BURST_MS = 3000
+ENOUGH_DEATHS = 10
+SAME_DEATH_MS = 50
 
 def need(condition, message):
     if not condition: raise ValueError(message)
@@ -105,6 +108,25 @@ def source_xyz(raw):
     need(all(type(value) in (int,float) and math.isfinite(value) for value in values),'invalid decoded source vector')
     return values
 
+def unit(v): return abs(sum(x*x for x in v)-1)<.002
+
+def shot_fault(shot,t,duration):
+    """Why one recorded shot cannot be kept, as the name of its counter, or None. The match and its other shots stay."""
+    gun=(shot.get('equippable') or {}).get('net_guid')
+    if type(gun) is not int or gun<=0:return 'shot_from_an_unknown_gun'
+    try:
+        dirs=[source_xyz(v) for v in shot['attack_vectors']];source_xyz(shot['location']);turn=[shot['rotation'][k] for k in ('pitch','yaw')]
+        sound=0<=t<=duration and type(shot['effect_id']) is int and 0<shot['effect_id']<2**31 and 1<=len(dirs)<=32 and len(dirs)==shot['num_projectiles'] and all(map(unit,dirs)) and all(math.isfinite(a) for a in turn)
+    except (KeyError,TypeError,ValueError):sound=False
+    return None if sound else 'shot_without_usable_values'
+
+def hit_vectors(hit,schema):
+    """(point, origin, normal) of one damage row, or None when one of them was not recorded or cannot be read."""
+    try:
+        if schema==9:return tuple(source_xyz(hit[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
+        return qvec(hit['DamageImpactLocation'],1),qvec(hit['DamageOrigin'],100),nvec(hit['DamageImpactNormal'])
+    except (KeyError,TypeError,ValueError,IndexError,struct.error):return None
+
 def intervals_intersect(a,b):
     out=[];i=j=0
     while i<len(a) and j<len(b):
@@ -123,7 +145,7 @@ def select_phase_controller(phases_by_actor,env,duration):
     the last round can be a recorded prefix ending at the source replay EOF.
     """
     vr=[e for e in env if e['group']=='roundStarted']
-    if not vr:raise ReplayRefused('This replay has no rounds, and Valorant Director cannot open modes without rounds, such as deathmatch.')
+    if not vr:raise ReplayRefused('No rounds were recorded in this replay. Deathmatch is not supported yet.')
     need([e['words'] for e in vr]==[[i] for i in range(len(vr))],
          'unsupported replay layout: envelope rounds must be consecutive from zero')
     candidates=[]
@@ -228,15 +250,16 @@ def terminal_lifecycle(g,spawned,opens,closed,spawn_rows,poss_rows,kill_rpc,boun
     return {'destroyed_ms':t,'available_until_ms':t-1,'close':close,'spawned_clear':clears[0],'possessed_clear':clears[1],
         'basis':'One source Destroyed close, no reopen, direct PlayerState SpawnedCharacter and PossessedCharacter clear zero. Object availability ends; no death, kill, disconnect cause or winner inferred.'}
 
-def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
+def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps,odd=None):
     """Require source identities and unique native observations, never nearest time.
 
     A missing killer-PC RPC can be bridged only by the plaintext death pair and
     one explicit victim Point fatal row whose native damager AND kill-credit
     PlayerState are the directly joined killer. Every input death/RPC is retained.
+    With a list for odd, a death that does not join is put there with its reason and the others are kept.
     """
     relations=[];used_rpc=set();used_damage=set()
-    for index,envelope in enumerate(env_deaths):
+    def join(index,envelope):
         words=envelope.get('words',[])
         need(len(words)==2,'unsupported replay layout: death envelope pawn pair missing')
         k,v=words;et=envelope['time_ms']
@@ -268,8 +291,33 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
                 'kill_credit_player_state':d.get('KillCreditPlayerState'),'damager_player_state':d.get('DamagerPlayerState'),
                 'regional_damage':d.get('RegionalDamage'),'bone':d.get('DamagedBone')}}
         relations.append({'time_ms':t,'killer_guid':k,'victim_guid':v,'rpc_payload':rpc,'fatal_damage':row,'envelope':envelope,'evidence':evidence})
-    need(len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
+    for index,envelope in enumerate(env_deaths):
+        try:join(index,envelope)
+        except ValueError as error:
+            if odd is None:raise
+            odd.append(dict(envelope_index=index,time_ms=envelope['time_ms'],words=list(envelope.get('words') or []),reason=str(error).split(': ',1)[-1]))
+    need(odd is not None or len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
+
+def deaths_without_kill(odd,known,players):
+    """The odd deaths of a known player, in time order; known = [(time, victim)] of the kills. A second record of a death already told is left out."""
+    told=list(known);out=[]
+    for row in sorted(odd,key=lambda x:(x['time_ms'],x['envelope_index'])):
+        words=row['words']
+        if len(words)!=2 or words[1] not in players or any(v==words[1] and abs(t-row['time_ms'])<=SAME_DEATH_MS for t,v in told):continue
+        told.append((row['time_ms'],words[1]));out.append(row)
+    return out
+
+
+def unread_fields(manifest):
+    return {(x.get('export_group_path'),x.get('field_name')) for x in manifest.get('dropped_optional_fields') or ()}
+
+def recorded_payload(row,unread):
+    """Payload of one row. What the decoder could not read in this replay counts as not recorded, also where an earlier value was read."""
+    payload=row.get('payload') or {}
+    if not unread:return payload
+    if (row.get('class_path'),row.get('function_name')) in unread:return {}
+    return {k:v for k,v in payload.items() if (row.get('export_group_path'),k) not in unread}
 
 
 def life_restored(payload):
@@ -288,6 +336,269 @@ def payload_guids(value):
         return [payload_guids(item) for item in value]
     return value
 
+# ---- teams, sides, winners and score ----
+# Order of evidence: the recorded team state, then the team names in the recorded combat reports, then who stands together at round starts.
+# Sources that disagree give an unknown team, never a guess.
+SPAWN_WINDOW_MS=(200,1500);SPAWN_GAP_CM=5000;SPAWN_INNER_CM=1500;SPAWN_RATIO=5;SPAWN_SAME_PLACE_CM=2500
+TEAM_LETTERS='AB'
+SPIKE_ROLES={'SpikePickup':'attack','SpikePlantStart':'attack','SpikePlant':'attack','SpikeDefuseStart':'defend','SpikeDefuse':'defend'}
+
+def spawn_places(times,xs,ys,starts):
+    """First sample 200-1500 ms after each round start as (x,y) cm, or None. Later samples already mix the two sides."""
+    out=[]
+    for start in starts:
+        i=bisect.bisect_left(times,start+SPAWN_WINDOW_MS[0])
+        out.append((xs[i]/100,ys[i]/100) if i<len(times) and times[i]<=start+SPAWN_WINDOW_MS[1] else None)
+    return out
+
+def spawn_split(places):
+    """(two groups or None, gap, largest step inside a group): cut the longest edge of the shortest tree that joins all places."""
+    if len(places)<2:return None,0,0
+    left=sorted(places);inside=[left.pop(0)];edges=[]
+    while left:
+        edge=min((math.dist(places[a],places[b]),a,b) for a in inside for b in left);edges.append(edge);inside.append(edge[2]);left.remove(edge[2])
+    edges.sort(reverse=True);gap=edges[0][0];inner=edges[1][0] if len(edges)>1 else 0
+    if gap<SPAWN_GAP_CM or inner>SPAWN_INNER_CM or gap<SPAWN_RATIO*inner:return None,gap,inner
+    group={edges[0][1]};grown=True
+    while grown:
+        grown=False
+        for _,a,b in edges[1:]:
+            if (a in group)!=(b in group):group|={a,b};grown=True
+    return (frozenset(group),frozenset(places)-group),gap,inner
+
+def spawn_teams(places_by_player,kills):
+    """Teams from who starts rounds together. kills = (killer, victim, made with a weapon); teams are 0/1 without a meaning."""
+    rounds=[];votes={}
+    for number,row in enumerate(zip(*(places_by_player[p] for p in sorted(places_by_player))),1):
+        places={p:place for p,place in zip(sorted(places_by_player),row) if place is not None}
+        parts,gap,inner=spawn_split(places)
+        rounds.append({'round':number,'players':len(places),'gap_cm':round(gap),'inner_cm':round(inner),'parts':parts,'places':places})
+        for a,b in itertools.combinations(sorted(places),2) if parts else ():votes.setdefault((a,b),set()).add((a in parts[0])==(b in parts[0]))
+    result={'team':{},'rounds':rounds,'cross_kills':0,'reason':None};split=[r for r in rounds if r['parts']]
+    def unknown(reason):result['reason']=reason;return result
+    if not split:return unknown('No round start shows two separate groups of players.')
+    if any(len(v)>1 for v in votes.values()):return unknown('Round starts disagree about who belongs together.')
+    links=collections.defaultdict(list);components=[];seen=set()
+    for (a,b),v in votes.items():links[a].append((b,0 if True in v else 1));links[b].append((a,0 if True in v else 1))
+    for first in sorted(links):
+        if first in seen:continue
+        team={first:0};todo=[first]
+        while todo:
+            p=todo.pop()
+            for q,other in links[p]:
+                if q not in team:team[q]=team[p]^other;todo.append(q)
+                elif team[q]!=team[p]^other:return unknown('Round starts do not form two teams.')
+        seen|=set(team);components.append(team)
+    team=max(components,key=len)  # Players never seen in the same round as these stay unknown.
+    if any(a!=b and weapon and a in team and b in team and team[a]==team[b] for a,b,weapon in kills):return unknown('A weapon kill happened inside one spawn group.')
+    result['cross_kills']=sum(a!=b and a in team and b in team and team[a]!=team[b] for a,b,_ in kills)
+    if len(split)<2 and not result['cross_kills']:return unknown('Only one round start separates the players and no kill confirms it.')
+    result['team']=team;return result
+
+def label_teams(labels,what):
+    """Teams from one recorded label per player; labels = {player:{label,...}}."""
+    known={p:next(iter(v)) for p,v in labels.items() if len(v)==1};names=sorted(set(known.values()),key=str)
+    if len(names)>2:return {},'The %s name more than two teams.'%what
+    if not known:return {},'The replay has no readable %s.'%what
+    return {p:names.index(v) for p,v in known.items()},None
+
+def same_partition(first,second):
+    """None when the two sources cannot be compared, else whether they split the players they share the same way."""
+    shared=first.keys()&second.keys()
+    if len(shared)<2:return None
+    pairs={(first[p],second[p]) for p in shared}
+    return len(pairs)==len({a for a,b in pairs})==len({b for a,b in pairs})
+
+def resolve_teams(count,tiers):
+    """tiers = [(name, team {player:0/1}, reason)] in order of trust. Returns the team per player with the tier it came from."""
+    report=[{'source':name,'players':len(team),'result':'no answer' if not team else 'not needed','reason':reason} for name,team,reason in tiers]
+    usable=[(i,team) for i,(name,team,reason) in enumerate(tiers) if team]
+    if not usable:return {},{},report,' '.join(dict.fromkeys(t[2] for t in tiers if t[2])) or 'The replay holds no team evidence.'
+    for (i,a),(j,b) in itertools.combinations(usable,2):
+        if same_partition(a,b) is False:
+            for k in (i,j):report[k]['result']='disagrees'
+            return {},{},report,'%s and %s disagree about the teams.'%(tiers[i][0][:1].upper()+tiers[i][0][1:],tiers[j][0])
+    first,team=usable[0];team=dict(team);source={p:tiers[first][0] for p in team};report[first]['result']='used'
+    for i,other in usable[1:]:
+        shared=team.keys()&other.keys();turn={other[p]:team[p] for p in shared}
+        if len(turn)==1:turn.update({1-k:1-v for k,v in tuple(turn.items())})
+        report[i]['result']='agrees' if same_partition(team,other) else 'cannot be compared'
+        for p in other.keys()-team.keys() if same_partition(team,other) else ():team[p]=turn[other[p]];source[p]=tiers[i][0]
+    return team,source,report,None
+
+def spawn_sides(rounds,team,spike):
+    """Attacking team per round from who carries the spike and where that side starts. spike = [(round index, player, 'attack'|'defend')].
+
+    The place where the spike side starts is learned from the whole match, so no half length is assumed."""
+    votes=[set() for _ in rounds];places=[];seen=[]
+    for k,p,role in spike:
+        if p in team:votes[k].add(team[p] if role=='attack' else 1-team[p])
+    for k,r in enumerate(rounds):
+        row=[]
+        for part in r['parts'] or ():
+            side={team[p] for p in part if p in team}
+            if len(side)!=1:row=[];break
+            centre=tuple(sum(r['places'][p][i] for p in part)/len(part) for i in (0,1))
+            at=next((i for i,c in enumerate(places) if math.dist(c,centre)<SPAWN_SAME_PLACE_CM),None)
+            if at is None:at=len(places);places.append(centre)
+            row.append((at,side.pop(),part))
+        seen.append(row if len(row)==2 and row[0][0]!=row[1][0] and row[0][1]!=row[1][1] else [])
+    use=collections.defaultdict(set)
+    for k,p,role in spike:
+        for at,side,part in seen[k]:use[at].add(role if p in part else 'defend' if role=='attack' else 'attack') if p in team else None
+    for k,row in enumerate(seen):
+        for at,side,part in row:
+            if len(use[at])==1:votes[k].add(side if 'attack' in use[at] else 1-side)
+    return [next(iter(v)) if len(v)==1 else None for v in votes],[k for k,v in enumerate(votes) if len(v)>1]
+
+def rule_winner(attackers,present,team,deaths,revivals,plant,defuse,explosion):
+    """(winner, reason, None) from the round rules, or (None, None, why it stays unknown).
+
+    deaths/revivals = [(time, player)] before the round end. The side that is empty FIRST loses, because survivors can still die afterwards.
+    Attackers who die after a plant have not lost yet: the explosion or the defuse decides."""
+    ends=[]
+    if defuse is not None:ends.append((defuse,None if attackers is None else 1-attackers,'defuse'))
+    if explosion is not None:ends.append((explosion,attackers,'detonate'))
+    unknown=[p for p in present if p not in team];alive={side:{p for p in present if team.get(p)==side} for side in (0,1)}
+    if not unknown and alive[0] and alive[1]:
+        for t,_,p,back in sorted([(t,0,p,False) for t,p in deaths]+[(t,1,p,True) for t,p in revivals]):
+            if p not in team or p not in present:continue
+            if back:alive[team[p]].add(p);continue
+            alive[team[p]].discard(p)
+            if not alive[team[p]] and not (plant is not None and plant<=t and (attackers is None or team[p]==attackers)):ends.append((t,1-team[p],'elimination'))
+    if not ends:return None,None,'no defuse, explosion or elimination is recorded'
+    first=min(t for t,_,_ in ends);now=[(w,why) for t,w,why in ends if t==first]
+    if len({w for w,_ in now})>1 or now[0][0] is None:return None,None,'the deciding moment does not name one side'
+    return *now[0],None  # defuse and explosion stand before eliminations in the list
+
+SPIKE_RPCS={'BombPickedUpRPC':'NewBombHolder','BombPlantStartRPC':'Planter','BombDefuseStartRPC':'Defuser'}
+SPIKE_EVENTS={'BombPickedUpRPC':('SpikePickup','Spike picked up by '),'BombPlantStartRPC':('SpikePlantStart','Spike plant started by '),'BombDefuseStartRPC':('SpikeDefuseStart','Spike defuse started by ')}
+WIN_REASONS={'elimination':'elimination','defuse':'defuse','detonate':'detonate','timeexpired':'time','surrendered':'surrender','cheat':'forfeit'}
+
+class RecordedTeams:
+    """Decoded team rows of one replay. Subject ids only join players to the combat reports in memory; they are never written."""
+    def __init__(self):
+        self.assigned=collections.defaultdict(list);self.states=collections.defaultdict(list)
+        self.subjects=collections.defaultdict(set);self.reports=collections.defaultdict(set);self.results={}
+    def read(self,row,t,g,p):
+        path=row.get('export_group_path') or '';own=g==row.get('object_net_guid')
+        if 'CombatReport' in path:self.report(p)
+        elif own and ('PlayerState' in path or 'CharacterState' in path):
+            if 'AssignedTeamState' in p:self.assigned[g].append((t,payload_guids(p['AssignedTeamState'])))
+            if isinstance(p.get('Subject'),str) and p['Subject']:self.subjects[g].add(p['Subject'])
+        elif own and 'GameState' in path and isinstance(p.get('RoundResults'),dict):
+            for update in p['RoundResults'].get('Updates') or ():
+                if update and type(update.get('RoundNumber')) is int:self.results.setdefault(update['RoundNumber'],{}).update({k:v for k,v in update.items() if v is not None})
+        elif own and path=='/Script/ShooterGame.BaseTeamState':
+            component=p.get('TeamComponent');name=component.get('path') if isinstance(component,dict) else None
+            row={k:p[k] for k in ('InitialRole','TeamRole','Wins') if p.get(k) is not None}
+            if name:row['Name']=re.sub('Team$','',re.split(r'[./:]',name)[-1])
+            if row:self.states[g].append((t,row))
+    def report(self,value):
+        if isinstance(value,dict):
+            if isinstance(value.get('Subject'),str) and value['Subject'] and isinstance(value.get('Team'),str) and value['Team'] not in ('','None'):self.reports[value['Subject']].add(value['Team'])
+            for item in value.values():self.report(item)
+        elif isinstance(value,list):
+            for item in value:self.report(item)
+
+TIER_STATE='recorded team state';TIER_REPORT='combat reports';TIER_SPAWN='round starts'
+
+def recorded_tiers(recorded,states,starts):
+    """The two recorded tiers for the players whose PlayerStates are given: [(name, team, reason, barred players, names)]."""
+    first,last=starts[0],math.inf;labels={};barred=set()
+    for i,state in enumerate(states):
+        rows=[(t,v) for t,v in recorded.assigned.get(state,()) if v];before=[v for t,v in rows if t<=first]
+        labels[i]=set(before[-1:])|{v for t,v in rows if t>first}
+    team,reason=label_teams({i:v for i,v in labels.items() if v},TIER_STATE)
+    names={v:next((r['Name'] for t,r in reversed(recorded.states.get(v,())) if 'Name' in r),None) for v in set().union(*labels.values())} if labels else {}
+    state=(TIER_STATE,team,reason,{i for i,v in labels.items() if len(v)>1},{team[i]:names[next(iter(labels[i]))] for i in team if names.get(next(iter(labels[i])))},{team[i]:next(iter(labels[i])) for i in team})
+    labels={i:set().union(*(recorded.reports.get(s,set()) for s in recorded.subjects.get(p,()))) for i,p in enumerate(states)}
+    team,reason=label_teams({i:v for i,v in labels.items() if v},TIER_REPORT)
+    return [state,(TIER_REPORT,team,reason,{i for i,v in labels.items() if len(v)>1},{team[i]:next(iter(labels[i])) for i in team},{})]
+
+def match_teams(recorded,rounds,players,kills,events,switches,deaths=()):
+    """Fill attackers, winner, reason and score into the rounds; return the team of every player and the evidence for all of it.
+
+    deaths = those without a kill: they empty a side like any other death."""
+    starts=[r['start_ms'] for r in rounds];count=len(players)
+    def at(t):return bisect.bisect_right(starts,t)-1
+    spawn=spawn_teams({i:spawn_places(p['times'],p['xs'],p['ys'],starts) for i,p in enumerate(players)},[(k['killer'],k['victim'],'/Equippables/' in (k.get('weapon_class') or '')) for k in kills])
+    tiers=recorded_tiers(recorded,[p['state'] for p in players],starts)+[(TIER_SPAWN,spawn['team'],spawn['reason'],set(),{},{})]
+    team,source,report,reason=resolve_teams(count,[t[:3] for t in tiers])
+    for i in set().union(*(t[3] for t in tiers)):team.pop(i,None);source.pop(i,None)  # A player recorded in both teams stays unknown.
+    conflicts=[];names={}
+    def turned(tier):
+        """This tier's own team numbers in the numbers of the answer."""
+        pairs={(tier[1][i],team[i]) for i in tier[1].keys()&team.keys()};turn=dict(pairs)
+        if len(turn)==1:turn.update({1-k:1-v for k,v in tuple(turn.items())})
+        return turn if len(set(turn.values()))==len(turn) else {}
+    for tier in tiers:
+        for own,name in tier[4].items():
+            if own in turned(tier):names.setdefault(name,set()).add(turned(tier)[own])
+    spike=[(at(e['time_ms']),e['player'],SPIKE_ROLES[e['kind']]) for e in events if e['kind'] in SPIKE_ROLES and at(e['time_ms'])>=0]
+    inferred,unclear=spawn_sides(spawn['rounds'],team,spike) if team else ([None]*len(rounds),[])
+    results={k:v for k,v in recorded.results.items() if 0<=k<len(rounds)}
+    roles={k:{x['TeamName']:x.get('TeamRole') for x in v.get('TeamResults') or () if x and x.get('TeamName')} for k,v in results.items()}
+    if not names:  # Neither recorded tier names the teams: the recorded role in each round does, through who attacked.
+        for k,row in roles.items():
+            for name,role in row.items():
+                if inferred[k] is not None and role in ('attacker','defender'):names.setdefault(name,set()).add(inferred[k] if role=='attacker' else 1-inferred[k])
+    if any(len(v)>1 for v in names.values()) or len(names)>2 or len({next(iter(v)) for v in names.values()})<len(names):
+        conflicts.append({'what':'team names','reason':'the recorded names do not fit one team each'});names={}
+    names={name:next(iter(v)) for name,v in names.items()}
+    state_of={turned(tiers[0])[own]:actor for own,actor in tiers[0][5].items() if own in turned(tiers[0])}
+    sides=[];winners=[]
+    for k,r in enumerate(rounds):
+        claims={names[name] if role=='attacker' else 1-names[name] for name,role in roles.get(k,{}).items() if name in names and role in ('attacker','defender')}
+        until=r['end_phase_ms'] if r['end_phase_ms'] is not None else r['end_ms']
+        for side,actor in state_of.items():
+            role=next((row['TeamRole'] for t,row in reversed(recorded.states.get(actor,())) if t<until and 'TeamRole' in row),None)
+            if role in ('attacker','defender'):claims.add(side if role=='attacker' else 1-side)
+        if len(claims)==1 and inferred[k] in (None,*claims) and k not in unclear:sides.append((claims.pop(),'recorded'))
+        elif claims:sides.append((None,'unknown'));conflicts.append({'what':'side','round':k+1,'reason':'recorded roles and the spike side disagree' if len(claims)==1 else 'recorded roles disagree'})
+        else:
+            sides.append((inferred[k],'unknown' if inferred[k] is None else 'inferred'))
+            if k in unclear:conflicts.append({'what':'side','round':k+1,'reason':'the spike and the starting places disagree'})
+        here=[e for e in events if r['start_ms']<=e['time_ms']<=r['end_ms']];when={kind:min((e['time_ms'] for e in here if e['kind']==kind),default=None) for kind in ('SpikePlant','SpikeDefuse','SpikeExplode')}
+        present={i for i,p in enumerate(players) if (n:=bisect.bisect_left(p['times'],r['start_ms']))<len(p['times']) and p['times'][n]<=r['end_ms']}
+        winner,why,unknown=rule_winner(sides[k][0],present,team,[(x['time_ms'],x['victim']) for x in (*kills,*deaths) if r['start_ms']<=x['time_ms']<=until],[(t,i) for i,p in enumerate(players) for t in p['revivals'] if r['start_ms']<=t<=until],when['SpikePlant'],when['SpikeDefuse'],when['SpikeExplode']) if team else (None,None,'teams are unknown')
+        row=results.get(k,{});said=names.get(row.get('WinningTeam'));role=row.get('WinningTeamRole')
+        if said is None and sides[k][0] is not None and role in ('attacker','defender'):said=sides[k][0] if role=='attacker' else 1-sides[k][0]
+        cause=WIN_REASONS.get(str(row.get('RoundResult')).lower().replace('_',''))
+        if said is not None:
+            winners.append((said,cause or why if said==winner else cause,'recorded',None))
+            if winner is not None and winner!=said:conflicts.append({'what':'winner','round':k+1,'reason':'the recorded winner differs from the round rules, the recorded one is used'})
+        else:winners.append((winner,why,'inferred' if winner is not None else 'unknown',unknown))
+        r['_rule']=winner
+    if set(names)=={'Red','Blue'}:first,basis=names['Red'],'A is the recorded team Red.'
+    elif sides and sides[0][0] is not None:first,basis=sides[0][0],'A is the side that attacks in round 1.'
+    else:first,basis=(team[min(team)] if team else 0),'A holds the first listed player; the side that attacks first is unknown.'
+    letter=lambda side:None if side is None else TEAM_LETTERS[side!=first]
+    score={0:0,1:0};open_score=True;agree=0
+    for r,(attackers,side_source),(winner,why,winner_source,unknown) in zip(rounds,sides,winners):
+        rule=r.pop('_rule');agree+=winner_source=='recorded' and rule==winner;open_score=open_score and winner is not None
+        if winner is not None:score[winner]+=1
+        r.update(attackers=letter(attackers),attackers_source=side_source,winner=letter(winner),win_reason=why or 'unknown',winner_source=winner_source,score={letter(s):n for s,n in sorted(score.items(),key=lambda x:letter(x[0]))} if open_score else None)
+        if winner is None:r['winner_unknown_because']=unknown
+        if winner_source=='recorded':r['rule_winner']=letter(rule)
+    missing=[i for i in range(count) if i not in team];recorded_all=bool(team) and all(source[i]!=TIER_SPAWN for i in team)
+    text={TIER_STATE:'recorded: team state of the player',TIER_REPORT:'recorded: team name in the combat reports',TIER_SPAWN:'inferred: starts every round with this team'}
+    rows=[{'team':letter(team[i]),'team_inferred':source[i]==TIER_SPAWN,'team_source':text[source[i]]} if i in team else
+          {'team':'?','team_inferred':False,'team_source':'unknown: '+('no team evidence for this player' if team else reason)} for i in range(count)]
+    evidence={'status':'unavailable' if not team else 'recorded' if recorded_all else 'inferred','basis':reason if not team else 'Teams from the %s.'%next(x['source'] for x in report if x['result']=='used'),'reason':reason,
+        'sources':report,'unresolved_players':missing if team else [],'letters':basis if team else None,
+        'names':{letter(v):k for k,v in sorted(names.items(),key=lambda x:letter(x[1]))} if team else {},
+        'round_starts':[{'round':r['round'],'players':r['players'],'gap_cm':r['gap_cm'],'inner_cm':r['inner_cm'],'split':[len(x) for x in r['parts']] if r['parts'] else None} for r in spawn['rounds']],
+        'cross_kills':sum(k['killer']!=k['victim'] and team.get(k['killer'],-1)!=team.get(k['victim'],-1) and {k['killer'],k['victim']}<=team.keys() for k in kills),
+        'same_team_kills':sum(k['killer']!=k['victim'] and k['killer'] in team and team[k['killer']]==team.get(k['victim']) for k in kills),
+        'recorded_winners':sum(w[2]=='recorded' for w in winners),'recorded_winners_equal_to_rules':agree,'conflicts':conflicts,
+        'side_rule':'Sides change where the recorded roles change, or where the attackers\' starting place changes hands; no half length is assumed.','switch_phases_ms':switches}
+    wins={letter(side):next((row['Wins'] for t,row in reversed(recorded.states.get(actor,())) if 'Wins' in row),None) for side,actor in state_of.items()}
+    if any(v is not None for v in wins.values()):
+        evidence['recorded_wins']={k:wins[k] or 0 for k in sorted(wins)}
+        if rounds[-1]['score'] and len(wins)==2 and evidence['recorded_wins']!=rounds[-1]['score']:conflicts.append({'what':'score','reason':'the recorded win counters differ from the last score'})
+    return {'players':rows,'evidence':evidence}
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--export',required=True);ap.add_argument('--vrf',required=True);ap.add_argument('--envelope-events',required=True);ap.add_argument('--out',required=True)
     a=ap.parse_args();start=time.monotonic();out=pathlib.Path(a.out).resolve();need(not out.exists(),'output directory must be new');out.mkdir(parents=True)
@@ -297,11 +608,12 @@ def main():
     for r in stream(pathlib.Path(a.envelope_events),inputs.setdefault('envelope_events',{}),budget):
         env.append({'time_ms':r['time_ms'],'group':r['group'],'words':r.get('observed_uint32_words',[]),'source_chunk_offset':r.get('source_chunk_offset')})
     spawned={};opens=collections.defaultdict(list);closed=collections.defaultdict(list);pc={};crouch=collections.defaultdict(list);poss=collections.defaultdict(list);state_spawns=collections.defaultdict(set);state_spawn_rows=collections.defaultdict(list);state_poss_rows=collections.defaultdict(list);inv=collections.defaultdict(list)
-    instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};team_fields=[]
-    rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC','ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
-    alive_again=collections.defaultdict(list)
+    instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};shot_class={};odd=collections.Counter();recorded=RecordedTeams()
+    rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC',*SPIKE_RPCS,'ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
+    alive_again=collections.defaultdict(list);unread=unread_fields(man)
     for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget):
-        kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=r.get('payload') or {}
+        kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
+        if kind=='export_group_received':recorded.read(r,t,g,p)
         if man['schema_version']==9: p=payload_guids(p)
         if kind=='actor_spawned':
             opens[g].append({'time_ms':t,'channel':r.get('channel'),'event_line':inputs['events']['lines']});spawned[g]={'t':t,'cls':r.get('replication_class_path'),'arch':r.get('archetype_path'),'loc':r.get('location')}
@@ -323,20 +635,21 @@ def main():
                 field='CurrentEquippable' if 'CurrentEquippable' in p else 'NewCurrentEquippable' if 'NewCurrentEquippable' in p else None
                 if field is not None:inv[p.get('Character') or g].append((t,p[field],field))
             if p.get('Instigator') and r.get('is_actor'):instig.setdefault(g,p['Instigator'])
-            hit={k:v for k,v in p.items() if 'team' in k.lower() or 'winner' in k.lower()}
-            if hit:team_fields.append({'time_ms':t,'actor_net_guid':g,'object_net_guid':r.get('object_net_guid'),'path':path,'fields':hit})
         elif kind=='rpc_received' and r.get('function_name') in rpcs:
             fn=r['function_name']
             p['_source_event_line']=inputs['events']['lines'];p['_source_packet_id']=r.get('packet_id')
             if fn=='ClientGamePhaseBegin' and g is not None:phases_by_actor[g].append((t,p.get('NewPhase')))
             elif fn=='MulticastNotifyKilledEnemy':kill_rpc.append((t,g,p))
             elif fn in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):damage.append((t,g,p,'point' if fn.endswith('_Point') else 'base'))
-            elif fn in ('BombPlantedRPC','BombDefusedRPC'):bomb.append((t,fn,p))
+            elif fn in ('BombPlantedRPC','BombDefusedRPC') or fn in SPIKE_RPCS:bomb.append((t,fn,p))
             elif fn=='MulticastSectionLifeChange':
                 if life_restored(p):alive_again[g].append(t)
             elif fn=='ReplayPlayContinuousEffectAtLocation':
                 ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
                 if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
+                # The references in p are reduced to numbers above; the class of the firing effect is only in the raw row.
+                effect=(r.get('payload') or {}).get('EffectContainer');effect=effect.get('path') if isinstance(effect,dict) else None
+                if effect:shot_class[(r['packet_id'],p.get('EffectId'))]=effect
         elif kind=='valorant_shot_received':
             shot=r['shot']
             shots.append((t,r['packet_id'],payload_guids(shot) if man['schema_version']==9 else shot))
@@ -351,7 +664,7 @@ def main():
         return g not in generations or generations[g]['start_ms']<=t<=generations[g]['end_ms']
     rounds=[]
     for t,phase in sorted(phases):
-        if phase==3:rounds.append({'number':len(rounds)+1,'start_ms':t,'combat_start_ms':None,'end_phase_ms':None,'winner_inferred':None,'win_reason_inferred':'not decoded'})
+        if phase==3:rounds.append({'number':len(rounds)+1,'start_ms':t,'combat_start_ms':None,'end_phase_ms':None})
         elif phase==4 and rounds and rounds[-1]['combat_start_ms'] is None:rounds[-1]['combat_start_ms']=t
         elif phase==5 and rounds and rounds[-1]['end_phase_ms'] is None:rounds[-1]['end_phase_ms']=t
     vr=[e for e in env if e['group']=='roundStarted'];need(len(vr)==len(rounds) and [e['words'] for e in vr]==[[i] for i in range(len(rounds))],'roundStarted and phase3 sequence mismatch')
@@ -397,7 +710,7 @@ def main():
     if idle:
         # Joined but never moved (left before the first round, or never loaded in): leave out only a player nothing else refers to.
         seen={w for e in env if e['group'] in ('characterDeath','characterUltimateUsed') for w in e['words']}
-        seen|={p.get(k) for t,g,p in kill_rpc for k in ('KillerCharacter','KilledCharacter')}|{p.get(k) for t,fn,p in bomb for k in ('BombPlanter','DefusingCharacter')}
+        seen|={p.get(k) for t,g,p in kill_rpc for k in ('KillerCharacter','KilledCharacter')}|{p.get(k) for t,fn,p in bomb for k in ('BombPlanter','DefusingCharacter',*SPIKE_RPCS.values())}
         seen|={instig.get(w) for w in tuple(seen)}
         firing={s.get('firing_player_state') for t,pk,s in shots}
         for g in idle:
@@ -415,15 +728,21 @@ def main():
         if g==0:return '', 'none', 'recorded zero GUID (unequipped)'
         sp=spawned.get(g) or {};c=sp.get('cls') or (sp.get('arch') or '').replace('Default__','');c=c.split('.')[0]
         return c,class_names.get(c) or c.rsplit('/',1)[-1] or ('#%s'%g),'parser equippable name' if c in class_names else 'recorded class short name' if c else 'numeric GUID only'
-    vdeath=[e for e in env if e['group']=='characterDeath'];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps);kills=[]
+    vdeath=[e for e in env if e['group']=='characterDeath'];odd_deaths=[];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps,odd_deaths);kills=[]
+    # A changed replay format breaks nearly every death; a few falls or spike deaths in a short match do not mean that.
+    need(len(vdeath)<ENOUGH_DEATHS or len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
+    # The victim is dead all the same; who did it and with what is not claimed.
+    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in deaths_without_kill(odd_deaths,[(r['time_ms'],r['victim_guid']) for r in relations],idx)]
+    odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
+    named={*idx,*(p['character_guid'] for p in left_out)};odd['death_of_an_unknown_player']+=sum(len(x['words'])!=2 or x['words'][1] not in named for x in odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}
-        need(all(available(g,t) and (g not in lifecycle or t<lifecycle[g]['destroyed_ms']) for g in (k,v)),
-             'unsupported replay layout: correlated kill after terminal Destroyed')
+        # The killer may be gone already: a fire or trap still kills after its owner left the match.
+        need(available(v,t) and (v not in lifecycle or t<lifecycle[v]['destroyed_ms']),'unsupported replay layout: correlated kill after terminal Destroyed')
         dt,_,d,dk=relation['fatal_damage']
         e=d.get('EquippableUsed');wg=e.get('NetGuid') if isinstance(e,dict) else e;wc,wn,ws=equip(wg);reg=(d.get('RegionalDamage') or '').replace('regional_damage__','')
         kills.append({'time_ms':t,'killer':idx[k],'victim':idx[v],'killer_guid':k,'victim_guid':v,'weapon':wn,'weapon_class':wc,'weapon_guid':wg,'weapon_name_source':ws,'headshot':reg=='headshot','regional':reg,'bone':d.get('DamagedBone'),'wallbang':bool(d.get('IsWallPenetration')),'multikill_level':p.get('MultikillLevel'),'round':round_of(t)['number'],'fatal_damage_rpc':dk,'fatal_damage_dt_ms':dt-t,'vrf_character_death_ms':relation['envelope']['time_ms'],'evidence':relation['evidence']})
-    ults=[(e['time_ms'],e['words'][0]) for e in env if e['group']=='characterUltimateUsed'];need(all(g in idx for t,g in ults),'ultimate references unknown pawn')
+    ults=[(e['time_ms'],e['words'][0]) for e in env if e['group']=='characterUltimateUsed'];odd['ultimate_without_known_player']+=sum(g not in idx for t,g in ults);ults=[row for row in ults if row[1] in idx]
     res=collections.defaultdict(list);alive={g:[] for g in slot};possession={g:[] for g in slot}
     for g in slot:
         seq=sorted((t,val) for t,val in poss[ps[g]] if available(g,t));cur=None
@@ -431,7 +750,8 @@ def main():
             if val!=g and cur is None:cur=(t,val)
             elif val==g and cur is not None:possession[g].append([cur[0],t-1,cur[1],(spawned.get(cur[1]) or {}).get('cls')]);cur=None
         if cur:possession[g].append([cur[0],generations[g]['end_ms'] if g in generations else duration,cur[1],(spawned.get(cur[1]) or {}).get('cls')])
-        for kt in [x['time_ms'] for x in kills if x['victim_guid']==g]:
+        fatal_times=sorted(x['time_ms'] for x in [*kills,*unmatched_deaths] if x['victim_guid']==g)
+        for kt in fatal_times:
             r=round_of(kt);previous=None
             for t,val in seq:
                 if kt<t<(r['end_phase_ms'] if r['end_phase_ms'] is not None else r['end_ms']) and val==g and previous!=g and any(ug==g and abs(ut-t)<=1000 for ut,ug in ults):res[g].append(t);break
@@ -442,11 +762,14 @@ def main():
                 if again:res[g].append(again[0])
         for r in rounds:
             current=r['start_ms']
-            for kt in sorted(x['time_ms'] for x in kills if x['victim_guid']==g and r['start_ms']<=x['time_ms']<=r['end_ms']):
-                need(current is not None and current<=kt,'second death lacks corroborated resurrection');alive[g].append([current,kt-1]);rev=[t for t in res[g] if kt<t<=r['end_ms']];current=rev[0] if rev else None
+            for kt in (t for t in fatal_times if r['start_ms']<=t<=r['end_ms']):
+                if current is None or current>kt:odd['second_death_without_recorded_revival']+=1;current=kt-1  # known alive only at that moment
+                alive[g].append([current,kt-1]);rev=[t for t in res[g] if kt<t<=r['end_ms']];current=rev[0] if rev else None
             if current is not None:alive[g].append([current,r['end_ms']])
         if g in generations:
             alive[g]=intervals_intersect(alive[g],[[generations[g]['start_ms'],generations[g]['end_ms']]])
+        else:  # Not there yet, or gone for good: nobody is alive without their body.
+            alive[g]=intervals_intersect(alive[g],[[opens[g][0]['time_ms'],lifecycle[g]['available_until_ms'] if g in lifecycle else duration]])
     alive_by_slot={root:[interval for g in pawns for interval in alive[g]] for root,pawns in by_slot.items()}
     bands={};equipment={}
     for g,d in tracks.items():
@@ -476,32 +799,39 @@ def main():
                 wc,wn,ws=equip(wg);row=[t,wg,wn,wc,ws,field]
                 if pawn in generations:row.append(pawn)
                 equipment[g].append(row);previous=wg
-    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unmatched_point=[]
+    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();numbers=set();unusable=set();unmatched_point=[]
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point':damage_by[(t,p.get('DamagerPlayerState'))].append((i,v,p))
-    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2]['effect_id'])):
+    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2].get('effect_id') or 0)):
         fps=s.get('firing_player_state')
         if fps is None:nongun+=1;continue
         candidates=[g for g in groups.get(fps,()) if available(g,t)]
-        need(len(candidates)==1,'shot firing state has no unique active primary pawn');g=candidates[0];ctx=shot_context.get((pk,s['effect_id']))
+        if len(candidates)!=1:odd['shot_without_one_active_shooter']+=1;continue
+        g=candidates[0];ctx=shot_context.get((pk,s.get('effect_id')))
         if ctx is None:unlinked_shot_context+=1
-        else:need(ctx==g,'shot effect context disagrees with firing pawn')
+        elif ctx!=g:odd['shot_effect_of_another_player']+=1;continue
+        fault=shot_fault(s,t,duration)
+        if fault:odd[fault]+=1;continue
+        if s['effect_id'] in numbers:odd['shot_with_a_used_number']+=1;continue  # Everything of a shot is found by its number.
+        numbers.add(s['effect_id'])
         e=s.get('equippable') or {};loc=[s['location'][k] for k in 'xyz'];dirs=[[v[k] for k in 'xyz'] for v in s['attack_vectors']];imp=[]
         for di,v,p in damage_by.get((t,fps),[]):
             if di in used:continue
-            if man['schema_version']==9:
-                point,origin,normal=(source_xyz(p[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
-            else:
-                point=qvec(p['DamageImpactLocation'],1);origin=qvec(p['DamageOrigin'],100);normal=nvec(p['DamageImpactNormal'])
-            best=None
+            vectors=hit_vectors(p,man['schema_version']);best=None
+            if vectors is None:unusable.add(di);continue
+            point,origin,normal=vectors
             for direction in dirs:
                 delta=[point[k]-loc[k] for k in range(3)];along=sum(delta[k]*direction[k] for k in range(3));perp=math.dist(point,[loc[k]+direction[k]*along for k in range(3)])
                 if best is None or perp<best[0]:best=(perp,along)
-            if best is None or best[0]>1:continue
-            need(math.dist(origin,loc)<=0.02,'linked damage origin differs from shot');used.add(di)
-            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':p.get('DamageDealt'),'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
-        gun.append({'t_ms':t,'effect_id':s['effect_id'],'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
+            if best[0]>1:continue
+            if math.dist(origin,loc)>0.02:odd['hit_with_another_origin']+=1;continue
+            dealt=p.get('DamageDealt')
+            if type(dealt) not in (int,float) or not 0<=dealt<math.inf or not unit(normal) or round(best[1],3)<=0:unusable.add(di);continue
+            used.add(di)
+            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':dealt,'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
+        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':effect if (effect:=shot_class.get((pk,s['effect_id'])) or '').startswith('/Game/') else None,'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
         if g in generations:gun[-1]['native_shooter_guid']=g
+    odd['hit_without_usable_values']+=len(unusable-used)
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point' and i not in used:unmatched_point.append({'time_ms':t,'victim_guid':v,'damager_player_state':p.get('DamagerPlayerState'),'killed':bool(p.get('DamageKilledTarget'))})
     def code(g):return spawned[g]['cls'].split('/')[3]
@@ -510,13 +840,26 @@ def main():
     for k in kills:
         tag=k['weapon']+(', headshot' if k['headshot'] else '')+(', wallbang' if k['wallbang'] else '')
         for kind,player,other,label in [('Kill',k['killer'],k['victim'],'%s killed %s (%s)'%(short(k['killer_guid']),short(k['victim_guid']),tag)),('Death',k['victim'],k['killer'],'%s killed by %s (%s)'%(short(k['victim_guid']),short(k['killer_guid']),tag))]:events.append({'time_ms':k['time_ms'],'kind':kind,'player':player,'other_player':other,'label':label})
-    plants=[];defuses=[]
-    for t,fn,p in sorted(bomb):
-        if fn=='BombPlantedRPC':
-            who=p['BombPlanter'];owner=who if who in idx else instig.get(who);need(owner in idx,'planter missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikePlant','player':idx[owner],'other_player':-1,'label':'Spike planted by '+short(owner)});plants.append({'time_ms':t,'planter_guid':who,'player':idx[owner],'location_cm':[p['PlantLocation'][k] for k in 'xyz'],'plant_site_field':p.get('PlantSite')})
+    plants=[];defuses=[];unowned=0
+    for t,fn,p in sorted(bomb,key=lambda row:row[:2]):
+        if fn in SPIKE_RPCS:
+            # These three only support the side rules, so one without a player is counted, not refused.
+            who=p.get(SPIKE_RPCS[fn]);owner=who if who in idx else instig.get(who);kind,text=SPIKE_EVENTS[fn]
+            if owner in idx:events.append({'time_ms':t,'kind':kind,'player':idx[owner],'other_player':-1,'label':text+short(owner)})
+            else:unowned+=1
+        elif fn=='BombPlantedRPC':
+            who=p['BombPlanter'];owner=who if who in idx else instig.get(who);
+            if owner not in idx:odd['plant_without_known_player']+=1;continue
+            events.append({'time_ms':t,'kind':'SpikePlant','player':idx[owner],'other_player':-1,'label':'Spike planted by '+short(owner)});plants.append({'time_ms':t,'planter_guid':who,'player':idx[owner],'location_cm':[p['PlantLocation'][k] for k in 'xyz'],'plant_site':p.get('PlantSite') or 0,'plant_site_source':'recorded' if p.get('PlantSite') is not None else 'default omitted'})
         else:
-            who=p['DefusingCharacter'];owner=who if who in idx else instig.get(who);need(owner in idx,'defuser missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[owner],'other_player':-1,'label':'Spike defused by '+short(owner)});defuses.append({'time_ms':t,'defuser_guid':who,'player':idx[owner]})
-    need(len(plants)==sum(e['group']=='spikePlanted' for e in env) and len(defuses)==sum(e['group']=='spikeDefused' for e in env),'bomb RPC/envelope count mismatch')
+            who=p['DefusingCharacter'];owner=who if who in idx else instig.get(who);
+            if owner not in idx:odd['defuse_without_known_player']+=1;continue
+            events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[owner],'other_player':-1,'label':'Spike defused by '+short(owner)});defuses.append({'time_ms':t,'defuser_guid':who,'player':idx[owner]})
+    odd['plants_differ_from_event_list']+=abs(len(plants)-sum(e['group']=='spikePlanted' for e in env));odd['defuses_differ_from_event_list']+=abs(len(defuses)-sum(e['group']=='spikeDefused' for e in env))
+    for t in [e['time_ms'] for e in env if e['group']=='spikeExploded']:
+        laid=[x for x in plants if x['time_ms']<=t and round_of(x['time_ms']) is round_of(t)]
+        events.append({'time_ms':t,'kind':'SpikeExplode','player':laid[-1]['player'] if laid else -1,'other_player':-1,'label':'Spike exploded'+(', planted by '+short(chars[laid[-1]['player']]) if laid else ''),'source':'vrf spikeExploded'})
+    teams=match_teams(recorded,rounds,[{'state':ps[g],'times':tracks[g]['t'],'xs':tracks[g]['x'],'ys':tracks[g]['y'],'revivals':sorted(t for pawn in by_slot[g] for t in res[pawn])} for g in chars],kills,events,switches=[t for t,p in phases if p==6],deaths=unmatched_deaths)
     groups=[];last={}
     for t,g in sorted(ults):
         group=last.get(g)
@@ -527,7 +870,7 @@ def main():
             e={'time_ms':t,'kind':'Ultimate','player':idx[g],'other_player':-1,'label':'Recorded characterUltimateUsed by '+short(g),'source':'vrf characterUltimateUsed','timeline_marker':i==0}
             if i==0 and len(group)>1:e['timeline_label']='%d recorded ultimate events by %s'%(len(group),short(g))
             events.append(e)
-    order={'RoundStart':0,'SpikePlant':1,'SpikeDefuse':2,'Ultimate':3,'Kill':4,'Death':5};events.sort(key=lambda e:(e['time_ms'],order[e['kind']],e['player']))
+    order={'RoundStart':0,'SpikePickup':1,'SpikePlantStart':1,'SpikePlant':1,'SpikeDefuseStart':2,'SpikeDefuse':2,'SpikeExplode':2,'Ultimate':3,'Kill':4,'Death':5};events.sort(key=lambda e:(e['time_ms'],order[e['kind']],e['player']))
     track_path=out/'player-tracks.bin';header=16+16*len(chars);directory=[]
     with track_path.open('wb') as f:
         f.write(bytes(header))
@@ -541,13 +884,13 @@ def main():
     players=[];colors=[0xffe79c55,0xff5ac8c5,0xffa896df,0xffa7c864,0xffdc718d,0xff6eace3,0xffdaa55e,0xff79bd9a,0xffca91ca,0xff90a5ce]
     for i,g in enumerate(chars):
         d=tracks[g];pawns=by_slot[g]
-        players.append({'index':i,'character_guid':g,'player_state_guid':ps[g],'controller_guid':pc[g]['ctrl'],'class_path':spawned[g]['cls'],'agent_codename':code(g),'agent_name':code(g),'agent_name_inferred':False,'agent_name_source':'recorded asset codename; display name unavailable','team':'?','team_inferred':False,'team_source':'not decoded: no player-to-team relationship','is_recording_player':False,'color_argb':colors[i],'label':'%s · #%d'%(code(g),g),'spawn_location_cm':[spawned[g]['loc'][k] for k in 'xyz'],'kills':sum(k['killer']==i for k in kills),'deaths':sum(k['victim']==i for k in kills),'track_samples':len(d['t']),'track_first_ms':d['t'][0],'track_last_ms':d['t'][-1],'alive':alive_by_slot[g],'resurrections_ms':[t for pawn in pawns for t in res[pawn]],'possessing_other_pawn':[interval for pawn in pawns for interval in possession[pawn]],'pov_bands':bands[g],'crouch_held_toggles':[[t,int(v)] for pawn in pawns for t,v in crouch[pawn] if available(pawn,t)],'equipment':equipment[g],'shot_times_ms':[s['t_ms'] for s in gun if s['shooter_guid']==g]})
+        players.append({'index':i,'character_guid':g,'player_state_guid':ps[g],'controller_guid':pc[g]['ctrl'],'class_path':spawned[g]['cls'],'agent_codename':code(g),'agent_name':code(g),'agent_name_inferred':False,'agent_name_source':'recorded asset codename; display name unavailable',**teams['players'][i],'is_recording_player':False,'color_argb':colors[i],'label':'%s · #%d'%(code(g),g),'spawn_location_cm':[spawned[g]['loc'][k] for k in 'xyz'],'kills':sum(k['killer']==i for k in kills),'deaths':sum(k['victim']==i for k in kills),'track_samples':len(d['t']),'track_first_ms':d['t'][0],'track_last_ms':d['t'][-1],'alive':alive_by_slot[g],'resurrections_ms':[t for pawn in pawns for t in res[pawn]],'possessing_other_pawn':[interval for pawn in pawns for interval in possession[pawn]],'pov_bands':bands[g],'crouch_held_toggles':[[t,int(v)] for pawn in pawns for t,v in crouch[pawn] if available(pawn,t)],'equipment':equipment[g],'shot_times_ms':[s['t_ms'] for s in gun if s['shooter_guid']==g]})
     for player in players:
         root=player['character_guid']
         player['player_state_join_basis']=pc[root]['join_basis'];player['actor_lifecycle']=lifecycle.get(root) if root not in generations else None
         if root in generations:player['actor_generations']=[generations[g] for g in by_slot[root]]
     counts={'players':len(players),'rounds':len(rounds),'kills':len(kills),'events':len(events),'gunfire':len(gun),'non_gun_effects':nongun,'impacts':sum(len(s['impacts']) for s in gun),'ultimate_events_raw':len(ults),'ultimate_timeline_markers':len(groups),'track_samples':sum(len(d['t']) for d in tracks.values())}
-    doc={'schema':'mvm-match-data-1','source_replay_sha256':replay_sha,'replay_build':man['replay_build'],'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'duration_ms':duration,'recording_player_guid':None,'recording_player_basis':'No decoded replay-owner field; user selection hints do not establish packet ownership.','eye_offset_cm':None,'pov_horizontal_fov':None,'coordinates':'UE left-handed Z-up cm, capsule centre root. App native=(x,-y,z); yaw=wrap(90+yaw).','alive_rule':'Derived closed ms intervals: phase3 start through fatal kill RPC minus1; revival only primary-pawn re-possession corroborated within1000ms by a recorded characterUltimateUsed, or a recorded life change that reports the same pawn alive again after its fatal event and before the round end phase. Movement presence never establishes alive.','pov_band_rule':'0 absent;1 camera root/view angles only in alive, cut-free movement coverage. No first-person weapon windows exist.','team_evidence':{'status':'unavailable','basis':'No decoded player-to-team relationship','decoded_team_fields':team_fields},'notes':['Player names/account ids/opaque player information are neither retained nor emitted.','Agent names are source asset codenames; teams and round winners remain unknown.','Camera eye height/FOV are explicit external presentation conventions, not measured on this replay.','Recorded damage bones are labels only; no animation/bone pose reconstruction is claimed.','Raw ultimate events can include multiple entries for one action; nearby entries share one timeline marker.'],'supported_segments':[],'rounds':rounds,'players':players,'kills':kills,'events':events,'spike_plants':plants,'spike_defuses':defuses,'side_switch_phase_ms':[t for t,p in phases if p==6],'vrf_switch_teams_ms':[e['time_ms'] for e in env if e['group']=='switchTeams'],'player_tracks':{'file':'player-tracks.bin','endianness':'little','header':'MVMTRK1\\0,uint32 version1,uint32 players; int32 guid,int32 count,int64 offset per player','block':'int32 time,uint32 tick,int32 x/y/z in1/100cm,uint16 yaw/pitch,uint8 flags per player (struct of arrays),8-byte padding','flags':{'bit0':'latest recorded CrouchHeld input','bit1':'cut before sample: first,gap>250ms,tick not advancing,round start,teleport>10m,terminal actor close'}},'counts':counts}
+    doc={'schema':'mvm-match-data-1','source_replay_sha256':replay_sha,'replay_build':man['replay_build'],'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'duration_ms':duration,'recording_player_guid':None,'recording_player_basis':'No decoded replay-owner field; user selection hints do not establish packet ownership.','eye_offset_cm':None,'pov_horizontal_fov':None,'coordinates':'UE left-handed Z-up cm, capsule centre root. App native=(x,-y,z); yaw=wrap(90+yaw).','alive_rule':'Derived closed ms intervals: phase3 start through fatal kill RPC minus1; revival only primary-pawn re-possession corroborated within1000ms by a recorded characterUltimateUsed, or a recorded life change that reports the same pawn alive again after its fatal event and before the round end phase. Movement presence never establishes alive.','pov_band_rule':'0 absent;1 camera root/view angles only in alive, cut-free movement coverage. No first-person weapon windows exist.','team_evidence':teams['evidence'],'notes':['Player names/account ids/opaque player information are neither retained nor emitted.','Agent names are source asset codenames.','Teams, sides, round winners and the score carry their own source: recorded, inferred or unknown.','Camera eye height/FOV are explicit external presentation conventions, not measured on this replay.','Recorded damage bones are labels only; no animation/bone pose reconstruction is claimed.','Raw ultimate events can include multiple entries for one action; nearby entries share one timeline marker.'],'supported_segments':[],'rounds':rounds,'players':players,'kills':kills,'events':events,'spike_plants':plants,'spike_defuses':defuses,'side_switch_phase_ms':[t for t,p in phases if p==6],'vrf_switch_teams_ms':[e['time_ms'] for e in env if e['group']=='switchTeams'],'player_tracks':{'file':'player-tracks.bin','endianness':'little','header':'MVMTRK1\\0,uint32 version1,uint32 players; int32 guid,int32 count,int64 offset per player','block':'int32 time,uint32 tick,int32 x/y/z in1/100cm,uint16 yaw/pitch,uint8 flags per player (struct of arrays),8-byte padding','flags':{'bit0':'latest recorded CrouchHeld input','bit1':'cut before sample: first,gap>250ms,tick not advancing,round start,teleport>10m,terminal actor close'}},'counts':counts}
     gdoc={'schema':'mvm-gunfire-1','source_replay_sha256':replay_sha,'parser_version':man['parser_version'],'coordinates':'UE left-handed Z-up cm; firing origin and bullet directions recorded; muzzle position unavailable.','fields':{'bullet_dirs':'recorded attack vectors including spread/recoil','impacts':'point damage linked by same-ms damager player state,ray distance<=1cm,origin distance<=0.02cm; world misses have no invented endpoints'},'count':len(gun),'non_gun_effects':nongun,'events':gun}
     if generations:
         doc['alive_rule']+=' Replaced actors contribute only within their source-bounded generation.'
@@ -555,9 +898,13 @@ def main():
         gdoc['fields']['native_shooter_guid']='Recorded primary actor within the firing PlayerState generation. The shooter GUID still names the stable track slot.'
     doc.update(phase_controller_actor_guid=phase_controller_actor_guid,phase_controller_basis='Unique decoded actor with complete prior phase3/4/5 rounds and optional final source-EOF prefix; phase3 agrees with every consecutive envelope roundStarted within 0..50 ms.')
     if left_out:doc['players_left_out']=left_out
+    if unmatched_deaths:doc['deaths_without_kill']=unmatched_deaths
+    calls_left_out=len(kill_rpc)-sum(x['rpc_payload'] is not None for x in relations)
+    if calls_left_out:doc['kill_calls_left_out']=calls_left_out
+    if unowned:doc['spike_events_without_player']=unowned
     write(out/'match-data.json',doc);write(out/'gunfire.json',gdoc);outputs={n:{'sha256':sha(out/n),'bytes':(out/n).stat().st_size} for n in ('match-data.json','player-tracks.bin','gunfire.json')}
     inputs.update(manifest={'path':str(export/'manifest.json'),'sha256':sha(export/'manifest.json'),'bytes':(export/'manifest.json').stat().st_size},replay={'path':str(pathlib.Path(a.vrf).resolve()),'sha256':replay_sha,'bytes':pathlib.Path(a.vrf).stat().st_size})
-    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,team membership,round winner,cosmetics,bone pose or first-person weapon inferred'],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed','No decoded player-team membership or recording owner','No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
+    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'left_out':dict(sorted((+odd).items())),'unread_optional_fields':sorted('%s %s'%x for x in unread),'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,cosmetics,bone pose or first-person weapon inferred','Teams %s; %d of %d rounds have a winner'%(teams['evidence']['status'],sum(r['winner'] is not None for r in rounds),len(rounds))],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed',*(['No decoded recording owner'] if teams['evidence']['status']!='unavailable' else ['Teams unknown: '+teams['evidence']['reason'],'No decoded recording owner']),'No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
     write(out/'manifest.json',report);print(json.dumps({'out':str(out),'counts':counts,'outputs':outputs,'movement_cuts':dict(cuts),'unmatched_point_damage':len(unmatched_point),'seconds':report['elapsed_seconds'],'peak_working_set_bytes':budget.peak},indent=1))
 
 if __name__=='__main__':main()

@@ -26,8 +26,11 @@ LEVEL_RULES = [
     (r'(?i)^lighting_', 'lighting-aux', False),
     (r'(?i)(gameplay|^mode_|^bv|kill_?volume|callout|navmesh|^lanes|activation|livestory|live_?update|truck|sequence|audio|design|blockout|greybox|grayblock|cameras?$|^aux|auxiliaryzones|spawn_?points?|esports)', 'non-art', False),
 ]
-NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|barrier|spawnbarrier|callout|orbspawner|bombdestination|bomb_site|minimap|trigger|navmesh|referencecharacter)')
+BARRIER_CLASS = re.compile(r'(?i)barrier')  # class only: concrete barriers and spawn walls are scenery whose actor name says barrier
+NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|callout|orbspawner|bombdestination|bomb_site|minimap|trigger|navmesh|referencecharacter)')
 BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
+LIGHT_BLOCKER = re.compile(r'(?i)(light|shadow|vision|vis)_?blocker')
+SCENERY_MESH = re.compile(r'(?i)^ShooterGame/Content/Environment/(?!.*/VFX/)')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
 BASIC_SHAPES = ENGINE_SHAPES = 'Engine/Content/BasicShapes/'
@@ -81,11 +84,14 @@ def classify_component(c, level_cls, meshes):
         return 'sky', False, 'sky dome/box mesh (separate sky product; inferred from name)'
     if VFX_MESH.search(mesh_path):
         return 'vfx-mesh', False, 'glow/light-shaft effect card (not static art; inferred from mesh name)'
-    if BLOCKER_NAME.search(owner) or BLOCKER_NAME.search(mesh_path):
+    named = [n for n in (owner, mesh_path) if BLOCKER_NAME.search(n)]
+    # "Shell_5_WallBlocker" is a wall that blocks a way, not light: the game baked light on it among the other walls.
+    wall = level_cls == 'art' and has_baked_light(c) and SCENERY_MESH.search(mesh_path) and not any(LIGHT_BLOCKER.search(n) for n in named)
+    if named and not wall:
         return 'light-blocker', False, 'blocker by name (inferred)'
     if level_cls == 'lighting' and (flags.get('bCastHiddenShadow') is True or mesh_path.startswith(BASIC_SHAPES)):
         return 'light-blocker', False, 'lighting-level basic shape or bCastHiddenShadow (inferred blocker)'
-    if NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner):
+    if BARRIER_CLASS.search(owner_class) or NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner):
         return 'gameplay-actor', False, 'gameplay/volume actor class or name'
     if c.get('InstanceCount') == 0:
         return 'no-instances', False, 'instanced component with zero instances'
@@ -94,6 +100,20 @@ def classify_component(c, level_cls, meshes):
     if not mesh_path.startswith(EXPORTABLE):
         return 'engine-mesh', False, 'engine package outside BasicShapes: the approved exporter accepts ShooterGame/Content only'
     return 'art', True, 'static art placement'
+
+
+def has_baked_light(c):
+    return any(set(i) - set('0-') for i in c.get('MapBuildDataIds') or [])
+
+
+def is_stray_scenery(c, level_cls, meshes):
+    """A plain mesh with baked light in an always loaded gameplay or effects level, such as a painted wall kept with an event: it stands
+    there in every match. Effect sheets, volumes and everything with a class of its own are not that."""
+    if level_cls not in ('non-art', 'vfx') or c.get('OwnerClass') != 'StaticMeshActor' or not has_baked_light(c):
+        return False
+    if not classify_component(c, level_cls, meshes)[1] or not SCENERY_MESH.search(c['Mesh']):
+        return False
+    return not any('/VFX/' in (m or '') for m in effective_materials(c, meshes[c['Mesh']])[0])
 
 
 def level_content(components, meshes, level_cls):
@@ -105,7 +125,7 @@ def level_content(components, meshes, level_cls):
         if classify_component(c, level_cls, meshes)[1]:
             art += n
             triangles += n * meshes[c['Mesh']].get('Triangles', 0)
-            baked += any(set(i) - set('0-') for i in c.get('MapBuildDataIds') or [])
+            baked += has_baked_light(c)
     return total, art, triangles, baked
 
 
@@ -171,6 +191,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
         log('plan exists:', plan_dir)
         return read_json(plan_dir / 'summary.json')
     levels, level_cls = [], {}
+    always = {r['Package'] for r in census['Levels'] if r.get('StreamingClass') in (None, 'LevelStreamingAlwaysLoaded') and not r.get('Error')}
     for order, (row, (name, cls, include, reason)) in enumerate(zip(census['Levels'], classify_levels(census, code))):
         if row.get('Error'):
             include, reason = False, 'census error: ' + row['Error']
@@ -182,7 +203,9 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
     for c in census['Components']:
         cls_level, include_level, order = level_cls.get(c['Level'], ('unknown', False, 9999))
         cls, include, reason = classify_component(c, cls_level, meshes)
-        if not include_level:
+        if not include_level and c['Level'] in always and is_stray_scenery(c, cls_level, meshes):
+            reason = f'scenery with baked light in the always loaded level class {cls_level}'
+        elif not include_level:
             cls, include, reason = 'level-excluded', False, f'level class {cls_level} (component class {cls})'
         mesh = meshes.get(c.get('Mesh') or '', {})
         eff, ignored = effective_materials(c, mesh) if 'Slots' in mesh else ([], [])
@@ -196,7 +219,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
         base = dict(level=c['Level'], level_order=order, level_cls=cls_level, owner=c.get('Owner'), owner_class=c.get('OwnerClass'),
                     component=c.get('Component'), component_type=c.get('ComponentType'), mesh=c.get('Mesh'),
                     overrides=c.get('Overrides'), materials=eff, ignored_overrides=ignored, variant_id=vid, cls=cls,
-                    include=include, reason=reason, map_build_data_ids=c.get('MapBuildDataIds'),
+                    include=include, reason=reason, map_build_data_ids=c.get('MapBuildDataIds'), painted=c.get('PaintedColours'),
                     lightmap_coordinate_index=mesh.get('LightMapCoordinateIndex'), detail_mode=(c.get('Flags') or {}).get('DetailMode'),
                     translation=c.get('TranslationUECm'), rotation=c.get('RotationUEQuat'), scale=c.get('Scale3D'),
                     basis=c.get('WorldBasisPointsUECm'), instanced=matrices is not None,
@@ -247,7 +270,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],
                               level_art_share=ART_SHARE, level_left_out_share=LEFT_OUT_SHARE,
-                              non_art_owner=NON_ART_OWNER.pattern, blocker=BLOCKER_NAME.pattern, sky=SKY_NAME.pattern, vfx_mesh=VFX_MESH.pattern))
+                              non_art_owner=NON_ART_OWNER.pattern, barrier_class=BARRIER_CLASS.pattern, blocker=BLOCKER_NAME.pattern, light_blocker=LIGHT_BLOCKER.pattern, scenery_mesh=SCENERY_MESH.pattern, sky=SKY_NAME.pattern, vfx_mesh=VFX_MESH.pattern))
     write_json(plan_dir / 'levels.json', levels)
     write_json(plan_dir / 'placements.json', placements, indent=None)
     write_json(plan_dir / 'variants.json', sorted(variants.values(), key=lambda v: v['variant_id']))

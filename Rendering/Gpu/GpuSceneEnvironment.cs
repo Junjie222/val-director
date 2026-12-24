@@ -7,7 +7,7 @@ sealed partial class GpuWorldRenderer
  CompositionSettings? sceneComposition;
  // The private arena is outside Pearl's baked-light volume. Sampling its nearest
  // map probe gives unrelated illumination to agents and first-person weapons.
- bool realmLightingForFrame;
+ bool realmLightingForFrame,traceInRealm;
  internal static Vector3D EnvironmentSunDirection(CompositionSettings settings,Vector3D nativeDirection)
  {
   if(!settings.CustomLighting)return nativeDirection;

@@ -65,6 +65,7 @@ internal sealed class ReplayReaderContext : IDisposable
     internal ReplayDiagnosticCollector Diagnostics { get; }
     internal ReplayReadStatus ReadStatus => Diagnostics.Status;
     internal IReadOnlyList<ReplayDiagnostic> ReadDiagnostics => Diagnostics.Diagnostics;
+    internal IReadOnlyCollection<DroppedReplayField> DroppedFields => Diagnostics.DroppedFields;
     internal long TotalDiagnosticCount => Diagnostics.TotalDiagnosticCount;
     internal long SuppressedDiagnosticCount => Diagnostics.SuppressedDiagnosticCount;
 

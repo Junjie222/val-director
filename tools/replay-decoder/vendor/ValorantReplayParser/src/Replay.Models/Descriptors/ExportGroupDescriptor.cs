@@ -46,6 +46,12 @@ public class ExportGroupDescriptor : IDecodedPayload
 
     public virtual FieldStreamGrammar Grammar => _grammar;
 
+    /// <summary>
+    /// A field of an optional group that cannot be read is dropped and listed in the read result instead of ending the
+    /// traversal. The framing around it stays mandatory.
+    /// </summary>
+    public virtual bool Optional => false;
+
     public virtual string? BasePath => _basePath;
 
     public virtual ExportGroupDescriptor? BaseDescriptor => _baseDescriptor;

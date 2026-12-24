@@ -17,6 +17,7 @@ import uuid
 from build_stream_abilities import validate_evidence as validate_typed_abilities
 from build_stream_abilities_layer import (WITNESSES as ABILITY_WITNESSES, validate_layer as validate_abilities,
                                           validate_presentation as validate_ability_presentation)
+from build_stream_layers import LAYERS as EXTRA_LAYERS, validate_layer as validate_extra
 from build_stream_movement_state import validate_layer as validate_movement
 from build_stream_recorded_effects import validate_layer as validate_recorded_effects
 
@@ -25,11 +26,18 @@ OUTPUT_LIMIT = 1 << 30
 SOURCE_LIMIT = 1 << 30
 DOTNET_EPOCH = 621355968000000000
 PREPARED_SCHEMA = 'mvm-replay-prepared-match-2'
-RECIPE_ABI = 'mvm-replay-prepared-recipe-4'
+RECIPE_ABI = 'mvm-replay-prepared-recipe-5'
+ABSENT_LAYER = 'mvm-absent-layer-1'
 PRODUCER_SCRIPTS = ('prepare_match.py', 'demo_inventory.py', 'envelope_events.py',
                     'build_stream_match.py', 'validate_stream_match.py',
                     'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py',
-                    'build_stream_abilities_layer.py')
+                    'build_stream_abilities_layer.py', 'build_stream_layers.py')
+# Used when the tools hold them; a bundle without them prepares the match without their layer.
+OPTIONAL_SCRIPTS = ('build_stream_cosmetics.py',)
+LAYERS_RECEIPT = 'layers/manifest.json'
+EXTRA_FILES = {layer.name: ('layers/' + layer.file, layer.pack) for layer in EXTRA_LAYERS}
+COSMETICS_RECEIPT = 'cosmetics/manifest.json'
+COSMETICS_LAYER = 'cosmetics/cosmetic-data.json'
 ABILITIES_RECEIPT = 'typed-abilities/manifest.json'
 ABILITIES_EVIDENCE = 'typed-abilities/typed-ability-observations.json'
 MOVEMENT_LAYER = 'movement/movement-state-data.json'
@@ -59,6 +67,11 @@ def decode_memory(source_bytes):
     return 800*MIB + 2*source_bytes
 
 
+def reducer_memory(source_bytes):
+    """The safety stop of one reducer: 350 MiB up to about 25 minutes, then in step with the replay."""
+    return 350*MIB*max(1, source_bytes/(40*MIB))
+
+
 def output_limit(source_bytes):
     return max(OUTPUT_LIMIT, 24*source_bytes)
 
@@ -83,7 +96,7 @@ def load(path):
 def prepared_recipe(tools):
     """Project the full toolchain pins only after all pinned bytes are verified."""
     files = sorted((pin for pin in tools['files']
-                    if pin['path'] in PRODUCER_SCRIPTS or pin['path'].startswith('decoder/')),
+                    if pin['path'] in PRODUCER_SCRIPTS + OPTIONAL_SCRIPTS or pin['path'].startswith('decoder/')),
                    key=lambda pin: pin['path'])
     need(set(PRODUCER_SCRIPTS).issubset(pin['path'] for pin in files), 'prepared recipe lacks required scripts')
     return {'abi': RECIPE_ABI, 'python_sha256': tools['python']['sha256'], 'files': files}
@@ -127,8 +140,14 @@ def verify_source(request):
 
 
 # Versions whose real replays went through this whole preparation. Any other version may run too and is marked as not tested.
-TESTED_VERSIONS = frozenset('++Ares-Core+release-' + version for version in ('12.08', '12.10', '12.11', '13.00', '13.01', '13.08', '13.09'))
+# The same list is in Projects/DataPacks.cs (ReplayPack.TestedVersions).
+TESTED_VERSIONS = frozenset('++Ares-Core+release-' + version for version in ('12.08', '12.10', '12.11', '13.00', '13.01', '13.08', '13.09', '13.11'))
 NOT_TESTED = 'Not tested with this game version.'
+
+
+def was_tested(build, preparation):
+    """The same question for a pack made earlier: its version may have been tested since."""
+    return build in TESTED_VERSIONS or preparation.get('version_tested') is not False
 
 
 class VersionRefused(ValueError):
@@ -190,12 +209,36 @@ def map_identity(metadata):
 
 
 def verify_desktop_sizes(match, weapon=None):
-    for name, maximum, strict in [('match-data.json', 8*MIB, False), ('player-tracks.bin', 64*MIB, False),
+    # Ten players at 128 samples a second need about 128 MiB for 70 minutes.
+    for name, maximum, strict in [('match-data.json', 8*MIB, False), ('player-tracks.bin', 256*MIB, False),
                                   ('gunfire.json', 16*MIB, True), ('manifest.json', MIB, False)]:
         size = (match / name).stat().st_size
         need(size >= 2 and (size < maximum if strict else size <= maximum), 'desktop byte limit exceeded: ' + name)
     if weapon is not None:
-        need(2 <= weapon.stat().st_size < 32*MIB, 'desktop byte limit exceeded: weapon-state-data.json')
+        need(2 <= weapon.stat().st_size < 128*MIB, 'desktop byte limit exceeded: weapon-state-data.json')
+
+def write_absent_layer(folder, match, producer, reason):
+    """Stands in for the receipt of a layer whose reducer stopped, so the match itself still opens."""
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir()
+    atomic_json(folder/'manifest.json', dict(schema=ABSENT_LAYER, status='absent', producer=producer,
+        source_replay_sha256=match['source_replay_sha256'], reason=reason, reasons=[reason]))
+
+
+def absent_layer(directory, pins, receipt_name, match):
+    """That stand-in receipt, or None when the reducer finished and its own rules apply."""
+    path = directory/receipt_name
+    need(2 <= path.stat().st_size <= 4*MIB, 'layer receipt size limit')
+    receipt = load(path)
+    if receipt.get('schema') != ABSENT_LAYER:
+        return None
+    folder = receipt_name.split('/')[0] + '/'
+    need({name for name in pins if name.startswith(folder)} == {receipt_name} and receipt.get('status') == 'absent' and
+         receipt.get('source_replay_sha256') == match['source_replay_sha256'] and isinstance(receipt.get('reason'), str) and
+         0 < len(receipt['reason']) <= 512 and receipt.get('reasons') == [receipt['reason']], 'absent layer receipt declares a product')
+    return receipt
+
 
 def prepared_recorded_effects(directory, pins, match, exported):
     fxc_pins = {name for name in pins if name.startswith('recorded-effects/')}
@@ -204,6 +247,8 @@ def prepared_recorded_effects(directory, pins, match, exported):
         return None
     need(FXC_RECEIPT in fxc_pins and fxc_pins <= {FXC_RECEIPT, FXC_PREPARED_LAYER},
          'recorded-effects checkpoint pins are incomplete or unknown')
+    if (absent := absent_layer(directory, pins, FXC_RECEIPT, match)) is not None:
+        return absent
     receipt_path = relative_file(directory, FXC_RECEIPT)
     need(2 <= receipt_path.stat().st_size <= MIB, 'recorded-effects receipt byte limit exceeded')
     receipt = load(receipt_path)
@@ -238,7 +283,7 @@ def prepared_recorded_effects(directory, pins, match, exported):
     need(output.get('file') == 'recorded-effects.json' and output.get('sha256') == pin['sha256'] and
          output.get('bytes') == pin['bytes'], 'recorded-effects receipt output pin mismatch')
     actual = validate_recorded_effects(layer_path, match, match_sha256=pins['match/match-data.json']['sha256'])
-    need(all(counts.get(key) == n for key, n in actual.items()) and actual['resources'] == 0,
+    need(all(counts.get(key) == n for key, n in actual.items()),
          'recorded-effects checkpoint counts mismatch')
     return receipt
 
@@ -258,7 +303,7 @@ def verify_prepared(directory, request, recipe):
          receipt.get('recipe') == recipe and receipt.get('recipe_sha256') == recipe_digest(recipe),
          'prepared match producer recipe differs')
     files = receipt.get('files')
-    need(isinstance(files, list) and 1 <= len(files) <= 32 and
+    need(isinstance(files, list) and 1 <= len(files) <= 64 and
          all(isinstance(pin, dict) and isinstance(pin.get('path'), str) for pin in files),
          'invalid prepared match file pins')
     pins = {pin['path']: pin for pin in files}
@@ -266,10 +311,13 @@ def verify_prepared(directory, request, recipe):
     match_outputs = ('match-data.json', 'player-tracks.bin', 'gunfire.json')
     required = {'match/' + name for name in (*match_outputs, 'manifest.json')} | {
         'weapon/weapon-state-data.json', 'weapon/weapon-state-summary.json', 'export/manifest.json',
-        'export/run-result.json', 'metadata/metadata.json', 'validation.json', FXC_RECEIPT, MOVEMENT_RECEIPT, 'movement/movement-observations.json', ABILITIES_RECEIPT, ABILITIES_EVIDENCE,
-        ABILITY_LAYER_RECEIPT}
+        'export/run-result.json', 'metadata/metadata.json', 'validation.json', FXC_RECEIPT, MOVEMENT_RECEIPT, ABILITIES_RECEIPT, ABILITY_LAYER_RECEIPT, LAYERS_RECEIPT}
+    if any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files']):
+        required.add(COSMETICS_RECEIPT)
     optional = {'match/nonprimary-movement.ndjson.gz', FXC_PREPARED_LAYER, MOVEMENT_LAYER, 'movement/supplemental-layers.json',
-                ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE, *ABILITY_PRESENTATION_FILES}
+                'movement/movement-observations.json', ABILITIES_EVIDENCE,
+                ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE, *ABILITY_PRESENTATION_FILES,
+                *(name for name, _ in EXTRA_FILES.values())} | ({COSMETICS_LAYER} if COSMETICS_RECEIPT in required else set())
     need(required <= pins.keys() <= required | optional, 'prepared match file closure differs')
     total = 0
     for name, pin in pins.items():
@@ -330,6 +378,8 @@ def verify_prepared(directory, request, recipe):
     prepared_movement(directory, pins, match, exported, expected)
     prepared_typed_abilities(directory, pins, match, exported, expected)
     prepared_ability_layer(directory, pins, match, exported, expected)
+    prepared_extra_layers(directory, pins, match, exported, expected)
+    prepared_cosmetics(directory, pins, match, expected)
     return receipt | {'metadata': metadata, 'duration_ms': match['duration_ms'],
                       'manifest_sha256': hashlib.sha256(raw).hexdigest()}
 
@@ -359,6 +409,8 @@ def cache_write_lock(path):
 
 
 def prepared_movement(directory, pins, match, exported, expected):
+    if (absent := absent_layer(directory, pins, MOVEMENT_RECEIPT, match)) is not None:
+        return absent
     receipt=load(directory/MOVEMENT_RECEIPT)
     need(receipt.get('schema') == 'mvm-movement-reduction-1' and
          receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
@@ -383,6 +435,8 @@ def prepared_movement(directory, pins, match, exported, expected):
 
 def prepared_typed_abilities(directory, pins, match, exported, expected):
     """Keep diagnostic native observations pinned without claiming a visual layer."""
+    if (absent := absent_layer(directory, pins, ABILITIES_RECEIPT, match)) is not None:
+        return absent
     path = directory/ABILITIES_RECEIPT
     need(2 <= path.stat().st_size <= MIB, 'typed ability receipt size limit')
     receipt = load(path)
@@ -414,6 +468,8 @@ def prepared_typed_abilities(directory, pins, match, exported, expected):
 
 def prepared_ability_layer(directory, pins, match, exported, expected):
     """A reduced layer must pass its desktop contract again; a withheld one must leave no product."""
+    if (absent := absent_layer(directory, pins, ABILITY_LAYER_RECEIPT, match)) is not None:
+        return absent
     path = directory/ABILITY_LAYER_RECEIPT
     need(2 <= path.stat().st_size <= MIB, 'ability layer receipt size limit')
     receipt = load(path)
@@ -470,12 +526,58 @@ def prepared_ability_layer(directory, pins, match, exported, expected):
     return receipt
 
 
+def prepared_extra_layers(directory, pins, match, exported, expected):
+    """Every recorded extra is written, empty or withheld on its own; a written one must count the same again."""
+    if (absent := absent_layer(directory, pins, LAYERS_RECEIPT, match)) is not None:
+        return absent
+    receipt, match_sha256 = load(directory/LAYERS_RECEIPT), pins['match/match-data.json']['sha256']
+    need(receipt.get('schema') == 'mvm-replay-layers-manifest-1' and receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('source_match_sha256') == match_sha256 and receipt.get('generator_sha256') == expected['build_stream_layers.py'] and
+         receipt.get('events', {}).get('rows') == exported['counts']['events'] and
+         isinstance(receipt.get('layers'), dict) and receipt['layers'].keys() == EXTRA_FILES.keys(), 'recorded extras receipt identity')
+    for name, entry in receipt['layers'].items():
+        pin = pins.get(EXTRA_FILES[name][0])
+        if entry.get('status') != 'reduced':
+            need(entry.get('status') in ('empty', 'withheld') and pin is None, 'recorded extra without data declares a file: ' + name)
+            continue
+        need(pin is not None and (entry.get('sha256'), entry.get('bytes')) == (pin['sha256'], pin['bytes']) and
+             entry.get('counts') == validate_extra(name, directory/pin['path'], match, match_sha256), 'recorded extra differs from its receipt: ' + name)
+    return receipt
+
+
+def validate_cosmetics(path, match):
+    """Pack counts of the weapon appearance layer; its players must be the match's own, in order."""
+    need(2 <= Path(path).stat().st_size < 32*MIB, 'cosmetics layer byte limit')
+    data = load(path)
+    roster = [player.get('character_guid') for player in data.get('players', [])]
+    need(data.get('schema') == 'mvm-source-cosmetics-1' and data.get('source_replay_sha256') == match['source_replay_sha256'] and
+         data.get('duration_ms') == match['duration_ms'] and roster == [player['character_guid'] for player in match['players']],
+         'cosmetics layer belongs to another match')
+    return {'asset_tuples': len(data['asset_tuples']), 'weapons': len(data['weapons']), 'roster': roster}
+
+
+def prepared_cosmetics(directory, pins, match, expected):
+    if COSMETICS_RECEIPT not in pins:
+        return None
+    if (absent := absent_layer(directory, pins, COSMETICS_RECEIPT, match)) is not None:
+        return absent
+    receipt, pin = load(directory/COSMETICS_RECEIPT), pins.get(COSMETICS_LAYER)
+    need(pin is not None and receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('builder', {}).get('sha256') == expected['build_stream_cosmetics.py'] and
+         receipt.get('inputs') == {'export_manifest': pins['export/manifest.json']['sha256'], 'match': pins['match/match-data.json']['sha256'],
+                                   'weapon_state': pins['weapon/weapon-state-data.json']['sha256']} and
+         receipt.get('output') == {'file': 'cosmetic-data.json', 'sha256': pin['sha256'], 'bytes': pin['bytes']}, 'cosmetics receipt differs from its inputs or output')
+    validate_cosmetics(directory/COSMETICS_LAYER, match)
+    return receipt
+
+
 def save_prepared(work, destination, codes, request, recipe):
     verify_source(request)
     pending = destination.with_name(destination.name + '-pending-' + uuid.uuid4().hex)
     pending.mkdir(parents=True)
     try:
-        inputs = [(work/name, pending/name) for name in ('match', 'weapon', 'recorded-effects', 'movement', 'typed-abilities', 'ability-layer')]
+        inputs = [(work/name, pending/name) for name in ('match', 'weapon', 'recorded-effects', 'movement', 'typed-abilities', 'ability-layer', 'layers', 'cosmetics')
+                  if name != 'cosmetics' or (work/name).exists()]
         copies = {'metadata/metadata.json': 'metadata/metadata.json', 'export/manifest.json': 'export/manifest.json',
                   'export/run-result.json': 'export/run-result.json', 'validation.json': 'validate_match.log'}
         size = sum(p.stat().st_size for source, _ in inputs for p in source.rglob('*') if p.is_file())
@@ -517,11 +619,12 @@ def save_prepared(work, destination, codes, request, recipe):
 def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, recipe, result):
     work = runner.work
 
-    def script(stage, name, arguments, timeout=120):
-        return runner.run(stage, [python, '-B', '-E', '-S', '-X',
-                                  'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments], timeout=timeout)
-
     size = request['source_bytes']
+
+    def script(stage, name, arguments, timeout=120):
+        return runner.run(stage, [python, '-B', '-E', '-S', '-X', 'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments],
+                          timeout=timeout, memory=reducer_memory(size))
+
     disk = output_limit(size) + 128*MIB
     need(shutil.disk_usage(root).free >= disk, 'waiting_for_resources: this replay needs ' + str(disk//MIB) + ' MiB of free disk space')
     runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=decode_memory(size))
@@ -575,14 +678,22 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
     codes=sorted({p['agent_codename'] for p in match['players']})
     script('build_weapon_state','build_stream_weapon_state.py',['--export',work/'export','--match',
         work/'match/match-data.json','--out',work/'weapon','--repo-root',root],timeout=180)
-    script('build_recorded_effects','build_stream_recorded_effects.py',['--export',work/'export','--match',
-        work/'match/match-data.json','--out',work/'recorded-effects'],timeout=180)
-    script('build_movement_state','build_stream_movement_state.py',['--export',work/'export','--match',
-        work/'match/match-data.json','--out',work/'movement','--root',root],timeout=180)
-    script('build_typed_abilities','build_stream_abilities.py',['--export',work/'export','--match',
-        work/'match/match-data.json','--out',work/'typed-abilities'],timeout=180)
-    script('build_ability_layer','build_stream_abilities_layer.py',['--export',work/'export','--match',
-        work/'match/match-data.json','--out',work/'ability-layer'],timeout=180)
+    inputs = ['--export', work/'export', '--match', work/'match/match-data.json', '--out']
+    def optional(stage, name, folder, *arguments):
+        """The match opens without this layer. Only a cancel, a changed file or a PC short of resources still stops the import."""
+        try:
+            script(stage, name, [*inputs, work/folder, *arguments], timeout=180)
+        except ValueError as error:
+            if re.match('waiting_for_resources|source changed|preparation exceeded', str(error)):
+                raise
+            write_absent_layer(work/folder, match, name, 'This layer could not be built for this replay; the rest of the match is complete.')
+    optional('build_recorded_effects', 'build_stream_recorded_effects.py', 'recorded-effects')
+    optional('build_movement_state', 'build_stream_movement_state.py', 'movement', '--root', root)
+    optional('build_typed_abilities', 'build_stream_abilities.py', 'typed-abilities')
+    optional('build_ability_layer', 'build_stream_abilities_layer.py', 'ability-layer')
+    optional('build_layers', 'build_stream_layers.py', 'layers')
+    if any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files']):
+        optional('build_cosmetics', 'build_stream_cosmetics.py', 'cosmetics', '--weapon-state', work/'weapon/weapon-state-data.json')
     verify_desktop_sizes(work/'match',work/'weapon/weapon-state-data.json')
     receipt = save_prepared(work, prepared, codes, request, recipe)
     runner.additional_output_bytes=sum(pin['bytes'] for pin in receipt['files'])+(prepared/'prepared-match.json').stat().st_size

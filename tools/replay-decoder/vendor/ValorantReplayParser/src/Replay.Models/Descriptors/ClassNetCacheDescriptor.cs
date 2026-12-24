@@ -27,6 +27,9 @@ public class ClassNetCacheDescriptor
 
     public FieldStreamGrammar Grammar => _grammar;
 
+    /// <summary>A function of an optional table that cannot be read is dropped and listed instead of ending the traversal.</summary>
+    public virtual bool Optional => false;
+
     public virtual IReadOnlyList<RpcDescriptor> FunctionFields => _functionFields ?? [];
 }
 

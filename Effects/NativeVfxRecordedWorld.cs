@@ -205,8 +205,9 @@ internal static partial class NativeVfxScene
   var parts=SampleRecordedWorld(frame,pack,shared,out var claimed);
   if(ReplayPacks.ActiveSelection.Version!=version)return [];
   // Append to the same buffer so the two routes share the primitive group order.
-  if(shared)AddSharedWorld(parts,frame,null,claimed);
+  if(shared)AddVersionedWorld(parts,frame,pack,null,claimed);
   else AddUnsharedWorld(parts,frame,pack);
+  AddSpikeEffects(parts,frame,null);
   return ReplayPacks.ActiveSelection.Version==version?Sorted(parts):[];
  }
 
@@ -215,7 +216,7 @@ internal static partial class NativeVfxScene
  static bool PinnedActorsConfigured(ReplayPack pack)=>!pinnedActorsOff&&AbilityData.Available&&!pack.BuiltIn&&pack.RecordedEffects is { } layer&&File.Exists(layer.Path)&&
   RecordedPlayers.Available&&!RecordedWorldDisabled&&RecordedWorldConfiguration(pack).Assets is not null;
  // True when world actors can be drawn for the active replay by any route (whole shared bundle, a scoped claim or the pinned pack).
- internal static bool WorldActorsPossible=>Enabled||ScopedEnabled||PinnedActorsConfigured(ReplayPacks.Active);
+ internal static bool WorldActorsPossible=>Enabled||ScopedEnabled||PinnedActorsConfigured(ReplayPacks.Active)||SmokesByNameOn;
  // Recorded world actors (smoke zones, projectiles, ability pawns) of the classes the pinned per-build pack carries, drawn from
  // that pack's own assets. The pack is exported from the replay's own game build and declares it, so no cross-build claim is
  // involved. Parts keep the pack's pin, like its recorded player effects. Returns the pack's bundle when it could be read.

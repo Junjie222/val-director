@@ -146,9 +146,13 @@ The licence texts are in `tools/replay-decoder/LICENSE`, `tools/replay-decoder/l
 
 The reader for the type tables in the game program contains code under the MIT License, Copyright (c) 2026 Marcel K. The licence text is in `tools/mappings/LICENSE.txt` and must stay with the source and the built tool.
 
+## Sound exporter (`tools/audiokit`)
+
+The decoder for the game's sound format uses the code book file `packed_codebooks_aoTuV_603.bin` under the BSD 3-Clause License, Copyright (c) 2002, Xiph.org Foundation, Copyright (c) 2009-2016, Adam Gashlin. The licence text is in `tools/audiokit/SoundAssetExport/CODEBOOKS-LICENSE.txt` and must stay with the source and the built tool.
+
 ## Map preparation tools (`tools/mapkit`)
 
-The exporters under `tools/mapkit`, `tools/agentkit` and `tools/animkit` use the libraries below. They are not in this repository. `tools/Build-Exporters.ps1` builds them from pinned source, and a build that ships the exporters carries them in `map-tools/dependencies` with every licence text in `map-tools/dependencies/licenses`.
+The exporters under `tools/mapkit`, `tools/agentkit`, `tools/animkit` and `tools/audiokit` use the libraries below. They are not in this repository. `tools/Build-Exporters.ps1` builds them from pinned source, and a build that ships the exporters carries them in `map-tools/dependencies` with every licence text in `map-tools/dependencies/licenses`.
 
 | Component | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |

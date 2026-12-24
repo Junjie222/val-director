@@ -37,7 +37,7 @@ sealed partial class StudioWindow
  internal async Task<IReadOnlyList<string>> RenderClipsAsync(ClipsDialog.Request request)
  {
   if(rendering||clipsRunning||request.Clips.Length==0)return [];clipsRunning=true;
-  var before=(Player:player,Actor:project.SelectedActorId,View:project.PlayerView,Curve:RenderSettings.TimeCurve,RenderSettings.Format,Size:(RenderSettings.ExportWidth,RenderSettings.ExportHeight),RenderSettings.CustomFrameRate,RenderSettings.Range,RenderSettings.Quality,RenderSettings.CustomSampleBudget,RenderSettings.MotionBlurSamples,RenderSettings.ShutterAngle);
+  var before=(Player:player,Actor:project.SelectedActorId,View:project.PlayerView,Curve:RenderSettings.TimeCurve,RenderSettings.Format,Size:(RenderSettings.ExportWidth,RenderSettings.ExportHeight),RenderSettings.CustomFrameRate,RenderSettings.Range,Quality:RenderSettings.ChosenQuality,RenderSettings.CustomSampleBudget,RenderSettings.MotionBlurSamples,RenderSettings.ShutterAngle);
   var watch=Stopwatch.StartNew();var files=new List<string>();var failed=new List<string>();string? problem=null,movie=null;var root="";var cancelled=false;
   try
   {

@@ -268,7 +268,7 @@ var count=10+(int)(H01(h,80)*7);
  {
   if(settings is not {Enabled:true}||Disabled||!RecordedPlayers.Available||WorldRays.Current is not { } rays){LastTriangles=LastFirings=0;return [];}
   var match=MatchData.LoadBundled();var players=RecordedPlayers.LoadBundled();var life=(long)Math.Ceiling(settings.LifeS*1000);
-  var firings=match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).Take(ActiveFirings).ToArray();
+  var firings=match.Deaths.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).Take(ActiveFirings).ToArray();
   var result=new List<(string,RecordedPlayers.Part)>();var triangles=0;
   lock(gate)
   {
@@ -313,7 +313,7 @@ var count=10+(int)(H01(h,80)*7);
   {
    var placement=settings with{Density=1,Size=1,HoldS=0,WitherS=0,CreepMps=1};
    if(!ReferenceEquals(boundRays,rays)||!ReferenceEquals(boundPack,ReplayPacks.Active)||boundSettings!=placement){live.Clear();boundRays=rays;boundPack=ReplayPacks.Active;boundSettings=placement;}
-   foreach(var k in match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).Take(ActiveFirings))
+   foreach(var k in match.Deaths.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).Take(ActiveFirings))
    {
     var key=(k.Victim,k.TimeMs);if(!live.TryGetValue(key,out var entry))live[key]=entry=new(){Bake=Bake(rays,players,k.Victim,k.TimeMs,settings)};if(entry.Bake is not { } bake)continue;
     var seconds=(timeMs-k.TimeMs)/1000d;var keep=1-Wither(seconds,settings);var front=(seconds-settings.SettleS)*settings.CreepMps*100;

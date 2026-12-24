@@ -16,7 +16,7 @@ sealed class RenderDialog : Window
  // Asks for the name of a new render preset; null leaves out saving.
  internal Func<string,string?>? PresetPrompt {get;init;}
  IReadOnlyList<DeliveryPreset> deliveries=[];bool syncingPreset;
- readonly bool photographicAvailable;readonly CheckBox photographicFill;bool previewBusy;
+ readonly bool photographicAvailable;readonly string? traceless=RenderSettings.TracingProblem;readonly CheckBox photographicFill;bool previewBusy;
  bool PhotographicSelected=>photographicAvailable&&quality.SelectedIndex==RenderSettings.QualityDisplayOrder.Length;
  readonly RadioButton still,thumbnail,shotTarget,windowTarget;readonly SizePicker size;readonly ComboBox preset,quality,format,stillFormat,channels,levels,levelsNone,motionBlur;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,lowNoise,cameraData;readonly Button locateEncoder;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail,expected;
  readonly ValueField noise,minimum;readonly ComboBox samples;readonly Button resetSamples;int? sampleBudget=RenderSettings.CustomSampleBudget;bool syncingSamples;readonly Button previewButton,cancelPreview;
@@ -53,7 +53,7 @@ sealed class RenderDialog : Window
  internal bool CurveSetsSpeed {get;init;}
  public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true,bool thumbnailAvailable=false,string? shotDescription=null,bool photographicAvailable=false)
  {
-  this.photographicAvailable=photographicAvailable;
+  photographicAvailable&=traceless is null;this.photographicAvailable=photographicAvailable;
   StackPanel? sampling=null;
   if(!passesAvailable)passes=new();
   Owner=owner;Title="Render";Width=900;Height=740;MinWidth=780;MinHeight=520;MaxHeight=Math.Max(520,SystemParameters.WorkArea.Height-40);ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Res("Panel");ShowInTaskbar=false;shotMs=shotDurationMs;windowMs=windowDurationMs;
@@ -78,7 +78,7 @@ sealed class RenderDialog : Window
   // Where the clip is going (DeliveryPresets.cs): size, frame rate and file format in one choice.
   preset=new ComboBox{Name="RenderPreset"};var presetRow=new DockPanel();var savePreset=new Button{Name="RenderPresetSave",Content="Save…",Padding=new(7,2,7,2),Margin=new(4,0,0,0),ToolTip="Keep these settings as a preset"};var deletePreset=new Button{Name="RenderPresetDelete",Content="Delete",Padding=new(7,2,7,2),Margin=new(4,0,0,0),Visibility=Visibility.Collapsed};
   DockPanel.SetDock(savePreset,Dock.Right);DockPanel.SetDock(deletePreset,Dock.Right);presetRow.Children.Add(savePreset);presetRow.Children.Add(deletePreset);presetRow.Children.Add(preset);var presetGrid=Props.DialogRow(output,"Preset",presetRow);
-  quality=new ComboBox{Name="RenderQuality",ItemsSource=RenderSettings.QualityDisplayOrder.Select(i=>RenderSettings.Qualities[i].Label+(i==0?" · recommended for video":" / path traced")).Concat(photographicAvailable?new[]{"Photographic / realistic still"}:Array.Empty<string>()).ToArray(),SelectedIndex=RenderSettings.QualityDisplayRow(RenderSettings.Quality)};Props.DialogRow(output,"Quality",quality);qualityDetail=Props.Note("");output.Children.Add(qualityDetail);
+  quality=new ComboBox{Name="RenderQuality",ItemsSource=RenderSettings.QualityDisplayOrder.Where(i=>i==0||traceless is null).Select(i=>RenderSettings.Qualities[i].Label+(i==0?" · recommended for video":" / path traced")).Concat(photographicAvailable?new[]{"Photographic / realistic still"}:Array.Empty<string>()).ToArray(),SelectedIndex=RenderSettings.QualityDisplayRow(RenderSettings.Quality)};Props.DialogRow(output,"Quality",quality);qualityDetail=Props.Note("");output.Children.Add(qualityDetail);
   photographicFill=new CheckBox{Name="RenderPhotographicSoftFill",Content="Soft camera fill",IsChecked=false,Visibility=Visibility.Collapsed,Margin=new(Props.LabelWidth,3,0,6),ToolTip="Optional extra light beside the camera. Leave off to keep the scene's authored lighting."};output.Children.Add(photographicFill);
   size=new SizePicker("Render",RenderSettings.ExportWidth,RenderSettings.ExportHeight);Props.DialogRow(output,"Resolution",size);
   displayedRate=RenderSettings.FrameRate;
@@ -214,7 +214,7 @@ sealed class RenderDialog : Window
    rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=motionBlur.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip&&!thumb;passBody.IsEnabled=!thumb;if(passBody.Parent is Expander passExpander)passExpander.IsEnabled=!thumb;
    rateGrid.ToolTip=clip?null:"Frame rate applies to clip renders (Player POV or Shot camera). Switch Output above from Current frame to edit FPS.";
    motionBlur.ToolTip=blurPreset.Detail+" Uses GPU accumulation for fast renders.";
-   qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail;minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var targetSize=size.Size;expected.Text=RenderSpeedGuide.Expected(targetSize.Width,targetSize.Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
+   qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail+(traceless is null?"":"\n"+traceless);minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var targetSize=size.Size;expected.Text=RenderSpeedGuide.Expected(targetSize.Width,targetSize.Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
    var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:thumb?ExportFormats.Of(ExportFormat.Png8):stillInfo;var alpha=active.Alpha&&qi>0;
    var noEncoder=clip&&clipInfo.Movie&&VideoExport.EncoderFor(clipInfo.Format) is null;locateEncoder.Visibility=deliveryFormats&&noEncoder?Visibility.Visible:Visibility.Collapsed;
    formatDetail.Text=noEncoder?clipInfo.Format==ExportFormat.H264?"This Windows has no movie encoder. Locate ffmpeg, or choose an image sequence.":"Needs ffmpeg. MP4 · H.264 works without it.":ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=thumb?"Thumbnail: 8-bit PNG plate and cut-out, 16-bit PNG players matte.":ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
@@ -258,7 +258,7 @@ sealed class RenderDialog : Window
    syncingPreset=true;
    try
    {
-    if(p.Quality is { } q){quality.SelectedIndex=RenderSettings.QualityDisplayRow(q);if(q>0&&p.Samples is { } budget)samples.Text=budget.ToString(System.Globalization.CultureInfo.InvariantCulture);motionBlur.SelectedIndex=MotionBlurSettings.MatchPresetIndex(p.MotionBlurSamples??1,p.ShutterAngle??180);}
+    if(p.Quality is { } q){if(q==0||traceless is null)quality.SelectedIndex=RenderSettings.QualityDisplayRow(q);if(q>0&&p.Samples is { } budget)samples.Text=budget.ToString(System.Globalization.CultureInfo.InvariantCulture);motionBlur.SelectedIndex=MotionBlurSettings.MatchPresetIndex(p.MotionBlurSamples??1,p.ShutterAngle??180);}
     size.Set(p.Width,p.Height);var fps=VideoFrameRate.Parse(p.FrameRate);rate.Text=RenderFrameRatePresets.Display(fps);displayedRate=fps;format.SelectedIndex=(int)ExportFormats.Parse(p.Format)!.Value;wantFull=p.Levels=="full";
    }
    finally{syncingPreset=false;}
@@ -296,7 +296,7 @@ sealed class RenderDialog : Window
    if(!singleFrame&&deliveryFormats&&ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex)) is {Movie:true} movie&&VideoExport.EncoderFor(movie.Format) is null){estimate.Text=movie.Label+" needs ffmpeg. Locate it under File, or choose another format.";locateEncoder.Focus();return;}
    if(!far.CommitPending()){estimate.Text="Check the depth range.";return;}if(passesAvailable)RenderSettings.Passes=passes;
    var chosenBlur=MotionBlurSettings.SimplePresets[Math.Max(0,motionBlur.SelectedIndex)];
-   RenderSettings.Quality=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));RenderSettings.CustomSampleBudget=RenderSettings.Quality==0?null:sampleBudget;RenderSettings.SetSize(size.Size.Width,size.Size.Height);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.MotionBlurSamples=chosenBlur.Samples;RenderSettings.ShutterAngle=chosenBlur.ShutterDeg;RenderSettings.MotionBlurSplitSamples=true;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
+   if(traceless is null){RenderSettings.Quality=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));RenderSettings.CustomSampleBudget=RenderSettings.Quality==0?null:sampleBudget;}RenderSettings.SetSize(size.Size.Width,size.Size.Height);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.MotionBlurSamples=chosenBlur.Samples;RenderSettings.ShutterAngle=chosenBlur.ShutterDeg;RenderSettings.MotionBlurSplitSamples=true;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
    Choice=still.IsChecked==true?Target.Still:thumbnail.IsChecked==true?Target.Thumbnail:shotTarget.IsChecked==true?Target.Shot:Target.Window;IncludeCrosshair=cross?.IsChecked==true;DialogResult=true;
   };
   Closed+=(s,e)=>PreviewCancelRequested?.Invoke(this,EventArgs.Empty);

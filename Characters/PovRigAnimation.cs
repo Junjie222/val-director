@@ -12,12 +12,13 @@ namespace ValorantMvm;
 
 // The meshes and local bone samples are decoded owned assets. Replay equipment, movement and shot times
 // select them deterministically; animation state, cycle phase and default cosmetics remain inferred.
-internal sealed class PovRigAnimation
+internal sealed partial class PovRigAnimation
 {
  internal const string ManifestSha256="a93b92cfb222801b99e176f086772ed6b9762a2f355a12b45e2e09a687549f18";
  internal const int PoseCacheLimit=64;
  internal sealed record PoseInfo(string Agent,string Weapon,string State,string ArmClip,string? GunClip,int ArmFrame,int GunFrame,int ArmParts,int GunParts,Point3D Muzzle,string Evidence)
- {internal double ArmSubframe{get;init;}internal double GunSubframe{get;init;}internal double SpeedCmPerSecond{get;init;}internal double GaitCycle{get;init;}internal int ActiveFireImpulses{get;init;}internal string? CosmeticKey{get;init;}internal bool NativeClipRoute{get;init;}internal bool NativeGunClipRoute{get;init;}internal bool HasNativeRouteLibrary{get;init;}internal string? GunCoreClip{get;init;}internal double GunCoreSubframe{get;init;}internal bool NativeGunCoreClipRoute{get;init;}internal bool NativeHandheldExpected{get;init;}internal int GunMainParts{get;init;}internal int GunCoreParts{get;init;}internal int GunMainVertices{get;init;}internal int GunCoreVertices{get;init;}internal int[] NativeHandheldPartIndices{get;init;}=[];internal int NativeHandheldVertices{get;init;}internal int OmittedMaterialSlots{get;init;}internal string[] ParkedAttachmentSockets{get;init;}=[];internal long? InspectionEffectId{get;init;}internal string? InspectionPackage{get;init;}internal bool InspectionManualPhaseInferred{get;init;}internal long? InspectionPhaseStartMs{get;init;}internal long[] InspectionOutgoingEffectIds{get;init;}=[];internal string? CosmeticPostActionClip{get;init;}internal bool SightCompatibilityApplied{get;init;}internal int SightCompatibilityOmittedTriangles{get;init;}internal int SightAccessoryParts{get;init;}internal int SightCompatibilityRigidTriangles{get;init;}}
+ {internal double ArmSubframe{get;init;}internal double GunSubframe{get;init;}internal double SpeedCmPerSecond{get;init;}internal double GaitCycle{get;init;}internal int ActiveFireImpulses{get;init;}internal string? CosmeticKey{get;init;}internal bool NativeClipRoute{get;init;}internal bool NativeGunClipRoute{get;init;}internal bool HasNativeRouteLibrary{get;init;}internal string? GunCoreClip{get;init;}internal double GunCoreSubframe{get;init;}internal bool NativeGunCoreClipRoute{get;init;}internal bool NativeHandheldExpected{get;init;}internal int GunMainParts{get;init;}internal int GunCoreParts{get;init;}internal int GunMainVertices{get;init;}internal int GunCoreVertices{get;init;}internal int[] NativeHandheldPartIndices{get;init;}=[];internal int NativeHandheldVertices{get;init;}internal int OmittedMaterialSlots{get;init;}internal string[] ParkedAttachmentSockets{get;init;}=[];internal long? InspectionEffectId{get;init;}internal string? InspectionPackage{get;init;}internal bool InspectionManualPhaseInferred{get;init;}internal long? InspectionPhaseStartMs{get;init;}internal long[] InspectionOutgoingEffectIds{get;init;}=[];internal string? CosmeticPostActionClip{get;init;}internal bool SightCompatibilityApplied{get;init;}internal int SightCompatibilityOmittedTriangles{get;init;}internal int SightAccessoryParts{get;init;}internal int SightCompatibilityRigidTriangles{get;init;}
+  internal AimView.Line? Aim{get;init;}}// while aiming: where the sight is, and whether a scope picture stands in for the gun
  internal sealed record AbilityRequest(string LibraryWeapon,string State,long StartMs,bool Loop,string Evidence){internal AbilityViewmodels.Pose? Layered{get;init;}}
  internal sealed record WeaponStateRequest(string Name,long StartMs,long EndMsExclusive,string Evidence);
  readonly record struct Trs(NQuaternion Q,NVector3 T,NVector3 S){internal Matrix4x4 Matrix=>Matrix4x4.CreateScale(S)*Matrix4x4.CreateFromQuaternion(Q)*Matrix4x4.CreateTranslation(T);}
@@ -27,9 +28,9 @@ internal sealed class PovRigAnimation
   internal required string Name;internal required string[] Names;internal required int[] Parents,Joints;internal required Trs[] Bind;
   internal required Matrix4x4[] InverseBind;internal required Primitive[] Parts;internal Attachment[] Attachments=[];internal Rig? CoreRig;internal HashSet<string>? CopyPoseBones;internal IReadOnlySet<int>? HipSightTriangles;internal string[] OmittedMaterialSlots=[];internal string[] SourceDisabledAttachments=[];
   // Native equippable attach point (ability viewmodels): component space = arms socket, no gun-root registration.
-  internal string? AttachBone;internal string? PrimaryComponent;internal Matrix4x4 AttachSocket=Matrix4x4.Identity;
+  internal string? AttachBone;internal string? PrimaryComponent;internal Matrix4x4 AttachSocket=Matrix4x4.Identity;internal (string Bone,NVector3 Point)? Sight;
  }
- sealed record Attachment(string Socket,string? RootBone,Rig Rig,bool ToArms,Matrix4x4 SocketTransform,string? Component);
+ sealed record Attachment(string Socket,string? RootBone,Rig Rig,bool ToArms,Matrix4x4 SocketTransform,string? Component,bool ByOrigin=false);
  internal sealed record BodyPiece(string Bone,Model3DGroup Model);
  internal sealed record BodyMounts(string? PrimaryBone,Matrix4x4 PrimaryOffset,IReadOnlyList<BodyPiece> Pieces);
  static readonly ConditionalWeakTable<Model3D,BodyMounts> bodyMounts=new();
@@ -38,18 +39,20 @@ internal sealed class PovRigAnimation
  sealed record Clip(string Name,string Target,string Weapon,string State,int Offset,int Frames,double Length,double Rate,string[] Bones,string Keyed,string Reliable,bool Additive,string? Reference,int ReferenceFrame,string? Slot,string? AdditiveType,float[]? Buffer=null)
  {
   internal bool FromSourceMelee {get;init;}
+  internal bool Standalone {get;init;}// a prepared skin's own clip: it moves the skin's bones too, not only those it shares with the plain gun
   internal Clip? SourceReference {get;set;}
   internal bool[]? ScaleFaults {get;set;}
  }
  readonly string root;readonly MatchData match;readonly long[][] continuityCuts;readonly PovMotion motion;readonly PovRecoil recoil;readonly Dictionary<string,Rig> agents=new(StringComparer.Ordinal),guns=new(StringComparer.Ordinal),abilityRigs=new(StringComparer.Ordinal);
  readonly List<Clip> clips=new();readonly float[] data;readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<string,(Model3DGroup Model,PoseInfo Info)> cache=new();readonly Queue<string> order=new();
- readonly Dictionary<string,(string Weapon,JsonElement Entry,string Directory,string Evidence)> cosmeticGuns=new(StringComparer.Ordinal);readonly Dictionary<string,Rig> cosmeticRigCache=new(StringComparer.Ordinal);readonly Dictionary<string,Model3DGroup> thirdPersonCache=new(StringComparer.Ordinal);
+ readonly System.Collections.Concurrent.ConcurrentDictionary<string,(string Weapon,JsonElement Entry,string Directory,string Evidence)> cosmeticGuns=new(StringComparer.Ordinal);readonly Dictionary<string,Rig> cosmeticRigCache=new(StringComparer.Ordinal);readonly Dictionary<string,Model3DGroup> thirdPersonCache=new(StringComparer.Ordinal);
  readonly HashSet<string> sourceMeleeKeys=new(StringComparer.Ordinal);bool sourceMeleesLoaded;
  readonly Dictionary<string,List<Clip>> sourceMeleeBanks=new(StringComparer.Ordinal);
  readonly LinkedList<string> recentSourceMelees=new();
  Dictionary<string,Dictionary<string,double>>? sourceActionLengths;
  readonly HashSet<string> nativeNullSpeedLoaders=new(StringComparer.Ordinal);internal readonly Dictionary<string,string> AbilityRigFailures=new(StringComparer.Ordinal);
- readonly Dictionary<string,(string Weapon,JsonElement States,string Evidence)> nativeClipRoutes=new(StringComparer.Ordinal);
+ internal readonly IReadOnlySet<string> Itemless;// hands whose held thing cannot be drawn: none are shown, they would grip nothing
+ readonly System.Collections.Concurrent.ConcurrentDictionary<string,(string Weapon,JsonElement States,string Evidence)> nativeClipRoutes=new(StringComparer.Ordinal);
  readonly Dictionary<string,Dictionary<string,PovInspectionMotion.Target>> inspectionRoutes=new(StringComparer.Ordinal);readonly Dictionary<string,JsonElement> cosmeticLayers=new(StringComparer.Ordinal);
  readonly HashSet<string> nativeStandaloneGunClips=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> sightEntries=new(StringComparer.Ordinal);readonly Dictionary<string,Rig> sightRigs=new(StringComparer.Ordinal);
@@ -57,15 +60,20 @@ internal sealed class PovRigAnimation
  sealed record SightLayer(Rig Rig,string Bone,Matrix4x4 Offset);
  sealed record SightModel(Rig Rig,Clip Open,Clip Idle,string Socket,double Threshold,SightLayer[] Layers);
  readonly Dictionary<string,JsonElement> zoomSights=new(StringComparer.Ordinal);readonly Dictionary<string,string> zoomSightByVariant=new(StringComparer.Ordinal),zoomSightByWeapon=new(StringComparer.Ordinal);readonly Dictionary<string,SightModel?> zoomSightModels=new(StringComparer.Ordinal);readonly string zoomSightRoot;
+ readonly Dictionary<string,RecordedAim.Lens[]> zoomLevels=new(StringComparer.Ordinal);internal RecordedAim.Lens[] ZoomLevels(string code)=>zoomLevels.GetValueOrDefault(code)??[];readonly Dictionary<string,double> scopeFrom=new(StringComparer.Ordinal);
+ void ScopeOf(string code,JsonElement gun){if(gun.TryGetProperty("scope_from",out var share)&&share.ValueKind==JsonValueKind.Number&&share.GetDouble() is >0 and <=1 and var from)scopeFrom.TryAdd(code,from);}
  internal static bool ZoomSightsEnabled=>Environment.GetEnvironmentVariable("MVM_POV_SIGHTS_OFF")!="1";
  // A skin outside the library (a custom pack, a newer patch) keeps the gun's own default sight.
  SightModel? ZoomSight(string code,string? cosmetic)
  {
-  if(!ZoomSightsEnabled||!zoomSightByWeapon.TryGetValue(code,out var id))return null;if(cosmetic is not null&&zoomSightByVariant.TryGetValue(cosmetic,out var own))id=own;
-  if(zoomSightModels.TryGetValue(id,out var cached))return cached;var e=zoomSights[id];double[] D(JsonElement x,string name)=>x.GetProperty(name).EnumerateArray().Select(v=>v.GetDouble()).ToArray();
-  Clip Named(string key)=>clips.First(c=>c.Target=="sight"&&c.Name==e.GetProperty(key).GetString());
-  var layers=e.GetProperty("layers").EnumerateArray().Select((l,i)=>new SightLayer(ReadRig(id+" lens "+i,l,zoomSightRoot,true),l.GetProperty("bone").GetString()!,UeTransform(D(l,"local_q"),D(l,"local_t"),D(l,"local_s"))*UeTransform(D(l,"offset_q"),D(l,"offset_t"),[1,1,1]))).ToArray();
-  return zoomSightModels[id]=new(ReadRig(id,e,zoomSightRoot,true),Named("open_clip"),Named("open_idle_clip"),e.GetProperty("socket").GetString()!,e.GetProperty("visibility_threshold").GetDouble(),layers);
+  if(!ZoomSightsEnabled)return null;if(PreparedSight(cosmetic) is { } prepared)return prepared;if(!zoomSightByWeapon.TryGetValue(code,out var id))return null;if(cosmetic is not null&&zoomSightByVariant.TryGetValue(cosmetic,out var own))id=own;
+  if(zoomSightModels.TryGetValue(id,out var cached))return cached;return zoomSightModels[id]=ReadSight(id,zoomSights[id],zoomSightRoot,name=>clips.First(c=>c.Target=="sight"&&c.Name==name));
+ }
+ SightModel ReadSight(string id,JsonElement e,string directory,Func<string?,Clip> named)
+ {
+  double[] D(JsonElement x,string name)=>x.GetProperty(name).EnumerateArray().Select(v=>v.GetDouble()).ToArray();
+  var layers=e.GetProperty("layers").EnumerateArray().Select((l,i)=>new SightLayer(ReadRig(id+" lens "+i,l,directory,true),l.GetProperty("bone").GetString()!,UeTransform(D(l,"local_q"),D(l,"local_t"),D(l,"local_s"))*UeTransform(D(l,"offset_q"),D(l,"offset_t"),[1,1,1]))).ToArray();
+  return new(ReadRig(id,e,directory,true),named(e.GetProperty("open_clip").GetString()),named(e.GetProperty("open_idle_clip").GetString()),e.GetProperty("socket").GetString()!,e.GetProperty("visibility_threshold").GetDouble(),layers);
  }
  readonly Dictionary<string,WeakReference<BitmapImage>> imageCache=new(StringComparer.Ordinal);
  readonly Dictionary<(string File,string Channel),WeakReference<BitmapSource>> emissionMasks=new();
@@ -172,9 +180,9 @@ internal sealed class PovRigAnimation
   if(sightDocument is not null&&sightDocument.RootElement.GetProperty("schema").GetString()!="mvm-pov-sights-1")throw new InvalidDataException("Weapon sight library schema is unsupported.");
   var sightBytes=sightDocument is null?Array.Empty<byte>():File.ReadAllBytes(Pin(sightDocument.RootElement.GetProperty("animation_binary"),zoomSightRoot));if(sightDocument is not null&&(sightBytes.Length<16||sightBytes.Length%4!=0||!sightBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Weapon sight clip binary is invalid.");
   var sightStart=addedStart+addedBytes.Length;data=new float[(sightStart+sightBytes.Length)/4];if(sightBytes.Length>0)Buffer.BlockCopy(sightBytes,0,data,sightStart,sightBytes.Length);Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);if(addedBytes.Length>0)Buffer.BlockCopy(addedBytes,0,data,addedStart,addedBytes.Length);
-  void AddClip(JsonElement c,int start,int end)
+  void AddClip(JsonElement c,int start,int end,float[]? own=null)
   {
-    var boneNames=c.GetProperty("bones").EnumerateArray().Select(x=>x.GetString()!).ToArray();var clip=new Clip(c.GetProperty("name").GetString()!,c.GetProperty("target").GetString()!,c.GetProperty("weapon").GetString()!,c.GetProperty("state").GetString()!,start+c.GetProperty("byte_offset").GetInt32()/4,c.GetProperty("frames").GetInt32(),c.GetProperty("length").GetDouble(),c.GetProperty("rate").GetDouble(),boneNames,c.GetProperty("keyed").GetString()!,c.GetProperty("reliable").GetString()!,c.TryGetProperty("additive",out var ad)&&ad.GetBoolean(),c.TryGetProperty("reference",out var re)&&re.ValueKind==JsonValueKind.String?re.GetString():null,c.TryGetProperty("reference_frame",out var rf)?rf.GetInt32():0,c.TryGetProperty("slot",out var sl)?sl.GetString():null,c.TryGetProperty("additive_type",out var at)?at.GetString():null);
+    var boneNames=c.GetProperty("bones").EnumerateArray().Select(x=>x.GetString()!).ToArray();var clip=new Clip(c.GetProperty("name").GetString()!,c.GetProperty("target").GetString()!,c.GetProperty("weapon").GetString()!,c.GetProperty("state").GetString()!,start+c.GetProperty("byte_offset").GetInt32()/4,c.GetProperty("frames").GetInt32(),c.GetProperty("length").GetDouble(),c.GetProperty("rate").GetDouble(),boneNames,c.GetProperty("keyed").GetString()!,c.GetProperty("reliable").GetString()!,c.TryGetProperty("additive",out var ad)&&ad.GetBoolean(),c.TryGetProperty("reference",out var re)&&re.ValueKind==JsonValueKind.String?re.GetString():null,c.TryGetProperty("reference_frame",out var rf)?rf.GetInt32():0,c.TryGetProperty("slot",out var sl)?sl.GetString():null,c.TryGetProperty("additive_type",out var at)?at.GetString():null,own);
    if(clip.Frames<1||clip.Frames>8192||boneNames.Length<1||boneNames.Length>1024||clip.Keyed.Length!=boneNames.Length||clip.Reliable.Length!=boneNames.Length||clip.Offset<start+4||clip.Offset+(long)clip.Frames*boneNames.Length*10>end||!double.IsFinite(clip.Rate)||clip.Rate<0||clip.Rate>1000)throw new InvalidDataException("First-person clip bounds are invalid.");clips.Add(clip);
   }
   foreach(var c in m.GetProperty("clips").EnumerateArray())AddClip(c,0,raw.Length/4);
@@ -202,7 +210,7 @@ internal sealed class PovRigAnimation
   {
    var key=route.GetProperty("variant_key").GetString()!;var weapon=route.GetProperty("weapon_code").GetString()!;var states=route.GetProperty("states");
    foreach(var state in states.EnumerateObject())foreach(var target in new[]{"arms","gun","gun_core"})if(state.Value.TryGetProperty(target,out var name)&&name.ValueKind==JsonValueKind.String&&!clips.Any(c=>c.Name==name.GetString()&&c.Target==target))throw new InvalidDataException("Native cosmetic clip route references a missing sequence: "+key+" / "+state.Name+" / "+target);
-   nativeClipRoutes.Add(key,(weapon,states.Clone(),"Native source CDO/FXC tuple-specific clip bindings; "+(route.TryGetProperty("animation_family",out var family)?family.GetString():"unknown family")));foreach(var state in states.EnumerateObject())if(state.Value.TryGetProperty("gun",out var direct)&&direct.ValueKind==JsonValueKind.String)nativeStandaloneGunClips.Add(direct.GetString()!);
+   if(!nativeClipRoutes.TryAdd(key,(weapon,states.Clone(),"Native source CDO/FXC tuple-specific clip bindings; "+(route.TryGetProperty("animation_family",out var family)?family.GetString():"unknown family"))))throw new InvalidDataException("Native cosmetic clip routes name a skin twice: "+key);foreach(var state in states.EnumerateObject())if(state.Value.TryGetProperty("gun",out var direct)&&direct.ValueKind==JsonValueKind.String)nativeStandaloneGunClips.Add(direct.GetString()!);
   }
   if(library.TryGetProperty("native_inspect_routes",out var inspectRoutes))foreach(var route in inspectRoutes.EnumerateArray())
   {
@@ -257,10 +265,19 @@ internal sealed class PovRigAnimation
      agents.Add(code,new(){Name=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Bind=like.Bind,InverseBind=like.InverseBind,OmittedMaterialSlots=like.OmittedMaterialSlots,Parts=like.Parts.Select(p=>p with{Material=ReplayStandInRig.Grey}).ToArray()});
     }
   }
-  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
-  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));}
-  // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
-  if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,AbilityViewmodels.DataDirectory,true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
+  void ClassOf(JsonElement g){if(g.TryGetProperty("class_path",out var path)&&path.ValueKind==JsonValueKind.String&&path.GetString() is {Length:>0} named)weaponClassPaths.TryAdd(named,g.GetProperty("code").GetString()!);}
+  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));ClassOf(g);zoomLevels[code]=RecordedAim.ReadLevels(g);ScopeOf(code,g);scopeRows[code]=(g.Clone(),root);}
+  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;ClassOf(g);if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);ScopeOf(code,g);if(!scopeRows.TryGetValue(code,out var row)||!row.Gun.TryGetProperty("scope_picture",out _))scopeRows[code]=(g.Clone(),localRoot);}
+  // An ability rig whose geometry or materials cannot be read is left out, and its hands with it (Itemless), instead of failing the library.
+  if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,ability.Folders[code],true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
+  if(ability is not null)foreach(var a in ability.Root.GetProperty("abilities").EnumerateArray()){var code=a.GetProperty("equipment_class").GetString()!;if(RecordedAim.ReadLevels(a) is {Length:>0} steps)zoomLevels.TryAdd(code,steps);ScopeOf(code,a);}
+  // The spike, the defuser and empty hands (SpikePresentation): their clips keep their own values, their rigs stand beside the abilities'.
+  if(SpikeLibrary.Load() is { } spike)
+  {
+   foreach(var c in spike.HandClips)AddClip(c,0,spike.Values.Length,spike.Values);IdentifyDefaultScaleFaults();
+   foreach(var g in spike.HandRigs){var code=g.GetProperty("code").GetString()!;try{abilityRigs.TryAdd(code,ReadRig(code,g,spike.Folder,true));}catch(Exception error)when(SpikeLibrary.Recoverable(error)){AbilityRigFailures[code]=error.Message;}}
+  }
+  Itemless=AbilityViewmodels.Itemless(ability?.Abilities.Values??[],code=>guns.ContainsKey(code)||abilityRigs.ContainsKey(code),AbilityRigFailures.Keys);
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");
  }
  static float[] F(JsonElement e)=>e.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
@@ -322,7 +339,7 @@ internal sealed class PovRigAnimation
  }
   Rig ReadRig(string code,JsonElement entry,string? directory=null,bool allowEmpty=false,bool allowUnpinnedLocal=false,bool melee=false)
  {
-   using var file=new Glb(PinOrLocal(entry.GetProperty("rig"),directory,allowUnpinnedLocal,".glb"));var d=file.Root;var nodes=d.GetProperty("nodes").EnumerateArray().ToArray();var names=nodes.Select(n=>n.TryGetProperty("name",out var name)?name.GetString()!:"").ToArray();var parents=Enumerable.Repeat(-1,nodes.Length).ToArray();for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
+   if(directory is not null)rigRoots[code]=directory;using var file=new Glb(PinOrLocal(entry.GetProperty("rig"),directory,allowUnpinnedLocal,".glb"));var d=file.Root;var nodes=d.GetProperty("nodes").EnumerateArray().ToArray();var names=nodes.Select(n=>n.TryGetProperty("name",out var name)?name.GetString()!:"").ToArray();var parents=Enumerable.Repeat(-1,nodes.Length).ToArray();for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
   var skinned=d.TryGetProperty("skins",out var skins)&&skins.GetArrayLength()>0;var skin=skinned?skins[0]:default;var joints=skinned?skin.GetProperty("joints").EnumerateArray().Select(x=>x.GetInt32()).ToArray():[0];var ib=skinned?file.Access(skin.GetProperty("inverseBindMatrices").GetInt32()).Select(x=>new Matrix4x4(x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15])).ToArray():[Matrix4x4.Identity];
   var materials=new Dictionary<string,(Material Material,bool Double)>(StringComparer.Ordinal);
   melee|=allowUnpinnedLocal||code=="Melee";
@@ -373,6 +390,7 @@ internal sealed class PovRigAnimation
    {
     if(entry.TryGetProperty("attach_socket",out var socketEntry)&&socketEntry.ValueKind==JsonValueKind.Object){result.AttachBone=socketEntry.GetProperty("bone").GetString();result.AttachSocket=SocketTransform(socketEntry);}
     if(entry.TryGetProperty("component_relative",out var componentRelative)&&componentRelative.ValueKind==JsonValueKind.Object)result.AttachSocket=SocketTransform(componentRelative)*result.AttachSocket;
+    result.Sight=OwnSight(entry);
    }
    Attachment ReadAttachment(JsonElement a,int i)
    {
@@ -381,10 +399,16 @@ internal sealed class PovRigAnimation
     if(allowUnpinnedLocal&&!a.TryGetProperty("attach_to",out _)&&a.GetProperty("socket").GetString() is "L_WeaponPointSocket" or "R_WeaponPointSocket")toArms=true;
     var child=ReadRig(code+" attachment "+i,a,directory,true,allowUnpinnedLocal,melee);
     var transform=MountTransform(a,allowUnpinnedLocal);
-    return new Attachment(socket,a.TryGetProperty("root_bone",out var rb)?rb.GetString():null,child,toArms,transform,a.TryGetProperty("component",out var component)?component.GetString():null);
+    return new Attachment(socket,a.TryGetProperty("root_bone",out var rb)?rb.GetString():null,child,toArms,transform,a.TryGetProperty("component",out var component)?component.GetString():null,a.TryGetProperty("mount",out var mount)&&mount.GetString()=="component");
    }
    if(entry.TryGetProperty("attachments",out var attachments))result.Attachments=attachments.EnumerateArray().Where(a=>a.TryGetProperty("rig",out _)).Select(ReadAttachment).ToArray();
    return result;
+ }
+ // What of a child sits on its socket. The engine puts the component's own origin there; the older manifests name a bone instead.
+ static Matrix4x4 Seat(Attachment child,Matrix4x4[] pose,string? fallback=null)
+ {
+  if(child.ByOrigin)return Matrix4x4.Identity;var root=child.RootBone??fallback;var index=root is null?-1:Array.IndexOf(child.Rig.Names,root);
+  return index>=0?pose[index]:child.Rig.Joints.Length>0?pose[child.Rig.Joints[0]]:Matrix4x4.Identity;
  }
  // A UE relative transform (quaternion X,Y,Z,W; centimetres; scale) in this rig space (glTF metres): the SocketTransform rule.
  internal static Matrix4x4 UeTransform(double[] q,double[] t,double[] s)=>new Trs(NQuaternion.Normalize(new((float)q[0],(float)q[2],(float)q[1],-(float)q[3])),new NVector3((float)t[0],(float)t[2],(float)t[1])*.01f,new((float)s[0],(float)s[2],(float)s[1])).Matrix;
@@ -413,7 +437,7 @@ internal sealed class PovRigAnimation
  {
   lock(gate)
   {
-   if(Path.GetFileName(manifestName)!=manifestName)throw new InvalidDataException("Invalid cosmetic manifest name.");using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(Path.Combine(directory,manifestName),manifestHash,16<<20));if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1")throw new InvalidDataException("Unsupported cosmetic rig schema.");if(!append){cosmeticGuns.Clear();nativeNullSpeedLoaders.Clear();}cosmeticRigCache.Clear();thirdPersonCache.Clear();cache.Clear();order.Clear();
+   if(Path.GetFileName(manifestName)!=manifestName)throw new InvalidDataException("Invalid cosmetic manifest name.");using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(Path.Combine(directory,manifestName),manifestHash,16<<20));if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1")throw new InvalidDataException("Unsupported cosmetic rig schema.");if(!append){cosmeticGuns.Clear();preparedSkins.Clear();nativeNullSpeedLoaders.Clear();}shown.Clear();cosmeticRigCache.Clear();thirdPersonCache.Clear();cache.Clear();order.Clear();
    if(!append){cosmeticManifestPath=Path.GetFullPath(Path.Combine(directory,manifestName));cosmeticManifestHash=manifestHash;}
    if(json.RootElement.TryGetProperty("native_contexts",out var contextDescriptor))
    {
@@ -422,14 +446,14 @@ internal sealed class PovRigAnimation
    }
    foreach(var entry in json.RootElement.GetProperty("variants").EnumerateArray())
    {
-    if(!entry.TryGetProperty("rig",out var rig)||rig.ValueKind!=JsonValueKind.Object)continue;var key=entry.GetProperty("key").GetString()!;var weapon=entry.GetProperty("weapon_code").GetString()!;var evidence=entry.TryGetProperty("animation_compatibility",out var compatibility)?compatibility.GetRawText():"Native cosmetic rig; phase compatibility not established";cosmeticGuns.Add(key,(weapon,entry.Clone(),directory,evidence));
+    if(!entry.TryGetProperty("rig",out var rig)||rig.ValueKind!=JsonValueKind.Object)continue;var key=entry.GetProperty("key").GetString()!;var weapon=entry.GetProperty("weapon_code").GetString()!;var evidence=entry.TryGetProperty("animation_compatibility",out var compatibility)?compatibility.GetRawText():"Native cosmetic rig; phase compatibility not established";if(!append)cosmeticGuns[key]=(weapon,entry.Clone(),directory,evidence);else cosmeticGuns.TryAdd(key,(weapon,entry.Clone(),directory,evidence));// a skin that is already there keeps its files
    }
   }
  }
  // Supplemental rig descriptors are small. Read animation samples only for equipped knives.
  void EnsureSourceMeleeBank(string? key)
  {
-  if(key is null||!sourceMeleeKeys.Contains(key))return;
+  if(key is null)return;if(!sourceMeleeKeys.Contains(key)){EnsurePreparedBank(key);return;}
   lock(gate)
   {
    var rawKey=key.StartsWith("melee:",StringComparison.Ordinal)?key[6..]:key;
@@ -446,9 +470,9 @@ internal sealed class PovRigAnimation
     var previousBank=sourceMeleeBanks[previous].ToHashSet(ReferenceEqualityComparer.Instance);
     clips.RemoveAll(previousBank.Contains);
     sourceMeleeBanks.Remove(previous);sourceActionLengths?.Remove(previous);
-    nativeClipRoutes.Remove("melee:"+previous);
+    nativeClipRoutes.TryRemove("melee:"+previous,out _);
     cosmeticRigCache.Remove("melee:"+previous);
-    if(sourceMeleeKeys.Contains(previous)){nativeClipRoutes.Remove(previous);cosmeticRigCache.Remove(previous);}
+    if(sourceMeleeKeys.Contains(previous)){nativeClipRoutes.TryRemove(previous,out _);cosmeticRigCache.Remove(previous);}
    }
    var bank=new List<Clip>();
    sourceMeleeBanks.Add(rawKey,bank);recentSourceMelees.AddLast(rawKey);
@@ -537,7 +561,7 @@ internal sealed class PovRigAnimation
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException){}
   }
  }
- internal bool HasCosmetic(string? key){key=CinematicSkinCatalog.CanonicalKey(key);if(key is null)return false;if(!sourceMeleesLoaded&&key.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();return cosmeticGuns.ContainsKey(key);}
+ internal bool HasCosmetic(string? key){key=CinematicSkinCatalog.CanonicalKey(key);if(key is null)return false;if(!sourceMeleesLoaded&&key.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();return cosmeticGuns.ContainsKey(key)||EnsurePrepared(key);}
  // Loads Valorant-Source's local supplemental melee library (Documents\Valorant-Source\melee)
  // so equipped butterfly knives and custom melees render with their full 1P meshes and animations in Director.
  internal void ConfigureSourceMelees()
@@ -615,7 +639,7 @@ internal sealed class PovRigAnimation
  }
  internal void CopyPresentationAssetsTo(PovRigAnimation target)
  {
-  lock(gate){target.cosmeticManifestPath=cosmeticManifestPath;target.cosmeticManifestHash=cosmeticManifestHash;target.cosmeticGuns.Clear();target.cosmeticRigCache.Clear();target.thirdPersonCache.Clear();target.cache.Clear();target.order.Clear();target.nativeNullSpeedLoaders.Clear();target.sourceMeleeKeys.Clear();target.sourceMeleesLoaded=false;foreach(var key in nativeNullSpeedLoaders)target.nativeNullSpeedLoaders.Add(key);foreach(var row in cosmeticGuns)if(!sourceMeleeKeys.Contains(row.Key))target.cosmeticGuns.Add(row.Key,row.Value);}
+  lock(gate){target.cosmeticManifestPath=cosmeticManifestPath;target.cosmeticManifestHash=cosmeticManifestHash;target.cosmeticGuns.Clear();target.cosmeticRigCache.Clear();target.thirdPersonCache.Clear();target.cache.Clear();target.order.Clear();target.nativeNullSpeedLoaders.Clear();target.sourceMeleeKeys.Clear();target.sourceMeleesLoaded=false;foreach(var key in nativeNullSpeedLoaders)target.nativeNullSpeedLoaders.Add(key);foreach(var row in cosmeticGuns)if(!sourceMeleeKeys.Contains(row.Key)&&!preparedSkins.ContainsKey(row.Key))target.cosmeticGuns[row.Key]=row.Value;target.preparedSkins.Clear();target.shown.Clear();}
   target.ConfigureSourceMelees();
  }
  Rig CosmeticRig(string key)
@@ -625,10 +649,12 @@ internal sealed class PovRigAnimation
   {
    var disabled=rig.Attachments.Where(a=>!a.ToArms&&a.Socket=="Magazine_Extra"&&a.Component=="SecondaryMagazine_1P_GEN_VARIABLE").ToArray();rig.SourceDisabledAttachments=disabled.Select(a=>a.Component+": native effective SpeedLoader=null").ToArray();rig.Attachments=rig.Attachments.Except(disabled).ToArray();
   }
-  if(key==CircleHipSightCompatibility.Key){var p=rig.Parts[0];rig.HipSightTriangles=CircleHipSightCompatibility.Validate(source.Entry.GetProperty("rig").GetProperty("sha256").GetString()!,p.P,p.Indices,p.J,p.W,rig.Joints,rig.Names);}
+  if(key==CircleHipSightCompatibility.Key&&rig.Parts.Length>0){var p=rig.Parts[0];rig.HipSightTriangles=CircleHipSightCompatibility.Find(source.Entry.GetProperty("rig").GetProperty("sha256").GetString()!,p.P,p.Indices,p.J,p.W,rig.Joints,rig.Names);}
   cosmeticRigCache[key]=rig;return rig;
  }
  internal IReadOnlyList<string> DefaultWeaponCodes{get{lock(gate)return guns.Keys.ToArray();}}
+ // The recorded class of each default weapon, where the library says it (one made on this PC does).
+ internal IReadOnlyDictionary<string,string> DefaultWeaponClasses=>weaponClassPaths;readonly Dictionary<string,string> weaponClassPaths=new(StringComparer.Ordinal);
  internal bool HasDefaultWeapon(string code){lock(gate)return guns.ContainsKey(code);}
  // Seconds a default weapon's own third-person clip for a state ("tp_reload", "tp_equip") lasts, or 0 where the library has none.
  internal double ThirdPersonClipSeconds(string code,string state){lock(gate)return Find(code,"gun",state) is {Additive:false} clip?clip.Length:0;}
@@ -646,13 +672,13 @@ internal sealed class PovRigAnimation
    foreach(var child in rig.Attachments)
    {
     if(child.ToArms||(clip is null?child.Socket=="Magazine_Extra":SourceParksAttachment(clip,child.Socket)))continue;var socket=Array.IndexOf(rig.Names,child.Socket);if(socket<0)continue;
-    var childPose=World(child.Rig,child.Rig.Bind);var reference=child.RootBone is not null&&Array.IndexOf(child.Rig.Names,child.RootBone)>=0?Bone(child.Rig,childPose,child.RootBone):child.Rig.Joints.Length>0?childPose[child.Rig.Joints[0]]:Matrix4x4.Identity;
-    Skin(model,child.Rig,childPose,Inverse(reference)*child.SocketTransform*pose[socket]);
+    var childPose=World(child.Rig,child.Rig.Bind);
+    Skin(model,child.Rig,childPose,Inverse(Seat(child,childPose))*child.SocketTransform*pose[socket]);
    }
-   if(model.Children.Count==0)return null;model.Freeze();if(clip is null)thirdPersonDefaults[code]=model;return model;
+   if(model.Children.Count==0)return null;model.Freeze();RegisterBuddySocket(model,rig,pose,null);if(clip is null)thirdPersonDefaults[code]=model;return model;
   }
  }
- internal Model3DGroup? ThirdPersonCosmetic(string? key)
+ Model3DGroup? ThirdPersonRig(string? key)
  {
   lock(gate)
   {
@@ -662,15 +688,13 @@ internal sealed class PovRigAnimation
    key=CinematicSkinCatalog.ThirdPersonFallback(key)??key;
    if(!cosmeticGuns.TryGetValue(key,out var source)||!source.Entry.TryGetProperty("third_person",out var entry)||entry.ValueKind!=JsonValueKind.Object||!entry.TryGetProperty("rig",out _))return null;if(thirdPersonCache.TryGetValue(key,out var cached))return cached;
    var rig=ReadRig(key+" native third person",entry,source.Directory,true,sourceMeleeKeys.Contains(key),source.Weapon=="Melee");var model=new Model3DGroup();var pose=World(rig,rig.Bind);Skin(model,rig,pose,Matrix4x4.Identity);if(rig.CoreRig is{} core)Skin(model,core,World(core,core.Bind),Matrix4x4.Identity);
-   var local=sourceMeleeKeys.Contains(key);
+   var local=sourceMeleeKeys.Contains(key);var onBody=local||preparedSkins.ContainsKey(key);// both hold a second-hand part on the body's own hand
    List<BodyPiece>? worn=null;
    foreach(var child in rig.Attachments)
    {
-    if(child.ToArms&&!local)continue;
+    if(child.ToArms&&!onBody)continue;
     var childPose=World(child.Rig,child.Rig.Bind);
-    var root=child.RootBone??(local?"Root":null);var rootIndex=root is null?-1:Array.IndexOf(child.Rig.Names,root);
-    var reference=rootIndex>=0?childPose[rootIndex]:childPose[child.Rig.Joints[0]];
-    var mount=Inverse(reference)*child.SocketTransform;
+    var mount=Inverse(Seat(child,childPose,local?"Root":null))*child.SocketTransform;
     if(child.ToArms)
     {
      var piece=new Model3DGroup();Skin(piece,child.Rig,childPose,mount);
@@ -680,12 +704,12 @@ internal sealed class PovRigAnimation
    }
    if(model.Children.Count==0&&worn is null)return null;
    model.Freeze();
-   if(local&&(rig.AttachBone is not null||worn is not null))
+   if(onBody&&(rig.AttachBone is not null||worn is not null))
    {
     var primary=rig.PrimaryComponent is not null&&rig.AttachBone is not null?Inverse(Bone(rig,pose,"Root"))*rig.AttachSocket:rig.AttachSocket;
     bodyMounts.Add(model,new(rig.AttachBone,primary,worn??[]));
    }
-   RegisterMuzzles(model,rig,pose,Matrix4x4.Identity);thirdPersonCache[key]=model;return model;
+   RegisterMuzzles(model,rig,pose,Matrix4x4.Identity);RegisterBuddySocket(model,rig,pose,key);thirdPersonCache[key]=model;return model;
   }
  }
  Clip? Find(string weapon,string target,string state)=>clips.FirstOrDefault(c=>!c.FromSourceMelee&&c.Weapon==weapon&&c.Target==target&&c.State==state);
@@ -704,8 +728,10 @@ internal sealed class PovRigAnimation
  Clip? FindNative(string? key,string weapon,string target,string state)
  {
   EnsureSourceMeleeBank(key);
-  if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||route.Weapon!=weapon)return Find(weapon,target,state);
+  // A prepared knife without clips is not held the default knife's way: SampleRig then shows the default knife with its own clips.
+  if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||route.Weapon!=weapon)return weapon=="Melee"&&key is not null&&preparedSkins.ContainsKey(key)?null:Find(weapon,target,state);
   var rawKey=key.StartsWith("melee:",StringComparison.Ordinal)?key[6..]:key;
+  if(preparedBanks.TryGetValue(key,out var prepared)&&!sourceMeleeKeys.Contains(key))return route.States.TryGetProperty(state,out var own)&&own.TryGetProperty(target,out var ownName)?prepared.Clips.First(c=>c.Target==target&&c.Name==ownName.GetString()):weapon=="Melee"?null:Find(weapon,target,state);
   if(sourceMeleeKeys.Contains(key)&&sourceMeleeBanks.TryGetValue(rawKey,out var bank)&&route.States.TryGetProperty(state,out var action)&&action.TryGetProperty(target,out var clipName)&&clipName.ValueKind==JsonValueKind.String)
    return bank.FirstOrDefault(c=>c.Target==target&&c.Name==clipName.GetString());
   if(route.States.TryGetProperty(state,out var value)&&value.TryGetProperty(target,out var name))return name.ValueKind==JsonValueKind.String?clips.First(c=>c.Target==target&&c.Name==name.GetString()):null;
@@ -754,7 +780,7 @@ internal sealed class PovRigAnimation
   static double Smooth(double value){value=Math.Clamp(value,0,1);return value*value*(3-2*value);}
   static Trs Mix(Trs a,Trs b,double weight){var w=(float)Math.Clamp(weight,0,1);return new(NQuaternion.Normalize(NQuaternion.Slerp(a.Q,b.Q,w)),NVector3.Lerp(a.T,b.T,w),NVector3.Lerp(a.S,b.S,w));}
   Trs Value(Clip c,int bone,double frame){var first=Math.Clamp((int)Math.Floor(frame),0,c.Frames-1);var next=Math.Min(c.Frames-1,first+1);return Mix(Value(c,bone,first),Value(c,bone,next),frame-first);}
-  bool CopiesBone(Rig rig,Clip clip,string name)=>rig.CopyPoseBones is null||IsComponentTarget(clip.Target)||clip.Target=="gun"&&nativeStandaloneGunClips.Contains(clip.Name)||rig.CopyPoseBones.Contains(name);
+  bool CopiesBone(Rig rig,Clip clip,string name)=>rig.CopyPoseBones is null||IsComponentTarget(clip.Target)||clip.Target=="gun"&&(clip.Standalone||nativeStandaloneGunClips.Contains(clip.Name))||rig.CopyPoseBones.Contains(name);
   // A generated first firing frame is already recoil (the Ghost slide is 6.55 cm back),
   // not a recorded idle. Keep the actual mesh bind pose until an authored state animates it.
   static Clip? NativeRestClip(Clip? clip)=>clip is{Target:"gun" or "gun_core",State:"idle",Frames:1}&&
@@ -865,13 +891,13 @@ internal sealed class PovRigAnimation
  }
  internal static bool UseBaseMeleeForMissingIdle(string weapon,string cosmeticWeapon,bool hasCompatibleArmsIdle)
   =>weapon=="Melee"&&cosmeticWeapon==weapon&&!hasCompatibleArmsIdle;
- internal (Model3DGroup Model,PoseInfo Info)? Sample(ReplayFrame frame,string? forceState=null,double? forceSeconds=null,bool useRecordedCosmetic=false)
+ (Model3DGroup Model,PoseInfo Info)? SampleRig(ReplayFrame frame,string? forceState,double? forceSeconds,bool useRecordedCosmetic)
  {
   if(HavenSovaMotion.IsDronePov(frame))return null;
   var player=ResolvePlayer(frame);var ability=forceState is null?GeneralPovWeapon.AbilitySelector?.Invoke(frame):null;var code=ability?.LibraryWeapon??GeneralPovWeapon.EquipmentCode(frame.Equipment);var actor=frame.ActorView;var agent=ResolveAgent(frame);if(agent is null||code is null||frame.Pov==PovKind.None)return null;if(!agents.ContainsKey(agent)||ability is null&&!Supports(agent,code))return null;
   lock(gate)
   {
-   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;if(!sourceMeleesLoaded&&cosmetic is not null&&cosmetic.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";
+   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;if(layered is not null&&gun is null&&Itemless.Contains(code))return null;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;if(!sourceMeleesLoaded&&cosmetic is not null&&cosmetic.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();EnsureSourceMeleeBank(cosmetic);var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";
    if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code)
    {
     // Validate the native rig first. A malformed rig still fails its original guards.
@@ -899,7 +925,7 @@ internal sealed class PovRigAnimation
    Clip? CoreClip(string name)=>NativeRestClip(NativeSpecified("gun_core",name)?Select("gun_core",name):Find(code,"gun",name)??(gun?.CoreRig is null?MainClip(name):null));
    var gunIdle=MainClip("idle");
    var gunBasis=gunIdle is {Additive:true}&&IsComponentTarget(gunIdle.Target)?clips.FirstOrDefault(c=>c.Target==gunIdle.Target&&c.Name==gunIdle.Reference&&ReferenceEquals(c.Buffer,gunIdle.Buffer)):gunIdle;
-   var localLengths=cosmetic is not null&&sourceMeleeKeys.Contains(cosmetic)?sourceActionLengths?.GetValueOrDefault(cosmetic.StartsWith("melee:",StringComparison.Ordinal)?cosmetic[6..]:cosmetic):null;
+   IReadOnlyDictionary<string,double>? localLengths=cosmetic is null?null:sourceMeleeKeys.Contains(cosmetic)?sourceActionLengths?.GetValueOrDefault(cosmetic.StartsWith("melee:",StringComparison.Ordinal)?cosmetic[6..]:cosmetic):preparedBanks.GetValueOrDefault(cosmetic)?.Lengths;
    double ActionLength(string action,Clip? arms)=>Math.Max(arms?.Length??0,localLengths?.GetValueOrDefault(action)??0);
    var coreIdle=CoreClip("idle");var coreBasis=coreIdle;
    var plan=actor is null?motion.Sample(player,frame.TimeMs):ActorMotion(actor,frame.TimeMs);var equipStart=actor is null?EquipStart(player,frame.TimeMs,code):actor.EquipMs;var sourceState=actor is null?GeneralPovWeapon.WeaponStateSelector?.Invoke(frame):null;var ads=forceState is null?Math.Clamp(actor?.Ads??GeneralPovWeapon.AdsSelector?.Invoke(frame)??0,0,1):0;var state="idle";var seconds=plan.IdleSeconds;var loop=true;var selected=Select("arms","idle_loop")??basis;Clip? gunSelected=MainClip("idle_loop")??gunBasis;Clip? coreSelected=CoreClip("idle_loop")??coreBasis;
@@ -914,7 +940,7 @@ internal sealed class PovRigAnimation
     if(shotTime>frame.TimeMs)break;var age=(frame.TimeMs-shotTime)/1000d;if(age>=fireDuration||shotTime<equipStart)continue;var weight=Smooth(age/.008)*(1-Smooth((age-Math.Max(.01,fireDuration-.1))/.1));if(actor.ReloadStartMs>=0&&shotTime<actor.ReloadStartMs)weight*=1-Smooth((frame.TimeMs-actor.ReloadStartMs)/100d);if(weight>1e-8)active.Add((new(shotTime,-1,-1,-1,code,0,"captured",0,null,null,default,0,0,default,[],[]),age,weight));
    }
    var recordedReflex=actor is null&&cosmetic=="3edcba769f808f6c4dd9"&&CosmeticData.LoadBundled().At(player,frame.TimeMs) is{} sightBinding&&sightBinding.Attachments.Any(a=>a.Asset.Path?.EndsWith("/Attachment_AK_ReflexPrimaryAsset",StringComparison.Ordinal)==true);var sightCompat=recordedReflex&&ads<=.25&&Environment.GetEnvironmentVariable("MVM_NATIVE_SIGHT_COMPAT_OFF")!="1";
-   var rigidSightEnabled=Environment.GetEnvironmentVariable("MVM_CIRCLE_RIGID_SIGHT_COMPAT_OFF")!="1";var inspectionEnabled=Environment.GetEnvironmentVariable("MVM_NATIVE_INSPECT_OFF")!="1";var kick=frame.Feel?.ViewmodelKick??1;var identity=GeneralPovWeapon.CosmeticIdentity(frame);var actorKey=actor is null?"":FormattableString.Invariant($"{actor.Id}:{actor.EquipMs}:{actor.ReloadStartMs}:{actor.ReloadEndMs}:{actor.InspectMs}:{actor.MeleeAttackMs}:{actor.MeleeAction}:{string.Join(',',actor.RecentShots)}:{Math.Round(actor.Speed)}:{Math.Round(actor.GroundContact,4)}:{Math.Round(actor.Cycle,3)}:{Math.Round(actor.Crouch,2)}:{Math.Round(actor.Ads,2)}");var key=$"{actorKey}:{player}:{agent}:{code}:{frame.TimeMs}:{forceState}:{forceSeconds:R}:{ability}:{cosmetic}:{identity}:{GeneralPovWeapon.CosmeticRecoilEnabled}:{sourceState}:{ads:R}:{sightCompat}:{rigidSightEnabled}:{inspectionEnabled}"+(kick!=1?":kick"+kick.ToString("R",System.Globalization.CultureInfo.InvariantCulture):"");if(cache.TryGetValue(key,out var cached))return cached;
+   var rigidSightEnabled=Environment.GetEnvironmentVariable("MVM_CIRCLE_RIGID_SIGHT_COMPAT_OFF")!="1";var inspectionEnabled=Environment.GetEnvironmentVariable("MVM_NATIVE_INSPECT_OFF")!="1";var kick=frame.Feel?.ViewmodelKick??1;var identity=GeneralPovWeapon.CosmeticIdentity(frame);var buddy=ability is null&&code!="Melee"&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.BuddySelector?.Invoke(frame):null;var actorKey=actor is null?"":FormattableString.Invariant($"{actor.Id}:{actor.EquipMs}:{actor.ReloadStartMs}:{actor.ReloadEndMs}:{actor.InspectMs}:{actor.MeleeAttackMs}:{actor.MeleeAction}:{string.Join(',',actor.RecentShots)}:{Math.Round(actor.Speed)}:{Math.Round(actor.GroundContact,4)}:{Math.Round(actor.Cycle,3)}:{Math.Round(actor.Crouch,2)}:{Math.Round(actor.Ads,2)}");var key=$"{actorKey}:{player}:{agent}:{code}:{frame.TimeMs}:{forceState}:{forceSeconds:R}:{ability}:{cosmetic}:{identity}:{GeneralPovWeapon.CosmeticRecoilEnabled}:{sourceState}:{ads:R}:{sightCompat}:{rigidSightEnabled}:{inspectionEnabled}"+(kick!=1?":kick"+kick.ToString("R",System.Globalization.CultureInfo.InvariantCulture):"")+(buddy is null?"":":"+buddy);var scoped=forceState is null&&AimView.Scoped(code,ads,scopeFrom.TryGetValue(code,out var from)?from:null);if(scoped)key+=FormattableString.Invariant($":scope{GeneralPovWeapon.ViewmodelFov(frame):0.###}");if(cache.TryGetValue(key,out var cached))return cached;
    var armLocal=Absolute(arm,basis);if(ads>0&&Select("arms","ads_idle") is{} alt){var alternate=Absolute(arm,alt);for(var i=0;i<armLocal.Length;i++)armLocal[i]=Mix(armLocal[i],alternate[i],ads);}var sampledGunFrame=gunIdle is null?0:Frame(gunIdle,plan.IdleSeconds,true);var sampledCoreFrame=coreIdle is null?0:Frame(coreIdle,plan.IdleSeconds,true);var gunLocal=gun is null?null:Absolute(gun,gunBasis,gunBasis==gunIdle?sampledGunFrame:0);var coreRig=gun?.CoreRig;var coreLocal=coreRig is null?null:Absolute(coreRig,coreBasis,sampledCoreFrame);
    if(gun is not null&&gunLocal is not null&&gunIdle is {Additive:true}&&gunBasis is not null&&gunBasis!=gunIdle)Delta(gun,gunLocal,gunBasis,gunIdle,sampledGunFrame,1);
    Dictionary<Rig,ComponentPose>? attachmentPoses=null;
@@ -947,8 +973,14 @@ internal sealed class PovRigAnimation
    {
     // Ability viewmodel: CDO idle base + additive idle + gait, then each recorded montage instance blended by its native weight.
     Clip? C(string target,string? name)=>name is null?null:clips.FirstOrDefault(c=>c.Target==target&&c.Name==name);
-    state=layered.Phase;loop=true;var idleClip=C("arms",layered.ArmsIdle);armLocal=Absolute(arm,basis,basis.Frames>2?Frame(basis,layered.BaseSeconds,true):0);if(idleClip is not null)Delta(arm,armLocal,basis,idleClip,Frame(idleClip,layered.IdleSeconds,true),1);selected=idleClip??basis;seconds=layered.IdleSeconds;
-    foreach(var (name,weight) in new[]{(layered.ArmsWalk,plan.WalkWeight),(layered.ArmsRun,plan.RunWeight),(layered.ArmsCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is{} gait)Delta(arm,armLocal,basis,gait,Frame(gait,plan.Cycle*gait.Length,true),weight);
+    state=layered.Phase;loop=true;var idleClip=C("arms",layered.ArmsIdle);armLocal=Absolute(arm,basis,basis.Frames>2?Frame(basis,layered.BaseSeconds,true):0);var raised=C("arms",layered.ArmsAim);var lift=raised is null?0:ads;if(idleClip is not null)Delta(arm,armLocal,basis,idleClip,Frame(idleClip,layered.IdleSeconds,true),1-lift);selected=lift>=.5?raised!:idleClip??basis;seconds=layered.IdleSeconds;
+    foreach(var (name,weight) in new[]{(layered.ArmsWalk,plan.WalkWeight),(layered.ArmsRun,plan.RunWeight),(layered.ArmsCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is{} gait)Delta(arm,armLocal,basis,gait,Frame(gait,plan.Cycle*gait.Length,true),weight*(1-lift));
+    if(raised is not null&&lift>0)
+    {
+     var up=Raised(raised,Frame(raised,layered.IdleSeconds,true));
+     foreach(var (name,weight) in new[]{(layered.ArmsAimWalk,plan.WalkWeight),(layered.ArmsAimRun,plan.RunWeight),(layered.ArmsAimCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is {Additive:true} gait)Delta(arm,up,raised,gait,Frame(gait,plan.Cycle*gait.Length,true),weight);
+     for(var i=0;i<armLocal.Length;i++)armLocal[i]=Mix(armLocal[i],up[i],lift);
+    }
     if(gun is not null){var baseClip=C("gun",layered.GunBase);gunBasis=gunIdle=baseClip;sampledGunFrame=baseClip is null?0:Frame(baseClip,layered.GunBaseSeconds,layered.GunBaseLoops);gunLocal=Absolute(gun,baseClip,sampledGunFrame);gunSelected=baseClip;if(plan.RunWeight>1e-8&&C("gun",layered.GunRun) is{} gunRun)BlendPose(gun,gunLocal,null,gunRun,Frame(gunRun,plan.Cycle*gunRun.Length,true),plan.RunWeight);}
     foreach(var layer in layered.Layers)
     {
@@ -1096,22 +1128,36 @@ internal sealed class PovRigAnimation
     Delta(gun,gunLocal,gunBasis,layerClip,Frame(layerClip,nativeLayer.TryGetProperty("clock_policy",out var clock)&&clock.GetString()=="freeze_without_native_state_bytes"?0:plan.IdleSeconds,true),nativeLayer.TryGetProperty("alpha",out var alpha)?alpha.GetDouble():1);postActionClip=layerClip.Name;
    }
    if(gun is not null&&gunLocal is not null&&Overwrite("gun"))foreach(var samples in new[]{outgoingSamples,inspectionSamples})InspectTarget("gun",gun,gunLocal,gunBasis,samples);
-   var af=Frame(selected,seconds,loop);var gf=sampledGunFrame;var armPose=World(arm,armLocal);var invCamera=Inverse(Bone(arm,armPose,"Camera"));var model=new Model3DGroup();Matrix4x4[]? heldPose=null;var heldOuter=Matrix4x4.Identity;Skin(model,arm,armPose,invCamera*procedural.Weapon);var sightOmitted=0;var sightRigidOmitted=0;var sightAccessoryParts=0;var attachmentParts=0;var parkedAttachments=new List<string>();var handheldParts=new List<int>();var handheldVertices=0;Point3D muzzle=new();var gunParts=0;
+   var af=Frame(selected,seconds,loop);var gf=sampledGunFrame;var armPose=World(arm,armLocal);var invCamera=Inverse(Bone(arm,armPose,"Camera"));var model=new Model3DGroup();Matrix4x4[]? heldPose=null;var heldOuter=Matrix4x4.Identity;
+   // Aiming puts the sight on the middle of the picture: the plain aiming pose leaves it up to some degrees off, so the arms and the gun move by
+   // what is left, in step with the aim. Behind a finished scope picture nothing of the gun is drawn; its places stay for muzzle and effects.
+   var sightLine=ads>0&&gun is not null&&gunLocal is not null?AimedSight(arm,layered is null&&Select("arms","ads_idle") is { } aimPose?Absolute(arm,aimPose):PlainPose(),gun,layered is null?AimedGun():Absolute(gun,gunBasis),gunBasis,coreBasis,ability is null?ZoomSight(code,cosmetic):null):null;
+   var view=sightLine is { } line?invCamera*AimView.Onto(line,ads)*procedural.Weapon:invCamera*procedural.Weapon;AimView.Line? shownAim=null;
+   int Draw(Rig rig,Matrix4x4[] pose,Matrix4x4 outer,string[]? hidden=null,IReadOnlySet<int>? triangles=null)=>scoped?0:Skin(model,rig,pose,outer,hidden,triangles);
+   Trs[] Raised(Clip aim,double at){if(!aim.Additive)return Absolute(arm,aim,at);var local=Absolute(arm,basis);Delta(arm,local,basis,aim,at,1);return local;}
+   Trs[] PlainPose(){if(layered is not null&&clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsAim) is { } aimed)return Raised(aimed,0);var local=Absolute(arm,basis);if(layered is not null&&clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsIdle) is { } rest)Delta(arm,local,basis,rest,0,1);return local;}
+   Trs[] AimedGun(){var local=Absolute(gun!,gunBasis);if(MainClip("ads_idle") is { } aimed)BlendPose(gun!,local,gunBasis,aimed,0,1,cosmetic is not null&&nativeClipRoutes.ContainsKey(cosmetic));return local;}
+   Draw(arm,armPose,view);var sightOmitted=0;var sightRigidOmitted=0;var sightAccessoryParts=0;var attachmentParts=0;var parkedAttachments=new List<string>();var handheldParts=new List<int>();var handheldVertices=0;Point3D muzzle=new();var gunParts=0;
    if(gun is not null&&gunLocal is not null)
    {
-   var gunPose=World(gun,gunLocal);var gunReference=Pose(gun,gunBasis,gunBasis,0);var rootRegistration=gun.PrimaryComponent is not null&&gun.AttachBone is not null?Inverse(Bone(gun,World(gun,gun.Bind),"Root")):Matrix4x4.Identity;var attach=gun.AttachBone is{} attachBone?rootRegistration*gun.AttachSocket*Bone(arm,armPose,attachBone)*invCamera*procedural.Weapon:Inverse(Bone(gun,gunReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*invCamera*procedural.Weapon;heldPose=gunPose;heldOuter=attach;var rigidSight=sightCompat&&rigidSightEnabled&&inspectionSamples.Count+outgoingSamples.Count==0?gun.HipSightTriangles:null;sightRigidOmitted=rigidSight?.Count??0;sightOmitted=Skin(model,gun,gunPose,attach,sightCompat?["Ironsight_L","Ironsight_R","Reflex"]:null,rigidSight);gunParts=gun.Parts.Length;
-   if(gun.CoreRig is{} core&&coreLocal is not null){var corePose=World(core,coreLocal);var coreReference=Pose(core,coreBasis,coreBasis,0);var coreAttach=Inverse(Bone(core,coreReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*invCamera*procedural.Weapon;Skin(model,core,corePose,coreAttach);gunParts+=core.Parts.Length;}
+   var gunPose=World(gun,gunLocal);var gunReference=Pose(gun,gunBasis,gunBasis,0);var rootRegistration=gun.PrimaryComponent is not null&&gun.AttachBone is not null?Inverse(Bone(gun,World(gun,gun.Bind),"Root")):Matrix4x4.Identity;var attach=gun.AttachBone is{} attachBone?rootRegistration*gun.AttachSocket*Bone(arm,armPose,attachBone)*view:Inverse(Bone(gun,gunReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*view;heldPose=gunPose;heldOuter=attach;var rigidSight=sightCompat&&rigidSightEnabled&&inspectionSamples.Count+outgoingSamples.Count==0?gun.HipSightTriangles:null;sightRigidOmitted=rigidSight?.Count??0;sightOmitted=Draw(gun,gunPose,attach,sightCompat?["Ironsight_L","Ironsight_R","Reflex"]:null,rigidSight);gunParts=gun.Parts.Length;
+   Matrix4x4[]? coreShown=null;var corePlace=Matrix4x4.Identity;
+   if(gun.CoreRig is{} core&&coreLocal is not null){var corePose=World(core,coreLocal);var coreReference=Pose(core,coreBasis,coreBasis,0);var coreAttach=Inverse(Bone(core,coreReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*view;Draw(core,corePose,coreAttach);gunParts+=core.Parts.Length;coreShown=corePose;corePlace=coreAttach;}
    foreach(var child in gun.Attachments)
    {
     if(!child.ToArms&&SourceParksAttachment(gunSelected,child.Socket)){parkedAttachments.Add(child.Socket);continue;}
     if(child.Component is not null&&layered?.HiddenComponents.Contains(child.Component,StringComparer.Ordinal)==true){parkedAttachments.Add(child.Component);continue;}
-    var parent=child.ToArms?arm:gun;var socket=Array.IndexOf(parent.Names,child.Socket);if(socket<0)continue;var parentPose=child.ToArms?armPose:gunPose;var parentAttach=child.ToArms?invCamera*procedural.Weapon:attach;var motion=attachmentPoses?.GetValueOrDefault(child.Rig);
+    var parent=child.ToArms?arm:gun;var socket=Array.IndexOf(parent.Names,child.Socket);var parentPose=child.ToArms?armPose:gunPose;var parentAttach=child.ToArms?view:attach;
+    // A prepared part can sit on a bone only the weapon under the skin has, or on the weapon's own origin.
+    if(socket<0&&child.ByOrigin&&!child.ToArms&&coreShown is not null&&Array.IndexOf(gun.CoreRig!.Names,child.Socket) is>=0 and var onCore){socket=onCore;parentPose=coreShown;parentAttach=corePlace;}
+    if(socket<0&&!(child.ByOrigin&&child.Socket=="None"))continue;var motion=attachmentPoses?.GetValueOrDefault(child.Rig);
     var childPose=motion is null?World(child.Rig,child.Rig.Bind):World(child.Rig,motion.Local);
     var reference=motion is null?childPose:World(child.Rig,Absolute(child.Rig,motion.Basis));
-    var childRoot=child.RootBone is not null&&Array.IndexOf(child.Rig.Names,child.RootBone)>=0?Bone(child.Rig,reference,child.RootBone):child.Rig.Joints.Length>0?reference[child.Rig.Joints[0]]:Matrix4x4.Identity;
-    if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Skin(model,child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*parentPose[socket]*parentAttach);attachmentParts+=child.Rig.Parts.Length;
+    var childRoot=Seat(child,reference);
+    if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Draw(child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*(socket<0?Matrix4x4.Identity:parentPose[socket])*parentAttach);attachmentParts+=child.Rig.Parts.Length;
    }
-   var zoomSight=ability is null&&ads>.25?ZoomSight(code,cosmetic):null;
+   if(buddy is not null&&!scoped&&Array.IndexOf(gun.Names,BuddyBone) is>=0 and var hook)attachmentParts+=AddBuddy(model,buddy,cosmetic,gunPose[hook]*attach);
+   var zoomSight=ability is null&&ads>.25?ZoomSight(code,cosmetic):null;if(ads>0)shownAim=new(SightPoint(gun,name=>Array.IndexOf(gun.Names,name) is>=0 and var i?gunPose[i]*attach:coreShown is not null&&Array.IndexOf(gun.CoreRig!.Names,name) is>=0 and var k?coreShown[k]*corePlace:null,ability is null?ZoomSight(code,cosmetic):null) is { } eye?Native(eye):null,scoped,sightLine is null?"No aiming point on this gun: the plain aiming pose is shown":"Best guess: the aiming point of the gun's own sight is put on the middle of the picture");
    if(zoomSight is null&&recordedReflex&&cosmetic is not null&&sightEntries.TryGetValue(cosmetic,out var sightEntry)&&ads>sightEntry.GetProperty("visibility_threshold").GetDouble())
    {
     if(!sightRigs.TryGetValue(cosmetic,out var sight)){sight=ReadRig(cosmetic+" native Reflex",sightEntry,root,true);sightRigs.Add(cosmetic,sight);}var socket=Array.IndexOf(gun.Names,sightEntry.GetProperty("socket").GetString());var name=sightEntry.GetProperty("open_idle_clip").GetString();var sightClip=clips.FirstOrDefault(c=>c.Target=="sight"&&c.Name==name);
@@ -1136,13 +1182,14 @@ internal sealed class PovRigAnimation
      var p=e.Spec;var rel=UeTransform(p.RelQ,p.RelT,p.RelS);Matrix4x4 at;
      if(p.Target=="camera")at=Matrix4x4.Identity;
      else if(p.Target=="gun"){var bone=heldPose is null||gun is null?-1:Array.FindIndex(gun.Names,n=>n.Equals(p.Bone,StringComparison.OrdinalIgnoreCase));if(bone<0)continue;at=UeTransform(p.SocketQ,p.SocketT,p.SocketS)*heldPose![bone]*heldOuter;}
-     else{var bone=Array.FindIndex(arm.Names,n=>n.Equals(p.Bone,StringComparison.OrdinalIgnoreCase));if(bone<0)continue;at=UeTransform(p.SocketQ,p.SocketT,p.SocketS)*armPose[bone]*invCamera*procedural.Weapon;}
+     else{var bone=Array.FindIndex(arm.Names,n=>n.Equals(p.Bone,StringComparison.OrdinalIgnoreCase));if(bone<0)continue;at=UeTransform(p.SocketQ,p.SocketT,p.SocketS)*armPose[bone]*view;}
      sockets.Add(new(e,rel*at));
     }
     AbilityViewmodels.Register(model,sockets);
    }
-   model.Freeze();armPoses.AddOrUpdate(model,new(arm,armPose,invCamera*procedural.Weapon));if(gun is not null&&heldPose is not null&&gunParts>0)RegisterMuzzles(model,gun,heldPose,heldOuter);
-   var omitted=gun is null?0:gun.OmittedMaterialSlots.Length+(gun.CoreRig?.OmittedMaterialSlots.Length??0)+gun.Attachments.Sum(a=>a.Rig.OmittedMaterialSlots.Length);var hasNativeRoute=ability is null&&cosmetic is not null&&nativeClipRoutes.TryGetValue(cosmetic,out var routeForInfo)&&routeForInfo.Weapon==code;bool Routed(Clip? clip,string target)=>clip is not null&&hasNativeRoute&&nativeClipRoutes[cosmetic!].States.EnumerateObject().Any(s=>s.Value.TryGetProperty(target,out var name)&&name.ValueKind==JsonValueKind.String&&name.GetString()==clip.Name);var nativeRoute=Routed(selected,"arms");var nativeGunRoute=Routed(gunSelected,"gun")||Routed(gunSelected,"gun_core")||gun?.PrimaryComponent is {} primaryEvidenceComponent&&Routed(gunSelected,"attachment:"+primaryEvidenceComponent);var nativeCoreRoute=coreRig is not null&&Routed(coreSelected,"gun_core");var info=new PoseInfo(agent,code,state,selected.Name,gunSelected?.Name,(int)af,(int)gf,arm.Parts.Length,gunParts+attachmentParts,muzzle,"Decoded matching-agent arms and source clips; fractional TRS and mesh-space additive evaluation; recorded equipment/shot/aim; distance stride, gait weights and transitions inferred; reload requires a recorded-event adapter; "+cosmeticEvidence+"; "+(hasNativeRoute?nativeClipRoutes[cosmetic!].Evidence+"; selected arm route="+nativeRoute+", selected gun route="+nativeGunRoute+"; absent bespoke cosmetic animation copies only actual native core-mesh bones, never unrelated USkeleton-superset defaults; skin-only bones keep native bind until standalone cosmetic clips animate them; proprietary layer mixing remains inferred":"Class clip binding; skin-specific phase compatibility remains unproven")+"; action phase uses the recorded observation edge rather than a recovered native montage playhead; inspection="+string.Join(" | ",outgoingSamples.Values.Concat(inspectionSamples.Values).Select(v=>v.Evidence))+"; Circle sight compatibility="+(sightCompat?"INFERRED compatibility mask, exact recorded Circle tuple+Reflex, hip-only omission of fully weighted Ironsight_L/R/Reflex triangles plus exact source-bounded rigid upright-post topology outside inspections; native visibility/fold rule unresolved":"inactive")+"; separate native Reflex parts="+sightAccessoryParts+"; native Scope .25 visibility gate, socket attachment; proprietary target alignment remains unverified; post-action cosmetic clock="+(postActionClip is null?"none":"source VFX state bytes unavailable; frozen source frame0")+"; omitted native-null/unhandled shader material slots="+omitted+"; nonadditive native gun roots registered per source frame-zero basis; source-keyed static offstage attachments omitted="+string.Join(",",parkedAttachments)+"; source-disabled independent attachments="+string.Join(",",gun?.SourceDisabledAttachments??[])+"; "+(ability?.Evidence??procedural.Evidence)){ArmSubframe=af,GunSubframe=gf,SpeedCmPerSecond=plan.SpeedCmPerSecond,GaitCycle=plan.Cycle,ActiveFireImpulses=active.Count,CosmeticKey=cosmetic,NativeClipRoute=nativeRoute,NativeGunClipRoute=nativeGunRoute,HasNativeRouteLibrary=hasNativeRoute,GunCoreClip=coreRig is null?null:coreSelected?.Name,GunCoreSubframe=sampledCoreFrame,NativeGunCoreClipRoute=nativeCoreRoute,NativeHandheldExpected=code=="Melee"&&gun is not null&&gun.Attachments.Any(a=>a.ToArms),NativeHandheldPartIndices=handheldParts.ToArray(),NativeHandheldVertices=handheldVertices,GunMainParts=gun?.Parts.Length??0,GunCoreParts=gun?.CoreRig?.Parts.Length??0,GunMainVertices=gun?.Parts.Sum(p=>p.P.Length)??0,GunCoreVertices=gun?.CoreRig?.Parts.Sum(p=>p.P.Length)??0,OmittedMaterialSlots=omitted,ParkedAttachmentSockets=parkedAttachments.ToArray(),InspectionEffectId=inspectionSamples.Count+outgoingSamples.Count>0?inspection?.EffectId:null,InspectionPackage=inspectionSamples.Count+outgoingSamples.Count>0?inspection?.Package:null,InspectionManualPhaseInferred=inspectionSamples.Values.Concat(outgoingSamples.Values).Any(v=>v.ManualStartInferred),InspectionPhaseStartMs=inspectionPhaseStart,InspectionOutgoingEffectIds=outgoingEffectIds.Order().ToArray(),CosmeticPostActionClip=postActionClip,SightCompatibilityApplied=sightCompat,SightCompatibilityOmittedTriangles=sightOmitted,SightAccessoryParts=sightAccessoryParts,SightCompatibilityRigidTriangles=sightRigidOmitted};cached=(model,info);cache.Add(key,cached);order.Enqueue(key);while(order.Count>PoseCacheLimit)cache.Remove(order.Dequeue());return cached;
+   if(scoped){var lens=GeneralPovWeapon.ViewmodelFov(frame);foreach(var part in (ability is null?ScopeCard(code)?.Model(lens):null)?.Children??AimView.Ring(lens,ability is null).Children)model.Children.Add(part);sightAccessoryParts=model.Children.Count;}
+   model.Freeze();armPoses.AddOrUpdate(model,new(arm,armPose,view));if(gun is not null&&heldPose is not null&&gunParts>0)RegisterMuzzles(model,gun,heldPose,heldOuter);
+   var omitted=gun is null?0:gun.OmittedMaterialSlots.Length+(gun.CoreRig?.OmittedMaterialSlots.Length??0)+gun.Attachments.Sum(a=>a.Rig.OmittedMaterialSlots.Length);var hasNativeRoute=ability is null&&cosmetic is not null&&nativeClipRoutes.TryGetValue(cosmetic,out var routeForInfo)&&routeForInfo.Weapon==code;bool Routed(Clip? clip,string target)=>clip is not null&&hasNativeRoute&&nativeClipRoutes[cosmetic!].States.EnumerateObject().Any(s=>s.Value.TryGetProperty(target,out var name)&&name.ValueKind==JsonValueKind.String&&name.GetString()==clip.Name);var nativeRoute=Routed(selected,"arms");var nativeGunRoute=Routed(gunSelected,"gun")||Routed(gunSelected,"gun_core")||gun?.PrimaryComponent is {} primaryEvidenceComponent&&Routed(gunSelected,"attachment:"+primaryEvidenceComponent);var nativeCoreRoute=coreRig is not null&&Routed(coreSelected,"gun_core");var info=new PoseInfo(agent,code,state,selected.Name,gunSelected?.Name,(int)af,(int)gf,arm.Parts.Length,gunParts+attachmentParts,muzzle,"Decoded matching-agent arms and source clips; fractional TRS and mesh-space additive evaluation; recorded equipment/shot/aim; distance stride, gait weights and transitions inferred; reload requires a recorded-event adapter; "+cosmeticEvidence+"; "+(hasNativeRoute?nativeClipRoutes[cosmetic!].Evidence+"; selected arm route="+nativeRoute+", selected gun route="+nativeGunRoute+"; absent bespoke cosmetic animation copies only actual native core-mesh bones, never unrelated USkeleton-superset defaults; skin-only bones keep native bind until standalone cosmetic clips animate them; proprietary layer mixing remains inferred":"Class clip binding; skin-specific phase compatibility remains unproven")+"; action phase uses the recorded observation edge rather than a recovered native montage playhead; inspection="+string.Join(" | ",outgoingSamples.Values.Concat(inspectionSamples.Values).Select(v=>v.Evidence))+"; Circle sight compatibility="+(sightCompat?"INFERRED compatibility mask, exact recorded Circle tuple+Reflex, hip-only omission of fully weighted Ironsight_L/R/Reflex triangles plus exact source-bounded rigid upright-post topology outside inspections; native visibility/fold rule unresolved":"inactive")+"; separate native Reflex parts="+sightAccessoryParts+"; native Scope .25 visibility gate, socket attachment; proprietary target alignment remains unverified; post-action cosmetic clock="+(postActionClip is null?"none":"source VFX state bytes unavailable; frozen source frame0")+"; omitted native-null/unhandled shader material slots="+omitted+"; nonadditive native gun roots registered per source frame-zero basis; source-keyed static offstage attachments omitted="+string.Join(",",parkedAttachments)+"; source-disabled independent attachments="+string.Join(",",gun?.SourceDisabledAttachments??[])+"; "+(ability?.Evidence??procedural.Evidence)){ArmSubframe=af,GunSubframe=gf,SpeedCmPerSecond=plan.SpeedCmPerSecond,GaitCycle=plan.Cycle,ActiveFireImpulses=active.Count,CosmeticKey=cosmetic,NativeClipRoute=nativeRoute,NativeGunClipRoute=nativeGunRoute,HasNativeRouteLibrary=hasNativeRoute,GunCoreClip=coreRig is null?null:coreSelected?.Name,GunCoreSubframe=sampledCoreFrame,NativeGunCoreClipRoute=nativeCoreRoute,NativeHandheldExpected=code=="Melee"&&gun is not null&&gun.Attachments.Any(a=>a.ToArms),NativeHandheldPartIndices=handheldParts.ToArray(),NativeHandheldVertices=handheldVertices,GunMainParts=gun?.Parts.Length??0,GunCoreParts=gun?.CoreRig?.Parts.Length??0,GunMainVertices=gun?.Parts.Sum(p=>p.P.Length)??0,GunCoreVertices=gun?.CoreRig?.Parts.Sum(p=>p.P.Length)??0,OmittedMaterialSlots=omitted,ParkedAttachmentSockets=parkedAttachments.ToArray(),InspectionEffectId=inspectionSamples.Count+outgoingSamples.Count>0?inspection?.EffectId:null,InspectionPackage=inspectionSamples.Count+outgoingSamples.Count>0?inspection?.Package:null,InspectionManualPhaseInferred=inspectionSamples.Values.Concat(outgoingSamples.Values).Any(v=>v.ManualStartInferred),InspectionPhaseStartMs=inspectionPhaseStart,InspectionOutgoingEffectIds=outgoingEffectIds.Order().ToArray(),CosmeticPostActionClip=postActionClip,SightCompatibilityApplied=sightCompat,SightCompatibilityOmittedTriangles=sightOmitted,SightAccessoryParts=sightAccessoryParts,SightCompatibilityRigidTriangles=sightRigidOmitted,Aim=shownAim};cached=(model,info);cache.Add(key,cached);order.Enqueue(key);while(order.Count>PoseCacheLimit)cache.Remove(order.Dequeue());return cached;
   }
  }
  internal CameraPose ApplyCameraMotion(ReplayFrame frame,CameraPose recorded)
@@ -1153,7 +1200,7 @@ internal sealed class PovRigAnimation
  internal double StateLength(string weapon,string state)=>Find(weapon,"arms",state)?.Length??0;
  string FireActionAt(ReplayFrame frame)
  {
-  var key=GeneralPovWeapon.CosmeticKey(frame);if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||!route.States.TryGetProperty("fire_ads",out _))return "fire";
+  var key=GeneralPovWeapon.CosmeticKey(frame);EnsureSourceMeleeBank(key);if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||!route.States.TryGetProperty("fire_ads",out _))return "fire";
   var player=ResolvePlayer(frame);var shot=player<0?null:ShotEvents.LoadBundled().LastForPlayer(player,frame.TimeMs,6000);var at=shot is null?frame:frame with{TimeMs=shot.TimeMs};
   // Keep the firing mode anchored to the shot rather than changing an in-flight
   // recovery clip when the player releases ADS. The transition threshold is reconstructed.

@@ -47,16 +47,30 @@ internal static class ThirdPersonAbilityAttachments
   var file=descriptor.GetProperty("file").GetString()!;var path=ReplayPacks.Inside(directory,file);var info=new FileInfo(path);
   if(!info.Exists||info.Length<1||info.Length>maximum||ProjectSession.Hash(path)!=descriptor.GetProperty("sha256").GetString())throw new InvalidDataException("TP attachment asset missing, changed or exceeds bound: "+file);return path;
  }
- internal static Library ReadDirectory(string directory)
+ internal static Library ReadDirectory(string directory,IReadOnlySet<string>? roster=null)
  {
-  var result=new Library();var manifest=Path.Combine(directory,"manifest.json");if(!File.Exists(manifest))return result;
-  using var doc=JsonDocument.Parse(File.ReadAllBytes(manifest));if(!doc.RootElement.TryGetProperty("ability_supplements",out var supplements))return result;
-  foreach(var item in supplements.EnumerateArray())
+  var result=new Library();if(EffectSets.Supplements(directory,roster) is not { } supplements)return result;
+  foreach(var item in supplements)
   {
    try{var path=Pin(directory,item,16<<20);using var json=JsonDocument.Parse(File.ReadAllBytes(path));ReadSupplement(result,Path.GetDirectoryName(path)!,json.RootElement);}
    catch(Exception error)when(Recoverable(error)){Note("TP attachment supplement: "+error.Message);}
   }
-  result.Animation.ByEffect=result.Animation.Routes.GroupBy(r=>r.Fxc).ToDictionary(g=>g.Key,g=>g.ToArray(),StringComparer.Ordinal);return result;
+  ThirdPersonAbilityAnimations.Index(result.Animation);return result;
+ }
+ // Every held ability model of the match: an agent's models come from the first set that has them.
+ static Library ReadSets(ReplayPack _)
+ {
+  Library? result=null;
+  foreach(var s in EffectSets.Current.Sets)
+   try
+   {
+    var from=ReadDirectory(s.Set.Root,EffectSets.Current.Roster);if(from.Entries.Count==0)continue;if(result is null){result=from;continue;}
+    var held=result.Entries.Values.Select(e=>e.Agent).ToHashSet(StringComparer.Ordinal);foreach(var (key,entry) in from.Entries)if(!held.Contains(entry.Agent))result.Entries.Add(key,entry);
+    foreach(var (name,rate) in from.RateScales)result.RateScales.TryAdd(name,rate);foreach(var (name,clip) in from.Animation.Clips)result.Animation.Clips.TryAdd(name,clip);
+    result.Animation.Routes.AddRange(from.Animation.Routes.Where(r=>!held.Contains(r.Agent)));ThirdPersonAbilityAnimations.Index(result.Animation);
+   }
+   catch(Exception error)when(Recoverable(error)){Note("TP attachment set: "+error.Message);}
+  return result??new();
  }
  static bool Recoverable(Exception error)=>error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or OverflowException;
  internal static void ReadSupplement(Library library,string directory,JsonElement root)
@@ -192,7 +206,7 @@ internal static class ThirdPersonAbilityAttachments
    var match=MatchData.LoadBundled();if(context.Player<0||context.Player>=match.Players.Count||match.Players[context.Player].CharacterGuid!=context.CharacterGuid||match.Players[context.Player].AgentCodename!=context.Agent)return [];
    var equipment=EquipmentAt(context,match);var recorded=RecordedAbilityEffects.LoadBundled();IReadOnlyList<RecordedAbilityEffects.Effect> effects=recorded.Effects;
    if(context.Agent==HavenChamber.Agent&&RecordedWeaponState.Available)effects=effects.Concat(HavenChamber.GunEffects().Select(e=>new RecordedAbilityEffects.Effect(e.PlayMs,e.CharacterGuid,match.IndexOfGuid(e.CharacterGuid),"oneshot",null,e.Fxc,"recorded",e.StopMs,null,null,null,null){OwnerPawn=e.OwnerPawn})).OrderBy(e=>e.TimeMs).ToArray();
-   if(equipment is null)return [];var resources=equipment.ClassName==HavenJettResources.DaggerClass?RecordedAbilityEffects.AmmoAt(recorded.Resources,equipment.ActorGuid,context.TimeMs):null;return Sample(cache.Get(_=>ReadDirectory(NativeVfx.DataDirectory)),context,equipment,effects,resources);
+   if(equipment is null)return [];var resources=equipment.ClassName==HavenJettResources.DaggerClass?RecordedAbilityEffects.AmmoAt(recorded.Resources,equipment.ActorGuid,context.TimeMs):null;return Sample(cache.Get(ReadSets),context,equipment,effects,resources);
   }
   catch(Exception error)when(Recoverable(error)){Note("TP attachment sample: "+error.Message);return [];}
  }
@@ -215,16 +229,16 @@ internal static class ThirdPersonAbilityAttachments
   static bool Supported(Rig value)=>value.Parts.Length>0||value.Children.Any(c=>value.Names.Contains(c.Bone,StringComparer.Ordinal)&&Supported(c.Rig));return Supported(rig);
  }
  // One native floating knife (the child mesh of Jett's owning rig) in its bind pose, native cm: the mesh a thrown knife flies as.
- static RecordedPlayers.Part[]? knifeParts;static bool knifeRead;
+ static RecordedPlayers.Part[]? knifeParts;static string? knifeRead;
  internal static RecordedPlayers.Part[]? StaticKnifeParts()
  {
   if(!Enabled)return null;
   lock(gate)
   {
-   if(knifeRead)return knifeParts;knifeRead=true;
+   var set=EffectSets.Current.Key;if(knifeRead==set)return knifeParts;knifeRead=set;knifeParts=null;
    try
    {
-    var library=cache.Get(_=>ReadDirectory(NativeVfx.DataDirectory));var key=Key(HavenJettKnives.Agent,HavenJettResources.DaggerClass);if(!library.Entries.TryGetValue(key,out var entry))return null;
+    var library=cache.Get(ReadSets);var key=Key(HavenJettKnives.Agent,HavenJettResources.DaggerClass);if(!library.Entries.TryGetValue(key,out var entry))return null;
     if(!library.Rigs.TryGetValue(key,out var rig)){rig=ReadRig(entry.Directory,entry.Descriptor);library.Rigs.Add(key,rig);}
     if(rig.Children.FirstOrDefault(c=>c.Rig.Parts.Length>0)?.Rig is not{ } knife)return null;
     return knifeParts=Skin(knife,Globals(knife,knife.Bind),Matrix4x4.Identity);
@@ -238,7 +252,7 @@ internal static class ThirdPersonAbilityAttachments
   lock(gate)try
   {
    var match=MatchData.LoadBundled();if(context.Player<0||context.Player>=match.Players.Count||match.Players[context.Player].CharacterGuid!=context.CharacterGuid||match.Players[context.Player].AgentCodename!=context.Agent)return false;
-   return EquipmentAt(context,match) is{ } equipment&&HasNativeReplacement(cache.Get(_=>ReadDirectory(NativeVfx.DataDirectory)),context,equipment);
+   return EquipmentAt(context,match) is{ } equipment&&HasNativeReplacement(cache.Get(ReadSets),context,equipment);
   }
   catch(Exception error)when(Recoverable(error)){Note("TP native replacement: "+error.Message);return false;}
  }

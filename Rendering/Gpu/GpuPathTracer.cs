@@ -612,7 +612,7 @@ sealed partial class GpuWorldRenderer
     if(m.normal!=uvec2(0)){
      vec2 u0=vec2(verts[tr.x*3u].w,verts[tr.x*3u+1u].w),u1=vec2(verts[tr.y*3u].w,verts[tr.y*3u+1u].w),u2=vec2(verts[tr.z*3u].w,verts[tr.z*3u+1u].w);
      vec3 e1=p1-p0,e2=p2-p0;vec2 d1=u1-u0,d2=u2-u0;if(m.info.w>0.5){d1.y=-d1.y;d2.y=-d2.y;}float det=d1.x*d2.y-d1.y*d2.x;
-     if(abs(det)>1e-10){vec3 tg=(e1*d2.y-e2*d1.y)/det,bt=(e2*d1.x-e1*d2.x)/det;tg-=n*dot(n,tg);bt-=n*dot(n,bt);if(length(tg)>1e-6&&length(bt)>1e-6){tg=normalize(tg);bt=normalize(bt-tg*dot(tg,bt));vec3 mp=textureLod(sampler2D(m.normal),uv,0.0).rgb*2.0-1.0;vec3 nn=normalize(tg*mp.x+bt*mp.y+n*mp.z);if(dot(nn,ng)>0.0)n=nn;}}
+     if(abs(det)>1e-10){vec3 tg=(e1*d2.y-e2*d1.y)/det,bt=(e2*d1.x-e1*d2.x)/det;tg-=n*dot(n,tg);bt-=n*dot(n,bt);if(length(tg)>1e-6&&length(bt)>1e-6){tg=normalize(tg);bt=normalize(bt-tg*dot(tg,bt));vec3 mp=textureLod(sampler2D(m.normal),uv,0.0).rgb*2.0-1.0;if(mp.z<-0.99)mp.z=sqrt(max(0.0,1.0-dot(mp.xy,mp.xy)));vec3 nn=normalize(tg*mp.x+bt*mp.y+n*mp.z);if(dot(nn,ng)>0.0)n=nn;}}
     }
     float metal=0.0,rough=0.7,ao=1.0;if(m.mra!=uvec2(0)){vec3 mra=textureLod(sampler2D(m.mra),uv,0.0).rgb;metal=mra.r;rough=clamp(mra.g,0.04,1.0);ao=mra.b;}
     vec2 atmWater=vec2(0.0);bool atmWorld=GATE_WET&&int(ti)<uAtmWorldTris;if(atmWorld&&bounce<=2)atmWater=atmWetSurface(p,ng,metal,base,rough,n);
@@ -988,6 +988,11 @@ sealed partial class GpuWorldRenderer
   var emit=name is { } en&&emissive.TryGetValue(en,out var er)?er:default;
   // Modes 4/5 retain the linear diffuse tint and add uniform or explicitly masked emission.
   if(m.SourceMeleeSurface)emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.SourceMeleeMask==0?4:5,m.SourceMeleeMask);
+  if(m.NativeGlowFile is { } glow)
+  {
+   emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeGlowTimesBase?1:5,NativeCosmeticTexture(glow,m.NativeGlowTimesBase?"glow":"glow-srgb",m.NativePrepared));
+   if(!m.NativeGlowTimesBase)m=m with{R=NativeLinear(m.R),G=NativeLinear(m.G),B=NativeLinear(m.B)};// mode 5 reads the tint as linear
+  }
   if(m.NativeUniformEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,3,0);kind=m.NativeTerminalEmission?3:0;}
   // emit.w=-1 on a native particle (kinds 5/6 never read it as an emission mode): aux carries mesh vertex colour and -1-alpha.
   if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeVertexColor?-1:0,0);kind=m.NativeAdditive?6:5;}
@@ -1208,7 +1213,7 @@ sealed partial class GpuWorldRenderer
  public TraceSettings LoadTraceSettings()
  {
   if(sourceTraceSettings is { } cached)return cached with{SunAngleDeg=TraceSunAngle()};
-  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException("Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException(RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
   var sunPath=sunLayer.Path;var skyPath=skyLayer.Path;
   if(ProjectSession.Hash(sunPath)!=sunLayer.Sha256||ProjectSession.Hash(skyPath)!=skyLayer.Sha256)throw new InvalidDataException("Recovered source lighting changed.");
   using var sun=JsonDocument.Parse(File.ReadAllText(sunPath));using var sky=JsonDocument.Parse(File.ReadAllText(skyPath));var sp=sun.RootElement.GetProperty("Properties");var kp=sky.RootElement.GetProperty("Properties");
@@ -1270,8 +1275,8 @@ sealed partial class GpuWorldRenderer
    if(TraceConverged)return true;
   // A fixed render has no dependency on the adaptive estimator/reduction programs.
   if(traceAdaptiveSampling&&traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
-  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
-  var inRealm=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
+  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
+  var inRealm=RealmLit(frame);traceInRealm=inRealm;
   var atmosphere=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   var shaft=inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*lens.ShaftAmount*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1));var dust=inRealm?0f:(float)lens.DustAmount;
   var relight=lens.CustomLighting&&!inRealm&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";

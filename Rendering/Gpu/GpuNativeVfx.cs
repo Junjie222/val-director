@@ -76,7 +76,7 @@ sealed partial class GpuWorldRenderer
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=SwitchedVfx(NativeVfxScene.RasterWorld(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=NativeVfxScene.Joined(SwitchedVfx(NativeVfxScene.RasterWorld(frame)),WallHitParts(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
   SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over
@@ -117,7 +117,7 @@ sealed partial class GpuWorldRenderer
  }
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxScene.WorldActorsPossible||!EffectSwitches.AbilitiesOn)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
   void Add(NativeVfxScene.Part part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];
@@ -133,13 +133,17 @@ sealed partial class GpuWorldRenderer
   // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
   // traced surface (a bright stamp), which reads as the effect.
   bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
+  foreach(var part in hits)Add(part,false);if(!abilities)return parts;
   foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))if(!RasterOnly(part))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))if(!RasterOnly(part))Add(part,true);return parts;
  }
  // Abilities strength (EffectSwitches.cs): additive particles scale emission, alpha particles opacity (and emission above 100 %);
  // opaque lit native meshes are unchanged until the switch turns the family off.
- static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)
+ static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)=>VfxAtStrength(parts,EffectSwitches.Drawn.Abilities.Strength);
+ // Hits on walls belong to the Impacts switch.
+ static IReadOnlyList<NativeVfxScene.Part> WallHitParts(ReplayFrame frame)=>ShotEffectsEnabled&&EffectSwitches.ImpactsOn?VfxAtStrength(NativeVfxScene.WallHits(frame),EffectSwitches.Drawn.Impacts.Strength):[];
+ static IReadOnlyList<NativeVfxScene.Part> VfxAtStrength(IReadOnlyList<NativeVfxScene.Part> parts,double strength)
  {
-  var s=(float)EffectSwitches.Drawn.Abilities.Strength;if(s==1f)return parts;
+  var s=(float)strength;if(s==1f)return parts;
   return parts.Select(p=>p.Lit?p:p.Additive?p with{Emission=p.Emission*s}:p with{Alpha=Math.Clamp(p.Alpha*Math.Min(s,1f),0f,1f),Emission=p.Emission*Math.Max(s,1f)}).ToArray();
  }
  void DisposeNativeVfx()

@@ -10,15 +10,25 @@ namespace ValorantMvm;
 // normalized-damage input, random state and material graphs remain explicit reconstruction.
 internal sealed class NativeHitPresentation
 {
- // Updated only with a reviewed immutable bundle, never derived from the active replay.
- internal const string ManifestSha256="396beda6dc47523b24e8c6e31abc8fcc09c3f6d853d7ee0202ca23f30ea2ceb4";
- internal const string DataSha256="82c958685361097cb0406f4e8db30476465ed377f9cbee0eea7cf40d3bf7cb11";
- internal const string SelectorSha256="21ba735bf0aea26ed0ce57c26648b477ad09e616945011cd7881544cf6b14b35";
  internal const string Evidence="Native non-blood character-hit CDO tables, Cascade sprite modules, source art and distance/damage curves; viewer predicate, delivery clock, incoming-ray orientation, absent normalized-damage unity baseline and random stream are reconstructed. GreyTransmittance, dynamic material parameters, depth fade, refraction and full material graphs are approximated by the source texture/unlit-color translation.";
- internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_HIT_EFFECTS_DIR") is {Length:>0} p?p:Path.Combine(AppContext.BaseDirectory,"source-hit-effects");
- internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"native-vfx.json"))&&File.Exists(Path.Combine(DataDirectory,"manifest.json"))&&File.Exists(Path.Combine(DataDirectory,"confirmed-character-selector.json"));
- static readonly object bundledGate=new();static NativeHitPresentation? bundled;
- internal static NativeHitPresentation LoadBundled(){lock(bundledGate)return bundled??=new(DataDirectory);}
+ // The prepared effects of the match's game version (hits/), else the app's own folder. Every file is checked against the folder's own list.
+ const string SetFolder="hits";
+ internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_HIT_EFFECTS_DIR") is {Length:>0} p?p:EffectSets.FolderOf(SetFolder+"/native-vfx.json") is { } set?Path.Combine(set,SetFolder):Path.Combine(AppContext.BaseDirectory,"source-hit-effects");
+ internal static bool Available=>Loaded().Value is not null;
+ static readonly object bundledGate=new();static (string Folder,NativeHitPresentation? Value,Exception? Error)? bundled;
+ // A folder that cannot be read leaves the plain hit marks on, and the reason in the trace.
+ static (string Folder,NativeHitPresentation? Value,Exception? Error) Loaded()
+ {
+  lock(bundledGate)
+  {
+   var folder=DataDirectory;if(bundled is { } known&&known.Folder==folder)return known;
+   if(!new[]{"native-vfx.json","manifest.json","confirmed-character-selector.json"}.All(f=>File.Exists(Path.Combine(folder,f))))return (bundled=(folder,null,null)).Value;
+   try{return (bundled=(folder,new(folder),null)).Value;}
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+   {global::System.Diagnostics.Trace.TraceWarning("Prepared hit effects ignored: {0}",error.Message);return (bundled=(folder,null,error)).Value;}
+  }
+ }
+ internal static NativeHitPresentation LoadBundled()=>Loaded() is {Value:{ } value}?value:throw new InvalidDataException("No hit effects are prepared.",Loaded().Error);
  internal sealed record Selection(string ParticlePath,string Table,string Regional,string Key,string DistanceCurve,string Orientation);
  internal sealed record HitSprite(NativeMuzzlePresentation.Sprite Sprite,double CameraOffsetCm,double[]? Dynamic);
  internal sealed record Frame(Selection? Selection,IReadOnlyList<HitSprite> Particles,Point3D OriginCm,Vector3D Normal,Vector3D Direction,double DistanceCm,double DistanceScale,double DamageScale,double Scale,long SourceTimeMs,string[] Diagnostics)
@@ -36,12 +46,12 @@ internal sealed class NativeHitPresentation
  internal int DynamicParameterModuleCount {get;}
  internal NativeHitPresentation(string directory)
  {
-  var root=Path.GetFullPath(directory);var manifestBytes=Pinned(root,"manifest.json",ManifestSha256,4<<20);var nativeBytes=Pinned(root,"native-vfx.json",DataSha256,4<<20);var selectorBytes=Pinned(root,"confirmed-character-selector.json",SelectorSha256,1<<20);
-  using var manifest=JsonDocument.Parse(manifestBytes);using var native=JsonDocument.Parse(nativeBytes);using var selector=JsonDocument.Parse(selectorBytes);
-  Need(NativeVfx.Text(manifest.RootElement,"native-vfx.json")==DataSha256,"manifest source identity");
+  var root=Path.GetFullPath(directory);var manifestBytes=Bounded(root,"manifest.json",16<<20);using var manifest=JsonDocument.Parse(manifestBytes);
   var files=new Dictionary<string,string>(StringComparer.Ordinal);
   foreach(var f in manifest.RootElement.GetProperty("files").EnumerateArray())
   {var file=f.GetProperty("file").GetString()!;var sha=f.GetProperty("sha256").GetString()!;Need(!files.TryGetValue(file,out var old)||old==sha,"conflicting source file pins");files[file]=sha;}
+  var nativeBytes=Pinned(root,"native-vfx.json",NativeVfx.Text(manifest.RootElement,"native-vfx.json")??files.GetValueOrDefault("native-vfx.json")??"",16<<20);var selectorBytes=Pinned(root,"confirmed-character-selector.json",files.GetValueOrDefault("confirmed-character-selector.json")??"",1<<20);
+  using var native=JsonDocument.Parse(nativeBytes);using var selector=JsonDocument.Parse(selectorBytes);
   var textureFiles=native.RootElement.GetProperty("materials").EnumerateObject().SelectMany(m=>NativeVfx.Field(m.Value,"textures").EnumerateObject()).Select(t=>NativeVfx.Text(t.Value,"file")).Where(f=>f is not null).Distinct(StringComparer.Ordinal);
   foreach(var f in textureFiles){Need(files.TryGetValue(f!,out var sha),"source texture manifest entry");Pinned(root,f!,sha!,32<<20);}
   vfx=new(root);
@@ -53,35 +63,38 @@ internal sealed class NativeHitPresentation
   foreach(var table in new[]{"Non Blood Particles","Non-Blood 3P Particles"})foreach(var entry in selector.RootElement.GetProperty("selection_tables").GetProperty(table).EnumerateObject())
   {
    var path=NativeVfx.Package(NativeVfx.Text(entry.Value,"particle"));var distance=NativeVfx.Package(NativeVfx.Text(entry.Value,"distance_curve"));
-   Need(path is not null&&vfx.System(path) is not null&&distance is not null&&curves.ContainsKey(distance),"complete native head/body/leg selection and distance curves");
+   // A part whose effect was not made falls back to the body, a kill to the plain hit (Select).
+   if(path is null||vfx.System(path) is not { } made||!OneShot(made)||distance is null||!curves.ContainsKey(distance))continue;
    var regional=entry.Name.StartsWith("Head",StringComparison.Ordinal)?"headshot":entry.Name.StartsWith("Leg",StringComparison.Ordinal)?"legshot":"normal";
-   selections.Add(table+"|"+entry.Name,new(path!,table,regional,entry.Name,distance!,NativeVfx.Text(entry.Value,"orientation")??""));
+   selections.Add(table+"|"+entry.Name,new(path,table,regional,entry.Name,distance,NativeVfx.Text(entry.Value,"orientation")??""));
   }
-  Need(curves.ContainsKey(DamageCurve)&&vfx.SystemCount==9,"complete nine-system character-hit bundle");
+  Need(Select("normal",false,true) is not null&&Select("normal",false,false) is not null,"the plain body hit, in the shooter's view and in the others'");
   double longest=0;
-  foreach(var path in vfx.SystemPaths)foreach(var e in vfx.System(path)!.Emitters)
-  {
-   Need(e.Kind=="sprite"&&e.Loops==1&&double.IsFinite(e.MaxLife)&&e.MaxLife>0,"finite one-shot native sprite emitters");
-   var bursts=NativeVfx.Field(e.Spawn,"BurstList");Need(bursts.ValueKind==JsonValueKind.Array&&bursts.GetArrayLength()>0,"native character-hit burst list");
-   longest=Math.Max(longest,e.Delay+bursts.EnumerateArray().Max(b=>NativeVfx.Num(b,"Time"))+e.MaxLife);
-  }
+  foreach(var path in selections.Values.Select(s=>s.ParticlePath).Distinct(StringComparer.Ordinal))foreach(var e in vfx.System(path)!.Emitters)longest=Math.Max(longest,e.Delay+NativeVfx.Field(e.Spawn,"BurstList").EnumerateArray().Max(b=>NativeVfx.Num(b,"Time"))+e.MaxLife);
   MaximumLookbackMs=(long)Math.Ceiling(longest*1000);
   GreyTransmittanceMaterialCount=vfx.MaterialPaths.Count(p=>NativeVfx.Text(vfx.MaterialData(p)!.Value,"blend")?.Contains("GreyTransmittance",StringComparison.Ordinal)==true);
   DynamicParameterModuleCount=vfx.SystemPaths.SelectMany(p=>vfx.System(p)!.Emitters).Sum(e=>e.Modules.Count(m=>NativeVfx.ModuleType(m)=="ParticleModuleParameterDynamic"));
  }
+ // Finite one-shot sprites only: a hit has no end event that could stop anything else.
+ static bool OneShot(NativeVfx.ParticleSystemData system)=>system.Emitters.Length>0&&system.Emitters.All(e=>e.Kind=="sprite"&&e.Loops==1&&double.IsFinite(e.MaxLife)&&e.MaxLife>0&&NativeVfx.Field(e.Spawn,"BurstList") is {ValueKind:JsonValueKind.Array} bursts&&bursts.GetArrayLength()>0);
  static void Need(bool value,string message){if(!value)throw new InvalidDataException("Native character-hit source is inconsistent: "+message);}
- static byte[] Pinned(string root,string relative,string sha,int limit)
+ static byte[] Bounded(string root,string relative,int limit)
  {
   var path=Path.GetFullPath(Path.Combine(root,relative));Need(path.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"file escaped source bundle");
-  var info=new FileInfo(path);Need(info.Exists&&info.Length>0&&info.Length<=limit,"bounded source file "+relative);var bytes=File.ReadAllBytes(path);Need(Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha,StringComparison.OrdinalIgnoreCase),"hash "+relative);return bytes;
+  var info=new FileInfo(path);Need(info.Exists&&info.Length>0&&info.Length<=limit,"bounded source file "+relative);return File.ReadAllBytes(path);
+ }
+ static byte[] Pinned(string root,string relative,string sha,int limit)
+ {
+  var bytes=Bounded(root,relative,limit);Need(Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha,StringComparison.OrdinalIgnoreCase),"hash "+relative);return bytes;
  }
  internal Selection Select(string regional,bool killed,bool shooterView)
  {
   var family=regional.Equals("headshot",StringComparison.OrdinalIgnoreCase)?"Head":regional.Equals("legshot",StringComparison.OrdinalIgnoreCase)?"Leg":"Body";
-  return selections[(shooterView?"Non Blood Particles":"Non-Blood 3P Particles")+"|"+family+(killed?"Kill":"Damage")];
+  var table=(shooterView?"Non Blood Particles":"Non-Blood 3P Particles")+"|";
+  return (killed?selections.GetValueOrDefault(table+family+"Kill")??selections.GetValueOrDefault(table+"BodyKill"):null)??selections.GetValueOrDefault(table+family+"Damage")??selections.GetValueOrDefault(table+"BodyDamage")!;
  }
  internal double EvaluateDamageScale(double normalizedDamage)
- {if(!double.IsFinite(normalizedDamage))throw new ArgumentOutOfRangeException(nameof(normalizedDamage));return NativeVfx.EvalCurve(curves[DamageCurve],normalizedDamage,1);}
+ {if(!double.IsFinite(normalizedDamage))throw new ArgumentOutOfRangeException(nameof(normalizedDamage));return curves.TryGetValue(DamageCurve,out var curve)?NativeVfx.EvalCurve(curve,normalizedDamage,1):1;}
  internal double EvaluateDistanceScale(string regional,double distanceCm)
  {if(!double.IsFinite(distanceCm)||distanceCm<0)throw new ArgumentOutOfRangeException(nameof(distanceCm));return NativeVfx.EvalCurve(curves[Select(regional,false,true).DistanceCurve],distanceCm,1);}
  internal Frame Sample(ShotEvents.Shot shot,ShotEvents.Impact impact,long timeMs,Point3D eye,bool shooterView,double? normalizedDamage=null)

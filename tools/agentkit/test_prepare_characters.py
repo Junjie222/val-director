@@ -14,7 +14,7 @@ class PrepareCharactersTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.root = Path(folder.name); self.calls = []; self.fail = {}; self.stop_at = None
-        for target, name, value in ((kit.animkit, 'export_job', lambda paths: {'items': len(paths)}), (kit.povkit, 'job_documents', lambda paths: JOBS), (kit, 'progress', lambda text: None), (kit, 'log', lambda text: None)):
+        for target, name, value in ((kit.animkit, 'export_job', lambda paths: {'items': len(paths)}), (kit.povkit, 'job_documents', lambda paths: JOBS), (kit.spikekit, 'prepare', self.spike), (kit, 'progress', lambda text: None), (kit, 'log', lambda text: None)):
             patch = mock.patch.object(target, name, value); patch.start(); self.addCleanup(patch.stop)
 
     def native(self, tool, arguments, minutes):
@@ -26,6 +26,9 @@ class PrepareCharactersTests(unittest.TestCase):
         if folder.name == 'listing': (folder / 'listing.json').write_text(json.dumps({'Paths': LISTED}), encoding='utf-8')
         return 0, ['exit=0']
 
+    def spike(self, folder, paths, export):
+        return export('model', {'items': 5}, 'classes-1.job.json') or export('clip', {'items': 6}, 'arms-clips.job.json')
+
     def script(self, path, arguments):
         folder = Path(arguments[-1]); name = '/'.join(folder.parts[-2:]); self.calls.append((Path(path).name, name))
         if self.fail.get(name): return 1, self.fail[name]
@@ -36,21 +39,22 @@ class PrepareCharactersTests(unittest.TestCase):
             (folder / 'pov-validation.json').write_text(json.dumps({'sight': {'left_out': None if made else 'its files could not be exported'}}), encoding='utf-8')
         return 0, 'done'
 
-    def run_kit(self):
+    def run_kit(self, effects=None):
         run = kit.Run(self.root / 'work', self.native); run.script = self.script
-        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation')
+        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation', effects)
         return json.loads((self.root / 'pack' / 'characters-manifest.json').read_text(encoding='utf-8'))
 
     def test_a_whole_run_lists_every_file(self):
         manifest = self.run_kit(); pack = self.root / 'pack'
         self.assertEqual((manifest['schema'], manifest['game_version'], manifest['agents'], manifest['left_out']), ('mvm-characters-1', VERSION, ['Alpha', 'Beta'], []))
-        self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json', 'guns/pov-validation.json', 'guns/sights/library/a.png', 'guns/sights/sight-manifest.json'])
+        self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json', 'guns/pov-validation.json', 'guns/sights/library/a.png', 'guns/sights/sight-manifest.json', 'spike/made.json'])
         self.assertEqual(manifest['guns_left_out'], [])
         for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((pack / row['path']).stat().st_size, kit.sha256(pack / row['path'])))
 
     def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
         self.run_kit(); used = dict((name, tool) for tool, name in self.calls)
         self.assertEqual((used['guns/rigs'], used['guns/idle-clips'], used['Alpha/export-body'], used['body/export']), ('character', 'animation', 'character', 'animation'))
+        self.assertEqual((used['spike/classes-1'], used['spike/arms-clips']), ('character', 'animation'))
 
     def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
         self.fail = {'Beta/export-arms': 'No skeleton', 'Beta/export-arms-sibling': 'Still no skeleton'}
@@ -64,6 +68,33 @@ class PrepareCharactersTests(unittest.TestCase):
         self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'weapon sight', 'reason': 'No such package'}]))
         self.assertIn('guns/made.json', [row['path'] for row in manifest['files']]); self.assertFalse((self.root / 'pack' / 'guns' / 'sights').exists())
         self.assertNotIn(('animation', 'guns/sight-clips'), self.calls)
+
+    def test_creature_animations_are_made_only_for_meshes_the_effects_bundle_holds(self):
+        def stage(exports, effects, found, out):
+            out.mkdir(parents=True); (out / 'creatures.json').write_text('{}', encoding='utf-8'); return [{'part': 'wingman intro', 'reason': 'Intro was not found'}]
+        rig = kit.stage_creatures.RIGS[0]; listed = [kit.stage_creatures.package(rig['mesh'] + '_Skeleton'), *(kit.stage_creatures.package(rig['clips_in'] + clip) for clip in rig['clips'].values())]
+        with mock.patch.object(kit.stage_creatures, 'bundled_meshes', lambda effects: {'wingman': 'meshes/a.glb'}), mock.patch.object(kit.stage_creatures, 'stage', stage), mock.patch(f'{__name__}.LISTED', LISTED + listed):
+            manifest = self.run_kit('effects')
+        self.assertEqual(manifest['creatures']['made'], ['wingman']); self.assertEqual([row['part'] for row in manifest['creatures']['left_out']], ['thrash', 'wingman intro'])
+        self.assertIn('creatures/creatures.json', [row['path'] for row in manifest['files']]); self.assertIn(('animation', 'creatures/wingman'), self.calls)
+
+    def test_without_an_effects_bundle_or_the_clips_the_rest_is_still_made(self):
+        manifest = self.run_kit()
+        self.assertEqual((manifest['agents'], manifest['creatures']['made'], [row['part'] for row in manifest['creatures']['left_out']]), (['Alpha', 'Beta'], [], ['wingman', 'thrash']))
+        self.assertFalse((self.root / 'pack' / 'creatures').exists()); self.assertFalse([name for _, name in self.calls if name.startswith('creatures')])
+        run = kit.Run(self.root / 'other', self.native)
+        with mock.patch.object(kit.stage_creatures, 'bundled_meshes', lambda effects: {'wingman': 'meshes/a.glb'}): made, left = kit.creatures(run, LISTED, 'animation', 'effects')
+        self.assertEqual((made, [row['part'] for row in left]), ([], ['thrash', 'wingman'])); self.assertIn('run clip', left[1]['reason'])
+
+    def test_the_agents_and_guns_are_made_without_a_spike_that_fails(self):
+        for name in ('spike/classes-1', 'spike/library'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                self.root, self.fail = Path(folder), {name: 'No such package'}
+                manifest = self.run_kit()
+                self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'spike', 'reason': 'No such package'}]))
+                self.assertFalse((self.root / 'pack' / 'spike').exists()); self.assertTrue((self.root / 'pack' / 'guns' / 'made.json').is_file())
+        with mock.patch.object(kit.spikekit, 'prepare', side_effect=KeyError('Properties')), tempfile.TemporaryDirectory() as folder:
+            self.root, self.fail = Path(folder), {}; self.assertIn('Properties', self.run_kit()['guns_left_out'][0]['reason'])
 
     def test_a_reason_names_the_cause_and_not_the_run_folder(self):
         folder = Path('C:/runs') / ('long' * 80); inside = str(folder / 'agents' / 'Beta' / 'body.glb')

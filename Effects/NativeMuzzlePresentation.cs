@@ -10,7 +10,6 @@ namespace ValorantMvm;
 // distribution/curve tables. This does not execute Cascade or the native shader graph.
 internal sealed class NativeMuzzlePresentation
 {
- internal const string MaterialManifestSha256="be5fa1ad743f653c1d30d679126e692e553de4ff73d505ace70d39bfe87844d5";
  internal sealed record Surface(string Key,string NativeMaterial,string NativeBlend,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,JsonElement Native)
  {internal bool Rotate90=>Native.TryGetProperty("switches",out var switches)&&switches.TryGetProperty("Rotate90",out var rotate)&&rotate.ValueKind==JsonValueKind.True;}
  internal sealed record Sprite(Surface Surface,string NativeParticle,string NativeEmitter,string AttachPoint,bool AttachToVfxCamera,bool LocalSpace,string ScreenAlignment,string AxisLock,Vector3D EmitterRotationDeg,Point3D OffsetCm,Vector3D VelocityCmPerSecond,double WidthCm,double HeightCm,double PivotU,double PivotV,double RotationRadians,double Red,double Green,double Blue,double Alpha,int Columns,int Rows,int FrameIndex,int NextFrameIndex,double FrameBlend,string SubUvInterpolation,bool FlipU,bool FlipV,double AgeSeconds,double LifetimeSeconds,bool ReconstructedRandom);
@@ -18,8 +17,9 @@ internal sealed class NativeMuzzlePresentation
  readonly NativeMuzzleProfiles profiles;readonly Dictionary<string,Surface> surfaces;
  static readonly ReplayCache<NativeMuzzlePresentation> bundled=new();
  internal long MaximumBurstLookbackMs{get;}
- internal static bool Available=>NativeMuzzleProfiles.Available&&File.Exists(Path.Combine(NativeMuzzleProfiles.DataDirectory,"materials-manifest.json"));
- internal static NativeMuzzlePresentation LoadBundled()=>bundled.Get(_=>new(NativeMuzzleProfiles.DataDirectory,NativeMuzzleProfiles.LoadBundled()));
+ internal static bool Available=>NativeMuzzleProfiles.Available&&File.Exists(Path.Combine(NativeMuzzleProfiles.SourceDirectory,"materials-manifest.json"));
+ internal static NativeMuzzlePresentation LoadBundled()=>bundled.Get(_=>new(NativeMuzzleProfiles.SourceDirectory,NativeMuzzleProfiles.LoadBundled()));
+ internal bool Covers(int effectId)=>profiles.Covers(effectId);
  static string? Text(JsonElement e,string n)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  static double Num(JsonElement e,string n,double fallback=0)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():fallback;
  static bool Bool(JsonElement e,string n,bool fallback=false)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind is JsonValueKind.True or JsonValueKind.False?p.GetBoolean():fallback;
@@ -40,7 +40,7 @@ internal sealed class NativeMuzzlePresentation
  }
  internal NativeMuzzlePresentation(string directory,NativeMuzzleProfiles source)
  {
-  profiles=source;var bytes=File.ReadAllBytes(Path.Combine(directory,"materials-manifest.json"));if(bytes.Length>4<<20||Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=MaterialManifestSha256)throw new InvalidDataException("Native muzzle material manifest changed.");
+  profiles=source;var bytes=File.ReadAllBytes(Path.Combine(directory,"materials-manifest.json"));if(bytes.Length>16<<20)throw new InvalidDataException("The muzzle flash material list is too large.");
   using var doc=JsonDocument.Parse(bytes);if(Text(doc.RootElement,"schema")!="mvm-native-effect-materials-1")throw new InvalidDataException("Native muzzle material schema changed.");surfaces=new(StringComparer.Ordinal);
   foreach(var m in doc.RootElement.GetProperty("materials").EnumerateArray())
   {

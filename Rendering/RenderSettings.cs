@@ -20,7 +20,12 @@ static class RenderSettings
  public static readonly string[] Looks=["Game","Warm","Cold"];
  public static readonly (string Label,double FStop)[] Focuses=[("Off",0),("f/4 (subtle)",4),("f/1.4 (strong)",1.4)];
  public static readonly int[] Rates=[24,30,60];
- public static int Quality {get;set;}=Initial();
+ // The path tracer needs the sun and sky of the real map. The flat stand-in of a match whose map is not prepared has none, so every render there
+ // is a Fast one; the chosen quality is kept for when the map is there. Null = all qualities work.
+ internal static string? TracingProblem=>TracingProblemOf(ReplayPacks.MapFor(ReplayPacks.Active));
+ internal static string? TracingProblemOf(MapPack? map)=>map is null or{BuiltIn:true}||map.HasSourceLighting?null:"Path-traced qualities need the real map and its light. Choose Prepare this match to make it.";
+ internal static int ChosenQuality {get;private set;}=Initial();
+ public static int Quality {get=>ChosenQuality>0&&TracingProblem is not null?0:ChosenQuality;set=>ChosenQuality=value;}
  public const int MaximumSampleBudget=65536;
  static int? customSampleBudget;
  // Null retains preset/environment behavior and keeps older project files unchanged.

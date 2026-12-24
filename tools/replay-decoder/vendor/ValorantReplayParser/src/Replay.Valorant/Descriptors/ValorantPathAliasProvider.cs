@@ -1,10 +1,14 @@
 using Replay.Models.Descriptors;
 using Replay.Valorant.Descriptors.Agents.Sequoia;
+using Replay.Valorant.GameState;
 
 namespace Replay.Valorant.Descriptors;
 
 internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
 {
+    private static readonly string BombGameStatePath = new BombGameStateDescriptor().Path;
+    private static readonly string BombPlayerStatePath = new BombPlayerStateDescriptor().Path;
+
     public static ValorantPathAliasProvider Instance { get; } = new();
 
     private ValorantPathAliasProvider()
@@ -23,6 +27,16 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
             "Cover3_GEN_VARIABLE.Cover3_GEN_VARIABLE_GameObject_Sequoia_X_ArenaCover_C_CAT")
         {
             return isCache ? SequoiaDescriptors.ArenaCoverPath + cacheSuffix : SequoiaDescriptors.ArenaCoverPath;
+        }
+
+        // Every round mode has its own game and player state class over the same native fields. Fields bind by name.
+        const string gameModesRoot = "/Game/GameModes/";
+        if (classPath.StartsWith(gameModesRoot, StringComparison.Ordinal) && !classPath.Contains(':'))
+        {
+            var statePath = classPath.EndsWith("GameState_C", StringComparison.Ordinal) ? BombGameStatePath
+                : classPath.EndsWith("PlayerState_C", StringComparison.Ordinal) ? BombPlayerStatePath
+                : null;
+            if (statePath is not null) return isCache ? statePath + cacheSuffix : statePath;
         }
 
         const string coreSegment = "/_Core/";

@@ -1,0 +1,145 @@
+using System.ComponentModel;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using static ValorantMvm.LoaderTheme;
+
+namespace ValorantMvm;
+
+// What a match still needs on this PC, looked up in the installed packs.
+static class MatchNeeds
+{
+ internal static MatchFacts Read(string? sha, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound) => Of(sha is null ? null : ReplayPacks.ForSha(sha), map, agentsMissing, install, build, gameFound);
+ internal static MatchFacts Of(ReplayPack? pack, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound)
+ {
+  var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
+  bool? effectsReady = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
+  if (pack is not null)
+  {
+   var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Package.EndsWith("/" + pack.MapCodename, StringComparison.OrdinalIgnoreCase)); if (known.Package is not null) map = known;
+   var used = ReplayPacks.MapFor(pack);
+   // A map from the installed game is the newest this PC can make, also for a replay of another version.
+   mapReady = used is { Placeholder: false, Flat: false } && (ReplayPacks.MapSupports(used, pack.Build) || build is null || ReplayPacks.MapSupports(used, build));
+   if (RecordedPlayers.Available) agentsReady = Complete(MapPreparationAssets.Characters, Bodies(pack, build));
+   if (Roster(pack) is { } roster)
+   {
+    var without = EffectSets.Lacking(pack, roster, build); effectsReady = without.Count == 0;
+    if (without.Count > 0 && build is not null && !EffectSets.Fits(pack.Build, build)) obstacles[MapPreparationAssets.Effects.Word] = new($"Abilities of game version {EffectSets.VersionName(build)} do not fit this match ({EffectSets.VersionName(pack.Build)}).", false);
+    else Complete(MapPreparationAssets.Effects, without);
+   }
+  }
+  // Without the match's list of players only that there are some can be said.
+  effectsReady ??= File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects); var app = AppContext.BaseDirectory; var skins = pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null;
+  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound) { Obstacles = obstacles, Unmade = skins?.Unmade ?? [] };
+  bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
+  bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
+  {
+   if (MapPreparationMatch.WhyNot(without, [.. MapPreparationAssetFiles.Sets(assets, roots).Where(s => s.Version == build && (assets != MapPreparationAssets.Effects || s.Kit >= EffectSets.Kit))], code => code == EffectSets.Common ? "the effects of guns and the spike" : AgentDisplayNames.Name(code)) is { } why) obstacles[assets.Word] = why;
+   return without.Count == 0;
+  }
+ }
+ // The agents this match shows in another version's look or in grey although it needs them, and the spike when the match has one that cannot be drawn.
+ // Files of the match's own game version count and those of the installed one, which are the newest this PC can make.
+ static List<string> Bodies(ReplayPack pack, string? build)
+ {
+  var here = ReplayPacks.Agents.Where(p => build is null || p.ReplayBuilds is null || p.ReplayBuilds.Contains(pack.Build, StringComparer.Ordinal) || p.ReplayBuilds.Contains(build, StringComparer.Ordinal)).ToArray();
+  var without = (pack.StandIns?.Agents ?? []).Where(code => !here.Any(p => p.PlayerCodes.Contains(code, StringComparer.Ordinal)) || !here.Any(p => p.PovCodes.Contains(code, StringComparer.Ordinal))).ToList();
+  if (!SpikeLibrary.Off && HasSpike(pack) && SpikeLibrary.Load() is null) without.Add(MapPreparationMatch.Spike); return without;
+ }
+ // A record that cannot be read shows no spike, whatever is prepared.
+ static bool HasSpike(ReplayPack pack)
+ {
+  if (pack.Spike is not { } layer) return false;
+  try { return SpikeData.Load(layer, pack.ReplaySha256, pack.MatchDataSha256, pack.DurationMs, pack.Counts.Players, []).Any; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
+ }
+ // The agents of a match by codename, from its own list of players; null = it cannot be read.
+ static HashSet<string>? Roster(ReplayPack pack)
+ {
+  try
+  {
+   if (pack.SourceMatch is { } open) return Named(open.Players.Select(p => p.AgentCodename));
+   using var match = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(pack.MatchDirectory, "match-data.json"))); return Named(match.RootElement.GetProperty("players").EnumerateArray().Select(p => p.GetProperty("agent_codename").GetString() ?? ""));
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) { return null; }
+  static HashSet<string>? Named(IEnumerable<string> codes) => codes.Where(c => c.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase) is { Count: > 0 } named ? named : null;
+ }
+ // The skins and buddies the replay names, without those already here: the ones to make, and the ones this game version could not give. A folder this
+ // version of the app cannot read (an older kit made it) is not here. A plain gun brings its silencer or scope this way where the app has no guns of its own.
+ sealed record SkinNeeds(PreparationSkin[] Wanted, (PreparationSkin Skin, string Reason)[] Unmade);
+ static SkinNeeds? Skins(string file, IEnumerable<string> roots, string? build)
+ {
+  try
+  {
+   using var json = JsonDocument.Parse(File.ReadAllBytes(file)); var here = new HashSet<string>(StringComparer.Ordinal); var own = Path.Combine(CosmeticData.DataDirectory, "cosmetic-manifest.json");
+   if (File.Exists(own)) { using var library = JsonDocument.Parse(File.ReadAllBytes(own)); foreach (var v in library.RootElement.GetProperty("variants").EnumerateArray()) here.Add(v.GetProperty("key").GetString() ?? ""); }
+   var folders = roots.Select(r => Path.Combine(r, MapPreparationAssets.Skins.Folder)).ToArray(); var gone = new Dictionary<string, string>(StringComparer.Ordinal); foreach (var folder in folders) foreach (var (key, reason) in MapPreparationAssetFiles.LeftOut(folder, build, PreparedCosmetics.Kit)) gone[key] = reason;
+   var (skins, buddies) = PreparedCosmetics.Scan(folders); here.UnionWith(skins.Keys); here.UnionWith(buddies.Keys); var guns = File.Exists(Path.Combine(PovRigAnimation.DataDirectory, "pov-manifest.json"));
+   var lacking = PreparationSkin.Read(json.RootElement).Where(s => (s.IsPlainGun ? !guns : !s.IsDefault) && !here.Contains(s.Key)).ToArray(); return new([.. lacking.Where(s => !gone.ContainsKey(s.Key))], [.. lacking.Where(s => gone.ContainsKey(s.Key)).Select(s => (s, gone[s.Key]))]);
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+ }
+}
+
+// "Prepare this match": the missing parts with their sizes, made one after another. Pause keeps everything that is finished; Resume goes on. A part
+// the installed game could not give whole says why and can be tried again.
+sealed class MatchPreparationWindow : Window
+{
+ readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly Tracked runLabel;
+ readonly Func<GameInstall?, string?, MatchFacts> read; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause;
+ readonly Dictionary<string, (TextBlock Name, TextBlock Text, System.Windows.Shapes.Rectangle Bar, Border Track)> shown = [];
+
+ internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, (game, build) =>
+ {
+  var agents = demo.PreparationState == ReplayPreparationState.NeedsAgentAssets; var map = LoaderWindow.Needs(demo).Map;
+  return MatchNeeds.Read(demo.Sha256, agents ? null : map, agents, game?.Folder ?? "", build, game is not null);
+ }) { }
+ internal MatchPreparationWindow(Window? owner, string match, Func<GameInstall?, string?, MatchFacts> read)
+ {
+  this.read = read; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+  Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
+  var page = new StackPanel { Margin = new Thickness(28) };
+  page.Children.Add(new TextBlock { Text = "Prepare this match", FontFamily = Display, FontSize = 28, Foreground = TextB, Margin = new Thickness(0, 0, 0, 6) }); var name = MapPreparationWindow.Note(match); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
+  page.Children.Add(rows); status.Margin = new Thickness(0, 18, 0, 18); page.Children.Add(status);
+  run = MapPreparationWindow.Push("Prepare", true, out runLabel); close = MapPreparationWindow.Push("Close", false, out _); run.IsEnabled = false; page.Children.Add(new WrapPanel { Children = { run, close } });
+  run.Click += async () => { if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; } else await RunAsync(); };
+  close.Click += Close; Closing += Leaving; Loaded += async (_, _) => await LookAsync(); Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+ }
+ async Task LookAsync()
+ {
+  try
+  {
+   var steps = await Task.Run(() => { game = GameInstallFinder.Find(); build = game is null ? null : GameInstallFinder.ReadBuild(game.Executable); return MapPreparationMatch.Steps(read(game, build)); });
+   Show(steps); status.Text = MapPreparationMatch.Summary(steps); Offer(steps);
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.SecurityException) { status.Text = "This match could not be checked: " + error.Message; }
+ }
+ async Task RunAsync()
+ {
+  using var stop = new CancellationTokenSource(); running = stop; runLabel.Text = "Pause"; status.Text = "Preparing. VALORANT has to stay closed.";
+  try
+  {
+   var service = new MapPreparationService(MapPreparationWindow.Options());
+   var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)), (selection, progress, token) => service.RunAsync(selection, progress, token), steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true));
+   Show(steps); status.Text = result.Message; Offer(steps); if (result.Stopped) runLabel.Text = "Resume";
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception) { status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; }
+  finally { running = null; if (closeAfterPause) Close(); }
+ }
+ void Offer(IReadOnlyList<MatchStep> steps) { var again = MapPreparationMatch.CanTryAgain(steps); runLabel.Text = again ? "Try again" : "Prepare"; run.IsEnabled = again || steps.Any(s => s.State is MatchStepState.Paused or MatchStepState.Needed); }
+ void Leaving(object? sender, CancelEventArgs args) { if (running is not { } now) return; args.Cancel = true; closeAfterPause = true; now.Cancel(); run.IsEnabled = close.IsEnabled = false; status.Text = "Pausing before closing…"; }
+ internal void Show(IReadOnlyList<MatchStep> steps)
+ {
+  foreach (var step in steps)
+  {
+   if (!shown.TryGetValue(step.Key, out var row))
+   {
+    var name = new TextBlock { Foreground = TextB, FontWeight = FontWeights.SemiBold, Width = 170, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 14, 0) }; var text = MapPreparationWindow.Note("");
+    var bar = new System.Windows.Shapes.Rectangle { Fill = AccentB, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 }; var track = new Border { Height = 2, Background = LineB, Margin = new Thickness(0, 10, 0, 0), Child = bar };
+    DockPanel.SetDock(name, Dock.Left); rows.Children.Add(new StackPanel { Name = "Part_" + step.Key, Margin = new Thickness(0, 0, 0, 14), Children = { new DockPanel { Children = { name, text } }, track } }); shown[step.Key] = row = (name, text, bar, track);
+   }
+   row.Name.Text = step.Name; row.Text.Text = step.Text; row.Name.Foreground = step.State == MatchStepState.Unavailable ? DimB : TextB; row.Text.Foreground = step.State == MatchStepState.Failed ? TextB : MutedB;
+   row.Bar.Width = Math.Max(0, 584 * (step.State is MatchStepState.Ready or MatchStepState.Done ? 1 : step.Progress));
+  }
+ }
+}

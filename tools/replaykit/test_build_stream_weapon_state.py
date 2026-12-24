@@ -87,6 +87,20 @@ class StreamWeaponStateTests(unittest.TestCase):
                  'export_group_path': '/Script/ShooterGame.AresInventory', 'payload': {'NewCurrentEquippable': 0}},
                 {'type': 'export_group_received', 'time_ms': 20, 'packet_id': 4, 'actor_net_guid': 100,
                  'export_group_path': '/Script/ShooterGame.AresInventory', 'payload': {'NewCurrentEquippable': 999}},
+                *[{'type': 'export_group_received', 'time_ms': time, 'packet_id': 4, 'actor_net_guid': 20, 'object_net_guid': 25,
+                   'object_path': 'ZoomMultiplier', 'export_group_path': '/Script/ShooterGame.ZoomMultiplierComponent', 'payload': change}
+                  for time, change in ((3, {'SourceZoomLevel': -1, 'TargetFov': 103, 'TargetZoomLevel': -1}), (4, {}),
+                      (12, {'TargetFov': 40.5, 'TargetZoomLevel': 0, 'TotalTransitionTimeDuration': 0.1, 'TransitionState': 0}),
+                      (15, {'TransitionState': 1}), (30, {'SourceZoomLevel': 0, 'TargetFov': 103, 'TargetZoomLevel': -1,
+                      'TotalTransitionTimeDuration': 0, 'TransitionState': 1}), (45, {'TargetFov': 50}))],
+                # Odd rows: each costs only itself.
+                {'type': 'actor_spawned', 'time_ms': 30, 'packet_id': 4, 'actor_net_guid': 20, 'replication_class_path': '/Game/Other'},
+                {'type': 'actor_spawned', 'time_ms': 999, 'packet_id': 4, 'actor_net_guid': 30, 'replication_class_path': '/Game/Equippables/Late'},
+                *[{'type': 'export_group_received', 'time_ms': time, 'packet_id': 5, 'actor_net_guid': 20, 'object_net_guid': 21,
+                   'object_path': 'MagazineAmmo', 'export_group_path': '/Script/ShooterGame.AmmoComponent',
+                   'payload': {'AuthResourceAmount': value}} for time, value in ((31, 'many'), (45, 3))],
+                {'type': 'export_group_received', 'time_ms': 32, 'packet_id': 5, 'actor_net_guid': 100,
+                 'export_group_path': '/Script/ShooterGame.AresInventory', 'payload': {'CurrentEquippable': -4}},
                 {'type': 'actor_closed', 'time_ms': 40, 'packet_id': 5, 'actor_net_guid': 20, 'reason': 'destroyed'},
             ]
             with gzip.open(export / 'events.ndjson.gz', 'wt', encoding='utf-8', newline='\n') as stream:
@@ -116,10 +130,16 @@ class StreamWeaponStateTests(unittest.TestCase):
             self.assertEqual((weapon['spawn_ms'], weapon['close_ms']), (1, 40))
             self.assertEqual([(a['role'], a['value']) for a in weapon['ammo_updates']], [('MagazineAmmo', 12)])
             self.assertEqual(weapon['shot_observations'][0]['ammo_remaining'], 11)
-            for key in ('main_states', 'zoom_states', 'zoom_updates', 'reloads'):
+            self.assertEqual([(z['time_ms'], z['transition_start_ms'], *z['fields'].values()) for z in weapon['zoom_updates']], [
+                (3, 3, 103, 103, None, None, -1, -1, None, None), (12, 12, 103, 40.5, None, None, -1, 0, 0.1, 0),
+                (15, 12, 103, 40.5, None, None, -1, 0, 0.1, 1), (30, 30, 40.5, 103, None, None, 0, -1, 0, 1)])
+            for key in ('main_states', 'zoom_states', 'reloads'):
                 self.assertEqual(weapon[key], [])
             summary = json.loads((out / 'weapon-state-summary.json').read_text(encoding='utf-8'))
             self.assertEqual(summary['counts']['unknown_ammo_roles'], 1)
+            self.assertEqual({key: value for key, value in summary['counts'].items() if key.startswith('dropped_')}, {
+                'dropped_repeated_actor_spawns': 1, 'dropped_rows_outside_replay_time': 1, 'dropped_invalid_ammo_rows': 1,
+                'dropped_invalid_equipment_rows': 1, 'dropped_ammo_rows_outside_lifetime': 1})
             self.assertEqual(summary['equipment_actor_guids_without_spawn'], [999])
             self.assertEqual(summary['output']['sha256'], hashlib.sha256((out / 'weapon-state-data.json').read_bytes()).hexdigest())
 

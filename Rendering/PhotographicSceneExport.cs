@@ -91,6 +91,7 @@ static class PhotographicSceneExport
   {
    WorldRays.Bind(scene);var players=RecordedPlayers.LoadBundled();var instances=players.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins).Where(p=>!frame.HidesPlayer(p.Player)&&!(p.Effect=="reyna_dismiss_hidden"&&!AgentKitStates.VisibleTo(p,frame))).ToList();
    if(!SceneActors.Off&&composition.Objects is { } objects)for(var slot=0;slot<objects.Count;slot++){var o=objects[slot];if(o.Kind!="actor"||o.Hidden||o.Id==frame.ActorView?.Id)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,frame.TimeMs);if(players.Actor(slot,shown,frame.TimeMs,motion) is { } actor)instances.Add(actor.Instance);}
+   if(SpikePresentation.World(frame) is { } spike)instances.Add(spike);
    foreach(var player in instances)
    {
     if(frame.PovBodyGuid<=0&&GpuWorldRenderer.CameraInsidePlayer(player,frame.Camera))continue;

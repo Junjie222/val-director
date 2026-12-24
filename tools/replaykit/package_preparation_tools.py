@@ -16,7 +16,7 @@ import uuid
 
 SCRIPTS = (
     'prepare_replay.py', 'prepare_match.py', 'build_stream_match.py', 'validate_stream_match.py',
-    'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py', 'build_stream_abilities_layer.py', 'stage_replay_pack.py',
+    'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py', 'build_stream_abilities_layer.py', 'build_stream_layers.py', 'build_stream_cosmetics.py', 'stage_replay_pack.py',
     'build_flat_map.py', 'envelope_events.py', 'demo_inventory.py',
 )
 DECODER_REQUIRED = (

@@ -134,10 +134,18 @@ internal static class NativeCosmeticMaterials
 {
  internal sealed record Binding(string Name,string? BaseColourFile,string? NormalFile,string? SpecularMasksFile,string? EmissiveMaskFile,
   int BlendMode,float Clip,bool Unlit,Vector3 TintLinear,Vector3 EmissionLinear,float Opacity,string SpecularPacking,string Evidence,JsonElement Descriptor)
- {internal Vector3? ConstantBaseColourLinear{get;init;}}
+ {
+  internal Vector3? ConstantBaseColourLinear{get;init;}
+  // AEM: ambient occlusion in red, how much the surface glows in green. GlowLinear is zero where the material does not switch its glow on.
+  internal string? AemFile{get;init;}internal Vector3 GlowLinear{get;init;}internal bool GlowTimesBase{get;init;}
+  // A glow without a texture, even over the whole part: alone (UniformGlow) or on top of the lit base colour (CoreGlow).
+  internal bool UniformGlow{get;init;}internal bool CoreGlow{get;init;}
+  // Made on this PC: a match can show sixty of them, so the brush holds a small picture for the WPF view and the renderers take the whole one from its file.
+  internal bool Prepared{get;init;}
+ }
  internal sealed record UnsupportedMaterial(string Name,string Reason);
  static readonly ConditionalWeakTable<Material,Binding> bindings=new();
- static readonly Dictionary<string,Material> materialCache=new(StringComparer.Ordinal);
+ static readonly Dictionary<string,WeakReference<Material>> materialCache=new(StringComparer.Ordinal);// weak: each holds its decoded picture
  static readonly ConcurrentDictionary<string,UnsupportedMaterial> unsupported=new(StringComparer.Ordinal);
  internal static IReadOnlyList<UnsupportedMaterial> Unsupported=>unsupported.Values.OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray();
  internal static bool TryGet(Material material,out Binding? binding)=>bindings.TryGetValue(material,out binding);
@@ -161,6 +169,36 @@ internal static class NativeCosmeticMaterials
  // PM_Diffuse is an exporter convenience alias, not a native graph output. In particular,
  // Ninja's liquid MI aliases its 128x4 Wave_Ramp_Color LUT to PM_Diffuse/base_color.
  // Explicit native colour roles win; otherwise never promote a procedural role to albedo.
+ // How much of the rim colour a round part shows on average when its material blends to it by (1-facing)^exponent.
+ static float Rim(float exponent)=>2/((Math.Max(0,exponent)+1)*(Math.Max(0,exponent)+2));
+ // Glowing parts without a picture: two colours blended towards the rim, one colour at one or two strengths, or a colour table. The blend with the
+ // viewing angle becomes its average, an animated table its mean colour. Null: not a material of these kinds.
+ static Vector3? EvenGlow(JsonElement m,string directory)
+ {
+  var p=Child(m,"native_parameters");var colours=Child(p,"Colors");var scalars=Child(p,"Scalars");var rim=Rim(Number(scalars,"Fresnel Exponent",Number(scalars,"FresnelPower",1)));
+  if(Colour(colours,"ColorA")is{} a&&Colour(colours,"ColorB")is{} b)return Vector3.Lerp(a,b,rim);
+  var light=Number(scalars,"Emissive Intensity Light",float.NaN);
+  if(Colour(colours,"Emissive Color")is{} first&&float.IsFinite(light))
+   return Colour(colours,"Emissive Color 02")is{} second?Vector3.Lerp(first,second,rim)*light:first*float.Lerp(Number(scalars,"Emissive Intensity Inner Light",light),light,rim);
+  if(Colour(colours,"Tritium Color")is{} tritium)return tritium*Number(scalars,"EmissivePower",1);
+  if(float.IsFinite(light)&&Pin(m,directory,"LUTs")is{} table&&TableMean(table,Number(scalars,"LUT_Variant",0),Number(scalars,"Number of Luts",4))is{} mean)return mean*light;
+  return null;
+ }
+ // The mean linear colour of one row of a colour table picture (one row for each look, LUT_Variant of "Number of Luts").
+ static Vector3? TableMean(string path,float variant,float rows)
+ {
+  var (pixels,width,height)=Pixels(path);var count=(int)Math.Clamp(rows,1,height);var y=Math.Clamp((int)((Math.Clamp(variant,0,count-1)+.5f)*height/count),0,height-1);var sum=Vector3.Zero;
+  for(var x=0;x<width;x++){var i=(y*width+x)*4;sum+=new Vector3(Linear(pixels[i+2]),Linear(pixels[i+1]),Linear(pixels[i]));}
+  return sum.LengthSquared()>0?sum/width:null;
+ }
+ // Gems and orbs are drawn in the game as a hollow ball with a bright core: here a surface in the gem's dark colour with the core's mean light on it.
+ static (Vector3 Base,Vector3 Glow)? Core(JsonElement m)
+ {
+  var p=Child(m,"native_parameters");var colours=Child(p,"Colors");var scalars=Child(p,"Scalars");
+  if(Colour(colours,"Inner Color")is not{} inner||!Has(scalars,"Core Pow",out _)||!Has(scalars,"Inner Brightness",out _))return null;
+  var surface=Colour(colours,"Albedo Low")??(Colour(colours,"Diffuse Tint")??Vector3.One)*.15f;
+  return (surface,inner*Math.Max(0,Number(scalars,"Inner Brightness",1))*(2/(Math.Max(0,Number(scalars,"Core Pow",1))+2)));
+ }
  static JsonElement? BaseColourDescriptor(JsonElement m)
  {
   var textures=Child(m,"textures");
@@ -175,7 +213,7 @@ internal static class NativeCosmeticMaterials
   }
   return null;
  }
- static string? PinDescriptor(JsonElement descriptor,string directory)
+ internal static string? PinDescriptor(JsonElement descriptor,string directory)
  {
   if(!TextureDescriptor(descriptor))return null;
   var relative=descriptor.GetProperty("file").GetString();if(string.IsNullOrWhiteSpace(relative)||Path.IsPathRooted(relative))throw new InvalidDataException("Native material texture path is invalid.");
@@ -209,7 +247,11 @@ internal static class NativeCosmeticMaterials
   var emissive=Pin(m,directory,"emissive","AEM","PM_Emissive");
   var packing=Has(Child(m,"textures"),"MRS",out _)?"MRS: metallic/roughness/specular; third channel is not AO":Has(Child(m,"textures"),"MRA",out _)?"MRA: source labels only; channel response requires native graph":"Unverified source specular-mask packing";
   return new(Name(m),baseFile,normal,masks,emissive,blend,Math.Clamp(clip,.0001f,.9999f),unlit,tint,emission,opacity,packing,
-   "Recovered source texture roles and linear parameters; static base colour/blend only. Native layered, Fresnel, projected, animated and effect graph evaluation remains unsupported.",m.Clone());
+   "Recovered source texture roles and linear parameters; static base colour/blend only. Native layered, Fresnel, projected, animated and effect graph evaluation remains unsupported.",m.Clone())
+  {
+   // The game's weapon material multiplies its glow with "Emissive Intensity", which is 0 unless the skin sets it.
+   AemFile=Pin(m,directory,"AEM"),GlowLinear=Has(scalars,"Emissive Intensity",out _)&&Has(Child(m,"textures"),"AEM",out _)?Vector3.Max(emission,Vector3.Zero):Vector3.Zero,GlowTimesBase=Flag(Child(p,"Switches"),"UseDiffuseEmissive")
+  };
  }
  internal static void Observe(Material material,JsonElement descriptor,string directory)
  {
@@ -217,40 +259,95 @@ internal static class NativeCosmeticMaterials
   lock(bindings){if(!bindings.TryGetValue(material,out _))bindings.Add(material,Describe(descriptor,directory));}
  }
  static float Srgb(float linear)=>linear<=.0031308f?linear*12.92f:1.055f*MathF.Pow(linear,1/2.4f)-.055f;
+ static float Linear(byte value){var v=value/255f;return v<=.04045f?v/12.92f:MathF.Pow((v+.055f)/1.055f,2.4f);}
  static byte Byte(float value)=>(byte)Math.Clamp(MathF.Round(value*255),0,255);
  static Brush Solid(Vector3 linear,float alpha)
  {var brush=new SolidColorBrush(Color.FromArgb(Byte(alpha),Byte(Srgb(Math.Max(0,linear.X))),Byte(Srgb(Math.Max(0,linear.Y))),Byte(Srgb(Math.Max(0,linear.Z)))));brush.Freeze();return brush;}
- static Brush Texture(string path,int blend,float clip)
+ internal static (byte[] Bgra,int Width,int Height) Pixels(string path)
  {
   using var stream=File.OpenRead(path);var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
   BitmapSource converted=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);
-  var pixels=new byte[checked(converted.PixelWidth*converted.PixelHeight*4)];converted.CopyPixels(pixels,converted.PixelWidth*4,0);
-  // Preserve straight RGB under data alpha. Never request an RGBA resample.
-  for(var i=3;i<pixels.Length;i+=4)if(blend==0)pixels[i]=255;else if(blend==1)pixels[i]=pixels[i]/255f>=clip?(byte)255:(byte)0;
-  var image=BitmapSource.Create(converted.PixelWidth,converted.PixelHeight,96,96,PixelFormats.Bgra32,null,pixels,converted.PixelWidth*4);image.Freeze();
+  var pixels=new byte[checked(converted.PixelWidth*converted.PixelHeight*4)];converted.CopyPixels(pixels,converted.PixelWidth*4,0);return(pixels,converted.PixelWidth,converted.PixelHeight);
+ }
+ // The picture the renderers read for a weapon surface: metal, roughness, ambient occlusion, and how much it glows in the alpha channel.
+ internal static (byte[] Bgra,int Width,int Height) SurfaceMasks(string? mrs,string? aem)
+ {
+  var (pixels,width,height)=mrs is not null?Pixels(mrs):(null!,0,0);var (marks,w,h)=aem is not null?Pixels(aem):(null!,0,0);
+  if(mrs is null){(width,height)=(Math.Max(1,w),Math.Max(1,h));pixels=new byte[width*height*4];for(var i=0;i<pixels.Length;i+=4)pixels[i+1]=153;}// no metal, fairly rough
+  for(var y=0;y<height;y++)for(var x=0;x<width;x++)
+  {
+   var i=(y*width+x)*4;if(aem is null){pixels[i]=255;pixels[i+3]=0;continue;}
+   pixels[i]=Sample(marks,w,h,x,y,width,height,2);pixels[i+3]=Sample(marks,w,h,x,y,width,height,1);
+  }
+  return(pixels,width,height);
+ }
+ static byte Sample(byte[] source,int w,int h,int x,int y,int width,int height,int lane)
+ {
+  if(w==width&&h==height)return source[(y*w+x)*4+lane];
+  var u=Math.Clamp((x+.5f)*w/width-.5f,0,w-1);var v=Math.Clamp((y+.5f)*h/height-.5f,0,h-1);int x0=(int)u,y0=(int)v,x1=Math.Min(x0+1,w-1),y1=Math.Min(y0+1,h-1);float a=u-x0,b=v-y0;
+  float At(int px,int py)=>source[(py*w+px)*4+lane];return (byte)Math.Round((At(x0,y0)*(1-a)+At(x1,y0)*a)*(1-b)+(At(x0,y1)*(1-a)+At(x1,y1)*a)*b);
+ }
+ // Preserve straight RGB under data alpha. Never request an RGBA resample.
+ internal static void Cut(byte[] pixels,int blend,float clip){for(var i=3;i<pixels.Length;i+=4)if(blend==0)pixels[i]=255;else if(blend==1)pixels[i]=pixels[i]/255f>=clip?(byte)255:(byte)0;}
+ // The picture at half its size, each channel by itself: the mean of two by two pixels.
+ internal static (byte[] Bgra,int Width,int Height) Halved(byte[] source,int width,int height)
+ {
+  int w=Math.Max(1,width/2),h=Math.Max(1,height/2);var half=new byte[w*h*4];
+  void Row(int y)
+  {
+   int a=Math.Min(y*2,height-1)*width*4,b=Math.Min(y*2+1,height-1)*width*4,to=y*w*4;
+   for(var x=0;x<w;x++){int l=Math.Min(x*2,width-1)*4,r=Math.Min(x*2+1,width-1)*4;for(var c=0;c<4;c++)half[to++]=(byte)((source[a+l+c]+source[a+r+c]+source[b+l+c]+source[b+r+c]+2)>>2);}
+  }
+  if(h>=128)System.Threading.Tasks.Parallel.For(0,h,Row);else for(var y=0;y<h;y++)Row(y);
+  return(half,w,h);
+ }
+ static Brush Texture(string path,int blend,float clip,bool small=false)
+ {
+  var (pixels,width,height)=Pixels(path);Cut(pixels,blend,clip);
+  while(small&&Math.Max(width,height)>512)(pixels,width,height)=Halved(pixels,width,height);
+  var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);image.Freeze();
   var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();return brush;
  }
+ // A lit surface cut out by the alpha of a picture that is already in memory (straight colour, as Texture makes it).
+ internal static Material Cutout(string name,byte[] bgra,int width,int height,float clip)
+ {
+  var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,bgra,width*4);image.Freeze();var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();
+  var material=new DiffuseMaterial(brush);material.Freeze();lock(bindings)bindings.Add(material,new(name,null,null,null,null,1,Math.Clamp(clip,.0001f,.9999f),false,Vector3.One,Vector3.Zero,1,"none","Cut out by its own mask.",default));return material;
+ }
+ // Smoke, flames and outlines around a gun: see-through light whose shape is only in its mask and noise pictures. One colour over the whole sheet would
+ // cover the gun with a solid blot, so such a part is left out and named as missing.
+ static bool ShapedByPictures(JsonElement m,Binding b)=>b.BlendMode>=2&&b.Unlit&&b.BaseColourFile is null&&
+  Child(m,"textures")is{ValueKind:JsonValueKind.Object}pictures&&pictures.EnumerateObject().Any()&&
+  Child(Child(m,"native_parameters"),"Scalars")is var s&&!Has(s,"Opacity",out _)&&!Has(s,"Glass Opacity Solo",out _);
  internal static Material? Create(JsonElement descriptor,string directory)
  {
   if(!Has(descriptor,"native_parameters",out _))return null;
-  var identity=Path.GetFullPath(directory)+"\n"+descriptor.GetRawText();lock(materialCache)if(materialCache.TryGetValue(identity,out var existing))return existing;
-  var binding=Describe(descriptor,directory);var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
-  if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip);
-  else if(binding.BlendMode!=1&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
+  var identity=Path.GetFullPath(directory)+"\n"+descriptor.GetRawText();lock(materialCache)if(materialCache.TryGetValue(identity,out var kept)&&kept.TryGetTarget(out var existing))return existing;
+  var binding=Describe(descriptor,directory)with{Prepared=File.Exists(Path.Combine(directory,PreparedCosmetics.Record))};var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
+  if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip,binding.Prepared);
+  else if(binding.BlendMode!=1&&!ShapedByPictures(descriptor,binding)&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
   {brush=Solid(constant,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=constant,TintLinear=Vector3.One};}
-  else if(binding.BlendMode==2&&Colour(colours,"Glass Tint")is{} glass)
-  {brush=Solid(glass,binding.Opacity);binding=binding with{ConstantBaseColourLinear=glass,TintLinear=Vector3.One,Evidence=binding.Evidence+" Glass uses its explicit tint and scalar opacity; native view-dependent glass/refraction is unreproduced."};}
+  // Glowing parts and gems have no surface picture; what they are is told by the parameters they carry.
+  else if(binding.AemFile is not null&&binding.GlowLinear!=Vector3.Zero)
+  {brush=Solid(Vector3.Zero,1);binding=binding with{ConstantBaseColourLinear=Vector3.Zero,TintLinear=Vector3.One,GlowTimesBase=false,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" A dark part that shows only its masked glow."};}
+  else if(Core(descriptor)is{} core)
+  {brush=Solid(core.Base,1);binding=binding with{ConstantBaseColourLinear=core.Base,TintLinear=Vector3.One,EmissionLinear=core.Glow,CoreGlow=true,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" Gem: its dark colour and the mean light of its core; best guess."};}
+  else if(EvenGlow(descriptor,directory)is{} glow&&glow!=Vector3.Zero&&glow is{X:>=0,Y:>=0,Z:>=0})
+  {var seeThrough=binding.BlendMode>=2&&Has(Child(p,"Scalars"),"Opacity",out _);brush=Solid(glow/Math.Max(1,Math.Max(glow.X,Math.Max(glow.Y,glow.Z))),seeThrough?binding.Opacity:1);emissive=true;binding=binding with{EmissionLinear=glow,UniformGlow=true,BlendMode=seeThrough?binding.BlendMode:0,Evidence=binding.Evidence+" Glowing part: its colours averaged over viewing angle and animation; best guess."};}
+  else if(binding.BlendMode is 0 or 2&&Colour(colours,"Glass Tint")is{} glass)
+  {brush=Solid(glass,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=glass,TintLinear=Vector3.One,Evidence=binding.Evidence+" Glass uses its explicit tint and scalar opacity; native view-dependent glass/refraction is unreproduced."};}
   else if(binding.Unlit&&binding.EmissionLinear.LengthSquared()>0&&
    (Child(descriptor,"textures").ValueKind!=JsonValueKind.Object||!Child(descriptor,"textures").EnumerateObject().Any())&&
    !Has(Child(p,"Scalars"),"FresnelPower",out _)&&!Has(Child(p,"Scalars"),"Fresnel Exponent",out _)&&!Has(colours,"Emissive Color 02",out _))
   {brush=Solid(binding.EmissionLinear,binding.BlendMode==0?1:binding.Opacity);emissive=true;}
+  else if(Pin(descriptor,directory,"Emissive Texture")is{} picture&&binding.BlendMode==0){brush=Texture(picture,0,binding.Clip);emissive=true;}
   if(brush is null)
   {
    unsupported[Name(descriptor)]=new(Name(descriptor),"No verified diffuse texture or uniform base-colour constant. Native ramp/rayplane/LUT/projected/emissive graph requires explicit implementation; material omitted without a substitute.");return null;
   }
   Material material=emissive||binding.Unlit?new EmissiveMaterial(brush):new DiffuseMaterial(brush);material.Freeze();
   lock(bindings)bindings.Add(material,binding);
-  lock(materialCache){if(materialCache.TryGetValue(identity,out var existing))return existing;materialCache.Add(identity,material);}return material;
+  lock(materialCache){if(materialCache.TryGetValue(identity,out var kept)&&kept.TryGetTarget(out var existing))return existing;materialCache[identity]=new(material);}return material;
  }
  internal static object VerifyConstantRules()
  {
@@ -270,8 +367,25 @@ internal static class NativeCosmeticMaterials
   Check("Missing masked graph stays explicitly unsupported",mask is null);
   var glass=Make("""{"name":"verification glass","native_parameters":{"BlendMode":2,"Colors":{"Glass Tint":{"R":0.9,"G":0.5,"B":0.27,"A":0}},"Scalars":{"Glass Opacity Solo":0.6}}}""");
   Check("Glass source tint and opacity retained",glass is not null&&TryGet(glass,out var g)&&g!.BlendMode==2&&g.Opacity==.6f&&g.ConstantBaseColourLinear==new Vector3(.9f,.5f,.27f));
+  string Smoke(string textures,string scalars)=>"{\"name\":\"verification smoke\",\"native_parameters\":{\"BlendMode\":2,\"Colors\":{\"BaseColor\":{\"R\":0.1,\"G\":2,\"B\":0.4}},\"Scalars\":{"+scalars+"},\"Properties\":{\"BasePropertyOverrides\":{\"ShadingModel\":\"EMaterialShadingModel::MSM_Unlit\"}}},\"textures\":{"+textures+"}}";
+  const string shape="\"Alpha\":{\"file\":\"must-not-be-read.png\",\"sha256\":\"invalid\"}";
+  Check("See-through light shaped by a mask is left out, not drawn as a solid blot",Make(Smoke(shape,""))is null);
+  Check("See-through light with an opacity of its own, or without pictures, stays",Make(Smoke(shape,"\"Opacity\":0.5"))is not null&&Make(Smoke("",""))is not null);
   var hdr=Make("""{"name":"verification unlit HDR","native_parameters":{"BlendMode":0,"Colors":{"Emissive Color":{"R":3,"G":2,"B":1}},"Scalars":{"Emissive Intensity":10},"Properties":{"BasePropertyOverrides":{"ShadingModel":"EMaterialShadingModel::MSM_Unlit"}}},"textures":{}}""");
   Check("HDR emission preserved as linear source values",hdr is EmissiveMaterial&&TryGet(hdr,out var h)&&h!.EmissionLinear==new Vector3(30,20,10));
+  bool Near(Vector3 a,Vector3 b)=>(a-b).Length()<1e-3f*(1+b.Length());
+  Binding? Of(string json)=>Make(json)is{} made&&TryGet(made,out var b)?b:null;
+  var mark=Of("""{"name":"verification two colours","native_parameters":{"BlendMode":0,"Colors":{"ColorA":{"R":1,"G":0,"B":0},"ColorB":{"R":0,"G":3,"B":0}},"Scalars":{"Fresnel Exponent":1}},"textures":{}}""");
+  Check("A mark with a facing and a rim colour glows in their mean",mark is{UniformGlow:true}&&Near(mark.EmissionLinear,new(2/3f,1,0)));
+  var strong=Of("""{"name":"verification two strengths","native_parameters":{"BlendMode":2,"Colors":{"Emissive Color":{"R":0,"G":0,"B":1}},"Scalars":{"Emissive Intensity Inner Light":30,"Emissive Intensity Light":20,"Fresnel Exponent":1}},"textures":{}}""");
+  Check("A glow with an inner and an outer strength keeps its colour and is solid",strong is{UniformGlow:true,BlendMode:0}&&Near(strong.EmissionLinear,new(0,0,30-10/3f)));
+  var tritium=Of("""{"name":"verification single glow","native_parameters":{"BlendMode":0,"Colors":{"Tritium Color":{"R":2,"G":0.1,"B":0}},"Scalars":{"EmissivePower":2}},"textures":{}}""");
+  Check("One glow colour times its power",tritium is{UniformGlow:true}&&Near(tritium.EmissionLinear,new(4,.2f,0)));
+  var gem=Of("""{"name":"verification gem","native_parameters":{"BlendMode":0,"Colors":{"Inner Color":{"R":0,"G":0.5,"B":1},"Albedo Low":{"R":0.01,"G":0.02,"B":0.03}},"Scalars":{"Core Pow":2,"Inner Brightness":4}},"textures":{}}""");
+  Check("A gem keeps its dark colour under the mean light of its core",gem is{CoreGlow:true,UniformGlow:false}&&gem.ConstantBaseColourLinear==new Vector3(.01f,.02f,.03f)&&Near(gem.EmissionLinear,new(0,1,2)));
+  var dark=Of("""{"name":"verification dark glass","native_parameters":{"BlendMode":0,"Colors":{"Glass Tint":{"R":0.08,"G":0.08,"B":0.08}},"Scalars":{"Glass Opacity Solo":0.6}}}""");
+  Check("Glass in an opaque material is a plain dark surface",dark is{BlendMode:0}&&dark.ConstantBaseColourLinear==new Vector3(.08f));
+  Check("A material without any known colour is left out",Make("""{"name":"verification clear part","native_parameters":{"BlendMode":2,"Colors":{},"Scalars":{"brightness":1}},"textures":{}}""")is null);
   using(var knife=JsonDocument.Parse("""{"base_color_factor":[0.25,0.5,1,0.5],"emissive_factor":[0,4,0.25]}"""))
   using(var geometry=JsonDocument.Parse("""{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5]}}"""))
   {

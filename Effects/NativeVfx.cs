@@ -16,9 +16,10 @@ namespace ValorantMvm;
 internal sealed partial class NativeVfx
 {
  // MVM_NATIVE_VFX_DIR (checks only): load another hash-checked bundle folder instead of the bundled one, e.g. an earlier tag for before/after.
- internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR") is {Length:>0} dir?dir:Path.Combine(AppContext.BaseDirectory,"source-vfx");
- internal static bool BundleAvailable=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
- internal static bool Available=>BundleAvailable&&AbilityPatchCompatible;
+ // Otherwise the best effect set for the active match (EffectSets), else the app's own folder.
+ internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR") is {Length:>0} dir?dir:EffectSets.Current.Sources is {Count:>0} sources?sources[0].Folder:EffectSets.AppFolder;
+ internal static bool BundleAvailable=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&(AbilityPatchCompatible||File.Exists(Path.Combine(DataDirectory,"native-vfx.json")));
+ internal static bool Available=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&AbilityPatchCompatible;
  internal const string Evidence="Native exported blueprint components, Cascade modules, material-instance parameters, textures and meshes from the local install; particle random state, blueprint script and material graphs are reconstructed (parameter-level translation).";
  // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
@@ -69,15 +70,30 @@ internal sealed partial class NativeVfx
  {internal double? Param(string name){if(NamedDynamic is null)return null;foreach(var (n,v) in NamedDynamic)if(n==name)return v;return null;}}
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
- readonly string directory;readonly JsonDocument document;
+ readonly string directory;readonly List<JsonDocument> documents=[];
+ // A prepared set has one native-vfx.json per agent, each with its own textures/ and meshes/ folder. Files are named by their content,
+ // so the first folder that has a file has the right one. The earlier (better matching) source wins where two describe the same asset.
+ readonly string[] folders=[];string? sourceKey;
  static readonly object gate=new();static NativeVfx? bundled;
  internal static NativeVfx LoadBundled()
  {
-  var directory=DataDirectory;
+  var choice=EffectSets.Current;var key=choice.Sources.Count>0?choice.Key:DataDirectory;
   lock(gate)
   {
-   if(bundled is null||!string.Equals(bundled.directory,directory,StringComparison.OrdinalIgnoreCase))bundled=new(directory);
+   if(bundled is null||!string.Equals(bundled.sourceKey,key,StringComparison.OrdinalIgnoreCase))bundled=(choice.Sources.Count>0?new NativeVfx(choice.Sources):new(DataDirectory)).Keyed(key);
    return bundled;
+  }
+ }
+ NativeVfx Keyed(string key){sourceKey=key;return this;}
+ internal NativeVfx(IReadOnlyList<EffectSets.Source> sources)
+ {
+  directory=sources[0].Folder;folders=[..sources.Select(EffectSets.AgentFolder).Distinct(StringComparer.OrdinalIgnoreCase)];
+  foreach(var s in sources)
+  {
+   var path=ReplayPacks.Inside(s.Folder,s.File);if(new FileInfo(path).Length>128<<20)throw new InvalidDataException("Native VFX data is too large.");var bytes=File.ReadAllBytes(path);
+   using var manifest=s.Sha256 is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(s.Folder,"manifest.json"))):null;
+   if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=(s.Sha256??Text(manifest!.RootElement,"native-vfx.json")))throw new InvalidDataException("Native VFX bundle changed after packaging.");
+   Read(bytes,s.Folder,null,manifest);
   }
  }
  IReadOnlyList<RecordedEffect> recordedEffects=[];
@@ -93,7 +109,7 @@ internal sealed partial class NativeVfx
  internal SkeletonSocket? Socket(string skeleton,string name)=>skeletonSockets.TryGetValue(skeleton,out var s)&&s.TryGetValue(name,out var socket)?socket:null;
  internal static bool Flag(JsonElement? e,string name,bool fallback)=>e is { } x&&Bool(x,name,fallback);internal string? RecordedEffectsSha256 {get;private set;}
  internal int SystemCount=>systems.Count;internal int ActorCount=>actors.Count;internal int EmitterCount=>systems.Values.Sum(s=>s.Emitters.Length);internal int UnsupportedEmitters=>systems.Values.Sum(s=>s.Emitters.Count(e=>e.Kind=="unsupported"));internal int MeshCount=>meshFiles.Count;
- internal IReadOnlyCollection<string> ActorPaths=>actors.Keys;internal IReadOnlyCollection<string> SystemPaths=>systems.Keys;internal IReadOnlyCollection<string> MeshPaths=>meshFiles.Keys;internal IReadOnlyCollection<string> MaterialPaths=>materials.Keys;
+ internal IReadOnlyCollection<string> ActorPaths=>actors.Keys;internal IReadOnlyCollection<string> SystemPaths=>systems.Keys;internal IReadOnlyCollection<string> MeshPaths=>meshFiles.Keys;internal bool HasMesh(string? path)=>path is not null&&meshFiles.ContainsKey(path);internal string?[] MeshSlots(string? path)=>path is not null&&meshFiles.TryGetValue(path,out var m)?m.Slots:[];internal IReadOnlyCollection<string> MaterialPaths=>materials.Keys;
  internal static string? Text(JsonElement e,string n)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  internal static double Num(JsonElement e,string n,double fallback=0)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():fallback;
  static bool Bool(JsonElement e,string n,bool fallback=false)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind is JsonValueKind.True or JsonValueKind.False?p.GetBoolean():fallback;
@@ -112,13 +128,17 @@ internal sealed partial class NativeVfx
   var bytes=pins is null?File.ReadAllBytes(Path.Combine(directory,"native-vfx.json")):pins.Read("native-vfx.json",128<<20);
   using var manifest=pins is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"manifest.json"))):null;
   if(pins is null&&Convert.ToHexStringLower(SHA256.HashData(bytes))!=Text(manifest!.RootElement,"native-vfx.json"))throw new InvalidDataException("Native VFX bundle changed after packaging.");
-  document=JsonDocument.Parse(bytes);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
-  foreach(var m in root.GetProperty("materials").EnumerateObject())materials[m.Name]=m.Value;
-  foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles[m.Name]=(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]);
-  foreach(var s in root.GetProperty("particles").EnumerateObject())systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"));
+  Read(bytes,directory,pins,manifest);
+ }
+ void Read(byte[] bytes,string at,PinnedAssets? pins,JsonDocument? manifest)
+ {
+  var document=JsonDocument.Parse(bytes);documents.Add(document);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
+  foreach(var m in root.GetProperty("materials").EnumerateObject())materials.TryAdd(m.Name,m.Value);
+  foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles.TryAdd(m.Name,(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]));
+  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"));
   foreach(var a in root.GetProperty("actors").EnumerateObject())
   {
-   var comps=new List<Component>();
+   if(actors.ContainsKey(a.Name))continue;var comps=new List<Component>();
    if(Field(a.Value,"components").ValueKind==JsonValueKind.Array)foreach(var c in a.Value.GetProperty("components").EnumerateArray())
    {
     var mats=Field(c,"materials").ValueKind==JsonValueKind.Array?c.GetProperty("materials").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[];
@@ -133,22 +153,25 @@ internal sealed partial class NativeVfx
    var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
    var states=Field(a.Value,"states").ValueKind==JsonValueKind.Array?a.Value.GetProperty("states").EnumerateArray().Select(x=>new State(Text(x,"name")??"",Num(x,"timer"),Field(x,"effects").ValueKind==JsonValueKind.Array?x.GetProperty("effects").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[])).ToArray():[];
    var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
+   if(fxc.Remove("FXC_SmokeLoop",out var smokeLoop))fxc.TryAdd("FXC_SmokeIntroLoop",smokeLoop);// the smoke parent class renamed it (13.08 to 13.11)
    var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
    actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
   }
   if(Field(root,"skeleton_sockets").ValueKind==JsonValueKind.Object)foreach(var k in root.GetProperty("skeleton_sockets").EnumerateObject())
-  {var map=new Dictionary<string,SkeletonSocket>(StringComparer.Ordinal);foreach(var x in k.Value.EnumerateObject())if(Text(x.Value,"bone") is { } bone)map[x.Name]=new(bone,Vec(Field(x.Value,"location")),Rot(Field(x.Value,"rotation")),Vec(Field(x.Value,"scale"),1,1,1));skeletonSockets[k.Name]=map;}
-  if(Field(root,"component_classes").ValueKind==JsonValueKind.Object)foreach(var c in root.GetProperty("component_classes").EnumerateObject())componentClasses[c.Name]=c.Value;
-  // Recorded effect timeline (optional): hash-pinned by both the bundle and its manifest file list.
-  if(Text(root,"recorded_effects_sha256") is { } effectsHash)
+  {var map=new Dictionary<string,SkeletonSocket>(StringComparer.Ordinal);foreach(var x in k.Value.EnumerateObject())if(Text(x.Value,"bone") is { } bone)map[x.Name]=new(bone,Vec(Field(x.Value,"location")),Rot(Field(x.Value,"rotation")),Vec(Field(x.Value,"scale"),1,1,1));skeletonSockets.TryAdd(k.Name,map);}
+  if(Field(root,"component_classes").ValueKind==JsonValueKind.Object)foreach(var c in root.GetProperty("component_classes").EnumerateObject())componentClasses.TryAdd(c.Name,c.Value);
+  // Recorded effect timeline (optional) of the app's own match: hash-pinned by both the bundle and its manifest file list. Every other
+  // match brings its own list (RecordedAbilityEffects), so a prepared agent file has none, and a list of any other match is not used.
+  if(manifest is null&&pins is null)return;
+  const string effectsFile="recorded-effects.json";
+  if(Text(root,"recorded_effects_sha256") is { } effectsHash&&(pins is not null||File.Exists(Path.Combine(at,effectsFile))))
   {
-   const string effectsFile="recorded-effects.json";
-   var effectBytes=pins is null?File.ReadAllBytes(Path.Combine(directory,effectsFile)):pins.Read(effectsFile,16<<20);
+   var effectBytes=pins is null?File.ReadAllBytes(Path.Combine(at,effectsFile)):pins.Read(effectsFile,16<<20);
    var listed=pins is not null?pins.Matches(effectsFile,effectsHash):Field(manifest!.RootElement,"files").ValueKind==JsonValueKind.Array&&
     manifest.RootElement.GetProperty("files").EnumerateArray().Any(f=>Text(f,"file")==effectsFile&&Text(f,"sha256")==effectsHash);
    if(!listed||pins is null&&Convert.ToHexStringLower(SHA256.HashData(effectBytes))!=effectsHash)throw new InvalidDataException("Native VFX recorded effects changed after packaging.");
-   using var effects=JsonDocument.Parse(effectBytes);var er=effects.RootElement;if(Text(er,"schema")!="mvm-iso-ult-effects-1"||Text(er,"source_replay_sha256")!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("Native VFX recorded effects identity changed.");
+   using var effects=JsonDocument.Parse(effectBytes);var er=effects.RootElement;if(Text(er,"schema")!="mvm-iso-ult-effects-1"||Text(er,"source_replay_sha256")!=ReplayClip.ExpectedReplaySha256)return;
    recordedEffects=er.GetProperty("recorded_effects").EnumerateArray().Select(x=>{var l=Field(x,"location_ue");Point3D? loc=l.ValueKind==JsonValueKind.Array&&l.GetArrayLength()==3&&l.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.Number)?new(l[0].GetDouble(),l[1].GetDouble(),l[2].GetDouble()):null;
     long? Long(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetInt64():null;double? Dbl(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetDouble():null;
     return new RecordedEffect(x.GetProperty("t_ms").GetInt64(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("player").GetInt32(),Text(x,"kind")??"",(int?)Long("effect_id"),Text(x,"container_path"),Text(x,"path_basis")??"",Long("stop_ms"),Dbl("timed_state_duration"),Dbl("buff_duration"),(int?)Long("ctx"),loc,Num(Field(x,"rotation_ue"),"yaw"),Text(x,"death_anim_montage"));}).ToArray();
@@ -221,6 +244,15 @@ internal sealed partial class NativeVfx
   return false;
  }
  internal static bool AuthoredProjectedDecal(JsonElement typeData)=>Text(typeData,"type")=="ParticleModuleTypeDataMesh"&&Bool(Props(typeData),"bIsDecal");
+ // A system whose emitters hold each other's parts: an export that numbered the objects of the file differently put a size module where the
+ // spawn module belongs, or a LOD level or a mesh type into a module list. Drawn, Fade's thrown eye was a grey band across the view, so
+ // such a system counts as not in the data; another set with the right one is used instead.
+ internal static bool Misassigned(JsonElement emitters)
+ {
+  static bool Wrong(JsonElement part,string role)=>Text(part,"type") is { } type&&!type.Contains(role,StringComparison.Ordinal);
+  return emitters.EnumerateArray().Any(e=>Wrong(Field(e,"spawn"),"Spawn")||Wrong(Field(e,"required"),"Required")||Wrong(Field(e,"typedata"),"TypeData")||
+   Field(e,"modules").ValueKind==JsonValueKind.Array&&e.GetProperty("modules").EnumerateArray().Any(m=>Text(m,"type") is { } type&&(type is "ParticleLODLevel" or "ParticleModuleRequired"||type.StartsWith("ParticleModuleTypeData",StringComparison.Ordinal))));
+ }
  static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown,JsonElement namedSlots=default)
  {
    var list=new List<Emitter>();var i=0;var disabled=0;
@@ -995,7 +1027,7 @@ internal sealed partial class NativeVfx
  // Iso's loser-kill burst (SEQ_X_FlatLayers_MAT): the instance names only its dissolve inputs (DissolveMask/DissolveOverlay); the graph's
  // own default SEQ_X_FlatLayers_TFX, named after the material, is the hexaflower burst it shows (inferred from the names; the generic rank
  // drew the triangle erosion mask as a full square). Its EdgeMult dissolve is not applied.
- static readonly (string Parent,string Texture)[] TextureRoles=[("/ReverseDepthTest_v2","T_Mask_Ramp_Bar_Vertical_Thin_Middle"),("/SEQ_X_SkyPattern_MAT","SEQ_X_Gear_TFX"),("/SEQ_X_FlatLayers_MAT","SEQ_X_FlatLayers_TFX")];
+ static readonly (string Parent,string Texture)[] TextureRoles=[("/ReverseDepthTest_v2","T_Mask_Ramp_Bar_Vertical_Thin_Middle"),("/SEQ_X_SkyPattern_MAT","SEQ_X_Gear_TFX"),("/SEQ_X_FlatLayers_MAT","SEQ_X_FlatLayers_TFX"),("/Radianite_Explosion_Dome","ball_dieoff")];
  // Materials without texture inputs drawn on meshes whose COLOR_0 alpha is an authored fade (inferred role, listed): Iso's return-marker
  // light pillar (additive, SEQ_X_MarkerLightPillar_SM: alpha 255 at the base, 0 at the top) fades along its height.
  static readonly string[] VertexAlphaRoles=["/SEQ_X_LightPillar_MAT"];
@@ -1006,6 +1038,8 @@ internal sealed partial class NativeVfx
  // Param_01 the brighter violet motif; selecting the latter is an explicit inferred graph role using its native HDR value.
  // The generic name filter otherwise returns white and erases that authored colour across the giant arena motifs.
  static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB"),("/SEQ_X_SkyPattern_MAT","Param_01")];
+ // Whether SurfaceFor has a surface for this material, without reading its pictures.
+ internal bool HasSurface(string? material,bool audit)=>material is not null&&materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true&&!(audit&&AuditSuppressed(m) is not null);
  internal Surface? SurfaceFor(string? material)
  {
   if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
@@ -1045,6 +1079,7 @@ internal sealed partial class NativeVfx
    // Parents whose graphs sample a texture the parameters do not name: the texture role is inferred (listed, not general).
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
     color=all.Where(t=>t.Name.EndsWith(texture,StringComparison.Ordinal)).Select(t=>(JsonProperty?)t).FirstOrDefault()??color;
+   if(audit&&color is { } flat&&SheetCut(material) is { } cut&&SheetPicture(flat.Name,own.Concat(all).Select(t=>(t.Name,Text(t.Value,"path")?.Split('/')[^1]??"")),cut.Columns,cut.Rows) is { } sheetName)color=all.First(t=>t.Name==sheetName);
    // audit: a graph whose only colour candidate is a shared alpha-gradient mask (/VFX/Textures/AlphaGradient/; no instance texture
    // parameter names a colour) shapes opacity along graph-driven UVs. On a sprite or mesh particle (Sage's wall skirt Wraith_E_cacoonMask,
    // Gekko's plasma-burst rings Dome_Outter_Mask2 under polar stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc
@@ -1162,7 +1197,7 @@ internal sealed partial class NativeVfx
      if(count>0){b/=count*255;g/=count*255;r/=count*255;for(var i=0;i<px.Length;i+=4){px[i]=(byte)Math.Round(px[i]*b);px[i+1]=(byte)Math.Round(px[i+1]*g);px[i+2]=(byte)Math.Round(px[i+2]*r);}key+="+audit-matcap:"+capFile;}
     }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name){PinnedTexture=pinnedAssets is not null};
-    var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().IndexOf("AnimPhase"):-1;
+    var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().FindIndex(n=>n=="AnimPhase"||audit&&IsPhase(n)):-1;
     if(slot is>=0 and<4&&Field(expression,"functions") is {ValueKind:JsonValueKind.Array} functions&&functions.EnumerateArray().Any(f=>f.ValueKind==JsonValueKind.String&&f.GetString()=="/Engine/Functions/Engine_MaterialFunctions02/Texturing/FlipBook"))
     {
      var exact=Scalar(m,"Columns") is { } cs&&Scalar(m,"Rows") is { } rs?((int Columns,int Rows)?)((int)Math.Round(cs),(int)Math.Round(rs)):null;var grid=exact??SheetGrid(w,h,px);

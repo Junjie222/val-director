@@ -5,6 +5,7 @@
   "modifications": [
     "Recorded effect canonical package paths",
     "Stand-in payload transform for a replay version without its own (patches/stand-in-payload-transform.patch)",
+    "Team states, round results of every round mode, knife skins, gun attachments and optional fields (patches/team-state-and-optional-fields.patch)",
     "Build metadata and pinned dependency lock files"
   ],
   "files": [
@@ -245,7 +246,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ActorOwnerReferences.cs"
     },
     {
-      "sha256": "4340807028989c249c2256dc8c7650c94d67af60498863bb964ba78270a8617d",
+      "sha256": "aa2cb118bdf4cc1dcbd8106ac150b18f124e14a478edf062382df23c5c274603",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs"
     },
     {
@@ -269,7 +270,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportCategory.cs"
     },
     {
-      "sha256": "c096aa2444fefb3c1506511179dc2c55a024368fb9dced6b86223fd47b462f1a",
+      "sha256": "cb2051c759d6669d85a9b7ee557bc93277baac9ce0915c72c18c6ee2e4dbf8a5",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs"
     },
     {
@@ -277,11 +278,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportGroupKind.cs"
     },
     {
-      "sha256": "deaf688aca0b2427a6f87f0eca4f1505815fbad1ffa8b712a850736b74875bfc",
+      "sha256": "f4570eb12aa18331e2d580f79ccfa1ec8577091500b8a42354de6795168b1799",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/FieldDescriptor.cs"
     },
     {
-      "sha256": "2957b51bf64ac9f64d3ecd607a927edf51b3fda4a93ebc78c943e02047d131e4",
+      "sha256": "e13827059e7ea2b8adc728e46b9aa9c7ead2fa7e92d4b876dfbb2be467e6f62f",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs"
     },
     {
@@ -765,7 +766,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundExportStore.cs"
     },
     {
-      "sha256": "1932c6dbc3691cd4356840196301f33ab19886a548d7286d5974112c84b1920b",
+      "sha256": "667bd381a83479e6b20ca4663b166e47ee5afbf775ebf8460d5e6548f3acdc30",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundRpcFunction.cs"
     },
     {
@@ -789,7 +790,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs"
     },
     {
-      "sha256": "22bd8cc862af6c78d3868da18c4f0fabc8102aadb500ede45ea43acdbbbd7588",
+      "sha256": "fc9e042bf8b4a4757c4317f3a6668389f444ea45704cf255e4c800c2b9034dad",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldBinding.cs"
     },
     {
@@ -801,7 +802,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldDecodeContext.cs"
     },
     {
-      "sha256": "af4858b7fc5cd81d8fa596ce3f5cbc4f4e5b5ae7d378cacd1673701802ee7adb",
+      "sha256": "bfac7cfeabfffedc84f77a9a2b6f990a978554d5f6a262fcca90a412130be339",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldPayloadParser.cs"
     },
     {
@@ -829,7 +830,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/PrimitiveDecoders.cs"
     },
     {
-      "sha256": "ab7c2967e6675ae83b68edf8af050cd65840600e7a6be005e3bef7a3bbc2620d",
+      "sha256": "bac898577223defc06c40970492657e08cf8a5e3c4beffeeaafe67066f147b3f",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ReplayExportBinder.cs"
     },
     {
@@ -849,11 +850,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Properties/AssemblyInfo.cs"
     },
     {
-      "sha256": "a387361dd0a2e89530c0835246192f0e1c7c63c3db7f250db1a991ef56f97d1d",
+      "sha256": "b771625e843d258e37029e7ce5b075050a9b8dda6006d058a36d6fa25cb1dc18",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs"
     },
     {
-      "sha256": "602470eaa02063a9a6dda7870981e3b782a3a82fbc8c48c12ee48428d86492ab",
+      "sha256": "ef37b48b74181621fe4233e037b1c127ef460c91ae6168f35cfcb71b9eebbf47",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Readers/ReplayReaderContext.cs"
     },
     {
@@ -877,11 +878,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayMetadata.cs"
     },
     {
-      "sha256": "231e3962e6aa0d1b94df3712062d520fafd34ce18434c8f13b06b4754e92afbb",
+      "sha256": "fec8f32c7588d4d35a9f3027e03c6a3a3bc325559f0872d92412650d39c1e033",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayReader.cs"
     },
     {
-      "sha256": "b711c8c7086c545290018d5e2a2afc5cf9da18569ed42bd81fd38947dd056cdb",
+      "sha256": "568edac153124a00a13381a120b195b74a93528ff63c1fb5b288be31e3a98f58",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayReadResult.cs"
     },
     {
@@ -1017,11 +1018,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/SmokeAbilityDescriptor.cs"
     },
     {
-      "sha256": "4cfcf77677c9fbc64651a4de459b1cdd88d34a5dfb682026e6680f84abeee35c",
+      "sha256": "5cc908e2c9c7ef56df80b7ea3e5f20915bd06a57c2973055fdf8718597adcf68",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs"
     },
     {
-      "sha256": "c97974f276de7e78a8a607f998d62678c536db84dc79d23c2bc5406008114c91",
+      "sha256": "5d4aa5db53765c78be89008075b3aebf827c19f566b519dfeaf78cda9f0eebed",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs"
     },
     {
@@ -1561,7 +1562,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresPlayerRoundInfo.cs"
     },
     {
-      "sha256": "6ba70f6a20ca52fe848c088db7a52d6b5a3ff939ca1ac3409c3c482109a36798",
+      "sha256": "1b4082f11ebd2712fc6728e3c6adfccb1dd11747c848105cc2831ee0f95bc200",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresRoundResults.cs"
     },
     {
@@ -1581,15 +1582,15 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AttachedDamageSectionComponentDescriptor.cs"
     },
     {
-      "sha256": "f94e1c738913fc00f64724957e133c0ce5cc6969ad9adbff66a0820910df8d75",
+      "sha256": "85e7ab4812bf95dfb2afeda0799358b15066f959b535383c923ec039eec35bff",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs"
     },
     {
-      "sha256": "84da5e37aebbe56189fe7b3089f4707fccc94710aadb2ef8058c5e8c10bb6a99",
+      "sha256": "bb5d0c41e356ea989efe531069bb41e9cc68618f4623fecf1d4a456e84f4e1f5",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs"
     },
     {
-      "sha256": "0d151c100d08891fa6ae58af6e431fd90d10d5fb61d634e1654d0a520fcfeac3",
+      "sha256": "d25e7082bcf78c28d03870d41544917ea4c0be3fa4cd8734ad743281eb446907",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs"
     },
     {
@@ -1597,7 +1598,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombObjectiveDescriptors.cs"
     },
     {
-      "sha256": "c4e6d45481a485ce19500f85568bbcc44ecd5e4c62435401c0a8d59750f1c29c",
+      "sha256": "23cd1a0f3734fa39373f01b66ff4a063f52bef04355830b6cc1a9909307dbdb3",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs"
     },
     {
@@ -1721,7 +1722,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/EInventoryTransaction.cs"
     },
     {
-      "sha256": "f4fbe1559ccd4eb20f3bbe2aa3e8f4d98f802aa4c920b2895bc0d6973702540e",
+      "sha256": "f6747f600276fa95ec75f20dac3745b2d7e92f9d7ca4882a364299fbb7e1bc16",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/GunActorDescriptor.cs"
     },
     {
@@ -1887,6 +1888,30 @@
     {
       "sha256": "5668f10587891c46f2f5e38e9cf5453faeb89650ecb6f09c9ae1667a76040543",
       "path": "vendor/ValorantReplayParser/third-party/vrfkit-LICENSE"
+    },
+    {
+      "sha256": "53fc820b357e69ff9a18e063d1a998f470ed7c525779766ed8b0136334153640",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Diagnostics/DroppedReplayField.cs"
+    },
+    {
+      "sha256": "c0dd228e8125800c68d168a13b185073d82f226e5b2a87ac72640a53f3544310",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IExportGroupAwareFieldDecoder.cs"
+    },
+    {
+      "sha256": "8d5c910d67a62fefc72087a9ed880dfe08402826cd38dbc489d0433ef8313d01",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ObjectReferenceArrayDecoder.cs"
+    },
+    {
+      "sha256": "47c77ca518380564ec90dd13beada9b0f9b18e7aef3fbd82d6f7d4e16226b404",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BaseTeamStateDescriptor.cs"
+    },
+    {
+      "sha256": "e8c42b855b853c9d7d8e490376c73dda663bae1f2b26619f528be5ac1909b4b0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/PlayerScoreComponentDescriptor.cs"
+    },
+    {
+      "sha256": "eba74f58c261118dddc922388a428ea1eb9c8f555df750e8b4dffd4a89bc0ac5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/MeleeActorDescriptor.cs"
     }
   ],
   "schema": "director-decoder-source-1"

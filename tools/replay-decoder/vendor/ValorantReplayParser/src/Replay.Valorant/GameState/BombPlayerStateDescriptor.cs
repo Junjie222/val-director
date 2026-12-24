@@ -11,6 +11,7 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
     public override string Path => "/Game/GameModes/Bomb/BombPlayerState.BombPlayerState_C";
     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory | ExportCategory.Economy;
     public override ExportGroupKind Kind => ExportGroupKind.Actor;
+    public override bool Optional => true;
 
     public int PlayerId { get; set; }
     public RiotUniqueNetId? UniqueId { get; set; }
@@ -18,7 +19,9 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
     public int CompetitiveTier { get; set; }
     public string? Subject { get; set; }
     public NetObjectReference SpectatedPlayer { get; set; }
+    public NetObjectReference AssignedTeamState { get; set; }
     public NetObjectReference PlayerInfo { get; set; }
+    public NetObjectReference PlayerScoreComponent { get; set; }
     public NetObjectReference SpawnedCharacter { get; set; }
     public NetObjectReference PossessedCharacter { get; set; }
     public bool UltimateActive { get; set; }
@@ -40,9 +43,12 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
         AddProperty(x => x.CompetitiveTier, ExportCategory.GameState).Int32();
         AddProperty(x => x.Subject, ExportCategory.GameState | ExportCategory.Inventory | ExportCategory.Economy).FString();
         AddProperty(x => x.SpectatedPlayer, ExportCategory.GameState).ObjectNetGuid();
+        AddProperty(x => x.AssignedTeamState, ExportCategory.GameState).ObjectNetGuid();
         AddProperty(x => x.PlayerInfo, ExportCategory.GameState | ExportCategory.Economy).ObjectNetGuid();
-        AddProperty(x => x.SpawnedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid();
-        AddProperty(x => x.PossessedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid();
+        AddProperty(x => x.PlayerScoreComponent, ExportCategory.GameState).ObjectNetGuid();
+        // Without these two no player can be joined to a character, so a replay that hides them is not readable.
+        AddProperty(x => x.SpawnedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid().Required();
+        AddProperty(x => x.PossessedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid().Required();
         AddProperty("bUltimateActive", x => x.UltimateActive, ExportCategory.GameState).Bool();
         AddProperty(x => x.NumUltimatePoints, ExportCategory.GameState).Int32();
         AddProperty(x => x.TotalAcquiredUltimatePoints, ExportCategory.GameState).Int32();

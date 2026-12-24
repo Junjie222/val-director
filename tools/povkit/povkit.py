@@ -36,6 +36,8 @@ MELEE_MESH = MELEE + '/S0/1P/Models/EQ_Melee_S0_Skelmesh.uasset'
 SHARED_CLASSES = ['Equippables/Guns/_Core/Gun.uasset', 'Equippables/Guns/_Core/Gun_Zoomable.uasset', 'Equippables/Guns/_Core/Gun_Sniper.uasset',
                   'Equippables/Melee/Ability_Melee_Base.uasset']
 PART = re.compile(r'_(?:Magazine_S0_(?:Staticmesh|Skelmesh)|SniperScope_S0_Skelmesh)\.uasset\Z', re.I)
+CARD = re.compile(r'_Scope_Overlay_Mesh\.uasset\Z', re.I)  # the flat picture of the scope a player looks through; the weapon itself is not drawn then
+CARD_MATERIAL = re.compile(r'_S0_Scope_Overlay_MI?\.uasset\Z', re.I)  # its material: a card whose own mesh names none gets it from the scope's class
 CLASS_CHUNK = 256  # the metadata exporter takes at most this many packages per job
 # The default zoom sight, below Content/: its class, the class that one derives from, its lens effect and that effect's particles (read as
 # metadata), then its mesh and the lens frame's mesh and material (exported), and its opening clips on its own skeleton.
@@ -55,7 +57,7 @@ def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': LIST
 
 
 def weapons(paths):
-    """{folder name: {'folder', 'mesh', 'parts', 'classes', 'clips', 'gun_clips_3p'}} for every default weapon the listing holds
+    """{folder name: {'folder', 'mesh', 'parts', 'scope_pictures', 'scope_materials', 'classes', 'clips', 'gun_clips_3p'}} for every default weapon the listing holds
     (paths below Content/). gun_clips_3p are the weapon's own third-person clips: the packages named GN... in its 3P folder."""
     below = sorted({path[len(CONTENT):] for path in paths if isinstance(path, str) and path.startswith(CONTENT) and path.lower().endswith('.uasset')})
     found = {}
@@ -69,6 +71,8 @@ def weapons(paths):
         inside = [path for path in below if path.startswith(folder)]
         row['classes'] = [path for path in inside if '/' not in path[len(folder):]]
         row['parts'] = [path for path in inside if path.startswith(folder + 'S0/1P/Models/') and PART.search(path)]
+        row['scope_pictures'] = [path for path in inside if path.startswith(folder + 'S0/1P/Models/') and CARD.search(path)][:1]
+        row['scope_materials'] = [path for path in inside if path.startswith(folder + 'S0/1P/Materials/') and CARD_MATERIAL.search(path)][:1] if row['scope_pictures'] else []
         row['clips'] = [path for path in inside if path.startswith(folder + 'S0/1P/Anims/')]
         row['gun_clips_3p'] = [path for path in inside if path.startswith(folder + 'S0/3P/Anims/GN')]
     return found
@@ -107,7 +111,7 @@ def job_documents(paths):
                                                                       'items': [{'path': path, 'kind': 'metadata'} for path in classes[index:index + CLASS_CHUNK]]}
     for name in sorted(found):  # one short export per weapon: mesh and texture conversion is the step that needs the most memory
         documents[f'meshes-{name}.job.json'] = {'schema': 'agent-asset-export-job/1', 'name': f'{name}: default first-person mesh, magazines and scope',
-                                                 'items': [{'path': full(path), 'kind': 'export'} for path in [found[name]['mesh'], *found[name]['parts']]]}
+                                                 'items': [{'path': full(path), 'kind': 'export'} for path in [found[name]['mesh'], *found[name]['parts'], *found[name]['scope_pictures'], *found[name]['scope_materials']]]}
     # The arms' skeleton lives outside the listed folder; its path is fixed by the game's layout.
     documents['arms-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': ARMS_SKELETON, 'items': clips}
     third = [{'path': full(path), 'tag': 'weapon:' + name} for name in sorted(found) for path in found[name]['gun_clips_3p']]

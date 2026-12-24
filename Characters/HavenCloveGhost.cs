@@ -22,7 +22,7 @@ static class HavenCloveGhost
    .Select(e=>new Window(e.CharacterGuid,e.TimeMs,e.LimitOwnerEnd(e.StopMs!.Value))).Where(w=>w.EndMs>w.StartMs).OrderBy(e=>e.StartMs).ToArray();
  internal static Window? At(int characterGuid,long timeMs)
  {
-  if(ReplayPacks.Active.ReplaySha256!=HavenCloveNotifyClock.ReplaySha256||!RecordedAbilityEffects.Available)return null;
+  if(!RecordedAbilityEffects.Available)return null;
   return windows.Get(_=>Build(RecordedAbilityEffects.LoadBundled().Effects)).LastOrDefault(w=>w.CharacterGuid==characterGuid&&w.Active(timeMs));
  }
  // Native CopyPoseFromMesh copies component-space transforms by bone name.
