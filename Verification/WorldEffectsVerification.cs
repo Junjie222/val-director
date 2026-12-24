@@ -132,15 +132,19 @@ static class WorldEffectsVerification
  const string IsoShield="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Shield";
  // Shots in a made-up room: a crate behind a window on one side, a thing whose name says nothing on the other.
  static MeshGeometry3D Panel(double x){var m=new MeshGeometry3D{Positions=[new(x,-900,-900),new(x,900,-900),new(x,900,900),new(x,-900,900)],TriangleIndices=[0,1,2,0,2,3]};m.Freeze();return m;}
- static void PrepareHits(string root)
+ static void PrepareHits(string root,bool marks=false)
  {
   Prepare(root);var agent=Path.Combine(root,"Sequoia");var file=Path.Combine(agent,"native-vfx.json");var set=JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();
   static JsonObject Once(string material){var e=Emitter("Burst",material);var p=e["required"]!["properties"]!;p["EmitterLoops"]=1;p["EmitterDuration"]=.1;e["modules"]![0]!["properties"]!["Lifetime"]!["Table"]!["Values"]=new JsonArray(.5);return e;}
   foreach(var (name,emitters) in new (string,JsonObject[])[]{("Wood",[Once("/Game/T/Dot")]),("Stone",[Once("/Game/T/Dot"),Once("/Game/VFX/Materials/HotCrack_RDF")]),("Splash",[Once("/Game/T/Dot")]),("Crack",[Once("/Game/VFX/Materials/HotCrack_RDF")])})set["particles"]!["/Game/T/PS_"+name]=new JsonObject{["emitters"]=new JsonArray([..emitters])};
-  set["materials"]!["/Game/VFX/Materials/HotCrack_RDF"]=Paint("Translucent","Color",1,1,1,"Texture","dot.png");var bytes=JsonSerializer.SerializeToUtf8Bytes(set);File.WriteAllBytes(file,bytes);
+  set["materials"]!["/Game/VFX/Materials/HotCrack_RDF"]=Paint("Translucent","Color",1,1,1,"Texture","dot.png");
+  // A hole: the grey that leaves a wall alone, black in the middle, and one white corner.
+  File.WriteAllBytes(Path.Combine(agent,"hole.png"),Picture(8,(x,y)=>(byte)(x is>2 and<5&&y is>2 and<5?0:x==0&&y==0?255:128)));
+  set["materials"]!["/Game/T/Hole"]=Node(new{blend="EBlendMode::BLEND_Modulate2x",shading="EMaterialShadingModel::MSM_DefaultLit",textures=new{},texture_params=new{Emissive_Base=new{path="/Game/T/hole",file="hole.png",srgb=false}}});
+  var bytes=JsonSerializer.SerializeToUtf8Bytes(set);File.WriteAllBytes(file,bytes);object holes=marks?new{Wood=new{materials=new[]{"/Game/T/Hole"},distance_curve="/Game/T/Far",DecalSize=10,LifeSpan=10,FadeOutTime=1,RandomRotationAngleRange=180}}:new{};
   Directory.CreateDirectory(Path.Combine(agent,"impacts"));static object Fx(string name,string? curve=null)=>new{particle="/Game/T/PS_"+name,distance_curve=curve,orientation="EAresHitImpactParticleOrientation::Normal"};
   File.WriteAllBytes(Path.Combine(agent,WallImpacts.FileName),JsonSerializer.SerializeToUtf8Bytes(new{schema=WallImpacts.Schema,replay_builds=new[]{Build},surface_names=new Dictionary<string,string>(),
-   classes=new Dictionary<string,object>{["/Game/T/Through"]=new{particles=new{Concrete=Fx("Splash")}},["/Game/T/Stop"]=new{particles=new{Default=Fx("Splash"),Concrete=Fx("Stone","/Game/T/Far"),Wood=Fx("Wood"),Metal=Fx("Crack")}}},
+   classes=new Dictionary<string,object>{["/Game/T/Through"]=new{particles=new{Concrete=Fx("Splash")}},["/Game/T/Stop"]=new{particles=new{Default=Fx("Splash"),Concrete=Fx("Stone","/Game/T/Far"),Wood=Fx("Wood"),Metal=Fx("Crack")},marks=holes}},
    curves=new Dictionary<string,object>{["/Game/T/Far"]=new{Keys=new[]{new{Time=0,Value=1,InterpMode="RCIM_Linear"},new{Time=1000,Value=3,InterpMode="RCIM_Linear"}}}},
    bullets=new Dictionary<string,object>{["/Game/T/Bullet"]=new{entry="/Game/T/Through",stop="/Game/T/Stop"}},guns=new Dictionary<string,object>{["AK"]=new{FiringState_GEN_VARIABLE="/Game/T/Bullet"}}}));
   var manifest=JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,EffectSets.Manifest)))!;var row=manifest["agents"]![0]!;row["sha256"]=Sha(bytes);row["bytes"]=bytes.Length;File.WriteAllText(Path.Combine(root,EffectSets.Manifest),manifest.ToJsonString());
@@ -165,9 +169,16 @@ static class WorldEffectsVerification
    static double Tall(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==2).Max()-p.Vertices.Where((_,i)=>i%12==2).Min();
    require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Tall(chips)>.1&&Math.Abs(Tall(dust)/Tall(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
    require(At_(4999).Count==0&&At_(5500).Count==0&&NativeVfxScene.WallHits(At(5100,0,0,0)).Count==0,"They are there from the shot until they end, and only on the real map of the match");
+   var marked=Path.Combine(folder,"marked");Directory.CreateDirectory(marked);PrepareHits(marked,true);var bundle=Path.Combine(marked,"Sequoia");
+   var holes=new WallImpacts(bundle,new NativeVfx([new EffectSets.Source(bundle,"native-vfx.json",Sha(File.ReadAllBytes(Path.Combine(bundle,"native-vfx.json"))),"Sequoia",Build)]));
+   NativeVfxScene.Part[] Holes(long time,ShotEvents.Shot fired)=>[..NativeVfxScene.WallHits(At(time,0,0,0),holes,room,[fired]).Where(p=>p.Kind=="wall_mark")];
+   var hole=Holes(5100,shot);require(looks.MarksMs==0&&holes.MarksMs==10000&&hole is [{Alpha:1,Additive:false,Indices.Length:96} one]&&one.Vertices[0] is >999 and<1000&&Math.Abs(one.Vertices.Where((_,i)=>i%12==1).Select(y=>(double)y*y).Zip(one.Vertices.Where((_,i)=>i%12==2).Select(z=>(double)z*z),(y,z)=>y+z).Max()-1800)<1,"A bullet leaves the game's mark flat on the wall it hits, as large as the game makes it at that distance");
+   require(hole[0].Surface is {Width:8} picture&&picture.Bgra[(3*8+3)*4+3]==255&&picture.Bgra[(6*8+6)*4+3]==0&&picture.Bgra[3]==0&&hole[0].Emission==default,"A picture that multiplies the wall darkens it where it is dark and leaves it alone elsewhere");
+   require(Holes(14500,shot) is [{Alpha:>.49f and<.51f}]&&Holes(15000,shot).Length==0&&Holes(4999,shot).Length==0,"The mark stays as long as in the game and fades at the end");
+   var edge=Holes(5100,Shot(5000,4,"Vandal",[new Vector3D(1000,890,0)/Math.Sqrt(1000*1000+890*890)]));require(edge is [{Indices.Length:>0 and<96} cut]&&cut.Indices.All(i=>Math.Abs(cut.Vertices[i*12+1])<900.01),"A mark ends where its wall ends");
    require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
   }
   finally{Directory.Delete(folder,true);}
-  require(MatchGaps.ForWallHits(true,true).ToArray() is [{Kind:MatchGaps.WallHits,Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"bullet holes"}]&&MatchGaps.ForWallHits(true,false).ToArray() is [{Mark:GapMark.Missing}]&&MatchGaps.ForWallHits(false,true).ToArray() is [{Mark:GapMark.Missing}],"The match's list says that hits on walls are guessed and bullet holes are missing");
+  require(MatchGaps.ForWallHits(true,true).ToArray() is [{Kind:MatchGaps.WallHits,Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"bullet holes"}]&&MatchGaps.ForWallHits(true,true,true).ToArray() is [_,{Mark:GapMark.BestGuess,Text:"bullet holes"}]&&MatchGaps.ForWallHits(true,false).ToArray() is [{Mark:GapMark.Missing}]&&MatchGaps.ForWallHits(false,true).ToArray() is [{Mark:GapMark.Missing}],"The match's list says that hits on walls are guessed, and so are bullet holes when their marks are prepared");
  }
 }

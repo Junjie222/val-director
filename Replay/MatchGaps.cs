@@ -241,11 +241,11 @@ static class MatchGaps
   if(Names(true) is {Length:>0} gone)yield return new(Iso,"Iso's "+gone,GapMark.Missing,"Not among the prepared effects.");
  }
  // What recorded shots do to the walls. prepared: the game's own hit effects are there; map: the real map is.
- internal static IEnumerable<MatchGap> ForWallHits(bool prepared,bool map)
+ internal static IEnumerable<MatchGap> ForWallHits(bool prepared,bool map,bool marks=false)
  {
   if(!prepared||!map){yield return new(WallHits,"hits and bullet holes on walls",GapMark.Missing,prepared?"The real map is needed for them.":"Not among the prepared effects.");yield break;}
   yield return new(WallHits,"hits on walls",GapMark.BestGuess,"The game's own dust and sparks where a recorded shot meets the map. The kind of wall is guessed.");
-  yield return new(WallHits,"bullet holes",GapMark.Missing,"This app cannot draw them.");
+  yield return marks?new(WallHits,"bullet holes",GapMark.BestGuess,"The game's own marks where a recorded shot meets the map; scratched bright paint is left out."):new(WallHits,"bullet holes",GapMark.Missing,"Not among the prepared effects.");
  }
  // The rows about things abilities and shots leave in the world. The prepared effects are read for them, so they come a moment later.
  static void AddWorldEffects(long opened)
@@ -257,7 +257,7 @@ static class MatchGaps
     found.AddRange(ForIso(iso,EffectCoverage.Current() is { } report?report.Left.Select(m=>m.Kind).Where(iso.Contains).ToHashSet():AbilityPresentation.IsoAssets?new HashSet<string>():iso));
   }
   catch(Exception e)when(LayerRows.Unreadable(e)){}
-  try{if(ShotEvents.Available&&ShotEvents.LoadBundled().All.Count>0)found.AddRange(ForWallHits(WallImpacts.Current is not null,ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:false}));}
+  try{if(ShotEvents.Available&&ShotEvents.LoadBundled().All.Count>0)found.AddRange(ForWallHits(WallImpacts.Current is not null,ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:false},WallImpacts.Current?.MarksMs>0));}
   catch(Exception e)when(LayerRows.Unreadable(e)){}
   lock(gate){Own();if(version!=opened)return;rows.RemoveAll(r=>r.Kind is Iso or WallHits);rows.AddRange(found);}
   Changed?.Invoke();
