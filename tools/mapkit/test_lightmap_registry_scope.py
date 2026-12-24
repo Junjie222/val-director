@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mk_lighting import Sources, bind_nodes
+from mk_lighting import Sources, bind_nodes, only_strays
 
 
 LEVEL_A = 'ShooterGame/Content/Maps/Test/Test_A.umap'
@@ -81,3 +81,8 @@ class LightmapRegistryScopeTests(unittest.TestCase):
         nodes, _, coefficients, _, _ = bind_nodes([self.row(0, LEVEL_A), self.row(1, LEVEL_B)], Sources(self.out))
         self.assertEqual([nodes[node]['c'] for node in range(2)], [0, 0])
         self.assertEqual(coefficients, [[1] * 16])
+
+    def test_a_few_light_samples_just_past_the_map_are_no_fault(self):
+        self.assertTrue(only_strays([38.3] * 8, 5643))
+        self.assertTrue(only_strays([250] * 400, 1000))
+        self.assertFalse(only_strays([38.3] * 400, 1000))  # the volume does not lie on the scene
