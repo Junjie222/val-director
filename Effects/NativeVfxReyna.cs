@@ -23,7 +23,7 @@ internal static partial class NativeVfxScene
  internal static int? CheckViewer;
  internal const string VampireE="/Game/Characters/Vampire/S0/Ability_E/",VampireX="/Game/Characters/Vampire/S0/Ability_X/",VampireQ="/Game/Characters/Vampire/S0/Ability_Q/";
  // Anchor: "character" (the owner's bones / camera) or "orb" (the recorded soul orb).
- internal static IEnumerable<string> OwnerEffectContainers=>OwnerEffects().Select(x=>x.Container).Distinct();
+ internal static IEnumerable<string> OwnerEffectContainers=>AbilityData.Available?OwnerEffects().Select(x=>x.Container).Distinct():[];// none without recorded abilities
  internal sealed record OwnerEffect(int Player,string Container,long StartMs,long StopMs,string Anchor,AbilityData.Object? Orb,string Basis,int Seed)
  {
   internal long HardEndMs{get;init;}=long.MaxValue;
