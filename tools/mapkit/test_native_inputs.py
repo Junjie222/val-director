@@ -72,3 +72,23 @@ class NativeInputTests(unittest.TestCase):
         (census / 'census.json').write_text(json.dumps({'Map': self.map, 'Counts': counts}), encoding='utf-8')
         with patch.object(mk_common, 'PAKS', None), patch.object(mk_common, 'USMAP', None):
             self.assertEqual(self.run_census(), counts)
+
+    def test_a_list_with_holes_is_read_again_instead_of_built(self):
+        def level(name, streaming='LevelStreamingAlwaysLoaded', **more):
+            return dict(Package=f'ShooterGame/Content/Maps/Test/Test_{name}.umap', StreamingClass=streaming, **more)
+
+        def part(mesh='A.uasset', name='Art_Mid', **more):
+            return dict(Level=level(name)['Package'], Mesh=mesh, InstanceCount=None, **more)
+        plants = [dict(part('B.uasset'), InstanceCount=3)]
+        whole = dict(Map=self.map, ExitCode=1, Levels=[level('Art_Mid'), level('Audio', Error='x'), level('Art_Old', 'LevelStreamingDynamic', Error='x')],
+                     Meshes={'A.uasset': {}, 'B.uasset': dict(Error='no decompressor')}, Components=[part()] * 98 + [part('B.uasset')] * 2 + [part(None)] * 9 + [part('B.uasset', 'Audio')] * 50)
+        self.assertIsNone(mapkit.census_problem(whole))
+        self.assertIn('5 of 103 parts of the map could not be read: no decompressor', mapkit.census_problem(whole | dict(Components=whole['Components'] + plants)))
+        self.assertIn('Art_Mid of the map could not be read: out of memory', mapkit.census_problem(whole | dict(Levels=[level('Art_Mid', Error='out of memory')])))
+        self.assertIn('listed: OutOfMemory', mapkit.census_problem(whole | dict(ExitCode=7, Archives=dict(Fatal='OutOfMemory'))))
+        folder = self.root / 'map' / 'census'
+        folder.mkdir(parents=True)
+        (folder / 'census.json').write_text(json.dumps(whole | dict(ExitCode=7, Counts={})), encoding='utf-8')
+        with patch.object(mk_common, 'PAKS', None), patch.object(mk_common, 'USMAP', None), self.assertRaisesRegex(SystemExit, 'MVM_PAKS'):
+            self.run_census()  # asks for the game to read it again
+        self.assertTrue((folder.parent / 'census.incomplete-1' / 'census.json').is_file())
