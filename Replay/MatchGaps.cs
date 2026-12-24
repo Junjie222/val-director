@@ -9,8 +9,8 @@ sealed record MatchGap(string Kind,string Text,GapMark Mark,string Note="");
 static class MatchGaps
 {
  internal const string Map="Map",Light="Light",Version="Game version",Movement="Players",Teams="Teams",Animation="Animation",Agents="Agents",Skins="Gun skins",Sights="Reload and zoom",Inspections="Inspections",
-  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Iso="Iso's arena and shield",WallHits="Shots on walls",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",Sounds="Other sounds";
- static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,Sounds,Spike,Abilities,Iso,Blinds,WallHits,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
+  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Iso="Iso's arena and shield",WallHits="Shots on walls",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",SkinSounds="Skin sounds",EffectSounds="Ability sounds",Sounds="Other sounds";
+ static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,SkinSounds,EffectSounds,Sounds,Spike,Abilities,Iso,Blinds,WallHits,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
  static readonly object gate=new();static readonly List<MatchGap> rows=[];static long version=-1;
  internal static event Action? Changed;
  // Rows of another replay are gone as soon as this one is asked for.
@@ -86,7 +86,9 @@ static class MatchGaps
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }
-  yield return pack.NativeAudio is null?new(Sounds,"voices and ability sounds",missing):new(Sounds,"voices and ability sounds",guess,"The game's own sound files at their recorded times.");
+  const string unheard="announcer, spike beeps, sounds of kills",why="This app cannot tell yet which sound file the game plays for them.";
+  if(pack.NativeAudio is null){yield return new(Sounds,"voices, "+unheard,missing,why);yield break;}
+  yield return new(Sounds,"voices",guess,"The game's own sound files at their recorded times.");yield return new(Sounds,unheard,missing,why);
  }
  // What the preparation left out of this match, and the deaths whose killer it could not find, in one short line.
  internal static IEnumerable<MatchGap> ForRecorded(MatchData match)
@@ -139,6 +141,15 @@ static class MatchGaps
   if(guns is null||guns.Shots>0&&guns.Sounded==0){yield return new(GunSounds,"gun sounds",GapMark.Missing,text);yield break;}
   yield return new(GunSounds,"gun sounds",GapMark.BestGuess,"The game's own sounds at the recorded times.\n"+text);
   if(guns.Missing.Count>0)yield return new(GunSounds,"sounds of "+Count(guns.Missing.Count,"gun"),GapMark.Missing,string.Join(", ",guns.Missing.Select(g=>g.Gun)));
+  if(guns.Borrowed>0)yield return new(SkinSounds,"own sound of "+Count(guns.Borrowed,"skin shot"),GapMark.Missing,"The plain gun is heard instead.");
+ }
+ // The sounds that recorded effects name themselves: abilities, the spike, knives, orbs.
+ internal static IEnumerable<MatchGap> ForEffectSounds(NativeReplayAudioSession? session)=>session is null?[]:ForEffectSounds(session.FamilyCount(AudioFamily.Effects),session.UnheardEffects);
+ internal static IEnumerable<MatchGap> ForEffectSounds(int heard,IReadOnlyList<(string Effect,int Count,string Reason)> unheard)
+ {
+  if(heard>0)yield return new(EffectSounds,"ability and spike sounds",GapMark.BestGuess,"The sounds the recorded effects name, at their recorded times. Loudness, reach and the choice between similar clips are a best guess.");
+  if(unheard.Count==0)yield break;if(heard==0){yield return new(EffectSounds,"ability and spike sounds",GapMark.Missing,unheard[0].Reason+" Prepare the sounds again.");yield break;}
+  const int most=12;yield return new(EffectSounds,"sounds of "+Count(unheard.Count,"effect"),GapMark.Missing,string.Join("\n",unheard.Take(most).Select(u=>$"{u.Effect[(u.Effect.LastIndexOf('/')+1)..]}: {u.Reason}"))+(unheard.Count>most?$"\nand {unheard.Count-most} more":""));
  }
  // problem null = it is drawn.
  internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);

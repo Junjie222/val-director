@@ -3,34 +3,35 @@ namespace ValorantMvm;
 
 // Replay sound levels by family (Properties > Overlays > Sound). Weapons lead by default: a replay records every voice line, so at equal
 // level voices would bury the guns. A project at these defaults stores nothing.
-enum AudioFamily{Weapons,Agents,Abilities,Handling,Steps}
+enum AudioFamily{Weapons,Agents,Abilities,Handling,Steps,Effects}
 sealed record AudioMix
 {
- public const double DefaultAgents=.5,DefaultAbilities=.7,DefaultHandling=.6,DefaultSteps=.6;
+ public const double DefaultAgents=.5,DefaultAbilities=.7,DefaultHandling=.6,DefaultSteps=.6,DefaultEffects=.8;
  public EffectSwitch Weapons {get;init;}=new();
  public EffectSwitch Agents {get;init;}=new(true,DefaultAgents);
  public EffectSwitch Abilities {get;init;}=new(true,DefaultAbilities);
- // Reloads and drawn guns, and footsteps. A project from before they existed has no value: they then follow its gun sounds, so a project
+ // Reloads and drawn guns, footsteps, and the sounds of abilities and the spike. A project from before they existed has no value: they then follow its gun sounds, so a project
  // that was muted stays silent.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitch? Handling {get;init;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitch? Steps {get;init;}
- internal EffectSwitch At(AudioFamily family)=>family switch{AudioFamily.Weapons=>Weapons,AudioFamily.Agents=>Agents,AudioFamily.Abilities=>Abilities,AudioFamily.Handling=>Handling??new(Weapons.Enabled,DefaultHandling),_=>Steps??new(Weapons.Enabled,DefaultSteps)};
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitch? Effects {get;init;}
+ internal EffectSwitch At(AudioFamily family)=>family switch{AudioFamily.Weapons=>Weapons,AudioFamily.Agents=>Agents,AudioFamily.Abilities=>Abilities,AudioFamily.Handling=>Handling??new(Weapons.Enabled,DefaultHandling),AudioFamily.Effects=>Effects??new(Weapons.Enabled,DefaultEffects),_=>Steps??new(Weapons.Enabled,DefaultSteps)};
  // Every family with its own value, so that a change of one never moves another.
  internal AudioMix With(AudioFamily family,EffectSwitch value)
  {
-  var all=this with{Handling=At(AudioFamily.Handling),Steps=At(AudioFamily.Steps)};
-  return family switch{AudioFamily.Weapons=>all with{Weapons=value},AudioFamily.Agents=>all with{Agents=value},AudioFamily.Abilities=>all with{Abilities=value},AudioFamily.Handling=>all with{Handling=value},_=>all with{Steps=value}};
+  var all=this with{Handling=At(AudioFamily.Handling),Steps=At(AudioFamily.Steps),Effects=At(AudioFamily.Effects)};
+  return family switch{AudioFamily.Weapons=>all with{Weapons=value},AudioFamily.Agents=>all with{Agents=value},AudioFamily.Abilities=>all with{Abilities=value},AudioFamily.Handling=>all with{Handling=value},AudioFamily.Effects=>all with{Effects=value},_=>all with{Steps=value}};
  }
  public static AudioMix Default {get;}=new();
  [JsonIgnore] public bool IsDefault=>Enum.GetValues<AudioFamily>().All(f=>At(f)==Default.At(f));
  internal double Gain(AudioFamily family){var s=At(family);return s.Enabled?s.Strength:0;}
  internal string Key=>string.Join("-",Enum.GetValues<AudioFamily>().Select(f=>FormattableString.Invariant($"{Gain(f):0.####}")));
- // Slow motion mutes the sounds of guns and steps: stretched below real time, gunfire turns into a low drone. Voices and abilities stay.
+ // Slow motion mutes the sounds of guns, steps and effects: stretched below real time, gunfire turns into a low drone. Voices stay.
  // MVM_SLOWMO_WEAPON_SOUNDS=1 keeps them. Applies to the Studio preview and to work-area renders at a constant speed.
  internal const double SlowMotionBelow=.999;
  internal static bool MutesWeapons(double speed)=>speed<SlowMotionBelow&&Environment.GetEnvironmentVariable("MVM_SLOWMO_WEAPON_SOUNDS")!="1";
- internal AudioMix ForSpeed(double speed)=>MutesWeapons(speed)?this with{Weapons=Weapons with{Enabled=false},Handling=At(AudioFamily.Handling) with{Enabled=false},Steps=At(AudioFamily.Steps) with{Enabled=false}}:this;
- public void Validate(){Weapons.Validate("Weapon sounds");Agents.Validate("Agent voices");Abilities.Validate("Ability voices");Handling?.Validate("Reloads and drawn guns");Steps?.Validate("Footsteps");}
+ internal AudioMix ForSpeed(double speed)=>MutesWeapons(speed)?this with{Weapons=Weapons with{Enabled=false},Handling=At(AudioFamily.Handling) with{Enabled=false},Steps=At(AudioFamily.Steps) with{Enabled=false},Effects=At(AudioFamily.Effects) with{Enabled=false}}:this;
+ public void Validate(){Weapons.Validate("Weapon sounds");Agents.Validate("Agent voices");Abilities.Validate("Ability voices");Handling?.Validate("Reloads and drawn guns");Steps?.Validate("Footsteps");Effects?.Validate("Ability and spike sounds");}
  // Voice lines name what they belong to: Play_VO_Deadeye_AbilityCPlace is an ability line, Play_VO_Sequoia_MatchStart an agent line.
  internal static AudioFamily Classify(string? nativePath,bool sourceComponent)
  {
@@ -42,10 +43,10 @@ sealed record AudioMix
 // Sound section: a check box and a volume for each family.
 sealed class AudioMixPanel : System.Windows.Controls.StackPanel
 {
- static readonly string[] Labels=["Weapons","Reloads","Footsteps","Agent voices","Ability voices"],Names_=["AudioWeapons","AudioHandling","AudioSteps","AudioAgents","AudioAbilities"];
- static readonly AudioFamily[] Families=[AudioFamily.Weapons,AudioFamily.Handling,AudioFamily.Steps,AudioFamily.Agents,AudioFamily.Abilities];
- static readonly string[] Tips=["Gun fire on recorded shots.","Reloads and drawn guns at their recorded times.","Recorded footsteps, jumps and landings.","Everything agents say that is not about an ability.","Voice lines tied to abilities and ultimates."];
- readonly System.Windows.Controls.CheckBox[] boxes=new System.Windows.Controls.CheckBox[5];readonly ValueField[] fields=new ValueField[5];bool updating;AudioMix mix=AudioMix.Default;
+ static readonly string[] Labels=["Weapons","Reloads","Footsteps","Abilities and spike","Agent voices","Ability voices"],Names_=["AudioWeapons","AudioHandling","AudioSteps","AudioEffects","AudioAgents","AudioAbilities"];
+ static readonly AudioFamily[] Families=[AudioFamily.Weapons,AudioFamily.Handling,AudioFamily.Steps,AudioFamily.Effects,AudioFamily.Agents,AudioFamily.Abilities];
+ static readonly string[] Tips=["Gun fire on recorded shots.","Reloads and drawn guns at their recorded times.","Recorded footsteps, jumps and landings.","The sounds of recorded abilities, the spike and knives.","Everything agents say that is not about an ability.","Voice lines tied to abilities and ultimates."];
+ readonly System.Windows.Controls.CheckBox[] boxes=new System.Windows.Controls.CheckBox[6];readonly ValueField[] fields=new ValueField[6];bool updating;AudioMix mix=AudioMix.Default;
  public event Action<AudioMix>? Changed;
  internal event Action? GestureStarted;internal event Action<object>? GestureCancelled;
  object? lastGesture;internal object? Gesture=>fields.FirstOrDefault(f=>f?.DragGesture is not null)?.DragGesture;
@@ -61,7 +62,7 @@ sealed class AudioMixPanel : System.Windows.Controls.StackPanel
   }
   status.Name="SoundStatus";Status=null;Children.Add(status);Set(mix);
  }
- // Weapons 100 %, reloads and footsteps 60 %, agents 50 %, abilities 70 %.
+ // Weapons 100 %, reloads and footsteps 60 %, abilities and the spike 80 %, agents 50 %, ability voices 70 %.
  internal void Reset(){if(!mix.IsDefault){Set(AudioMix.Default);Changed?.Invoke(mix);}}
  internal bool Modified=>!mix.IsDefault;
  // One line under the levels: how many shots have a sound, or that none were prepared.

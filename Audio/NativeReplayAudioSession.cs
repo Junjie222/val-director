@@ -18,7 +18,11 @@ internal sealed record NativeAudioListenerContext(string Identity,Func<double,Na
 static class NativeAudioAudibility
 {
  internal const string PolicyId="recorded_audience_and_start_range_reconstructed_v1";
- internal sealed record Route(int SpeakerActorGuid,bool FirstPersonOnly,bool? Self,bool? Allies,bool? Enemies,double? MaxStartRangeCm,bool Invalid=false,bool UnsupportedSpecificAudience=false,bool ThirdPersonOnly=false);
+ internal sealed record Route(int SpeakerActorGuid,bool FirstPersonOnly,bool? Self,bool? Allies,bool? Enemies,double? MaxStartRangeCm,bool Invalid=false,bool UnsupportedSpecificAudience=false,bool ThirdPersonOnly=false)
+ {
+  // Where the sound is when it does not move with its player: a recorded place, in the app's coordinates.
+  internal (double X,double Y,double Z)? At {get;init;}
+ }
  internal readonly record struct Decision(bool Audible,string? Diagnostic=null);
  internal static Route Read(JsonElement raw,bool firstPersonOnly)
  {
@@ -60,6 +64,12 @@ static class NativeAudioAudibility
   if(route.UnsupportedSpecificAudience)return new(false,"specific_allies_audience_unavailable");
   var listener=context.ListenerAtMs(startMs);
   if(listener is not {} at)return new(false,"listener_identity_unavailable");
+  // A sound with a place of its own needs no player there; its owner only decides which of the two views is heard.
+  if(route.At is not null)
+  {
+   var owns=route.SpeakerActorGuid>0&&at.CharacterGuid==route.SpeakerActorGuid;
+   return route.FirstPersonOnly&&!owns?new(false,"first_person_source_listener_mismatch"):route.ThirdPersonOnly&&owns?new(false,"third_person_source_listener_is_owner"):new(true);
+  }
   var emitter=route.SpeakerActorGuid>0?context.EmitterAtMs(route.SpeakerActorGuid,startMs):null;
   if(emitter is not {} from||from.CharacterGuid<=0)return new(false,"emitter_identity_unavailable");
   if(route.ThirdPersonOnly)return at.CharacterGuid==from.CharacterGuid?new(false,"third_person_source_listener_is_owner"):new(true);
@@ -128,15 +138,23 @@ sealed partial class NativeReplayAudioSession
  sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,double FarCm=0);
  sealed class PcmClip
  {
-  readonly float[] samples;
-  internal int Rate {get;}internal int Channels {get;}internal long Frames=>samples.Length/Channels;
+  readonly float[]? samples;readonly short[]? packed;readonly double step;
+  internal int Rate {get;}internal int Channels {get;}internal long Frames=>(samples?.Length??packed!.Length)/Channels;
   internal PcmClip(float[] samples,int rate,int channels){this.samples=samples;Rate=rate;Channels=channels;}
+  // The same clip in half the memory, for the many sounds of effects and skins: 16 bits a sample below its own peak.
+  PcmClip(short[] packed,double step,int rate,int channels){this.packed=packed;this.step=step;Rate=rate;Channels=channels;}
+  internal PcmClip Pack()
+  {
+   if(samples is null)return this;double peak=0;foreach(var v in samples)peak=Math.Max(peak,Math.Abs(v));var level=peak/short.MaxValue;
+   var small=new short[samples.Length];if(level>0)for(var i=0;i<small.Length;i++)small[i]=(short)Math.Round(samples[i]/level);return new(small,level,Rate,Channels);
+  }
+  double At(int i)=>samples is { } full?full[i]:packed![i]*step;
   internal (double Left,double Right) Sample(double frame)
   {
    if(!double.IsFinite(frame)||frame<0||frame>=Frames)return(0,0);
    var a=(int)Math.Floor(frame);var b=(int)Math.Min(a+1,Frames-1);var f=frame-a;
-   double l=samples[a*Channels],r=Channels==1?l:samples[a*Channels+1];
-   if(f==0)return(l,r);double nl=samples[b*Channels],nr=Channels==1?nl:samples[b*Channels+1];
+   double l=At(a*Channels),r=Channels==1?l:At(a*Channels+1);
+   if(f==0)return(l,r);double nl=At(b*Channels),nr=Channels==1?nl:At(b*Channels+1);
    return(l+(nl-l)*f,r+(nr-r)*f);
   }
  }
@@ -262,8 +280,8 @@ sealed partial class NativeReplayAudioSession
     if(!audibility.Audible){if(audibility.Diagnostic is {} reason)resampling.Add(new(e.Id,reason));continue;}
    }
    var mixGain=plan.Mix?.Gain(e.Family)??1;if(mixGain<=0)continue;
-   var (left,right)=e.FarCm>0&&plan.Listener is {} hearing?WeaponPlacement(hearing,e,startMs):(1,1);
-   left*=e.Left*mixGain;right*=e.Right*mixGain;if(left>0||right>0)heard.Add((e,left,right));
+   var (left,right)=e.FarCm>0&&plan.Listener is {} hearing?WeaponPlacement(hearing,e,Follows(e)?Math.Max(startMs,firstTime*1000d/TimelineSampleRate):startMs):(1,1);
+   left*=e.Left*mixGain;right*=e.Right*mixGain;if(left>0||right>0||Follows(e)&&plan.Listener is not null)heard.Add((e,left,right));
   }
   // More sounds at once than one block may mix: the loudest ones stay.
   var most=MaxMixedFrames/Math.Max(1,outputFrameCount);
@@ -274,14 +292,21 @@ sealed partial class NativeReplayAudioSession
   }
   foreach(var (e,left,right) in heard)
   {
-   var active=false;
+   var active=false;var moving=Follows(e)?plan.Listener:null;var level=plan.Mix?.Gain(e.Family)??1;var cell=long.MinValue;(double Left,double Right) from=default,to=default;
    for(var i=0;i<outputFrameCount;i++)
    {
     var timeline=plan.ReplayStartFrame+(firstOutputFrame+i)*(double)TimelineSampleRate/plan.OutputSampleRate*plan.PlaybackRate;
     if(timeline>=plan.ReplayEndFrame||timeline<e.Start||e.Stop is { } stop&&timeline>=stop)continue;
     var frame=e.Offset+(timeline-e.Start)*e.Clip.Rate/TimelineSampleRate*e.Pitch;
     if(e.Loop)frame%=e.Clip.Frames;else if(frame>=e.Clip.Frames)continue;
-    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*left;output[i*2+1]+=sample.Right*right;active=true;
+    var (l,r)=(left,right);
+    if(moving is not null)
+    {
+     var place=timeline*1000d/TimelineSampleRate/FollowStepMs;var now=(long)Math.Floor(place);
+     if(now!=cell){from=now==cell+1?to:WeaponPlacement(moving,e,now*(double)FollowStepMs);to=WeaponPlacement(moving,e,(now+1)*(double)FollowStepMs);cell=now;}
+     var fade=(e.Stop is { } last?Math.Min(1,(last-timeline)/(TimelineSampleRate*.05)):1)*level;var f=place-now;l=(from.Left+(to.Left-from.Left)*f)*e.Left*fade;r=(from.Right+(to.Right-from.Right)*f)*e.Right*fade;if(l<=0&&r<=0)continue;
+    }
+    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*l;output[i*2+1]+=sample.Right*r;active=true;
    }
    if(active){contributing.Add(e.Id);if(e.Pitch!=1||plan.PlaybackRate!=1||e.Clip.Rate!=plan.OutputSampleRate)resampling.Add(new(e.Id,"linear_resampling_approximation"));}
   }

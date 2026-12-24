@@ -112,6 +112,7 @@ static class PlayerScreenVerification
   // What only the open match can tell: gun sounds, the spike and the agents without prepared abilities.
   MatchGap[] Guns(GunSoundCoverage? g,string? text)=>[..MatchGaps.ForGuns(g,text)];
   check(Guns(null,null).Length==0&&Guns(null,GunSoundBank.NotPrepared)is[{Mark:GapMark.Missing,Text:"gun sounds"}]&&Guns(new(9,0,0,[]),"none")is[{Mark:GapMark.Missing}]&&Guns(new(9,7,0,[("Odin",2)]),"7 of 9")is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"sounds of 1 gun",Note:"Odin"}],"Gun sounds are missing, there, or there without some guns");
+  check(Guns(new(9,9,0,[]){Borrowed=4},"9 of 9")is[{Mark:GapMark.BestGuess},{Kind:MatchGaps.SkinSounds,Mark:GapMark.Missing,Text:"own sound of 4 skin shots"}],"Skin shots with the plain gun's sound are named");
   check(MatchGaps.ForSpike(null).Mark==GapMark.BestGuess&&MatchGaps.ForSpike("not prepared")is{Mark:GapMark.Missing,Note:"not prepared"},"The spike is drawn or named as missing");
   MatchGap[] Worn(int buddies,int hung,params SkinMatch[] how)=>[..MatchGaps.ForSkins([..how.Select(m=>new ShownSkin("made up",m))],buddies,hung)];
   check(Worn(0,0,SkinMatch.PlainGun,SkinMatch.Exact,SkinMatch.PlainGun)is[{Mark:GapMark.BestGuess,Text:"1 skin"}]&&Worn(0,0,SkinMatch.PlainGun)is[{Mark:GapMark.Exact}],"Plain guns are no missing skins");

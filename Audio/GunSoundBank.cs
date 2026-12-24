@@ -6,12 +6,17 @@ namespace ValorantMvm;
 // How many of the recorded shots have a sound, and which guns have none.
 sealed record GunSoundCoverage(int Shots,int Sounded,int Unplaced,IReadOnlyList<(string Gun,int Shots)> Missing)
 {
+ // Shots of a skin whose own sound is not prepared: the plain gun is heard instead.
+ internal int Borrowed {get;init;}
+ // Recorded shots that hit somebody, and how many of them the shooter hears.
+ internal int Hits {get;init;}internal int HitsSounded {get;init;}
  static string N(int n)=>n.ToString("N0",CultureInfo.InvariantCulture);
- public override string ToString()=>$"Gun sounds: {N(Sounded)} of {N(Shots)} shots"+(Missing.Count==0?"":". No sound for "+string.Join(", ",Missing.Select(m=>$"{m.Gun} ({N(m.Shots)})")))+(Unplaced==0?"":$". {N(Unplaced)} without a known shooter");
+ public override string ToString()=>$"Gun sounds: {N(Sounded)} of {N(Shots)} shots"+(Missing.Count==0?"":". No sound for "+string.Join(", ",Missing.Select(m=>$"{m.Gun} ({N(m.Shots)})")))+(Borrowed==0?"":$". {N(Borrowed)} of skins with the plain gun's sound")+(Unplaced==0?"":$". {N(Unplaced)} without a known shooter")+(Hits==0?"":$". Hits: {N(HitsSounded)} of {N(Hits)}");
 }
 
 // The fire sounds made on this PC from the installed game: catalog.json plus float32 WAV clips. They are looked up in the prepared sets
-// (packs/audio/generated-<id>, or the sounds folder of packs/characters/generated-<id>), the newest readable one first, then beside the app.
+// (packs/audio/generated-<id>, or the sounds folder of packs/characters/generated-<id>), then beside the app. A set with the sounds of effects and skins
+// comes before one of plain guns only, and the newest readable one first.
 static class GunSoundBank
 {
  internal const string Catalog="catalog.json",Schema="mvm-weapon-audio/1",AppFolder="source-weapon-audio",NotPrepared="Gun sounds are not prepared yet. You can attach your own audio file.";
@@ -26,7 +31,12 @@ static class GunSoundBank
     {var file=new FileInfo(Path.Combine(set.FullName,part,Catalog));if(file.Exists)sets.Add((file.DirectoryName!,file.LastWriteTimeUtc));}
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){/* a pack root can disappear between scans */}
-  return sets.OrderByDescending(s=>s.Time).ThenBy(s=>s.Folder,StringComparer.OrdinalIgnoreCase).Select(s=>s.Folder).Append(Path.Combine(appRoot,AppFolder)).FirstOrDefault(Usable);
+  return sets.OrderByDescending(s=>Wide(s.Folder)).ThenByDescending(s=>s.Time).ThenBy(s=>s.Folder,StringComparer.OrdinalIgnoreCase).Select(s=>s.Folder).Append(Path.Combine(appRoot,AppFolder)).FirstOrDefault(Usable);
+ }
+ static bool Wide(string folder)
+ {
+  try{var file=new FileInfo(Path.Combine(folder,Catalog));if(file.Length>16<<20)return false;using var document=JsonDocument.Parse(File.ReadAllBytes(file.FullName));return document.RootElement.TryGetProperty("effects",out var effects)&&effects.ValueKind==JsonValueKind.Object;}
+  catch(Exception error)when(Expected(error)){return false;}
  }
  // The list can be read and at least one gun has a clip that exists.
  internal static bool Usable(string folder)

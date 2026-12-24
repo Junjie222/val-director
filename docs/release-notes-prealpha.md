@@ -33,7 +33,7 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 
 - After a game update, replays from the new patch do not open until the decoder is updated.
 - Matches with more than ten players and deathmatch cannot be prepared.
-- Shots, reloads, drawn guns and footsteps have sounds. Skins, abilities, voices and the announcer have none. You can add your own audio file.
+- Shots, hits, reloads, drawn guns, footsteps, skins, abilities and the spike have sounds. Voices, the announcer, spike beeps and the sounds of kills have none. You can add your own audio file.
 - Many agent abilities are missing or simplified. [TO CONFIRM, coordinator: the ones people will notice first]
 - How players move between recorded positions is partly guessed: run cycles, some reloads and some weapon states.
 - Materials and light come close to the game but do not match it.
