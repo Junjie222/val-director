@@ -249,8 +249,9 @@ class PrepareTests(unittest.TestCase):
         clips = {name: {'place': place, 'most': 1} for name, place in (('b', ('effects', '/Game/B')), ('a', ('effects', '/Game/A')), ('gun', ('weapons', 'Vandal', 'modes', '/Game/C')))}; clips['plain'] = {'place': ('weapons', 'Vandal')}
         ready = {f'{name}-first': [[{'sound': name}]] for name in clips}; rows = [{'Clip': f'{name}-0', 'Channels': 1, 'Frames': 25} for name in ready]
         self.assertEqual(kit.over_budget(clips, ready, rows, 200), {'a'}); self.assertEqual(kit.over_budget(clips, ready, rows, 300), set())
-        with mock.patch.object(kit, 'over_budget', lambda clips, *_: {name for name in clips if name.startswith('fx-fxc-field')}): manifest, listed = self.wish()
-        self.assertEqual(listed['lacking'][SPELL + 'FXC_Field'], kit.FULL); self.assertNotIn(SPELL + 'FXC_Field', listed['effects']); self.assertFalse(any('fx-fxc-field' in row['path'] for row in manifest['files']))
+        self.assertEqual(kit.over_budget(clips, ready, rows, 200, {'/Game/A'}), {'b'}); self.assertEqual(kit.over_budget(clips, ready, rows, 100, {'/Game/A'}), {'b', 'gun'})  # the open match comes first
+        with mock.patch.object(kit, 'over_budget', lambda clips, *_, **more: {name for name in clips if name.startswith('fx-fxc-field')}): manifest, listed = self.wish()
+        self.assertEqual((listed['lacking'][SPELL + 'FXC_Field'], manifest['full']), (kit.FULL, [SPELL + 'FXC_Field'])); self.assertNotIn(SPELL + 'FXC_Field', listed['effects']); self.assertFalse(any('fx-fxc-field' in row['path'] for row in manifest['files']))
 
     def test_effects_that_could_not_be_read_end_the_run_and_it_can_be_repeated(self):
         for failing in ('effects-1', 'effects-2'):
@@ -276,8 +277,9 @@ class PrepareTests(unittest.TestCase):
 
     def test_a_list_of_wanted_sounds_holds_only_game_paths(self):
         path = self.root / 'list.json'; path.write_text(json.dumps({**WISHES, 'effects': WISHES['effects'] * 2}), encoding='utf-8'); read = kit.wanted_list(path)
-        self.assertEqual(read['effects'], sorted(WISHES['effects'])); self.assertEqual(len(read['skins']), 3); self.assertIsNone(kit.wanted_list(None))
-        for bad in ({'schema': 'other'}, {'effects': ['/Game/../x']}, {'effects': ['C:/x']}, {'effects': [5]}, {'skins': [{'skin': '/Game/A'}]}, {'skins': ['/Game/A']}, {'effects': None}):
+        self.assertEqual(read['effects'], sorted(WISHES['effects'])); self.assertEqual(len(read['skins']), 3); self.assertIsNone(kit.wanted_list(None)); self.assertNotIn('first', read)
+        with mock.patch.object(kit, 'MAX_EFFECTS', 2): path.write_text(json.dumps({**WISHES, 'first': WISHES['effects'][-1:]}), encoding='utf-8'); self.assertEqual(kit.wanted_list(path)['effects'], sorted((sorted(WISHES['effects'])[0], WISHES['effects'][-1])))
+        for bad in ({'schema': 'other'}, {'effects': ['/Game/../x']}, {'effects': ['C:/x']}, {'effects': [5]}, {'skins': [{'skin': '/Game/A'}]}, {'skins': ['/Game/A']}, {'effects': None}, {'first': ['C:/x']}, {'first': 'x'}):
             path.write_text(json.dumps({**WISHES, **bad}), encoding='utf-8')
             with self.assertRaises(SystemExit): kit.wanted_list(path)
 

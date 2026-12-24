@@ -32,7 +32,7 @@ static class MatchNeeds
   effectsReady ??= File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects); var app = AppContext.BaseDirectory; var skins = pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null;
   // A set that was never asked for the effects and skins of this match is made again, for them and for everything it already holds.
   var soundsReady = GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds); string? soundsList = null;
-  if (pack is not null) { var used = SoundWishes.OfSet(GunSoundBank.Find(roots, app)); var wanted = SoundWishes.Of(pack); soundsReady &= used.Covers(wanted); if (!soundsReady) soundsList = wanted.With(used).Json(); }
+  if (pack is not null) { var used = SoundWishes.OfSet(GunSoundBank.Find(roots, app)); var wanted = SoundWishes.Of(pack); soundsReady &= used.Covers(wanted); if (!soundsReady) soundsList = wanted.With(used).Json(wanted); }
   return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [] };
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)

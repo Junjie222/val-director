@@ -15,8 +15,14 @@ sealed partial record SoundWishes(IReadOnlySet<string> Effects,IReadOnlySet<(str
  {
   var all=new SoundWishes(Effects.Union(other.Effects).ToHashSet(StringComparer.Ordinal),Skins.Union(other.Skins).ToHashSet());return all.Effects.Count>MaxEffects||all.Skins.Count>MaxSkins?this:all;
  }
- // The same list gives the same text, so a stopped run of it goes on.
- internal string Json()=>JsonSerializer.Serialize(new{schema=Schema,effects=Effects.Order(StringComparer.Ordinal).Take(MaxEffects),skins=Skins.OrderBy(s=>s.Skin,StringComparer.Ordinal).ThenBy(s=>s.Level,StringComparer.Ordinal).Take(MaxSkins).Select(s=>new{skin=s.Skin,level=s.Level})});
+ // The same list gives the same text, so a stopped run of it goes on. first: what the open match uses, when the list holds more than that. A set has a
+ // largest size, and what is first in it is made first.
+ internal string Json(SoundWishes? first=null)
+ {
+  var list=new Dictionary<string,object>{["schema"]=Schema,["effects"]=Effects.Order(StringComparer.Ordinal).Take(MaxEffects).ToArray(),["skins"]=Skins.OrderBy(s=>s.Skin,StringComparer.Ordinal).ThenBy(s=>s.Level,StringComparer.Ordinal).Take(MaxSkins).Select(s=>new{skin=s.Skin,level=s.Level}).ToArray()};
+  if(first is not null&&!first.Covers(this))list["first"]=first.Effects.Concat(first.Skins.Select(s=>s.Level)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+  return JsonSerializer.Serialize(list);
+ }
  // What a match recorded. A part of it that cannot be read asks for nothing.
  internal static SoundWishes Of(ReplayPack pack)
  {
@@ -32,7 +38,8 @@ sealed partial record SoundWishes(IReadOnlySet<string> Effects,IReadOnlySet<(str
   });
   return new(effects,skins);
  }
- // What the set in this folder was asked for. Nothing for a set without a list, like one from before there were lists.
+ // What the set in this folder was asked for. Nothing for a set without a list, like one from before there were lists. What had no room in it counts only
+ // when the set was made for that very match: for another one it can still be made, by a set that begins with it.
  internal static SoundWishes OfSet(string? folder)
  {
   var effects=new HashSet<string>(StringComparer.Ordinal);var skins=new HashSet<(string,string)>();
@@ -41,6 +48,8 @@ sealed partial record SoundWishes(IReadOnlySet<string> Effects,IReadOnlySet<(str
    if(!root.TryGetProperty("wanted",out var list)||list.ValueKind!=JsonValueKind.Object||Text(list,"schema")!=Schema)return;
    foreach(var path in list.GetProperty("effects").EnumerateArray())if(path.GetString() is { } name&&Fits(name))effects.Add(name);
    foreach(var row in list.GetProperty("skins").EnumerateArray())if(Text(row,"skin") is { } skin&&Text(row,"level") is { } level&&Fits(skin)&&Fits(level))skins.Add((skin,level));
+   if(!root.TryGetProperty("full",out var full)||full.ValueKind!=JsonValueKind.Array||!list.TryGetProperty("first",out var first)||first.ValueKind!=JsonValueKind.Array)return;
+   var gone=full.EnumerateArray().Select(p=>p.GetString()).ToHashSet(StringComparer.Ordinal);gone.ExceptWith(first.EnumerateArray().Select(p=>p.GetString()));effects.RemoveWhere(gone.Contains);skins.RemoveWhere(s=>gone.Contains(s.Item2));
   });
   return new(effects,skins);
  }

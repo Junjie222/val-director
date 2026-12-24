@@ -12,7 +12,8 @@ names every file with its size and SHA-256, the sound events that were used and 
 
 --wanted names what matches recorded (mvm-sounds-wanted-1): the effects that were played, and the gun skins that were held. Each effect then
 gets the sounds it names itself: abilities, the spike, knives and the shots of skins. Each skin gets the sounds of its own reload and draw. The
-list is kept in the manifest, so the next list can hold it too. An effect whose sound only some players hear is named and left out.
+list is kept in the manifest, so the next list can hold it too. Its "first" names what the open match uses: that is made before the rest when the
+set gets too large, and "full" of the manifest names what then had no room. An effect whose sound only some players hear is named and left out.
 
 The run goes on where it was stopped, like prepare_characters.py: a finished part stays, an unfinished one is renamed and made again.
 Exit 75: something outside the run was in the way; the same command goes on later.
@@ -204,7 +205,11 @@ def wanted_list(path):
     row = read_json(Path(path)); fits = lambda value: isinstance(value, str) and len(value) <= 300 and GAME_PATH.fullmatch(value)
     if not isinstance(row, dict) or row.get('schema') != WANTED or not isinstance(row.get('effects'), list) or not isinstance(row.get('skins'), list): raise SystemExit('The list of wanted sounds has an unknown format.')
     if not all(fits(value) for value in row['effects']) or not all(isinstance(skin, dict) and fits(skin.get('skin')) and fits(skin.get('level')) for skin in row['skins']): raise SystemExit('The list of wanted sounds holds something that is not a game path.')
-    return {'schema': WANTED, 'effects': sorted(set(row['effects']))[:MAX_EFFECTS], 'skins': [{'skin': skin, 'level': level} for skin, level in sorted({(skin['skin'], skin['level']) for skin in row['skins']})[:MAX_SKINS]]}
+    # `first` names the paths of the match that is open now. They come before everything else, also where a list or a set is too long.
+    first = set(row.get('first') or []) if isinstance(row.get('first') or [], list) and all(fits(value) for value in row.get('first') or []) else None
+    if first is None: raise SystemExit('The list of wanted sounds holds something that is not a game path.')
+    effects = sorted(sorted(set(row['effects']), key=lambda path: (path not in first, path))[:MAX_EFFECTS]); skins = sorted(sorted({(skin['skin'], skin['level']) for skin in row['skins']}, key=lambda skin: (skin[1] not in first, skin))[:MAX_SKINS])
+    return {'schema': WANTED, 'effects': effects, 'skins': [{'skin': skin, 'level': level} for skin, level in skins], **({'first': sorted(first)} if first else {})}
 
 
 def package(game): return 'ShooterGame/Content/' + game[len('/Game/'):] + '.uasset'
@@ -353,10 +358,16 @@ def render_job(ready, media):
     return {'schema': 'sound-render-job/1', 'sounds': {sound: media.places[int(sound)] for sound in sorted(used, key=int)}, 'clips': rows}
 
 
-def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES):
-    """The names of the clips of effects and skins beyond the size a set may have. Shots come first, then effects in the order of the list."""
+def asked_for(clip):
+    """What a clip was asked for by: the path of an effect, or the level of a skin."""
+    return clip['place'][3] if clip['place'][0] == 'weapons' else clip['place'][1]
+
+
+def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES, first=()):
+    """The names of the clips of effects and skins beyond the size a set may have. What the open match uses comes first, then shots, then effects in the
+    order of the list."""
     size = {row['Clip']: row.get('Channels', 0) * row.get('Frames', 0) * 4 for row in results if 'Error' not in row}; same = shared(ready); used, counted, out = 0, set(), set()
-    for name in sorted((name for name, clip in clips.items() if 'most' in clip), key=lambda name: clips[name]['place'][0] != 'weapons'):
+    for name in sorted((name for name, clip in clips.items() if 'most' in clip), key=lambda name: (asked_for(clips[name]) not in first, clips[name]['place'][0] != 'weapons')):
         own = {same[f'{name}-{side}-{n}'] for side in ('first', 'third') for n in range(len(ready.get(f'{name}-{side}', [])))} - counted; more = sum(size.get(label, 0) for label in own)
         if used + more > most: out.add(name)
         else: used += more; counted |= own
@@ -442,7 +453,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     run.need(tool, run.job(folder / 'render.job.json', render_job(ready, media)), folder / 'render', 'The gun sounds could not be made')
     rows = read_json(folder / 'render' / 'export-results.json')['Items']; failed = {row['Clip']: row['Error'] for row in rows if 'Error' in row}; failed |= {label: failed[made] for label, made in shared(ready).items() if made in failed}
     source = {'game_version': version, 'method': 'bank levels, delays and variants; listener close by; distance, direction and the choice of variant are added by the app', 'with_key': bool(key) and any(name.name.startswith('key-') for name in folders)}
-    full = over_budget(clips, ready, rows); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source)
+    full = over_budget(clips, ready, rows, first=frozenset((wanted or {}).get('first') or ())); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source)
     said = set()
     for name, clip in clips.items():
         kind, what = clip['place'][0], clip['place'][1]
@@ -471,7 +482,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     for path in sorted((library / 'clips').glob('*.wav')):
         if f'clips/{path.name}' not in used: path.unlink()
     files = [{'path': path.relative_to(library).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(library.rglob('*')) if path.is_file()]
-    manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'effects': sorted(listed.get('effects', {})),
+    manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'full': sorted({asked_for(clips[name]) for name in full}), 'effects': sorted(listed.get('effects', {})),
                 'scope': 'Shots, reloads, drawn guns, footsteps and hits' + (', and the sounds of the recorded effects and skins that were asked for. No voices, announcer or music.' if wanted else ' of the default guns. No skins, abilities or music.')}
     write_json(library / 'sounds-manifest.json', manifest)
     log(json.dumps({'guns': len(manifest['made']), 'clips': len(files) - 1, 'left_out': len(missing), 'bytes': sum(row['bytes'] for row in files)}))

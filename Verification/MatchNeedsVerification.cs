@@ -52,6 +52,12 @@ public static class MatchNeedsVerification
    Sounds(new{schema=SoundWishes.Schema,effects=new[]{old_,cast},skins=Array.Empty<object>()});var more=Needs(loud);
    Require(more is{SoundsReady:false}&&more.SoundsList!.Contains(old_,StringComparison.Ordinal)&&more.SoundsList.Contains(level,StringComparison.Ordinal),"The next set keeps what the last one was asked for");
    Sounds(JsonSerializer.Deserialize<JsonElement>(more.SoundsList!));Require(Needs(loud) is{SoundsReady:true,SoundsList:null},"A set that was asked for everything is ready, whatever the game could give");
+   // A set has a largest size: what the open match uses goes first, and what had no room is asked for again by the match that needs it.
+   using(var ordered=JsonDocument.Parse(more.SoundsList!)){var ahead=ordered.RootElement.GetProperty("first").EnumerateArray().Select(p=>p.GetString()).ToArray();Require(ahead.Order(StringComparer.Ordinal).SequenceEqual(new[]{cast,fire,level}.Order(StringComparer.Ordinal))&&!first.SoundsList!.Contains("first",StringComparison.Ordinal),"A longer list says what the open match uses");}
+   void Full(string[] first,params string[] gone){Sounds(new{schema=SoundWishes.Schema,effects=new[]{old_,cast,fire},skins=new[]{new{skin,level}},first});var file=Path.Combine(root,"packs/audio/generated-1/sounds-manifest.json");var set=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;set["full"]=JsonSerializer.SerializeToNode(gone);File.WriteAllText(file,set.ToJsonString());}
+   Full([old_],cast);Require(Needs(loud) is{SoundsReady:false,SoundsList:{ } again}&&again.Contains(cast,StringComparison.Ordinal),"What had no room in the set of another match is asked for again");
+   Full([old_],level);Require(Needs(loud) is{SoundsReady:false},"So is a skin");
+   Full([cast,fire,level],cast,old_);Require(Needs(loud) is{SoundsReady:true},"What had no room in a set made for this match is not asked for again and again");
    var many=new SoundWishes(Enumerable.Range(0,SoundWishes.MaxEffects).Select(i=>"/Game/A"+i).ToHashSet(),new HashSet<(string Skin,string Level)>());Require(ReferenceEquals(wishes.With(many),wishes)&&many.Covers(many),"A list never grows beyond what a set may hold");
   }
   finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",data);Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",workspace);ReplayPacks.RediscoverInventory();if(Directory.Exists(root))Directory.Delete(root,true);}
