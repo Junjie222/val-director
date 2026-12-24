@@ -12,6 +12,10 @@
 //         (min(max,w),min(max,h)), when its larger edge exceeds max; written as a Gray8 PNG (WPF encoder).
 //  normal items [{key, png, dst}]: a DirectX normal map as glTF wants it: green inverted, opaque, everything else as it is; Bgra32 PNG,
 //         at most 4096 pixels a side.
+//  mark   items [{key, dst, max, tint:[r,g,b], strength, colour:png|null, mask:{png, channel, srgb}|null}]: the picture of a wall mark as one
+//         straight-alpha Bgra32 PNG. Colour = the colour picture (white without one) times the tint, both as the game multiplies them:
+//         linear. Cover = one channel (R, G, B or A) of the mask picture, read as sRGB when the game does, times strength; without a mask, the colour picture's alpha.
+//         Reduced by whole-pixel area averages weighted by cover, longest side at most max. Reports the mean and largest cover.
 // Nothing here changes a source file.
 using System.IO;
 using System.Security.Cryptography;
@@ -151,6 +155,38 @@ static class Program
   using(var fs=new FileStream(dst,FileMode.CreateNew,FileAccess.Write))enc.Save(fs);
   return new{Key=item.GetProperty("key").GetString(),Size=new[]{img.W,img.H},PixelSha256=Sha(img.Bgra),Dst=dst};
  }
+ static double Linear(double c)=>c<=0.04045?c/12.92:Math.Pow((c+0.055)/1.055,2.4);
+ static byte Srgb(double c){c=Math.Clamp(c,0,1);return (byte)Math.Round(255*(c<=0.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-0.055));}
+ static object Mark(JsonElement item)
+ {
+  var dst=item.GetProperty("dst").GetString()!;if(File.Exists(dst))throw new IOException("mark output exists: "+dst);
+  static JsonElement? Some(JsonElement e,string name)=>e.TryGetProperty(name,out var v)&&v.ValueKind!=JsonValueKind.Null?v:null;
+  var colour=Some(item,"colour") is { } cp?Decode(File.ReadAllBytes(cp.GetString()!)):null;var mask=Some(item,"mask") is { } mp?Decode(File.ReadAllBytes(mp.GetProperty("png").GetString()!)):null;
+  if(colour is null&&mask is null)throw new InvalidDataException("a mark needs a picture");
+  var channel=mask is null?3:"BGRA".IndexOf(item.GetProperty("mask").GetProperty("channel").GetString()!,StringComparison.Ordinal);if(channel<0)throw new InvalidDataException("channel is R, G, B or A");
+  var tint=item.GetProperty("tint").EnumerateArray().Select(v=>v.GetDouble()).ToArray();var strength=item.GetProperty("strength").GetDouble();var max=item.GetProperty("max").GetInt32();
+  var shape=mask is null||colour is not null&&(long)colour.W*colour.H>(long)mask.W*mask.H?colour!:mask;var s=Math.Min(1.0,(double)max/Math.Max(shape.W,shape.H));int w=Math.Max(1,(int)Math.Round(shape.W*s)),h=Math.Max(1,(int)Math.Round(shape.H*s));
+  var linear=new double[256];for(var i=0;i<256;i++)linear[i]=Linear(i/255d);
+  var seen=new double[256];var curved=mask is not null&&channel!=3&&item.GetProperty("mask").GetProperty("srgb").GetBoolean();for(var i=0;i<256;i++)seen[i]=curved?linear[i]:i/255d;
+  var cover=mask??colour!;var cx=Area(cover.W,w);var cy=Area(cover.H,h);var ox=colour is null?null:Area(colour.W,w);var oy=colour is null?null:Area(colour.H,h);
+  var px=new byte[w*h*4];double sum=0;var most=0;
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++)
+  {
+   double a=0,n=0;var (y0,wy)=cy[y];var (x0,wx)=cx[x];
+   for(var iy=0;iy<wy.Length;iy++)for(var ix=0;ix<wx.Length;ix++){var k=wy[iy]*wx[ix];a+=k*seen[cover.Bgra[((y0+iy)*cover.W+x0+ix)*4+channel]];n+=k;}
+   a=Math.Clamp(a/n*strength,0,1);double r=1,g=1,b=1;
+   if(colour is not null)
+   {
+    double cr=0,cg=0,cb=0,cn=0;(y0,wy)=oy![y];(x0,wx)=ox![x];
+    for(var iy=0;iy<wy.Length;iy++)for(var ix=0;ix<wx.Length;ix++){var j=((y0+iy)*colour.W+x0+ix)*4;var k=wy[iy]*wx[ix]*(mask is null?colour.Bgra[j+3]/255d+1e-4:1);cb+=k*linear[colour.Bgra[j]];cg+=k*linear[colour.Bgra[j+1]];cr+=k*linear[colour.Bgra[j+2]];cn+=k;}
+    r=cr/cn;g=cg/cn;b=cb/cn;
+   }
+   var o=(y*w+x)*4;px[o]=Srgb(b*tint[2]);px[o+1]=Srgb(g*tint[1]);px[o+2]=Srgb(r*tint[0]);px[o+3]=(byte)Math.Round(255*a);sum+=a;most=Math.Max(most,px[o+3]);
+  }
+  Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dst))!);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,px,w*4)));
+  using(var fs=new FileStream(dst,FileMode.CreateNew,FileAccess.Write))enc.Save(fs);
+  return new{Key=item.GetProperty("key").GetString(),Size=new[]{w,h},MeanCover=Math.Round(sum/(w*h),4),MostCover=most,PixelSha256=Sha(px),Dst=dst,Sha256=Sha(File.ReadAllBytes(dst))};
+ }
  // ---- compare a written mask (or any gray PNG) with a reference PNG on decoded Gray8 pixels
  static object Gray(JsonElement item)
  {
@@ -163,12 +199,12 @@ static class Program
  [STAThread]
  static int Main(string[] args)
  {
-  if(args.Length!=3||args[0] is not("match" or "alpha" or "mask" or "gray" or "normal")){Console.Error.WriteLine("usage: TexTool match|alpha|mask|gray|normal <job.json> <new-report.json>");return 2;}
+  if(args.Length!=3||args[0] is not("match" or "alpha" or "mask" or "gray" or "normal" or "mark")){Console.Error.WriteLine("usage: TexTool match|alpha|mask|gray|normal|mark <job.json> <new-report.json>");return 2;}
   if(File.Exists(args[2])){Console.Error.WriteLine("report exists; refusing");return 2;}
   using var job=JsonDocument.Parse(File.ReadAllBytes(args[1]));var items=job.RootElement.GetProperty("items").EnumerateArray().ToArray();var results=new object[items.Length];var errors=0;
   Parallel.For(0,items.Length,new ParallelOptions{MaxDegreeOfParallelism=Math.Max(1,Environment.ProcessorCount/2)},i=>
   {
-   try{results[i]=args[0] switch{"match"=>Match(items[i]),"alpha"=>Alpha(items[i]),"mask"=>Mask(items[i]),"normal"=>Normal(items[i]),_=>Gray(items[i])};}
+   try{results[i]=args[0] switch{"match"=>Match(items[i]),"alpha"=>Alpha(items[i]),"mask"=>Mask(items[i]),"normal"=>Normal(items[i]),"mark"=>Mark(items[i]),_=>Gray(items[i])};}
    catch(Exception e){Interlocked.Increment(ref errors);results[i]=new{Key=items[i].TryGetProperty("key",out var k)?k.GetString():null,Status="error",Error=e.GetBaseException().Message};}
   });
   var tmp=args[2]+".partial";File.WriteAllText(tmp,JsonSerializer.Serialize(new{Schema="mapkit-textool/1",Command=args[0],Items=results.Length,Errors=errors,Results=results},new JsonSerializerOptions{WriteIndented=true}));File.Move(tmp,args[2]);

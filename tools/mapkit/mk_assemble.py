@@ -25,6 +25,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 
+import mk_decals
 import mk_far
 from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, plain_path, read_json, sha256, write_json
 from mk_engine import library_entries
@@ -567,10 +568,12 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         if path not in dims:
             with open(path, 'rb') as f:
                 dims[path] = png_info(f.read(1 << 16))[:2]
+    marks = mk_decals.ready(out) if product == 'world' else None
+    mark_pixels = mk_decals.pixels(marks)
     caps = [c for c in (1024, 768, 512, 384, 320, 256, 192, 128) if c <= cap_max]
     chosen = None
     for cap in caps:
-        total = sum(app_pixels(*scaled(*dims[r['texture']['path']], cap)) for r in textured.values())
+        total = mark_pixels + sum(app_pixels(*scaled(*dims[r['texture']['path']], cap)) for r in textured.values())
         if total <= PIXEL_TARGET:
             chosen = (cap, total)
             break
@@ -761,18 +764,23 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                                    instance_index=p['instance_index'], variant_id=p['variant_id'], mesh=p['mesh'], materials=p['materials'],
                                    map_build_data_ids=p.get('map_build_data_ids'), lightmap_coordinate_index=p.get('lightmap_coordinate_index'),
                                    detail_mode=p.get('detail_mode'), world_origin_ue_cm=[world[0][3], world[1][3], world[2][3]]))
+    mark_rows, marks_left = mk_decals.add(w, marks, placements_out, lm_floats, lm_index)
+    leaves += len(mark_rows)
+    triangles += sum(r['triangles'] for r in mark_rows)
+    static_placements = len(placements_out)
+    placements_out += mark_rows
     if unlit_used:
         w.doc['extensionsUsed'] = ['KHR_materials_unlit']
     levels = sorted({p['level'] for p in usable})
     name = display or code
-    note = (f'{name} ({code}) {product}: {len(placements_out)} static mesh placements from {len(levels)} levels of {map_path}. '
+    note = (f'{name} ({code}) {product}: {static_placements} static mesh placements from {len(levels)} levels of {map_path}. '
             f'Decoded LOD0 static meshes with base-colour approximations (diffuse capped at {cap} px). Native shaders, lightmaps, '
             'sky, fog, VFX and non-mesh actors are absent. Built offline by mapkit; not native pixel parity.')
     if len(note) > 512:
         note = note[:509] + '...'
     asset['extras'] = OrderedDict(mvmScopeNote=note, StaticSnapshot=True, PartialScene=True, FullMapVerified=False, WorldGeometryStatic=True,
                                   NativeMaterialParity=False, SourceMap=map_path, SourceMapCode=code, MapDisplayName=name, Product=product,
-                                  SourceStaticArtLevels=len(levels), SourceMeshPlacements=len(placements_out),
+                                  SourceStaticArtLevels=len(levels), SourceMeshPlacements=static_placements,
                                   SourceMaterialVariants=len(material_rows), DiffuseTextureCap=cap, CensusSha256=census_sha, PlanSha256=plan_sha,
                                   Mapkit='tools/mapkit (map-agnostic pipeline)')
     data, json_len = w.encode()
@@ -790,7 +798,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         'SourceLightmaps Uv + Meshes; Atlas/Nodes/Coefficients come from the BuiltData stage.',
         Uv=dict(File=uv_path.name, Sha256=sha256(uv_path), Floats=len(lm_floats)), Meshes=lm_index))
     summary = OrderedDict(product=product, glb=str(glb_path), sha256=scene_sha, bytes=len(data), json_bytes=json_len,
-                          nodes=len(w.doc['nodes']), placements=len(placements_out), meshes=len(w.doc['meshes']),
+                          nodes=len(w.doc['nodes']), placements=static_placements, marks=dict(drawn=len({r['mark'] for r in mark_rows}), pieces=len(mark_rows), left_out=marks_left), meshes=len(w.doc['meshes']),
                           source_meshes=len(sources), materials=len(w.doc['materials']), images=len(w.doc.get('images', [])),
                           leaves=leaves, triangles=triangles, texture_cap=cap, app_pixels=pixel_total,
                           bounds_ue_cm=[bounds_min, bounds_max], max_basis_error_cm=max(basis_errors) if basis_errors else None,
@@ -802,7 +810,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                                        json_bytes=dict(value=json_len, app_cap=APP_JSON_BYTES, fits=json_len <= APP_JSON_BYTES),
                                        positions=dict(value=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)), app_cap=1_000_000,
                                                       fits=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)) <= 1_000_000)),
-                          engine_shape_placements=sum(1 for p in placements_out if index['glb'][logical(p['mesh']).lower()].get('engine_shape')),
+                          engine_shape_placements=sum(1 for p in placements_out[:static_placements] if index['glb'][logical(p['mesh']).lower()].get('engine_shape')),
                           engine_shape_library=index.get('engine_shapes'),
                           lightmap_uv_floats=len(lm_floats), material_status=dict(Counter(r['status'] for r in material_rows)),
                           alpha_modes=dict(Counter(r['alpha_mode'] for r in material_rows)), untextured_materials=sum(1 for r in material_rows if not r['texture']))

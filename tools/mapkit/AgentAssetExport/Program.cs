@@ -344,8 +344,10 @@ internal static class Adapter
         material.GetParams(parameters, EMaterialDepth.TopLayerOnly);
         if (item.Inherited) AddInherited(parameters, material);
         var textures = parameters.Textures.ToDictionary(pair => pair.Key, pair => pair.Value.GetPathName());
-        // Same payload shape as the bundle's JsonMaterialFormat, without its automatic texture fan-out.
-        File.WriteAllText(Destination(output, "export/" + item.Path[..^7] + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new { Textures = textures, Parameters = parameters }, Newtonsoft.Json.Formatting.Indented));
+        // Whether the game reads a picture's colours as sRGB: a mask read that way covers less than its stored numbers say.
+        var srgb = parameters.Textures.Where(pair => pair.Value is UTexture).ToDictionary(pair => pair.Key, pair => ((UTexture)pair.Value).SRGB);
+        // The payload shape of the bundle's JsonMaterialFormat and that list, without its automatic texture fan-out.
+        File.WriteAllText(Destination(output, "export/" + item.Path[..^7] + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new { Textures = textures, Parameters = parameters, TextureSrgb = srgb }, Newtonsoft.Json.Formatting.Indented));
         if (!item.Textures) return;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var texture in parameters.Textures.Values.OfType<UTexture>())

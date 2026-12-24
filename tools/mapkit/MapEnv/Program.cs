@@ -9,6 +9,7 @@
 //  - no game launch, process memory, network (OnDemandOptions=null), keys or installs; output stays private and local
 // Usage: MapEnv <bundle> <paks> <usmap> <levels.json> <new-output-dir>
 //  levels.json (schema mapkit-env-levels/1): {"map":"/Game/Maps/Rook/Rook","levels":["ShooterGame/Content/Maps/Rook/Rook.umap",...]}
+//  With "classes":["DecalComponent"] only those are listed, each with its material, size and order; no component file is written then.
 // For each level L.umap, every export whose class is environment-related (see EnvClass) is written as CUE4Parse's Newtonsoft
 // JSON of the cooked object, exactly as MapBuiltData writes light components (the Pearl dump of that format is byte-identical
 // to the app's source-lighting files):
@@ -34,6 +35,7 @@ using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Component;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Versions;
 
@@ -72,6 +74,24 @@ static class Env
  static bool EnvClass(string type)=>type.EndsWith("LightComponent",StringComparison.Ordinal)||type is "ExponentialHeightFogComponent" or "AtmosphericFogComponent" or
   "SkyAtmosphereComponent" or "VolumetricCloudComponent" or "PostProcessVolume" or "PostProcessComponent" or "SphereReflectionCaptureComponent" or
   "BoxReflectionCaptureComponent" or "PlaneReflectionCaptureComponent" or "LightmassImportanceVolume" or "PrecomputedVisibilityVolume";
+ // A request may name the classes it wants instead; a decal then carries what draws it, with what its template sets where it sets nothing.
+ static readonly string[] Askable=["DecalComponent"];
+ static T? Set<T>(UObject obj,string name) where T:class
+ {
+  UObject? at=obj;for(var depth=0;at!=null&&depth<8;depth++){if(at.Properties.FirstOrDefault(p=>p.Name.Text==name)?.Tag?.GenericValue is T value)return value;try{at=at.Template?.Load();}catch{return null;}}
+  return null;
+ }
+ static object? Set(UObject obj,string name)
+ {
+  UObject? at=obj;for(var depth=0;at!=null&&depth<8;depth++){if(Scalar(at.Properties.FirstOrDefault(p=>p.Name.Text==name)?.Tag) is { } value)return value;try{at=at.Template?.Load();}catch{return null;}}
+  return null;
+ }
+ static object Decal(UObject obj)
+ {
+  var size=Set<FScriptStruct>(obj,"DecalSize")?.StructType is FVector v?v:new FVector(128,256,256);var colour=Set<FScriptStruct>(obj,"DecalColor")?.StructType is FLinearColor c?new[]{c.R,c.G,c.B,c.A}:null;
+  return new{Material=PackageOf(Set<FPackageIndex>(obj,"DecalMaterial")?.ResolvedObject?.GetPathName()),SizeUECm=new[]{size.X,size.Y,size.Z},Colour=colour,
+   SortOrder=Set(obj,"SortOrder"),FadeScreenSize=Set(obj,"FadeScreenSize"),FadeDuration=Set(obj,"FadeDuration"),Visible=Set(obj,"bVisible"),HiddenInGame=Set(obj,"bHiddenInGame"),DetailMode=Set(obj,"DetailMode")};
+ }
  static string Sha(string path){using var s=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();}
  static string Sha(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
  static bool ValorantRunning()=>NativeSafety.GameRunning();
@@ -127,13 +147,14 @@ static class Env
   if(ValorantRunning()){Console.Error.WriteLine("REFUSED: a VALORANT process is running");return 3;}
   if(!NativeSafety.OutputAllowed(Output,paks,Program.Bundle))
   {Console.Error.WriteLine("REFUSED: output must be outside the game install and tool bundle, without reparse points");return 4;}
-  string map;string[] levels;
+  string map;string[] levels;string[]? only=null;
   try
   {
    using var doc=JsonDocument.Parse(File.ReadAllText(levelsPath));var root=doc.RootElement;
    if(root.GetProperty("schema").GetString()!="mapkit-env-levels/1")throw new InvalidDataException("schema must be mapkit-env-levels/1");
    map=root.GetProperty("map").GetString()??"";levels=root.GetProperty("levels").EnumerateArray().Select(x=>x.GetString()??"").ToArray();
    if(!Regex.IsMatch(map,@"^/Game/[A-Za-z0-9_/]+$")||levels.Length==0||levels.Length>256||levels.Any(l=>!Regex.IsMatch(l,@"^ShooterGame/Content/[A-Za-z0-9_/]+\.umap$")))throw new InvalidDataException("bad map or level list");
+   if(root.TryGetProperty("classes",out var asked)){only=asked.EnumerateArray().Select(x=>x.GetString()??"").ToArray();if(only.Length==0||only.Any(c=>!Askable.Contains(c)))throw new InvalidDataException("bad class list");}
   }
   catch(Exception e){Console.Error.WriteLine("Invalid levels file: "+e.Message);return 2;}
   if(!Directory.Exists(paks)||!File.Exists(mappingPath)){Console.Error.WriteLine("Missing input");return 2;}
@@ -176,7 +197,7 @@ static class Env
       for(var exportIndex=0;exportIndex<pkg.ExportMapLength;exportIndex++)
       {
        var type=PackageExports.ClassName(pkg,exportIndex)??PackageExports.Read(pkg,exportIndex).ExportType;classes[type]=classes.GetValueOrDefault(type)+1;
-       if(!EnvClass(type))continue;
+       if(only is null?!EnvClass(type):!only.Contains(type))continue;
        var obj=PackageExports.Read(pkg,exportIndex);
        string? owner=null;UObject? ownerObj=null;try{owner=obj.Outer?.Name.ToString();ownerObj=obj.Outer?.Load();}catch{}
        object? transform=null;string? transformError=null;
@@ -186,6 +207,7 @@ static class Env
         catch(Exception e){transformError=e.GetBaseException().Message;}
        }
        else transformError="not a scene component: "+obj.GetType().Name;
+       if(only!=null){found.Add(new{Class=type,ExportIndex=exportIndex,Owner=owner,OwnerClass=ownerObj?.ExportType,OwnerFlags=Scalars(ownerObj),Export=obj.Name,Transform=transform,TransformError=transformError,Decal=Decal(obj)});components++;continue;}
        var w=WriteText($"components/{levelStem}--{Safe(owner??"none")}--{Safe(obj.Name)}.json",Newtonsoft.Json.JsonConvert.SerializeObject(obj,Newtonsoft.Json.Formatting.Indented));
        if(type=="SkyLightComponent"&&PackageOf(obj.GetOrDefault<FPackageIndex?>("Cubemap")?.ResolvedObject?.GetPathName()) is { } cube)
        {if(!cubemapRefs.TryGetValue(cube,out var list))cubemapRefs[cube]=list=[];list.Add($"{levelStem}:{owner}");}

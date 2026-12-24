@@ -174,6 +174,17 @@ def main(argv=None):
     if args.stage in ('export', 'run'):
         if not export(out, args.only, args.max_jobs) and args.stage == 'run':
             raise SystemExit('export incomplete; rerun the same command to resume')
+    if args.stage in ('marks', 'run'):
+        from mk_decals import marks
+        progress('Preparing wall marks and signs')
+        try:
+            marks(out, args.map)
+        except Stopped:
+            raise
+        except (SystemExit, OSError, ValueError, KeyError, TypeError) as error:
+            if args.stage == 'marks':
+                raise
+            log('The map is made without its wall marks:', error)
     if args.stage in ('assemble', 'run'):
         progress('Putting the map together')
         from mk_assemble import assemble

@@ -46,7 +46,7 @@ class Resume(unittest.TestCase):
     def test_what_was_built_from_a_changed_part_is_made_again(self):
         self.finish(code())
         keep_what_still_fits(self.out, code(scene='two'))
-        self.assertEqual(self.kept(), {'census', 'plan', 'export', 'engine', 'builtdata', 'envdump', 'env'})
+        self.assertEqual(self.kept(), {'census', 'plan', 'export', 'engine', 'marks', 'builtdata', 'envdump', 'env'})
 
     def test_a_new_listing_keeps_the_exported_files_only(self):
         self.finish(code())

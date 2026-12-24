@@ -47,6 +47,15 @@ def level_actors(census, code):
     return actors, {k: sorted(v) for k, v in sorted(unread.items())}
 
 
+def still_missing(counted, evidence):
+    """The counted things without the wall marks the finished scene does show, and those the game itself hides."""
+    drawn = read_json(evidence)['summary'].get('marks') if evidence.is_file() else None
+    if drawn and drawn['drawn']:
+        lost = sum(n for why, n in drawn['left_out'].items() if why != 'not shown')
+        counted = {k: v for k, v in {**counted, 'decals': lost}.items() if v}
+    return counted
+
+
 def level_rows(components, meshes):
     """(pivot, yaw, size, scene rows): the actor's parts relative to where it stands, so the app lights it there. A breakable stands where its
     whole mesh stands (the place a replay names), as large as that is; anything else in the middle of its parts, unturned."""
@@ -124,7 +133,7 @@ def objects(out, map_path):
                 problems.append(f'{name}: {error}')
         if built[product]:
             listed.append(dict(entry, file=file, sha256=built[product]))
-    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed, not_read=sorted(n for names in unread.values() for n in names), left_out=left_out(census, code)))
+    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed, not_read=sorted(n for names in unread.values() for n in names), left_out=still_missing(left_out(census, code), out / 'scene' / f'{code.lower()}-world.evidence.json')))
     # ---- read the products back
     checks = [dict(name='every object is built', passed=len(listed) == len(plan) or bool(problems)), dict(name='the list names this map', passed=read_json(pack / 'objects.json')['codename'] == code)]
     for file, digest in sorted({(o['file'], o['sha256']) for o in listed}):

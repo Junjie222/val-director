@@ -150,7 +150,7 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
     nodes = doc['nodes']
     roots = doc['scenes'][doc.get('scene', 0)]['nodes']
     check(results, 'flat scene: every node is a root mesh leaf with a matrix', len(roots) == len(nodes) and all('mesh' in n and 'matrix' in n and not n.get('children') for n in nodes))
-    triangles, leaves, worst, missing, positions = 0, 0, 0.0, 0, 0.0
+    triangles, leaves, worst, missing, positions, marks = 0, 0, 0.0, 0, 0.0, 0
     vista_positions = 0.0
     base_meshes = meshes_by_name(doc)
     baked_pairs, baked_failures, baked_checks = set(), [], {}
@@ -162,6 +162,10 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
         p = placements.get(key)
         if p is None or not p['include'] or p['variant_id'] != e.get('mvmVariantId'):
             missing += 1
+            continue
+        if e.get('mvmMark'):  # a wall mark was cut from the surface it names and lies where it was cut (mk_decals)
+            marks += 1
+            leaves += len(prims)
             continue
         world, _ = placement_matrix(p)
         mesh_world = mesh_placement_matrix(world, mesh_origin(n))
@@ -194,8 +198,8 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
     included = sum(1 for p in placements.values() if p['include'] and p['cls'] == 'art')
     skipped = sum(evidence['summary']['skipped_placements'].values())
     check(results, 'every node maps to an included plan placement with the same variant', missing == 0, missing)
-    check(results, 'node count = included placements - skipped (no export/all primitives skipped)', len(nodes) == included - skipped,
-          dict(nodes=len(nodes), included=included, skipped=evidence['summary']['skipped_placements']))
+    check(results, 'node count = included placements - skipped (no export/all primitives skipped)', len(nodes) - marks == included - skipped,
+          dict(nodes=len(nodes), marks=marks, included=included, skipped=evidence['summary']['skipped_placements']))
     check(results, 'node matrices reproduce the census transforms (<= 0.02 cm on 1 m basis points)', worst <= 0.02, worst)
     check(results, 'placed positions within +-1e6 cm (app bound)', positions <= WORLD_COORDINATE_LIMIT_CM, positions)
     if authorization:
