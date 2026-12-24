@@ -184,6 +184,12 @@ static class MatchGaps
  {
   var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
  }
+ // Effects the game shows on the screen of the player who has them (a rewind, a boost, being caught), by container and how often they were recorded.
+ internal static IEnumerable<MatchGap> ForScreens(IReadOnlyDictionary<string,int> left)
+ {
+  if(left.Count==0)yield break;var names=left.Keys.GroupBy(c=>EffectSets.CodeOf(c)??"").Select(g=>g.Key.Length==0||g.Key.StartsWith('_')?"shared":AgentDisplayNames.Name(g.Key)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+  yield return new(Abilities,"effects on the player's own screen",GapMark.Missing,string.Join(", ",names)+": what these abilities put around the view in first person cannot be redrawn by this app, so at most small sparks are shown.");
+ }
  // The replay also records when each effect on a thrown or placed thing began and ended; so far those follow the thing itself.
  internal static IEnumerable<MatchGap> ForEffectTimes(PackLayer? recorded)
  {
@@ -200,7 +206,7 @@ static class MatchGaps
  {
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
-  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
+  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForScreens(NativeVfxScene.ScreenEffectsLeftOut(NativeVfx.LoadBundled(),NativeVfx.LoadBundled().RecordedEffects)));Try(()=>ForEffectTimes(pack.WorldEffects));}
   Try(SpikeHands);Try(()=>Chamber(match));
   string? aim=null;var pictures=false;try{aim=PresentationBindings.AimNote();pictures=PovRigAnimation.LoadBundled().HasScopePictures;}catch(Exception e)when(LayerRows.Unreadable(e)){}
   return [..WithAim(all,aim,pictures)];
