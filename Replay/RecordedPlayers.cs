@@ -51,8 +51,9 @@ sealed partial class RecordedPlayers
  readonly Dictionary<string,Clip> clips=new(StringComparer.Ordinal);readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<(string Family,bool Crouched,bool Positive),Clip> aimClips=[];readonly Clip[] clipIndex;readonly string[] coreNames;readonly int[] coreParents;readonly bool[] upperBones;readonly Trs[] coreBind;readonly float[] clipData;readonly BodyMotion motion;readonly MatchKill[][] deaths;readonly ShotEvents shots;
  static readonly ReplayCache<RecordedPlayers> bundled=new();
  static readonly ReplayCache<IReadOnlyList<RecordedAbilityEffects.Effect>> chamberBodyEffects=new();
- internal const int PoseCacheLimitPerAgent=12;
- internal const int ActionGunCacheLimit=240;
+ // A playing match never comes back to a past moment, and one posed body is over two MB: only what one frame and its neighbours need is kept.
+ internal const int PoseCacheLimitPerAgent=4;
+ internal const int ActionGunCacheLimit=24;
  internal const int CosmeticCacheLimit=12;
  internal const double CrouchCapsuleReductionCm=20;
  internal const long DeathLifetimeMs=8000,DeathFadeMs=2000;

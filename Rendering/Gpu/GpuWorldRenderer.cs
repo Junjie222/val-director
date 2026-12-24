@@ -1553,7 +1553,7 @@ SourceLighting.Light? sourceLight;
  }
  // Checks only: false draws a mirrored wrapper without the winding fix and outside the mesh cache (the control of --verify-pov-feel).
  internal static bool ViewmodelWindingFix{get;set;}=true;readonly List<GpuMesh> uncachedViewmodel=[];
- const int ViewmodelCacheLimit=192;readonly Dictionary<Model3D,List<GpuMesh>> viewmodelCache=new(ReferenceEqualityComparer.Instance);readonly LinkedList<Model3D> viewmodelOrder=new();
+ const int ViewmodelCacheLimit=16;/* as PovRigAnimation.PoseCacheLimit: an older pose is a new model anyway, and each held one costs several MB twice */readonly Dictionary<Model3D,List<GpuMesh>> viewmodelCache=new(ReferenceEqualityComparer.Instance);readonly LinkedList<Model3D> viewmodelOrder=new();
  // Clears depth for the gun and draws it with its own near-field projection; false when there was nothing to draw (depth untouched).
  public bool DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
  {
