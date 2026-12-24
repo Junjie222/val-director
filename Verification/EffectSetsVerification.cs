@@ -68,6 +68,9 @@ public static class EffectSetsVerification
    var fuse=new NativeVfx([new EffectSets.Source(folder,"fuse.json",Fuse(folder,out var pull,out var ring,out var patch),"Testagent",made)]);string? Left(string path,long life=1305)=>NativeVfxScene.WhyNotDrawn(fuse,data,data.WorldObjects[0] with{ClassPath=path,StartMs=0,EndMsExclusive=life});
    Require(Left(pull) is null&&Left(pull,500)=="not_translated"&&Left(ring)=="not_translated"&&Left(patch)=="not_translated","What the class shows but this app cannot draw is told apart from a class that shows nothing");
    Require(Left(ring+"Burst") is null&&Left(patch+"Burst")=="not_translated","A ground patch of which only the burst can be drawn is not counted as drawn");
+   string? Kept(double x,double z)=>NativeVfxScene.WhyNotDrawn(fuse,data,data.WorldObjects[0] with{ClassPath=ring+"Burst",LocationCm=new(x,0,z)});
+   Require(Kept(0,-10000)=="not_translated"&&Kept(50000,-50000) is null&&Kept(0,-500) is null,"An object the game keeps far under the map until it bends it into place is not drawn there");
+   Sheets(fuse,Require);
    string raw=dot.GetRawText();bool Mixed(string from,string to)=>NativeVfx.Misassigned(Json(raw.Replace(from,to,StringComparison.Ordinal)));
    Require(!NativeVfx.Misassigned(dot)&&Mixed("\"ParticleModuleSpawn\"","\"ParticleModuleSizeMultiplyLife\"")&&Mixed("\"ParticleModuleRequired\"","\"ParticleModuleParameterDynamic\"")&&Mixed("\"ParticleModuleLifetime\"","\"ParticleLODLevel\"")&&Mixed("\"typedata\":null","\"typedata\":{\"type\":\"ParticleModuleSubUV\"}"),"An effect whose emitters hold each other's parts is not drawn");
    bool Built(string name,string? type)=>NativeVfxScene.Shows(fuse,new(Class("Testagent",name),[],new Dictionary<string,double>(),default,[],new Dictionary<string,string>()){Other=type is null?[]:[new("Volume",type,[])]});
@@ -112,6 +115,21 @@ public static class EffectSetsVerification
   var root=System.Text.Json.Nodes.JsonNode.Parse(Effects([..row.Select(r=>(r.Key,r.Value))]))!.AsObject();var spawners=new[]{new{component="Puff",type="ParticleSystemComponent",ally=Puff,enemy=Puff}};
   root["fxc_spawns"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{[windup]=new{spawners},[explode]=new{spawners}});var json=JsonSerializer.SerializeToUtf8Bytes(root);File.WriteAllBytes(Path.Combine(folder,"fuse.json"),json);return Sha(json);
  }
+ // A material that plays its own picture sheet: the right picture, or nothing, never the whole sheet.
+ static void Sheets(NativeVfx vfx,Action<bool,string> require)
+ {
+  var dotted=vfx.System(Puff)!.Emitters[0];NativeVfx.Emitter Feeds(string name,string kind="sprite")=>dotted with{Kind=kind,Modules=[Json("""{"type":"ParticleModuleParameterDynamic","properties":{"DynamicParams":[{"ParamName":"NAME"}]}}""".Replace("NAME",name,StringComparison.Ordinal))]};
+  NativeVfx.Surface Sheet(string picture,int columns)=>new("made","/Test/M_Sheet","translucent","unlit",1,1,[255,255,255,255],1,1,new(1,1,1),false,"__referenced__"+picture){FlipColumns=columns,FlipRows=columns};
+  NativeVfx.Particle Shown(NativeVfx.Surface sheet,string name,double value)=>new(dotted,sheet,default,default,default,new(1,1,1),1,1,1,1,0,1,1,0,0,0,default,"PSA_Square","",0,0,0,1,2,1,[(name,value)]);
+  var played=NativeVfxScene.AuditFlipbook(vfx,Shown(Sheet("Made_Flares",4),"Anim Phase",.5));require(played is{Columns:4,Rows:4,Frame:8},"A sheet with a known layout shows the picture its phase asks for");
+  require(NativeVfxScene.UnlaidFlipbook(Shown(Sheet("Made_4x4",0),"Anim Phase",.5))&&!NativeVfxScene.UnlaidFlipbook(Shown(Sheet("Made_4x4",0),"Glow",.5))&&!NativeVfxScene.UnlaidFlipbook(Shown(Sheet("Made_Ring",0),"Anim Phase",.5)),"A sheet known only by its name is not shown whole");
+  require(vfx.GraphFlipbook(Feeds("RandomChannel"),Sheet("Made_Flares",4))&&!vfx.GraphFlipbook(Feeds("Anim Phase"),Sheet("Made_Flares",4))&&vfx.GraphFlipbook(Feeds("AnimPhase","mesh"),Sheet("Made_Flipbook",0))&&!vfx.GraphFlipbook(Feeds("AnimPhase"),Sheet("Made_Flipbook",0)),"A sheet with a picture in each colour channel, or spread over a mesh, is not drawn");
+  string? Picture(string picked,params (string,string)[] pictures)=>NativeVfx.SheetPicture(picked,pictures,4,4);
+  require(Picture("Emissive",("Emissive","Made_Soft"),("Texture","Made_TrailFB"),("Parent","Made_Poof_4x4_Blur"))=="Texture"&&Picture("Emissive",("Emissive","Made_Soft"),("Parent","Made_Poof_4x4_Blur"))=="Parent"&&Picture("Emissive",("Emissive","Made_Puff_4x3a"),("Parent","Made_Poof_4x4")) is null&&Picture("Emissive",("Emissive","Made_Soft"),("Parent","Made_Flash_1x4")) is null&&Picture("Emissive",("Emissive","Made_White"),("Alpha_Base","Made_Ring_4x4")) is null,"A picture that is cut into a grid is the sheet, not the soft square laid over it");
+  NativeVfx.Surface Card(string blend,Func<int,int,int> light,int sheet=0)=>new("card"+Guid.NewGuid(),"/Test/M_Card","EBlendMode::"+blend,"",32,32,[..Enumerable.Range(0,32*32).SelectMany(i=>new[]{(byte)255,(byte)255,(byte)255,(byte)light(i%32,i/32)})],1,1,new(1,1,1),false,"Made"){FlipColumns=sheet,FlipRows=sheet};
+  int Corner(NativeVfx.Surface s)=>vfx.SoftCard(s).Bgra[3];int Middle(NativeVfx.Surface s){var c=vfx.SoftCard(s);return c.Bgra[(c.Height/2*c.Width+c.Width/2)*4+3];}var noise=Card("BLEND_Translucent",(x,y)=>120+(x*7+y*5)%60);var dot=Card("BLEND_Translucent",(x,y)=>Math.Max(0,255-20*(int)Math.Sqrt((x-16)*(x-16)+(y-16)*(y-16))));var ramp=Card("BLEND_Translucent",(_,y)=>y*8);
+  require(Corner(noise)==0&&Middle(noise)>100&&ReferenceEquals(vfx.SoftCard(dot),dot)&&ReferenceEquals(vfx.SoftCard(ramp),ramp)&&Corner(Card("BLEND_Masked",(_,_)=>200))==200&&Corner(Card("BLEND_Translucent",(_,_)=>200,4))==200,"A card whose picture has no shape of its own fades out round instead of being a hard square");
+ }
  // Two agents with one ability each. Every clip is two frames of one bone, filled with the ability's own number.
  static void Arms(string folder,string set,string plainSet,Action<bool,string> require)
  {
@@ -149,6 +167,13 @@ public static class EffectSetsVerification
    var part=new NativeVfxScene.Part(new float[36],[0,1,2],new("made up","made up","BLEND_Translucent","MSM_Unlit",1,1,[90,86,84,255],0,1,new(1,1,1),false,""),new(5,5,5),1,false,false,"particle","/Game/Characters/Vampire/Made/Up",0);
    require(!GpuWorldRenderer.RasterOnly(part)&&!GpuWorldRenderer.UsesHdrCoverage(part),"A traced frame of a match without an effect set asks for none");
   }finally{Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",off);}
+  // Brimstone's smoke: its solid ball has a look of its own, the see-through layers over it are left out, other agents' materials are not touched.
+  object Bomb(string parent,string blend)=>new{chain=new[]{new{path="/Test/"+parent+"_Inst"},new{path="/Test/"+parent}},blend="EBlendMode::"+blend,shading="EMaterialShadingModel::MSM_Unlit",scalars=new Dictionary<string,double>{["EmissiveA_Power"]=2},textures=new{}};
+  var bombs=JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-native-vfx-1",materials=new Dictionary<string,object>{["shell"]=Bomb("SmokeBomb","BLEND_Opaque"),["end"]=Bomb("SmokeBomb_Dissipation_MAT","BLEND_Masked"),["copy"]=Bomb("SmokeBomb_Dissipation_MAT","BLEND_Translucent"),["inside"]=Bomb("SmokeBomb_Interior_MAT","BLEND_Masked"),["lines"]=Bomb("SmokeBomb_b_Trans_AllInOne_MAT","BLEND_Translucent"),["other"]=Bomb("SmokeBombPoof","BLEND_Translucent")},meshes=new{},particles=new{},actors=new{}});
+  File.WriteAllBytes(Path.Combine(at,"bombs.json"),bombs);var bomb=new NativeVfx([new EffectSets.Source(at,"bombs.json",Sha(bombs),"Newagent",Version("13.11"))]);int Family(string m)=>bomb.SmokeLookFor(m)?.Family??0;
+  require(Family("shell")==10&&Family("end")==10&&Family("inside")==11&&Family("copy")==0&&Family("lines")==0&&Family("other")==0&&bomb.SmokeLookFor("shell") is{Shell:true,Dynamic:null} solid&&solid.Params[15]==2&&bomb.SmokeLayerLeftOut("copy")&&bomb.SmokeLayerLeftOut("lines")&&!bomb.SmokeLayerLeftOut("shell")&&!bomb.SmokeLayerLeftOut("other"),"Brimstone's smoke has its own look, and layers that cannot be read are left out");
+  bool Gone(string name)=>NativeVfxScene.OmenLayerLeftOut("/Game/Characters/Wraith/S0/VFX/Materials/"+name);
+  require(Gone("Dome_Overlay")&&!Gone("Dome_Inner")&&!Gone("Dome_outter")&&!Gone("radial_anim")&&!NativeVfxScene.OmenLayerLeftOut("/Game/Characters/Other/S0/VFX/Materials/Dome_Overlay"),"Omen's smoke is a ball: the see-through layer with a tall neck is left out");
   // The game renamed the property of the lasting effect, and a smoke can have another structure than the shared one.
   string renamed=Class("Newagent","GameObject_Newagent_Q_NewSmoke"),unlike=Class("Newagent","GameObject_Newagent_4_Smoke"),omen="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
   var later=Effects((renamed,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(unlike,Puffs()),(omen,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(loop,new{spawners}));File.WriteAllBytes(Path.Combine(at,"later.json"),later);

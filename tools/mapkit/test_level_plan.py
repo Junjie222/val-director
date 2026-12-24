@@ -1,6 +1,6 @@
 import unittest
 
-from mk_plan import classify_level, classify_levels
+from mk_plan import classify_component, classify_level, classify_levels, is_stray_scenery
 
 MESH = 'ShooterGame/Content/Meshes/Crate.uasset'
 
@@ -47,6 +47,44 @@ class LevelPlanTests(unittest.TestCase):
         self.assertEqual(self.included(levels, placed), {'Art_Mid': 'art', 'Lighting': 'lighting'})
         levels[1]['StreamingClass'] = 'LevelStreamingAlwaysLoaded'
         self.assertEqual(self.included(levels, placed), {'Art_Mid': 'art', 'Lighting': 'lighting'})
+
+    def test_scenery_named_barrier_is_kept_and_gameplay_barriers_are_not(self):
+        def kept(owner, owner_class, **more):
+            return classify_component(dict(Owner=owner, OwnerClass=owner_class, Mesh=MESH, Flags={}, OwnerFlags={}, **more), 'art',
+                                      {MESH: dict(Triangles=100, Sections=[dict(MaterialIndex=0)])})[1]
+        self.assertTrue(kept('Wall_2_SpawnBarrierB', 'StaticMeshActor'))
+        self.assertTrue(kept('Barrier_1_Concrete', 'Actor', InstanceCount=3))
+        for owner, owner_class in (('Wall', 'SpawnBarrier_C'), ('Wall', 'RGM_LaneBarrier_C'), ('Wall', 'SoundBarrier_C'),
+                                   ('CanyonNavmeshTarget_0', 'StaticMeshActor'), ('BP_BlockingVolume5', 'StaticMeshActor')):
+            self.assertFalse(kept(owner, owner_class), (owner, owner_class))
+
+    def test_wall_named_blocker_is_kept_and_light_blockers_are_not(self):
+        wall = 'ShooterGame/Content/Environment/Canyon/Asset/Shell_5_WallBlocker.uasset'
+        meshes = {m: dict(Triangles=100, Sections=[dict(MaterialIndex=0)]) for m in (wall, MESH)}
+
+        def kept(owner, mesh=wall, level_cls='art', light='1' * 32):
+            return classify_component(dict(Owner=owner, OwnerClass='StaticMeshActor', Mesh=mesh, Flags={}, OwnerFlags={}, MapBuildDataIds=[light]), level_cls, meshes)[1]
+        self.assertTrue(kept('Shell_5_WallBlocker_3'))
+        self.assertFalse(kept('Shell_5_WallBlocker_3', light='0' * 32))
+        self.assertFalse(kept('Shell_5_WallBlocker_3', level_cls='lighting'))
+        self.assertFalse(kept('LightBlocker80'))
+        self.assertFalse(kept('TruckVisBlocker', mesh=MESH))
+
+    def test_scenery_with_baked_light_in_a_gameplay_level_is_found(self):
+        mural, sheet = ('ShooterGame/Content/Environment/Canyon/Asset/Mural.uasset', 'ShooterGame/Content/Environment/Canyon/VFX/Smoke.uasset')
+        meshes = {m: dict(Triangles=2, Sections=[dict(MaterialIndex=0)], Slots=[dict(Index=0, Material='ShooterGame/Content/Environment/Canyon/M.uasset')])
+                  for m in (mural, sheet, MESH)}
+
+        def found(mesh=mural, owner_class='StaticMeshActor', level_cls='non-art', light='1' * 32, **more):
+            return is_stray_scenery(dict(Owner='Mural', OwnerClass=owner_class, Mesh=mesh, Flags={}, OwnerFlags={}, MapBuildDataIds=[light], **more), level_cls, meshes)
+        self.assertTrue(found())
+        self.assertTrue(found(level_cls='vfx'))
+        self.assertFalse(found(mesh=sheet))
+        self.assertFalse(found(mesh=MESH))
+        self.assertFalse(found(owner_class='TimedDoor_C'))
+        self.assertFalse(found(light='0' * 32))
+        self.assertFalse(found(level_cls='reference'))
+        self.assertFalse(found(Overrides=['ShooterGame/Content/VFX/Glow.uasset']))
 
     def test_map_of_which_much_would_be_left_out_is_refused(self):
         levels = [level('Art_Mid'), level('Gameplay')]

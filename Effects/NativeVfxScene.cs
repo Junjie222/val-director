@@ -136,6 +136,7 @@ internal static partial class NativeVfxScene
      at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
     }
    }
+   else if(Parked(o)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"parked_under_the_map",null);continue;}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis=o.OrientationEvidence=="recorded rotation"?"recorded spawn transform":"recorded spawn location/lifecycle; "+o.OrientationEvidence;}
    var ally=Ally(o,frame);
    if(TryAddOmenSmokeZone(parts,vfx,actor,o,age,eye,ally,notes))continue;
@@ -317,6 +318,7 @@ internal static partial class NativeVfxScene
      var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      if(smoke&&DeferredDecal(surface))continue;
      if(smoke&&vfx.SmokeLookFor(named??(overrideMaterial?e.Material:slot??e.Material)) is { } look){AddSmokeMesh(parts,section,world,look,p,surface,center,p.Size.X*scale*MeshRadius(mesh),eye,owner.Source+" / "+system.Path+" / "+e.Name);continue;}
+     if(smoke&&vfx.SmokeLayerLeftOut(named??(overrideMaterial?e.Material:slot??e.Material)))continue;
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle",vfx.Trail(surface.Material) is not null&&p.NamedDynamic is {Length:>0} dynamic?dynamic[0].Value:null);
     }
     Tag(meshFrom,e.Index);continue;
@@ -326,7 +328,7 @@ internal static partial class NativeVfxScene
    if(particleSurface is null)continue;
    var tf=TeamFactor(e,particleSurface);if(vfx.GooColour(e) is {LengthSquared:>0} goo)p=p with{R=Math.Max(p.R,goo.X),G=Math.Max(p.G,goo.Y),B=Math.Max(p.B,goo.Z)};
    var emission=new System.Numerics.Vector3((float)(p.R*particleSurface.Emissive*particleSurface.Tint.X*tf.X),(float)(p.G*particleSurface.Emissive*particleSurface.Tint.Y*tf.Y),(float)(p.B*particleSurface.Emissive*particleSurface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*particleSurface.Opacity,0,1);
-   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):particleSurface;
+   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):NativeVfx.InAuditContext&&!pov&&omitMaterial is null&&p.Columns*p.Rows==1?vfx.SoftCard(particleSurface):particleSurface;
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;

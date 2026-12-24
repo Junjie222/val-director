@@ -30,13 +30,17 @@ $packFields+=' static InstalledSnapshot? installedSnapshot;'
 $assetRoots=Slice $packs ' internal static IEnumerable<string> AssetRoots' ' internal static IEnumerable<string> Roots()'
 $polling=Slice $packs ' // Home polls installed pack metadata' ' static void Discover()'
 $pathClass=Slice $paths 'static class ReplayPreparationPaths' 'static class ReplayPreparationVerification'
+$characters=Get-Content -LiteralPath (Join-Path $sourceRoot 'Characters\PreparedCharacters.cs') -Raw
+$charactersManifest=Slice $characters ' internal const string Manifest' "`n"
 $build=Slice $inventory ' internal static bool IsFullReplayBuild' ' internal static string[]? OptionalReplayBuilds'
 $generated="using System.IO;`nusing System.Text.Json;`nusing System.Security.Cryptography;`nnamespace ValorantMvm;`n"+
  "internal static partial class NativeVfxScene {`n$body`n$failure`n}`n"+
  "static partial class ReplayPacks {`n$packFields`n$assetRoots`n$polling`n}`n"+
+ "static class PreparedCharacters {`n$charactersManifest`n}`n"+
  "static class AutomaticReplayInventory {`n$build`n}`n$pathClass"
 [IO.File]::WriteAllText((Join-Path $outputRoot 'Production.cs'),$generated)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Harness.cs') -Destination (Join-Path $outputRoot 'Harness.cs')
+Copy-Item -LiteralPath (Join-Path $sourceRoot 'App\LinkPaths.cs') -Destination (Join-Path $outputRoot 'LinkPaths.cs')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'Projects\PreparationStorage.cs') -Destination (Join-Path $outputRoot 'PreparationStorage.cs')
 [IO.File]::WriteAllText((Join-Path $outputRoot 'Harness.csproj'),@'
 <Project Sdk="Microsoft.NET.Sdk">

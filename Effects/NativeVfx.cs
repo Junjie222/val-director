@@ -1079,6 +1079,7 @@ internal sealed partial class NativeVfx
    // Parents whose graphs sample a texture the parameters do not name: the texture role is inferred (listed, not general).
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
     color=all.Where(t=>t.Name.EndsWith(texture,StringComparison.Ordinal)).Select(t=>(JsonProperty?)t).FirstOrDefault()??color;
+   if(audit&&color is { } flat&&SheetCut(material) is { } cut&&SheetPicture(flat.Name,own.Concat(all).Select(t=>(t.Name,Text(t.Value,"path")?.Split('/')[^1]??"")),cut.Columns,cut.Rows) is { } sheetName)color=all.First(t=>t.Name==sheetName);
    // audit: a graph whose only colour candidate is a shared alpha-gradient mask (/VFX/Textures/AlphaGradient/; no instance texture
    // parameter names a colour) shapes opacity along graph-driven UVs. On a sprite or mesh particle (Sage's wall skirt Wraith_E_cacoonMask,
    // Gekko's plasma-burst rings Dome_Outter_Mask2 under polar stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc
@@ -1196,7 +1197,7 @@ internal sealed partial class NativeVfx
      if(count>0){b/=count*255;g/=count*255;r/=count*255;for(var i=0;i<px.Length;i+=4){px[i]=(byte)Math.Round(px[i]*b);px[i+1]=(byte)Math.Round(px[i+1]*g);px[i+2]=(byte)Math.Round(px[i+2]*r);}key+="+audit-matcap:"+capFile;}
     }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name){PinnedTexture=pinnedAssets is not null};
-    var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().IndexOf("AnimPhase"):-1;
+    var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().FindIndex(n=>n=="AnimPhase"||audit&&IsPhase(n)):-1;
     if(slot is>=0 and<4&&Field(expression,"functions") is {ValueKind:JsonValueKind.Array} functions&&functions.EnumerateArray().Any(f=>f.ValueKind==JsonValueKind.String&&f.GetString()=="/Engine/Functions/Engine_MaterialFunctions02/Texturing/FlipBook"))
     {
      var exact=Scalar(m,"Columns") is { } cs&&Scalar(m,"Rows") is { } rs?((int Columns,int Rows)?)((int)Math.Round(cs),(int)Math.Round(rs)):null;var grid=exact??SheetGrid(w,h,px);

@@ -28,6 +28,9 @@ static class SweepPlan
   }
   return new([..chosen.OrderBy(m=>m.TimeMs).ThenBy(m=>m.Player)],covered,open);
  }
+ // Which faults get a picture: the worst few of each rule, and only where a picture can show something.
+ internal static HealthFault[] Faults(IEnumerable<HealthFault> rows,int perRule=3,int most=30)=>[..rows.Where(r=>(r.Player>=0||r.Place is not null)&&(r.Severity is "wrong" or "missing"||r.Severity=="needs eyes"&&r.Place is not null)&&!r.Rule.StartsWith("picture-",StringComparison.Ordinal)&&
+  r.Rule is not("body-asset" or "arms-asset" or "gun-asset" or "gun-hold" or "clip" or "skin" or "ability-class" or "ability-part" or "ability-held" or "effect-class")).GroupBy(r=>r.Rule).SelectMany(g=>g.Take(perRule)).Take(most)];
  // Places that lie apart: the first one given, then always the one farthest from all chosen.
  internal static Point3D[] Spots(IReadOnlyList<Point3D> points,int most,double leastApartCm)
  {
@@ -76,19 +79,19 @@ static class MatchHealthSweep
   for(var i=0;i<group.Length;i++){group[i]=Group(cover,i);clean[i]=float.IsFinite(depth[i])&&depth[i]>0?depth[i]:0;}
   return new(w,h,360/Math.PI*Math.Atan(Math.Tan(camera.Fov*Math.PI/360)*h/w),camera.Pitch,all.Beauty??new byte[w*h*4],clean,normals,group);
  }
- // Where a pixel's line of sight meets the height of the feet: inside a place somebody walked there has to be ground.
- internal static Func<int,int,bool> Ground(CameraPose camera,double floorZ,Func<double,double,bool> walked)
+ // Where a pixel's line of sight meets the height of the feet: inside the played area there has to be ground.
+ internal static Func<int,int,bool> Ground(CameraPose camera,double floorZ,Func<double,double,bool> played)
  {
   var (forward,up)=NativeStage.CameraBasis(camera);forward.Normalize();up.Normalize();var right=Vector3D.CrossProduct(forward,up);right.Normalize();var tx=Math.Tan(camera.Fov*Math.PI/360);var ty=tx*Height/Width;
-  return(x,y)=>{var d=forward+right*(tx*(2*(x+.5)/Width-1))+up*(ty*(1-2*(y+.5)/Height));if(d.Z>-1e-3)return false;var t=(floorZ-camera.Z)/d.Z;return t is >0 and <4000&&walked(camera.X+d.X*t,camera.Y+d.Y*t);};
+  return(x,y)=>{var d=forward+right*(tx*(2*(x+.5)/Width-1))+up*(ty*(1-2*(y+.5)/Height));if(d.Z>-1e-3)return false;var t=(floorZ-camera.Z)/d.Z;return t is >0 and <4000&&played(camera.X+d.X*t,camera.Y+d.Y*t);};
  }
- internal static async Task<Result> TakeAsync(GpuReplayViewport gpu,ReplayClip clip,MatchData match,IReadOnlyList<Shot> shots,string folder,HealthLog log,bool flatMap,Func<CameraPose,long,int,Func<int,int,bool>> ground,Func<bool> stop,Action<string> say)
+ internal static async Task<Result> TakeAsync(GpuReplayViewport gpu,ReplayClip clip,MatchData match,IReadOnlyList<Shot> shots,string folder,HealthLog log,bool flatMap,Func<CameraPose,long,int,Func<int,int,bool>> ground,Func<string?> stop,Action<string> say)
  {
   Directory.CreateDirectory(folder);var taken=new List<Taken>();var tiles=new List<ContactSheets.Tile>();var sheets=new List<string>();var failed=new List<string>();RenderSettings.Quality=0;var plain=new CompositionSettings{AdaptiveSampling=false};var passes=new RenderPassSettings{Streams=["everything.depth","everything.normal"]};
   void Sheet(){if(tiles.Count==0)return;var name=$"contact-sheet-{sheets.Count+1:00}.png";ContactSheets.Save(ContactSheets.Draw(tiles),Path.Combine(folder,name));sheets.Add(name);tiles.Clear();}
   foreach(var shot in shots)
   {
-   if(stop()){failed.Add($"{shots.Count-taken.Count-failed.Count} pictures were not taken: the time for pictures was over");break;}
+   if(stop() is { } why){failed.Add($"{shots.Count-taken.Count-failed.Count} pictures were not taken: {why}");break;}
    try
    {
     var own=shot.Camera is null;var frame=own?GeneralPovWeapon.ForPresentation(clip.SeekPov(match,shot.Player,shot.TimeMs,match.PovHorizontalFov)):clip.SeekWorld(shot.TimeMs) with{Camera=shot.Camera!,FirstPersonWeapon=false};

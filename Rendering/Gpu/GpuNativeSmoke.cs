@@ -38,6 +38,9 @@ namespace ValorantMvm;
 //    game's opaque 3.4 m smoke, a solid masked core, wind streaks that fade edge-on; the opposite reading leaves a see-through ring between
 //    the 1.5 m core and the rim and holes the masked core). MVM_JETT_FRESNEL_RIM=1 restores that rim-weighted reading (shells unfaded).
 //  8 fresnel rim outline opacity.
+// 10 Brimstone shell: ColorA x (EmissiveA ^ Power x Multiply, 1 at the texture's middle), ColorD_B on the rim and ColorC_D at its outermost edge,
+//    TeamColor in the gaps between the puffs (TeamColorMask) and on the rim; AlphaDissolve against TextureC.
+// 11 Brimstone interior: EmissiveA alone; how bright the inside is comes from its graph and is a guess (x 0.2).
 //  9 plain ball for a smoke whose materials have no translation (PlainSmoke.cs); a stand-in, nothing native but size, times and team colour.
 // Texture reads decode sRGB exactly where the game's sampler does (slot 13.z bits 32/64/128/256 for A/B/noise/LUT, NativeSmoke.cs).
 // ScrollUV, WPO wobble/pulse, depth fade, refraction and the decal/VAT emitters are not modelled.
@@ -100,6 +103,12 @@ sealed partial class GpuWorldRenderer
    if(fam==9){// plain ball: no native texture is known; soft drifting mottling, darker below, the particles' team colour on the rim
     vec3 q=N*2.6+vec3(0.0,0.0,-t*0.05);float n=0.55*smkNoise(q)+0.3*smkNoise(q*2.3+7.1)+0.15*smkNoise(q*5.1+t*0.08);
     vec3 col=p[3].rgb*(0.8+0.2*h)*(0.72+0.56*n);col=mix(col*pc,team,clamp(tw*f*f,0.0,1.0));return vec4(col,1.0);}
+   if(fam==10||fam==11){
+    bool pack=mod(p[13].z,8.0)>=4.0;vec2 su=uv*p[0].xy+t*p[0].zw;vec2 du=vec2(uv.x+uv.y*p[2].x,uv.y)*p[1].xy+t*p[1].zw;vec3 s=smkRead(ta,su,dA).rgb;
+    float g=pow(max(pack?s.g:s.r,0.0),max(p[3].a,0.01))*p[4].a;float gap=pack?s.b:smkRead(tb,su,dB).r;float n=pack?smkRead(ta,du,dA).r:smkRead(tn,du,dN).r;float vis=dis*1.02-0.01>n?1.0:0.0;
+    if(fam==11)return vec4(p[3].rgb*pc*g*0.2*(0.85+0.15*h),vis);
+    vec3 col=p[3].rgb*clamp(g*10.0,0.0,2.0);col=mix(col,p[4].rgb,0.5*clamp(8.0*pow(f,8.5),0.0,1.0));col=mix(col,p[5].rgb,p[5].a*pow(f,8.0));
+    col=mix(col*pc*(0.88+0.12*h),team,clamp(tw*(0.35*clamp(gap*p[6].x,0.0,1.0)+0.5*f*f),0.0,1.0));return vec4(col,vis);}
    return vec4(0.0);}
   """;
  // Raster: inserted before the fragment shader's main(); FX mode 4 calls smokeFragment (colour and dual-source blend factor).

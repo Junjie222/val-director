@@ -47,7 +47,8 @@ static class MatchHealthAudit
   finally{if(empty is not null){AutomaticReplayImport.Stop();try{empty.Delete();}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}}}
  }
  internal static bool PreparedByApp(string sha,IEnumerable<string>? roots=null)=>(roots??PreparationStorage.RecoveryRoots(AppContext.BaseDirectory)).Any(root=>File.Exists(Path.Combine(root,"packs",sha,"replay-manifest.json")));
- static double? MemoryWatchdogFree()=>HostMemory.Read() is { } m?m.Available/1073741824d:null;
+ // What this program already holds (the lists of the installed packs) is part of what the check needs.
+ static double? MemoryWatchdogFree(){if(HostMemory.Read() is not { } m)return null;using var me=System.Diagnostics.Process.GetCurrentProcess();return(m.Available+(ulong)me.WorkingSet64)/1073741824d;}
 
  // What a missing data layer means for the picture, in plain words.
  static readonly (string Name,Func<ReplayPack,PackLayer?> Get,string Lost)[] layers=
@@ -107,7 +108,7 @@ static class MatchHealthAudit
    {
     if(map.Placeholder)Bad("fallback","footprint map",map.Name+" is only a footprint");
     if(!ReplayPacks.MapSupports(map,pack.Build))Bad("fallback","map of another game version",$"{map.Name} was not made from {pack.Build}; changed places will not fit");
-    foreach(var (name,plain) in mapLayers){log.Checked("map");if(!map.Has(name))Bad("missing","map without "+plain,"this map was prepared without "+plain);}
+    foreach(var (name,plain) in mapLayers){log.Checked("map");if(!map.Has(name)&&!(name=="alpha"&&map.Has("alpha_textures")))Bad("missing","map without "+plain,"this map was prepared without "+plain);}
    }
    inventory["layers"]=pack.BuiltIn?"built in":layers.ToDictionary(l=>l.Name,l=>l.Get(pack) is null?"missing":"present");inventory["map"]=map.Flat?"flat stand-in":map.BuiltIn?"built in":ReplayPacks.MapSupports(map,pack.Build)?"this game version":"another game version";
   }
@@ -191,7 +192,7 @@ static class MatchHealthAudit
     var standing=m.AirKind.Length==0&&Math.Abs(m.VerticalCmPerSecond)<HealthLimits.FloorVerticalCmPerS&&m.RawMovementMode is 0 or 1 or 2;
     if(standing&&NearAbility(p,t,feet)){standing=false;NoFloorRule("next to an ability object that can carry a player");}
     if(standing)walked.Add(((int)Math.Floor(feet.X/100),(int)Math.Floor(feet.Y/100)));
-    floors.Add(new(t,p,agent,match.AliveIntervals(p).LastOrDefault(a=>a.Start<=t).Start,feet,standing,standing?floor.Gap(feet):null));
+    floors.Add(new(t,p,agent,match.AliveIntervals(p).LastOrDefault(a=>a.Start<=t).Start,feet,standing,standing?floor.Gap(feet):null,match.EquipmentAt(p,t) switch{"BombEquippable"=>"planting the spike","Bomb_Defuser"=>"defusing the spike",_=>""}));
    }
    if(pose.Pelvis is { } hip){var away=new Vector(hip.X-at.NativeRootCm.X,hip.Y-at.NativeRootCm.Y).Length;log.Look("misplaced",away);if(away>HealthLimits.MisplacedCm)log.Add(new("misplaced","wrong","exact",t,t,p,agent,"body",away,HealthLimits.MisplacedCm,1,t,$"hips {away:0} cm sideways from the recorded place"));}
    Hands(p,t,agent,at,state,pose,still);
@@ -218,7 +219,8 @@ static class MatchHealthAudit
   void Moment(int p,long t,string agent,PlayerSample at,bool still,string? gun)
   {
    if(!o.Pictures)return;var targets=new List<string>{"agent "+agent};if(gun is not null&&GeneralPovWeapon.EquipmentCode(gun) is not null)targets.Add("gun "+gun+(bodies!.CosmeticForChecks(p,t).Key is { } key?" / "+key:""));
-   moments.Add(new(t,p,[..targets],false,still,false));
+   // While a gun comes up it is mostly below the picture, so another moment with it is preferred.
+   moments.Add(new(t,p,[..targets],false,still,match.EquipmentChanges(p).Any(e=>e.StartMs<=t&&e.StartMs>t-1000&&e.StartMs>0)));
   }
 
   // ---- recorded events
@@ -241,7 +243,7 @@ static class MatchHealthAudit
      if(i.VictimPlayer<0||i.Bone.Length==0){log.Skip("hit-bone","no player or no bone recorded");continue;}
      // The body of a killing hit is still standing one moment earlier.
      var t=i.Killed?s.TimeMs-1:s.TimeMs;if(bodies.AnimationAt(i.VictimPlayer,t) is not {IsDead:false} state){log.Skip("hit-bone","the victim has no standing body at this moment");continue;}
-     var best=bodies.HealthBoneDistance(i.VictimPlayer,t,i.Bone,i.PointCm);if(best is { } start&&state.Motion.SpeedCmPerSecond>HealthLimits.FrozenSpeed)for(var back=40;back<=(int)HealthLimits.HitBackMs;back+=40)if(bodies.AnimationAt(i.VictimPlayer,t-back) is {IsDead:false}&&bodies.HealthBoneDistance(i.VictimPlayer,t-back,i.Bone,i.PointCm) is { } earlier&&earlier.DistanceCm<best!.Value.DistanceCm)best=earlier;
+     var best=bodies.HealthBoneDistance(i.VictimPlayer,t,i.Bone,i.PointCm);if(best is not null&&(state.Motion.SpeedCmPerSecond>HealthLimits.FrozenSpeed||match.Sample(i.VictimPlayer,t-(int)HealthLimits.HitBackMs) is {Alive:true} before&&HealthRules.Jumped(state.Sample.NativeRootCm,before.NativeRootCm)))for(var back=40;back<=(int)HealthLimits.HitBackMs;back+=40)if(bodies.AnimationAt(i.VictimPlayer,t-back) is {IsDead:false}&&bodies.HealthBoneDistance(i.VictimPlayer,t-back,i.Bone,i.PointCm) is { } earlier&&earlier.DistanceCm<best!.Value.DistanceCm)best=earlier;
      if(best is not { } d){log.Skip("hit-bone","the drawn body has no bone of this name");continue;}
      var m=state.Motion;hits.Add(new(s.TimeMs,i.VictimPlayer,Agent(i.VictimPlayer),m.AirKind.Length>0?"in the air":m.CrouchWeight>.5?"crouching":m.SpeedCmPerSecond>100?"running":"standing",i.Bone,d.DistanceCm,d.BodyOffset));
     }
@@ -259,10 +261,13 @@ static class MatchHealthAudit
     if(bodies is null){log.Skip("kill","no bodies could be loaded");return;}var agent=Agent(k.Victim);var now=bodies.AnimationAt(k.Victim,Math.Min(match.DurationMs,k.TimeMs+200));var later=k.TimeMs+3000;
     var same=later<=match.DurationMs&&match.RoundAt(later)?.Number==match.RoundAt(k.TimeMs)?.Number&&!match.AliveIntervals(k.Victim).Any(a=>a.Start>k.TimeMs&&a.Start<=later);var body=same?bodies.AnimationAt(k.Victim,later):null;
     EventRules.Kill(log,k.TimeMs,k.Victim,agent,now?.IsDead==true,now?.DeathClip??"",same,body is not null);
-    if(body is null||bodies.HealthPoseAt(k.Victim,later) is not {Pelvis:{ } hip})return;if(floor is null||Flat||abilities?.InRealm(k.Victim,k.TimeMs)==true||match.IsOutsidePlayArea(body.Sample.NativeRootCm)){log.Skip("corpse",floor is null?"the map model was not loaded":Flat?"the flat stand-in map is shown":"outside the map");return;}
-    var ground=floor.Highest(hip.X,hip.Y,hip.Z+30,hip.Z-HealthLimits.FloorRangeCm);var high=ground is { } g?hip.Z-g:(double?)null;log.Look("corpse",high??double.NaN);var pushed=body.CorpseOffset.Length;
-    if(high is null||high>HealthLimits.CorpseFloorCm)log.Add(new("corpse","wrong","exact",k.TimeMs,later,k.Victim,agent,"dead body in the air",high,HealthLimits.CorpseFloorCm,1,later,high is null?"nothing lies below the dead body":$"hips {high:0} cm above the floor 3 s after the death"));
-    if(new Vector(body.CorpseOffset.X,body.CorpseOffset.Y).Length>HealthLimits.CorpsePushCm)log.Add(new("corpse","needs eyes","exact",k.TimeMs,later,k.Victim,agent,"dead body moved far",pushed,HealthLimits.CorpsePushCm,1,later,"no room was found near the recorded place; the body may stick in something"));
+    var joints=body is null?[]:bodies.HealthJoints(k.Victim,later);if(body is null||joints.Length==0)return;var hip=joints[0];if(floor is null||Flat||abilities?.InRealm(k.Victim,k.TimeMs)==true||match.IsOutsidePlayArea(body.Sample.NativeRootCm)){log.Skip("corpse",floor is null?"the map model was not loaded":Flat?"the flat stand-in map is shown":"outside the map");return;}
+    var lies=HealthRules.Lying(joints,p=>floor.Highest(p.X,p.Y,p.Z+30,p.Z-HealthLimits.FloorRangeCm) is { } z?p.Z-z:null,WorldRays.Current is { } rays?rays.Region(hip,400).First:(_,_,_)=>null);log.Look("corpse",lies.Closest??double.NaN);
+    void Bad(string severity,string subject,double? value,double limit,string evidence)=>log.Add(new("corpse",severity,"exact",k.TimeMs,later,k.Victim,agent,subject,value,limit,1,later,evidence+" 3 s after the death",null,hip));
+    if(lies.Closest is not { } closest)Bad("wrong","dead body in the air",null,HealthLimits.CorpseFloorCm,"nothing lies below the dead body");
+    else if(closest>HealthLimits.CorpseFloorCm)Bad("wrong","dead body in the air",closest,HealthLimits.CorpseFloorCm,$"no part of the body is closer than {closest:0} cm to the floor");
+    else if(lies.Hips is not { } hips||hips>HealthLimits.CorpseFloorCm)Bad("needs eyes","dead body over an edge",lies.Hips,HealthLimits.CorpseFloorCm,$"the body touches the floor, its hips are {(lies.Hips is { } h?$"{h:0} cm above it":"over nothing")}");
+    if(lies.Hidden>=HealthLimits.CorpseHidden)Bad("needs eyes","dead body inside something",lies.Hidden,HealthLimits.CorpseHidden,$"{lies.Hidden} of {joints.Length-1} main joints are behind a map surface");
    });
   }
   void Equips()
@@ -320,11 +325,12 @@ static class MatchHealthAudit
       var at=t+k*200;if(at>match.DurationMs||match.Sample(p,at) is not {Alive:true}||match.EquipmentAt(p,at)!=gun)return;var agent=Agent(p);var frame=GeneralPovWeapon.ForPresentation(clip.SeekPov(match,p,at,match.PovHorizontalFov));
       if(frame.Pov==PovKind.None){log.Skip("pov-missing","the replay has no view of this player here");return;}
       var shown=frame.FirstPersonWeapon?pov.Sample(frame):null;log.Checked("pov-missing");
-      if(shown is not { } view||view.Info.ArmParts==0||view.Info.GunParts==0&&code!="Melee"){log.Add(new("pov-missing","missing","exact",at,at,p,agent,gun,null,null,1,at,!frame.FirstPersonWeapon||shown is null?"neither hands nor gun are drawn":view_(shown.Value)));return;}
+      if(shown is not { } view||view.Info.ArmParts==0||view.Info.GunParts==0&&code!="Melee"){if(pov.HasZoomSight(code)&&(Aimed(p,at)||Aimed(p,at-150))){log.Skip("pov-missing","looking through a scope, which hides the gun");continue;}log.Add(new("pov-missing","missing","exact",at,at,p,agent,gun,null,null,1,at,!frame.FirstPersonWeapon||shown is null?"neither hands nor gun are drawn":view_(shown.Value)));return;}
       if(pov.HealthViewOf(view.Model,view.Info) is not { } h)return;arms.Add(new(at,p,agent,h.ArmTurnDeg,[],0,false,1,1,gun+" "+view.Info.State),"arms-bind");
       if(code=="Melee"||view.Info.InspectionEffectId is not null||h.Gun.IsEmpty)return;
-      var middle=new Vector3D(h.Gun.X+h.Gun.SizeX/2,h.Gun.Y+h.Gun.SizeY/2,h.Gun.Z+h.Gun.SizeZ/2);var off=HealthRules.Angle(middle,new(1,0,0));log.Look("pov-gun",off);if(h.Gun.X+h.Gun.SizeX<=1||off>HealthLimits.PovAxisDeg)log.Add(new("pov-gun","wrong","exact",at,at,p,agent,gun+" "+view.Info.State,off,HealthLimits.PovAxisDeg,1,at,"the gun is beside or behind the view"));
-      if(h.RightHand is { } hand&&view.Info.State is not ("reload" or "equip")){var far=HealthRules.ToBox(hand,h.Gun);log.Look("pov-hand",far);if(far>HealthLimits.PovHandCm)log.Add(new("pov-hand","wrong","exact",at,at,p,agent,gun+" "+view.Info.State,far,HealthLimits.PovHandCm,1,at,$"holding wrist {far:0} cm from the gun"));}
+      if(view.Info.State is "reload" or "equip"){log.Skip("pov-gun","reloading or drawing the gun");continue;}
+      var off=HealthRules.FromMiddle(h.Gun);log.Look("pov-gun",off);if(off>HealthLimits.PovAxisDeg)log.Add(new("pov-gun","wrong","exact",at,at,p,agent,gun+" "+view.Info.State,off,HealthLimits.PovAxisDeg,1,at,"the gun is beside or behind the view"));
+      if(h.RightHand is { } hand){var far=HealthRules.ToBox(hand,h.Gun);log.Look("pov-hand",far);if(far>HealthLimits.PovHandCm)log.Add(new("pov-hand","wrong","exact",at,at,p,agent,gun+" "+view.Info.State,far,HealthLimits.PovHandCm,1,at,$"holding wrist {far:0} cm from the gun"));}
      }
      static string view_((Model3DGroup Model,PovRigAnimation.PoseInfo Info) v)=>v.Info.ArmParts==0?"no hands are drawn":"no gun is drawn";
     });
@@ -371,7 +377,7 @@ static class MatchHealthAudit
      var path=w.GetProperty("Class").GetString()!;var n=w.GetProperty("Instances").GetInt32();var samples=w.GetProperty("Samples").GetInt32();var drawn=w.GetProperty("DrawnSamples").GetInt32();if(samples==0){log.Skip("ability-class","too short to look at",n);continue;}
      var first=abilities.PresentationWorldObjects.Where(x=>x.ClassPath==path).MinBy(x=>x.StartMs)!;var about=Why(path);log.Checked("ability-class",n);
      if(drawn==0)log.Once(new("ability-class","missing","exact",first.StartMs,first.EndMsExclusive,player,agent,Leaf(path),drawn,samples,n,first.StartMs,"never drawn"+(about.Length>0?": "+about:drop.Length>0?": "+drop:"")));
-     else{log.Checked("ability-part",n);if(about.Length>0||drawn<samples)log.Once(new("ability-part","missing","exact",first.StartMs,first.EndMsExclusive,player,agent,Leaf(path),drawn,samples,n,first.StartMs,$"drawn at {drawn} of {samples} moments looked at"+(about.Length>0?"; left out: "+about:"")));}
+     else{log.Checked("ability-part",n);if(about.Length>0||drawn<samples)log.Once(new("ability-part",about.Length>0?"missing":"needs eyes",about.Length>0?"exact":"unknown",first.StartMs,first.EndMsExclusive,player,agent,Leaf(path),drawn,samples,n,first.StartMs,$"drawn at {drawn} of {samples} moments looked at"+(about.Length>0?"; left out: "+about:"; it may be over before the recorded object goes")));}
      if(drawn>0&&o.Pictures)abilityMoments.TryAdd(path,((first.StartMs+Math.Min(first.EndMsExclusive,first.StartMs+4000))/2,first.LocationCm));
     }
     foreach(var h in a.GetProperty("Held").EnumerateArray())
@@ -402,16 +408,21 @@ static class MatchHealthAudit
    if(abilities is null||WorldRays.Current is not { } rays||Flat){foreach(var rule in new[]{"actor-far","actor-floating","actor-buried","ability-path"})log.Skip(rule,abilities is null?"no recorded abilities in this match":Flat?"the flat stand-in map is shown":"the map model was not loaded");return;}
    foreach(var g in abilities.PresentationWorldObjects.Where(x=>x.Kind=="world_object"&&!x.PresentationAnchorOnly).GroupBy(x=>x.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
    {
-    var name=g.Key.Split('/')[^1].Split('.')[0];foreach(var x in g.OrderBy(x=>x.StartMs).Take(6))HealthWalk.Try(log,"ability place",x.StartMs,()=>
+    var name=g.Key.Split('/')[^1].Split('.')[0];var heights=new List<(AbilityData.Object Object,double? Height)>();foreach(var x in g.OrderBy(x=>x.StartMs).Take(6))HealthWalk.Try(log,"ability place",x.StartMs,()=>
     {
      if(match.IsOutsidePlayArea(x.LocationCm)){log.Skip("actor-far","outside the map");return;}var t=(x.StartMs+Math.Min(x.EndMsExclusive,x.StartMs+3000))/2;var player=x.ContextCharacterGuid>0?match.IndexOfGuid(x.ContextCharacterGuid):-1;var agent=Agent(player);
-     double? nearest=null;foreach(var part in NativeVfxScene.RasterWorld(clip.SeekWorld(t)))if(part.Source.Contains(name,StringComparison.Ordinal))for(var i=0;i+11<part.Vertices.Length;i+=12){var d=(new Point3D(part.Vertices[i],part.Vertices[i+1],part.Vertices[i+2])-x.LocationCm).Length;if(nearest is null||d<nearest)nearest=d;}
-     if(nearest is { } far){log.Look("actor-far",far);if(far>HealthLimits.ActorFarCm)log.Add(new("actor-far","wrong","exact",x.StartMs,x.EndMsExclusive,player,agent,name,far,HealthLimits.ActorFarCm,1,t,$"the nearest drawn part is {far:0} cm from the recorded place"));}else log.Skip("actor-far","not drawn");
+     var drawn=DrawnParts(name,t);if(drawn.Count>0){var far=drawn.Min(b=>HealthRules.ToBox(x.LocationCm,b));log.Look("actor-far",far);if(far>HealthLimits.ActorFarCm)log.Add(new("actor-far","wrong","exact",x.StartMs,x.EndMsExclusive,player,agent,name,far,HealthLimits.ActorFarCm,1,t,$"the nearest drawn part is {far:0} cm from the recorded place",null,x.LocationCm));}else log.Skip("actor-far","not drawn");
      var local=rays.Region(x.LocationCm,1000);log.Checked("actor-buried");var sides=new Vector3D[]{new(1,0,0),new(-1,0,0),new(0,1,0),new(0,-1,0),new(0,0,1),new(0,0,-1)}.Select(d=>local.First(x.LocationCm,d,HealthLimits.ActorBuriedCm)).ToArray();
-     if(sides.All(s=>s is not null))log.Add(new("actor-buried","wrong","exact",x.StartMs,x.EndMsExclusive,player,agent,name,sides.Max(),HealthLimits.ActorBuriedCm,1,t,"map surfaces on all six sides"));
-     log.Checked("actor-floating");var below=local.First(x.LocationCm+new Vector3D(0,0,5),new(0,0,-1),HealthLimits.FloorRangeCm);if(below is null||below-5>HealthLimits.ActorFloatingCm)log.Once(new("actor-floating","needs eyes","exact",x.StartMs,x.EndMsExclusive,player,agent,name,below-5,HealthLimits.ActorFloatingCm,1,t,$"recorded {(below is null?"with no floor below":$"{below-5:0} cm above the floor")}; many objects hang in the air on purpose"));
+     if(sides.All(s=>s is not null))log.Add(new("actor-buried","wrong","exact",x.StartMs,x.EndMsExclusive,player,agent,name,sides.Max(),HealthLimits.ActorBuriedCm,1,t,"map surfaces on all six sides",null,x.LocationCm));
+     var below=local.First(x.LocationCm+new Vector3D(0,0,5),new(0,0,-1),HealthLimits.FloorRangeCm);heights.Add((x,below-5));
     });
+    log.Checked("actor-floating",heights.Count);foreach(var i in HealthRules.Hanging([..heights.Select(h=>h.Height)])){var (x,height)=heights[i];var player=x.ContextCharacterGuid>0?match.IndexOfGuid(x.ContextCharacterGuid):-1;log.Add(new("actor-floating","needs eyes","exact",x.StartMs,x.EndMsExclusive,player,Agent(player),name,height,HealthLimits.ActorFloatingCm,1,(x.StartMs+Math.Min(x.EndMsExclusive,x.StartMs+3000))/2,$"recorded {(height is null?"with no floor below":$"{height:0} cm above the floor")}, while most of its kind stand on the floor",null,x.LocationCm));}
    }
+  }
+  // The boxes around everything drawn for one kind of ability object at one moment.
+  List<Rect3D> DrawnParts(string name,long t)
+  {
+   var boxes=new List<Rect3D>();foreach(var part in NativeVfxScene.RasterWorld(clip.SeekWorld(t)))if(part.Vertices.Length>11&&HealthRules.Names(part.Source,name)){var box=Rect3D.Empty;for(var i=0;i+11<part.Vertices.Length;i+=12)box.Union(new Point3D(part.Vertices[i],part.Vertices[i+1],part.Vertices[i+2]));boxes.Add(box);}return boxes;
   }
   // The app works out a flight between the recorded throw and the recorded landing; one that goes through a wall is a wrong guess.
   void Flights()
@@ -419,10 +430,11 @@ static class MatchHealthAudit
    if(abilities is null||WorldRays.Current is not { } rays||Flat)return;
    foreach(var g in abilities.PresentationWorldObjects.Where(x=>x.Kind=="projectile"&&!x.PresentationAnchorOnly).GroupBy(x=>x.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))foreach(var x in g)HealthWalk.Try(log,"ability flight",x.StartMs,()=>
    {
-    if(match.IsOutsidePlayArea(x.LocationCm)){log.Skip("ability-path","outside the map");return;}if(NativeVfxScene.ImpactFor(abilities,x) is not { } end){log.Skip("ability-path","no recorded landing");return;}
+    if(match.IsOutsidePlayArea(x.LocationCm)){log.Skip("ability-path","outside the map");return;}if(HealthRules.PassesWalls(g.Key)){log.Skip("ability-path","flies through walls in the game too");return;}if(HavenSovaMotion.Path(x) is not null){log.Skip("ability-path","its recorded movement is shown");return;}if(NativeVfxScene.ImpactFor(abilities,x) is not { } end){log.Skip("ability-path","no recorded landing");return;}
     var seconds=Math.Max(.001,(end.StartMs-x.StartMs)/1000d);var a=x.LocationCm;var local=rays.Region(a+(end.LocationCm-a)*.5,(end.LocationCm-a).Length*.5+500);
-    var left=HealthRules.FlightThroughWall(s=>{var p=NativeVfxScene.Flight(x,end,s*seconds).Position;return new(p.X,-p.Y,p.Z);},local.First);if(left is not { } far){log.Look("ability-path",0);return;}log.Look("ability-path",far);
-    if(far>HealthLimits.PathThroughCm){var player=x.ContextCharacterGuid>0?match.IndexOfGuid(x.ContextCharacterGuid):-1;log.Once(new("ability-path","wrong","best guess",x.StartMs,end.StartMs,player,Agent(player),g.Key.Split('/')[^1].Split('.')[0],far,HealthLimits.PathThroughCm,1,x.StartMs,$"the guessed flight goes through a wall {far:0} cm before its recorded end"));}
+    Point3D At(double s){var p=NativeVfxScene.Flight(x,end,s*seconds).Position;return new(p.X,-p.Y,p.Z);}
+    if(HealthRules.FlightThroughWall(At,local.First) is not { Left:var far,Share:var share}){log.Look("ability-path",0);return;}log.Look("ability-path",far);
+    if(far>HealthLimits.PathThroughCm){var player=x.ContextCharacterGuid>0?match.IndexOfGuid(x.ContextCharacterGuid):-1;log.Once(new("ability-path","wrong","best guess",x.StartMs,end.StartMs,player,Agent(player),g.Key.Split('/')[^1].Split('.')[0],far,HealthLimits.PathThroughCm,1,x.StartMs+(long)(share*(end.StartMs-x.StartMs)),$"the guessed flight goes through a wall {far:0} cm before its recorded end",null,At(share)));}
    });
   }
   // Large map surfaces near the played places that have no picture.
@@ -454,7 +466,7 @@ static class MatchHealthAudit
    var plan=SweepPlan.Choose(moments,1);if(moments.Count>0)
    {
     // Look for room only at a sample of moments per target; every ray costs time.
-    var pool=moments.Where(m=>m.Still).GroupBy(m=>m.Targets[^1]).SelectMany(g=>{var list=g.ToArray();var step=Math.Max(1,list.Length/8);return list.Where((_,i)=>i%step==0).Take(8);}).Concat(moments.GroupBy(m=>m.Targets[^1]).SelectMany(g=>g.Take(3))).Distinct().Select(m=>Front(m.Player,m.TimeMs) is { } f?m with{Clear=f.Clear}:m with{Blocked=true}).ToArray();plan=SweepPlan.Choose(pool,100);
+    var pool=moments.Where(m=>m.Still&&!m.Blocked).GroupBy(m=>m.Targets[^1]).SelectMany(g=>{var list=g.ToArray();var step=Math.Max(1,list.Length/8);return list.Where((_,i)=>i%step==0).Take(8);}).Concat(moments.GroupBy(m=>m.Targets[^1]).SelectMany(g=>g.OrderBy(m=>m.Blocked).Take(3))).Distinct().Select(m=>Front(m.Player,m.TimeMs) is { } f?m with{Clear=f.Clear}:m with{Blocked=true}).ToArray();plan=SweepPlan.Choose(pool,100);
    }
    foreach(var m in plan.Moments)
    {
@@ -463,32 +475,40 @@ static class MatchHealthAudit
    }
    foreach(var (path,(t,at)) in abilityMoments.OrderBy(a=>a.Key,StringComparer.Ordinal).Take(60)){
     // Far enough to see the whole thing: the drawn parts say how large it is and, for something in flight, where it is.
-    var name=path.Split('/')[^1].Split('.')[0];var size=Rect3D.Empty;HealthWalk.Try(log,"size of an ability",t,()=>{foreach(var part in NativeVfxScene.RasterWorld(clip.SeekWorld(t)))if(part.Source.Contains(name,StringComparison.Ordinal))for(var i=0;i+11<part.Vertices.Length;i+=12)size.Union(new Point3D(part.Vertices[i],part.Vertices[i+1],part.Vertices[i+2]));});
+    var name=path.Split('/')[^1].Split('.')[0];var size=Rect3D.Empty;HealthWalk.Try(log,"size of an ability",t,()=>{foreach(var b in DrawnParts(name,t))size.Union(b);});
     var middle=size.IsEmpty||(size.Location-at).Length>20000?at+new Vector3D(0,0,40):new Point3D(size.X+size.SizeX/2,size.Y+size.SizeY/2,size.Z+size.SizeZ/2);var wide=size.IsEmpty?name.Contains("Smoke",StringComparison.Ordinal)?410:100:Math.Max(size.SizeX,Math.Max(size.SizeY,size.SizeZ))/2;var away=Math.Clamp(200+wide*2,250,2600);
     var eye=rays.Region(middle,away*1.4+200).ClearView(middle,away);shotsToTake.Add(new($"{shotsToTake.Count+1:000}-ability","free",t,-1,"",$"{HealthRules.Clock(t)} {name}",["ability "+name],ThirdPersonAdsVerification.LookAt(eye,middle,75),false));
    }
    foreach(var (name,(t,p)) in heldMoments.OrderBy(a=>a.Key,StringComparer.Ordinal).Take(40))shotsToTake.Add(new($"{shotsToTake.Count+1:000}-held","first person",t,p,Agent(p),$"{HealthRules.Clock(t)} #{p} {Agent(p)}, {name}, first person",["held "+name],null,false));
    var places=match.Events.Where(e=>e.Kind==MatchEventKind.SpikePlant&&e.Player>=0).Select(e=>match.Sample(e.Player,e.TimeMs)?.NativeRootCm).OfType<Point3D>().Concat(match.Players.Select(p=>match.Sample(p.Index,Math.Min(match.DurationMs,match.Rounds[0].StartMs+1000))?.NativeRootCm).OfType<Point3D>()).Concat(moments.Where((_,i)=>i%37==0).Select(m=>match.Sample(m.Player,m.TimeMs)?.NativeRootCm).OfType<Point3D>()).Where(p=>!match.IsOutsidePlayArea(p)).ToArray();
-   foreach(var spot in SweepPlan.Spots(places,12,2000))
+   foreach(var spot in SweepPlan.Spots(places,Flat?2:12,2000))
    {
     var eye=spot+new Vector3D(0,0,90);var local=rays.Region(eye,3000);var (_,far)=Enumerable.Range(0,16).Select(i=>{var a=i*Math.PI/8;var d=new Vector3D(Math.Cos(a),Math.Sin(a),0);return(local.First(eye,d,3000)??3000,d);}).OrderByDescending(x=>x.Item1).First();
     shotsToTake.Add(new($"{shotsToTake.Count+1:000}-map","free",match.Rounds[0].StartMs+500,-1,"",$"map near x {spot.X:0} y {spot.Y:0} z {spot.Z:0}",[$"map spot {shotsToTake.Count}"],ThirdPersonAdsVerification.LookAt(eye,eye+far*1000+new Vector3D(0,0,-120),90),false));
    }
-   foreach(var f in log.Rows().Where(r=>r.Player>=0&&r.Severity is "wrong" or "missing"&&r.Rule is not("body-asset" or "arms-asset" or "gun-asset" or "clip" or "skin" or "ability-held" or "effect-class")).Take(20))
+   // The worst three of every rule that a picture can show: first the ones about a place or a whole body with its feet, then the player's own view.
+   CameraPose From(Point3D target,double away,double fov)=>ThirdPersonAdsVerification.LookAt(rays.Region(target,away*1.4+200).ClearView(target,away),target,fov);
+   static bool Whole(HealthFault f)=>f.Rule is "floating" or "underground" or "no-floor" or "misplaced" or "frozen" or "bind-pose" or "joint-scale";var faults=SweepPlan.Faults(log.Rows());
+   foreach(var f in faults.Where(f=>f.Place is not null||Whole(f)))
+   {
+    CameraPose? camera=f.Place is { } place?From(place+new Vector3D(0,0,20),f.Rule is "corpse" or "map-floor"?330:500,70):match.Sample(f.Player,f.WorstMs) is { } at?From(at.NativeRootCm+new Vector3D(0,0,-20),340,65):null;if(camera is null)continue;
+    shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","free",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)}{(f.Player>=0?$" #{f.Player} {f.Agent}":"")}: {HealthRules.Titles[f.Rule]}, {f.Subject}",["fault"],camera,false,f));
+   }
+   foreach(var f in faults.Where(f=>f.Place is null&&!Whole(f)))
    {
     var own=f.Rule.StartsWith("pov-",StringComparison.Ordinal)||f.Rule is "sight" or "sight-line" or "sight-cover" or "arms-bind";if(own)shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","first person",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)} #{f.Player} {f.Agent}: {f.Subject}",["fault"],null,false,f));
     else if(Front(f.Player,f.WorstMs) is { } front)shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","free",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)} #{f.Player} {f.Agent}: {HealthRules.Titles[f.Rule]}",["fault"],front.Pose,false,f));
    }
    inventory["sweep"]=new{Targets=plan.Covered.Count+plan.Missing.Count,NotPictured=plan.Missing.Order(StringComparer.Ordinal).ToArray(),Pictures=shotsToTake.Count};Say($"{shotsToTake.Count} pictures planned");
    var gpu=new GpuReplayViewport(scene!);var viewer=new Window{Content=gpu,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top,Width=960,Height=540};
-   gpu.SetReplayFrame(clip.SeekWorld(match.Rounds[0].StartMs));viewer.Show();for(var tries=0;tries<400&&gpu.RenderCallbacks<2;tries++)await Task.Delay(50);var began=clock.Elapsed.TotalSeconds;
+   Exception? broken=null;gpu.Failed+=e=>broken??=e;gpu.SetReplayFrame(clip.SeekWorld(match.Rounds[0].StartMs));viewer.Show();for(var tries=0;tries<400&&gpu.RenderCallbacks<2;tries++)await Task.Delay(50);var began=clock.Elapsed.TotalSeconds;var played=new PlayedArea(walked);
    try
    {
     pictures=await MatchHealthSweep.TakeAsync(gpu,clip,match,shotsToTake,Path.Combine(o.Output,"pictures"),log,Flat,(camera,t,p)=>
     {
      // The height somebody stood at near the camera; without one the rule cannot know where the ground is.
-     var foot=p>=0&&match.Sample(p,t) is { } s?s.NativeRootCm.Z-100:floor?.Highest(camera.X,camera.Y,camera.Z,camera.Z-400)??double.NaN;return double.IsNaN(foot)?(_,_)=>false:MatchHealthSweep.Ground(camera,foot,(x,y)=>walked.Contains(((int)Math.Floor(x/100),(int)Math.Floor(y/100))));
-    },()=>clock.Elapsed.TotalSeconds-began>1500,Say);
+     var foot=p>=0&&match.Sample(p,t) is { } s?s.NativeRootCm.Z-100:floor?.Highest(camera.X,camera.Y,camera.Z,camera.Z-400)??double.NaN;return double.IsNaN(foot)?(_,_)=>false:MatchHealthSweep.Ground(camera,foot,played.Has);
+    },()=>broken is not null?"the graphics card view stopped":clock.Elapsed.TotalSeconds-began>1500?"the time for pictures was over":null,Say);await Task.Delay(50);if(broken is { } e)HealthWalk.Try(log,"pictures",0,()=>System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e));
     foreach(var shot in shotsToTake.Where(s=>s.Fault is not null))log.Replace(shot.Fault!.Rule,f=>f==shot.Fault&&pictures.Pictures.Any(x=>x.Name==shot.Name)?f with{Picture="pictures/"+shot.Name+".png"}:null);
    }
    finally{gpu.Stop();viewer.Close();}
