@@ -93,6 +93,23 @@ PACKAGES = [
     {'Path': kit.AGENTS_ROOT + 'Third/Third_PC.uasset', 'Error': 'damaged'}, fx(kit.AGENTS_ROOT + 'Made/Other_PC.uasset', ('Steps', 'C', 'Play_Shot'))]
 
 
+def part(path, *events, parent=None): return {'Path': path, 'Parent': parent, 'Marks': [], 'Events': [{'Object': o, 'Type': t, 'Property': p, 'Event': e} for o, t, p, e in events]}
+
+
+CONTENT, SPELL, BASIC, LOOPED = 'ShooterGame/Content/', '/Game/Characters/Made/S0/Ability_Q/', 'Comp_FXC_AudioBasic_C', 'Comp_FXC_Audio_Loop_C'
+START, STOP, SHINY = 'Properties.PlayEvent.ObjectName', 'Properties.StopEvent.ObjectName', '/Game/Equippables/Guns/Rifles/AK/Shiny/'
+WISHES = {'schema': kit.WANTED, 'effects': [SPELL + name for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field', 'FXC_Mark_Enemy', 'FXC_Quiet', 'FXC_Unknown')] + [SHINY + 'FXC_AK_Shiny_Fire', SHINY + 'FXC_AK_Shiny_Same'],
+          'skins': [{'skin': SHINY + 'AK_Shiny_PrimaryAsset', 'level': f'{SHINY}Levels/AK_ShinyLv{n}_PrimaryAsset'} for n in (1, 3)] + [{'skin': '/Game/Equippables/Guns/Rifles/AK/Plain/AK_Plain_PrimaryAsset', 'level': '/Game/Equippables/Guns/Rifles/AK/Plain/AK_Plain_PrimaryAsset'}]}
+EXTRA = [part(CONTENT + SPELL[6:] + 'FXC_Cast.uasset', ('Sound', BASIC, START, 'Play_Shot'), ('Finish', BASIC, 'Properties.PlayOnStop.ObjectName', 'Play_Shoe_Jump')),
+         part(CONTENT + SPELL[6:] + 'FXC_Child.uasset', ('Sound', BASIC, START, 'Play_Shoe_Run'), parent=SPELL + 'FXC_Base.FXC_Base_C'),
+         part(CONTENT + SPELL[6:] + 'FXC_Base.uasset', ('Sound', BASIC, START, 'Play_Shot'), ('More', BASIC, START, 'Play_Shoe_Jump')),
+         part(CONTENT + SPELL[6:] + 'FXC_Field.uasset', ('Hum', LOOPED, 'Properties.StartEvent.ObjectName', 'Play_Hum'), ('Hum', LOOPED, STOP, 'Stop_Hum')),
+         part(CONTENT + SPELL[6:] + 'FXC_Mark_Enemy.uasset', ('Sound', BASIC, START, 'Play_Shot')), part(CONTENT + SPELL[6:] + 'FXC_Quiet.uasset', ('Sound', BASIC, START, 'Play_Silence')),
+         part(CONTENT + SHINY[6:] + 'FXC_AK_Shiny_Fire.uasset', ('Audio', FIRING, 'Properties.Shot.ObjectName', 'Play_Shiny')), part(CONTENT + SHINY[6:] + 'FXC_AK_Shiny_Same.uasset', parent='/Game/Equippables/Guns/Rifles/AK/FXC_AK_Fire.FXC_AK_Fire_C'),
+         fx(CONTENT + SHINY[6:] + '1P/Anims/FP_Core_AK_ShinyLv2_Reload_Montage.uasset', ('Notify_0', 'Aud_AnimNotify_C', 'Play_Shiny'), marks=[('Notify_0', .5)])]
+def hum(): return {91: sound(401, loop=0), 92: action(91), wwise.name_id('Play_Hum'): event(92), 93: sound(402), 94: action(93), wwise.name_id('Play_Shiny'): event(94)}
+
+
 class PrepareTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.stop_at = None; self.rest = True; self.broken = self.unfound = ()
@@ -104,7 +121,11 @@ class PrepareTests(unittest.TestCase):
         job, folder, out = map(Path, arguments); work = json.loads(job.read_text(encoding='utf-8')); self.calls.append(folder.name)
         if self.stop_at == folder.name: raise kit.Stopped('VALORANT was started.')
         folder.mkdir(parents=True); items = []
-        if work['schema'] == 'sound-events-job/1': (folder / 'events.json').write_text(json.dumps({'Packages': PACKAGES}), encoding='utf-8')
+        if folder.name.startswith('effects-'):
+            every = {row['Path']: row for row in PACKAGES + EXTRA}; paths = work['paths'] + [path for path in every if path.startswith(tuple(work.get('prefixes') or ['none'])) and kit.re.search(work['pattern'], path)]
+            (folder / 'events.json').write_text(json.dumps({'Packages': [every.get(path, {'Path': path, 'Error': 'not found'}) for path in paths]}), encoding='utf-8')
+            if not any(path in every for path in paths): return 1, ['exit=1']
+        elif work['schema'] == 'sound-events-job/1': (folder / 'events.json').write_text(json.dumps({'Packages': PACKAGES}), encoding='utf-8')
         elif 'events' in work:
             (folder / 'banks').mkdir()
             for name, data in self.banks.items(): (folder / 'banks' / name).write_bytes(data)
@@ -118,11 +139,11 @@ class PrepareTests(unittest.TestCase):
             for clip in work['clips']:
                 for layer in clip['layers']: place = work['sounds'][layer['sound']]; assert len((out / place['file']).read_bytes()) >= place['offset'] + place['size']
                 if clip['name'] in self.broken: items.append({'Clip': clip['name'], 'Error': 'The sound is damaged.'}); continue
-                (folder / 'clips' / (clip['name'] + '.wav')).write_bytes(clip['name'].encode()); items.append({'Clip': clip['name'], 'Peak': .5})
+                (folder / 'clips' / (clip['name'] + '.wav')).write_bytes(clip['name'].encode()); items.append({'Clip': clip['name'], 'Peak': .5, 'Channels': 2, 'Frames': 1000})
         (folder / 'export-results.json').write_text(json.dumps({'Items': items}), encoding='utf-8'); return 0, ['exit=0']
 
-    def make(self, key=None, opener=None):
-        run = self.characters.Run(self.root / 'work', self.native); manifest = kit.make(run, run.out, self.root / 'pack', 'tool', VERSION, key, opener or (lambda *_: self.fail('no key was given')))
+    def make(self, key=None, opener=None, wanted=None):
+        run = self.characters.Run(self.root / 'work', self.native); manifest = kit.make(run, run.out, self.root / 'pack', 'tool', VERSION, key, opener or (lambda *_: self.fail('no key was given')), wanted=wanted)
         return manifest, json.loads((self.root / 'pack' / 'catalog.json').read_text(encoding='utf-8'))
 
     def test_a_whole_run(self):
@@ -191,6 +212,39 @@ class PrepareTests(unittest.TestCase):
         for path in self.root.rglob('*'):
             if path.is_file(): self.assertNotIn(b'ababab', path.read_bytes().lower())
         self.assertNotIn('ababab', str(self.said).lower())
+
+    def wish(self, **more):
+        self.banks['9.bnk'] = bank(hum(), {401: b'hum', 402: b'shiny'}); return self.make(wanted={**WISHES, **more})
+
+    def test_recorded_effects_get_the_sounds_they_name(self):
+        manifest, listed = self.wish(); clips = {clip['name']: [layer['sound'] for layer in clip['layers']] for clip in self.job['clips']}; heard = lambda row, side='third': [clips[Path(name).stem] for name in row[side]]
+        cast, child, field = (listed['effects'][SPELL + name] for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field'))
+        self.assertEqual((cast['events'], heard(cast), heard(cast['end'])), (['Play_Shot'], [['104', '105']], [['303']])); self.assertNotIn('loop', cast)
+        self.assertEqual(child['events'], ['Play_Shoe_Jump', 'Play_Shoe_Run'])  # its own sound in the part it sets, and the other part of what it is made from
+        self.assertEqual(heard(field['loop']), [['401']]); self.assertNotIn('third', field); self.assertNotIn('end', field)
+        self.assertEqual((listed['silent'], sorted(listed['lacking'].values())), ([SPELL + 'FXC_Quiet'], [kit.SOME, 'The installed game has no readable effect of this name.']))
+        self.assertEqual({row['part'] for row in manifest['left_out'] if row['part'].startswith('FXC_')}, {'FXC_Mark_Enemy', 'FXC_Unknown'})
+        self.assertEqual((manifest['wanted'], manifest['kit'], manifest['effects']), (WISHES, kit.KIT, sorted(SPELL + name for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field'))))
+
+    def test_a_skin_has_its_own_shot_and_reload_and_says_what_is_the_plain_gun(self):
+        _, listed = self.wish(); vandal = listed['weapons']['Vandal']; first, third = WISHES['skins'][0]['level'], WISHES['skins'][1]['level']
+        self.assertEqual(vandal['modes'][SHINY + 'FXC_AK_Shiny_Fire']['events'], ['Play_Shiny']); self.assertEqual(vandal['modes'][SHINY + 'FXC_AK_Shiny_Same']['events'], ['Play_Shot']); self.assertEqual(vandal['events'], ['Play_Shot'])
+        self.assertEqual(vandal['skins'][first], {'plain': ['reload', 'equip']}); self.assertEqual(vandal['skins'][third]['plain'], ['equip']); self.assertEqual(vandal['skins'][third]['reload']['events'], ['Play_Shiny'])
+        self.assertEqual(vandal['skins'][WISHES['skins'][2]['level']], {'plain': ['reload', 'equip']})
+
+    def test_a_set_that_is_too_large_leaves_out_and_names_the_rest(self):
+        clips = {name: {'place': place, 'most': 1} for name, place in (('b', ('effects', '/Game/B')), ('a', ('effects', '/Game/A')), ('gun', ('weapons', 'Vandal', 'modes', '/Game/C')))}; clips['plain'] = {'place': ('weapons', 'Vandal')}
+        ready = {f'{name}-first': [[{'sound': name}]] for name in clips}; rows = [{'Clip': f'{name}-0', 'Channels': 1, 'Frames': 25} for name in ready]
+        self.assertEqual(kit.over_budget(clips, ready, rows, 200), {'a'}); self.assertEqual(kit.over_budget(clips, ready, rows, 300), set())
+        with mock.patch.object(kit, 'over_budget', lambda clips, *_: {name for name in clips if name.startswith('fx-fxc-field')}): manifest, listed = self.wish()
+        self.assertEqual(listed['lacking'][SPELL + 'FXC_Field'], kit.FULL); self.assertNotIn(SPELL + 'FXC_Field', listed['effects']); self.assertFalse(any('fx-fxc-field' in row['path'] for row in manifest['files']))
+
+    def test_a_list_of_wanted_sounds_holds_only_game_paths(self):
+        path = self.root / 'list.json'; path.write_text(json.dumps({**WISHES, 'effects': WISHES['effects'] * 2}), encoding='utf-8'); read = kit.wanted_list(path)
+        self.assertEqual(read['effects'], sorted(WISHES['effects'])); self.assertEqual(len(read['skins']), 3); self.assertIsNone(kit.wanted_list(None))
+        for bad in ({'schema': 'other'}, {'effects': ['/Game/../x']}, {'effects': ['C:/x']}, {'effects': [5]}, {'skins': [{'skin': '/Game/A'}]}, {'skins': ['/Game/A']}, {'effects': None}):
+            path.write_text(json.dumps({**WISHES, **bad}), encoding='utf-8')
+            with self.assertRaises(SystemExit): kit.wanted_list(path)
 
     def test_a_wrong_key_leaves_the_rest_and_says_so(self):
         manifest, listed = self.make(KEY, lambda *_: (2, ["REFUSED: This archive key does not open the installed game's sound archives."]))
