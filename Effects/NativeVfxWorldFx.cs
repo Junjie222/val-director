@@ -433,8 +433,10 @@ internal static partial class NativeVfxScene
  {
   if(NativeVfx.AuditOff||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||!FliesStraight(o.ClassPath,gravity))return null;return LaunchLine(o,speed,PassesWalls(o.ClassPath)?null:WallAhead);
  }
- // The two line missiles go through walls in the game; anything else that flies straight ends at the first solid wall of the map.
- internal static bool PassesWalls(string classPath)=>classPath.EndsWith("/Projectile_Wraith_Q_NearsightMissile",StringComparison.Ordinal)||classPath.EndsWith("/Projectile_Sequoia_Q_FragileMissile",StringComparison.Ordinal);
+ // The two line missiles, Harbor's wall and every class that says so in its name go through walls in the game; anything else that flies
+ // straight ends at the first solid wall of the map.
+ static bool LineMissile(string classPath)=>classPath.EndsWith("/Projectile_Wraith_Q_NearsightMissile",StringComparison.Ordinal)||classPath.EndsWith("/Projectile_Sequoia_Q_FragileMissile",StringComparison.Ordinal);
+ internal static bool PassesWalls(string classPath)=>LineMissile(classPath)||classPath.EndsWith("/Projectile_Mage_Q_Wall",StringComparison.Ordinal)||classPath[(classPath.LastIndexOf('/')+1)..].Contains("ThroughWall",StringComparison.Ordinal);
  // How far that wall is from the recorded launch, by the loaded map; asked once for each flight. Infinite without a wall in range or without a map.
  static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Map,Point3D From,Vector3D Way,double Range),double> wallsAhead=new();
  internal static double WallAhead(Point3D fromUe,Vector3D way,double range)
@@ -444,7 +446,7 @@ internal static partial class NativeVfxScene
  }
  // A gravity of 0 in the class, or one of the two line missiles whose class leaves the gravity out: 13 recorded flights of them (13.11) keep
  // to the launch line (nine within 2 cm, four within 63 cm) at the class's own speed (2000 and 2250 cm/s).
- internal static bool FliesStraight(string classPath,double gravity)=>gravity==0||double.IsNaN(gravity)&&PassesWalls(classPath);
+ internal static bool FliesStraight(string classPath,double gravity)=>gravity==0||double.IsNaN(gravity)&&LineMissile(classPath);
  internal static Func<double,Matrix3D> LaunchLine(AbilityData.Object o,double speed,Func<Point3D,Vector3D,double,double>? wall=null)
  {
   var start=(Vector3D)Ue(o.LocationCm);var rotation=new Vector3D(o.PitchDeg,o.YawDeg,o.RollDeg);var p=o.PitchDeg*Math.PI/180;var y=o.YawDeg*Math.PI/180;var dir=new Vector3D(Math.Cos(p)*Math.Cos(y),Math.Cos(p)*Math.Sin(y),Math.Sin(p));var life=Math.Max(0,(o.EndMsExclusive-o.StartMs)/1000d);
