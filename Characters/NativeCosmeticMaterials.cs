@@ -174,7 +174,7 @@ internal static partial class NativeCosmeticMaterials
  static float Rim(float exponent)=>2/((Math.Max(0,exponent)+1)*(Math.Max(0,exponent)+2));
  // Glowing parts without a picture: two colours blended towards the rim, one colour at one or two strengths, or a colour table. The blend with the
  // viewing angle becomes its average, an animated table its mean colour. Null: not a material of these kinds.
- static Vector3? EvenGlow(JsonElement m,string directory)
+ static Vector3? EvenGlow(JsonElement m,string directory,bool unlit)
  {
   var p=Child(m,"native_parameters");var colours=Child(p,"Colors");var scalars=Child(p,"Scalars");var rim=Rim(Number(scalars,"Fresnel Exponent",Number(scalars,"FresnelPower",1)));
   if(Colour(colours,"ColorA")is{} a&&Colour(colours,"ColorB")is{} b)return Vector3.Lerp(a,b,rim);
@@ -183,7 +183,15 @@ internal static partial class NativeCosmeticMaterials
    return Colour(colours,"Emissive Color 02")is{} second?Vector3.Lerp(first,second,rim)*light:first*float.Lerp(Number(scalars,"Emissive Intensity Inner Light",light),light,rim);
   if(Colour(colours,"Tritium Color")is{} tritium)return tritium*Number(scalars,"EmissivePower",1);
   if(float.IsFinite(light)&&Pin(m,directory,"LUTs")is{} table&&TableMean(table,Number(scalars,"LUT_Variant",0),Number(scalars,"Number of Luts",4))is{} mean)return mean*light;
-  return null;
+  if((int)Number(p,"BlendMode",0)!=0)return null;
+  if(Colour(colours,"Light Color")is{} lamp&&float.IsFinite(light))return lamp*light;
+  if(Colour(colours,"BG Bottom Color")is{} back&&Has(scalars,"Emissive Intensity Bottom",out _))return back*Number(scalars,"Emissive Intensity Bottom",1);
+  // A tube with a bright core in a darker shell.
+  if(Colour(colours,"Inner Color")is{} inside&&Colour(colours,"Outer Color")is{} outside&&Has(scalars,"Core Pow",out _))
+   return Vector3.Lerp(outside,inside,2/(Math.Max(0,Number(scalars,"Core Pow",1))+2))*Number(scalars,"Emissive Intensity",1);
+  if(!unlit||Colour(colours,"Color")is not{} plain)return null;
+  if(Has(scalars,"Intensity",out _))return plain*Number(scalars,"Intensity",1);
+  return Colour(colours,"Color2")is{} other&&Has(scalars,"Emissive Color Layer 1 Rim Reverse Power",out _)?(plain+other)/2:null;
  }
  // The mean linear colour of one row of a colour table picture (one row for each look, LUT_Variant of "Number of Luts").
  static Vector3? TableMean(string path,float variant,float rows)
@@ -346,7 +354,7 @@ internal static partial class NativeCosmeticMaterials
   {brush=Solid(Vector3.Zero,1);binding=binding with{ConstantBaseColourLinear=Vector3.Zero,TintLinear=Vector3.One,GlowTimesBase=false,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" A dark part that shows only its masked glow."};}
   else if(Core(descriptor)is{} core)
   {brush=Solid(core.Base,1);binding=binding with{ConstantBaseColourLinear=core.Base,TintLinear=Vector3.One,EmissionLinear=core.Glow,CoreGlow=true,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" Gem: its dark colour and the mean light of its core; best guess."};}
-  else if(EvenGlow(descriptor,directory)is{} glow&&glow!=Vector3.Zero&&glow is{X:>=0,Y:>=0,Z:>=0})
+  else if(EvenGlow(descriptor,directory,binding.Unlit)is{} glow&&glow!=Vector3.Zero&&glow is{X:>=0,Y:>=0,Z:>=0})
   {var seeThrough=binding.BlendMode>=2&&Has(Child(p,"Scalars"),"Opacity",out _);brush=Solid(glow/Math.Max(1,Math.Max(glow.X,Math.Max(glow.Y,glow.Z))),seeThrough?binding.Opacity:1);emissive=true;binding=binding with{EmissionLinear=glow,UniformGlow=true,BlendMode=seeThrough?binding.BlendMode:0,Evidence=binding.Evidence+" Glowing part: its colours averaged over viewing angle and animation; best guess."};}
   else if(binding.BlendMode is 0 or 2&&Colour(colours,"Glass Tint")is{} glass)
   {brush=Solid(glass,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=glass,TintLinear=Vector3.One,Evidence=binding.Evidence+" Glass uses its explicit tint and scalar opacity; native view-dependent glass/refraction is unreproduced."};}
@@ -398,6 +406,12 @@ internal static partial class NativeCosmeticMaterials
   Check("One glow colour times its power",tritium is{UniformGlow:true}&&Near(tritium.EmissionLinear,new(4,.2f,0)));
   var gem=Of("""{"name":"verification gem","native_parameters":{"BlendMode":0,"Colors":{"Inner Color":{"R":0,"G":0.5,"B":1},"Albedo Low":{"R":0.01,"G":0.02,"B":0.03}},"Scalars":{"Core Pow":2,"Inner Brightness":4}},"textures":{}}""");
   Check("A gem keeps its dark colour under the mean light of its core",gem is{CoreGlow:true,UniformGlow:false}&&gem.ConstantBaseColourLinear==new Vector3(.01f,.02f,.03f)&&Near(gem.EmissionLinear,new(0,1,2)));
+  Binding? Light(string name,string colours,string scalars,int blend=0)=>Of("{\"name\":\"verification "+name+"\",\"native_parameters\":{\"BlendMode\":"+blend+",\"Colors\":{"+colours+"},\"Scalars\":{"+scalars+"},\"Properties\":{\"BasePropertyOverrides\":{\"ShadingModel\":\"EMaterialShadingModel::MSM_Unlit\"}}},\"textures\":{}}");
+  Check("A plain light is its colour times its strength",Light("plain light","\"Color\":{\"R\":1,\"G\":0.5,\"B\":0}","\"Intensity\":3")is{UniformGlow:true}lit&&Near(lit.EmissionLinear,new(3,1.5f,0))&&Light("cut light","\"Color\":{\"R\":1,\"G\":0.5,\"B\":0}","\"Intensity\":3",1)is null);
+  Check("A lamp and a glowing backing take their own strength",Light("lamp","\"Light Color\":{\"R\":1,\"G\":0,\"B\":0}","\"Emissive Intensity Light\":2")is{}bulb&&Near(bulb.EmissionLinear,new(2,0,0))&&
+   Light("backing","\"BG Bottom Color\":{\"R\":0,\"G\":1,\"B\":0}","\"Emissive Intensity Bottom\":0.5")is{}back&&Near(back.EmissionLinear,new(0,.5f,0)));
+  Check("A tube glows in the mean of its core and its shell",Light("tube","\"Inner Color\":{\"R\":0,\"G\":1,\"B\":0},\"Outer Color\":{\"R\":0,\"G\":0.5,\"B\":0}","\"Core Pow\":2,\"Emissive Intensity\":2")is{CoreGlow:false}tube&&Near(tube.EmissionLinear,new(0,1.5f,0)));
+  Check("A light in two colours glows in their mean",Light("two tones","\"Color\":{\"R\":2,\"G\":0,\"B\":0},\"Color2\":{\"R\":0,\"G\":0,\"B\":2}","\"Emissive Color Layer 1 Rim Reverse Power\":1.5")is{}tones&&Near(tones.EmissionLinear,new(1,0,1)));
   var dark=Of("""{"name":"verification dark glass","native_parameters":{"BlendMode":0,"Colors":{"Glass Tint":{"R":0.08,"G":0.08,"B":0.08}},"Scalars":{"Glass Opacity Solo":0.6}}}""");
   Check("Glass in an opaque material is a plain dark surface",dark is{BlendMode:0}&&dark.ConstantBaseColourLinear==new Vector3(.08f));
   Check("A material without any known colour is left out",Make("""{"name":"verification clear part","native_parameters":{"BlendMode":2,"Colors":{},"Scalars":{"brightness":1}},"textures":{}}""")is null);
