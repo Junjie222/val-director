@@ -90,9 +90,7 @@ static class MatchGaps
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }
-  const string unheard="announcer, spike beeps, sounds of kills",why="This app cannot tell yet which sound file the game plays for them.";
-  if(pack.NativeAudio is null){yield return new(Sounds,"voices, "+unheard,missing,why);yield break;}
-  yield return new(Sounds,"voices",guess,"The game's own sound files at their recorded times.");yield return new(Sounds,unheard,missing,why);
+  foreach(var row in ForOtherSounds(pack,null))yield return row;
  }
  // What the preparation left out of this match, and the deaths whose killer it could not find, in one short line.
  internal static IEnumerable<MatchGap> ForRecorded(MatchData match)
@@ -154,6 +152,18 @@ static class MatchGaps
   if(heard>0)yield return new(EffectSounds,"ability and spike sounds",GapMark.BestGuess,"The sounds the recorded effects name, at their recorded times. Loudness, reach and the choice between similar clips are a best guess.");
   if(unheard.Count==0)yield break;if(heard==0){yield return new(EffectSounds,"ability and spike sounds",GapMark.Missing,unheard[0].Reason+" Prepare the sounds again.");yield break;}
   const int most=12;yield return new(EffectSounds,"sounds of "+Count(unheard.Count,"effect"),GapMark.Missing,string.Join("\n",unheard.Take(most).Select(u=>$"{u.Effect[(u.Effect.LastIndexOf('/')+1)..]}: {u.Reason}"))+(unheard.Count>most?$"\nand {unheard.Count-most} more":""));
+ }
+ internal const string NoVoices="This match was read before voice lines were. Import its file again.";
+ // Voices, the announcer, the beeps of the spike and the sounds of kills.
+ internal static IEnumerable<MatchGap> ForOtherSounds(ReplayPack pack,NativeReplayAudioSession? session)=>ForOtherSounds(pack.NativeAudio is not null||pack.VoiceLines is not null||NothingHappened(pack,"voice_lines"),
+  pack.NativeAudio is not null||session is {} s&&s.VoiceEventCount+s.FamilyCount(AudioFamily.Announcer)>0,session?.UnheardLines??[],session?.NotFound??[]);
+ internal static IEnumerable<MatchGap> ForOtherSounds(bool read,bool heard,IReadOnlyList<(string Line,int Count,string Reason)> unheard,IReadOnlyList<(string Part,string Reason)> notFound)
+ {
+  if(heard)yield return new(Sounds,"voices",GapMark.BestGuess,"The game's own voice lines at their recorded times, for those who heard them. Which of several takes is heard is a guess.");
+  var gone=new List<string>();var why=new List<string>();if(!read){gone.Add("voices and announcer");why.Add(NoVoices);}
+  if(unheard.Count>0){gone.Add(Count(unheard.Count,"voice line"));why.AddRange(unheard.GroupBy(u=>u.Reason).OrderByDescending(g=>g.Count()).Take(3).Select(g=>Count(g.Count(),"voice line")+": "+g.Key));}
+  foreach(var (part,reason) in notFound){gone.Add(part);why.Add(part+": "+reason);}
+  const int most=4;if(gone.Count>0)yield return new(Sounds,string.Join(", ",gone.Take(most))+(gone.Count>most?$" and {gone.Count-most} more":""),GapMark.Missing,string.Join("\n",why.Take(12)));
  }
  // problem null = it is drawn.
  internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);

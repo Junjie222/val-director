@@ -6,6 +6,7 @@
     "Recorded effect canonical package paths",
     "Stand-in payload transform for a replay version without its own (patches/stand-in-payload-transform.patch)",
     "Team states, round results of every round mode, knife skins, gun attachments and optional fields (patches/team-state-and-optional-fields.patch)",
+    "Voice lines of agents and announcers, and the beeps of the planted spike (patches/voice-lines.patch)",
     "Build metadata and pinned dependency lock files"
   ],
   "files": [
@@ -246,7 +247,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ActorOwnerReferences.cs"
     },
     {
-      "sha256": "aa2cb118bdf4cc1dcbd8106ac150b18f124e14a478edf062382df23c5c274603",
+      "sha256": "ca579da39fab2e8500cc4bd859243f8ebbef9429a3971e44d9acfa524d63c7c4",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs"
     },
     {
@@ -298,7 +299,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IFieldDecoderDescriptor.cs"
     },
     {
-      "sha256": "436069372a2871d0429dd7a671901120a7553da5ad788440f782aa2b3f8a8a80",
+      "sha256": "f9d8323c8c882048ec137ee7b68d2ca8a810453855fc358a9a3be41036812ce8",
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs"
     },
     {
@@ -542,7 +543,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockHeaderReader.cs"
     },
     {
-      "sha256": "ba792fd10fb6817533d52cb48efca70df5303b57efe829a942a6e04c4ffc6bdc",
+      "sha256": "099cf95218ad43db932020dcb847bbf555b0d404abfcc90d3bfb668f966a9137",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs"
     },
     {
@@ -786,7 +787,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/DescriptorCatalogIndex.cs"
     },
     {
-      "sha256": "0a512f476319a081fa255c3b76037fa7c5694496499ce073519ac6c8c83b276d",
+      "sha256": "aa1271e1615ce9289a254b311d96745bdef078262b9dbf2722c88f1b7eedcba5",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs"
     },
     {
@@ -802,7 +803,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldDecodeContext.cs"
     },
     {
-      "sha256": "bfac7cfeabfffedc84f77a9a2b6f990a978554d5f6a262fcca90a412130be339",
+      "sha256": "cea18273d8fbab3b42d142fb31d48adc48c9dda81b2818823657895dee58f5c7",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldPayloadParser.cs"
     },
     {
@@ -1018,11 +1019,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/SmokeAbilityDescriptor.cs"
     },
     {
-      "sha256": "5cc908e2c9c7ef56df80b7ea3e5f20915bd06a57c2973055fdf8718597adcf68",
+      "sha256": "f2f5d0036cf21776958e95a5b1955f8ec2b7cd3b89ed2b24724999d27b61bffa",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs"
     },
     {
-      "sha256": "5d4aa5db53765c78be89008075b3aebf827c19f566b519dfeaf78cda9f0eebed",
+      "sha256": "26520bb6bb75ac565d7d75cd6d8321eda65b47b307fe90ba39c42364510a273b",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs"
     },
     {
@@ -1912,6 +1913,10 @@
     {
       "sha256": "eba74f58c261118dddc922388a428ea1eb9c8f555df750e8b4dffd4a89bc0ac5",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/MeleeActorDescriptor.cs"
+    },
+    {
+      "sha256": "e3760bc9afe1b0eee1f76a5adf50f1c5b1952b81d5a796065c250fc73b413aad",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/VoiceLineDescriptors.cs"
     }
   ],
   "schema": "director-decoder-source-1"

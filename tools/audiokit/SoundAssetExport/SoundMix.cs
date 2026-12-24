@@ -5,7 +5,8 @@ static class SoundMix
 {
     const int Rate = 48_000;
     // Layers at 48 kHz, each with its level, start and pitch. One layer in stereo makes the clip stereo; a mono layer is on both sides.
-    internal static Sound Mix((Sound Sound, double Gain, double Delay, double Cents)[] layers)
+    // whole: a sound that repeats keeps its silent end, which is part of its length.
+    internal static Sound Mix((Sound Sound, double Gain, double Delay, double Cents)[] layers, bool whole = false)
     {
         var channels = layers.Any(l => l.Sound.Channels > 1) ? 2 : 1; var frames = 0L; var plan = new List<(Sound Sound, float Gain, long Start, double Step, long Count)>();
         foreach (var (sound, gain, delay, cents) in layers)
@@ -25,8 +26,8 @@ static class SoundMix
                     output[(start + i) * channels + c] += v * gain;
                 }
             }
-        // The silent end is not kept.
-        var end = output.Length; while (end > channels && Math.Abs(output[end - 1]) < 1e-5f) end--; end = (end + channels - 1) / channels * channels; return new(output[..end], channels, Rate);
+        // The silent end of a sound that plays once is not kept.
+        var end = output.Length; while (!whole && end > channels && Math.Abs(output[end - 1]) < 1e-5f) end--; end = (end + channels - 1) / channels * channels; return new(output[..end], channels, Rate);
     }
     internal static byte[] Wave(Sound sound)
     {

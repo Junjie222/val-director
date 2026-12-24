@@ -61,6 +61,8 @@ sealed partial class NativeReplayAudioSession
   {
    var key=string.Join('\n',place);if(!found.TryGetValue(key,out var clips))found[key]=clips=Load(place);return clips;
   }
+  // Whether the list names something at this place, readable or not.
+  internal bool Lists(params string[] place){var from=catalog;foreach(var name in place)if(from.ValueKind!=JsonValueKind.Object||!from.TryGetProperty(name,out from))return false;return true;}
   // The same for effects and skins, of which a match has many: they are kept in half the memory.
   internal GunClips? FindSmall(params string[] place){small=true;try{return Find(place);}finally{small=false;}}
   GunClips? Load(string[] place)

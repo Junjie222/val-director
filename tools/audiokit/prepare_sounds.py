@@ -11,8 +11,11 @@ The finished pack holds catalog.json (mvm-weapon-audio/1), clips/*.wav (float32,
 names every file with its size and SHA-256, the sound events that were used and every gun or sound that could not be made.
 
 --wanted names what matches recorded (mvm-sounds-wanted-1): the effects that were played, and the gun skins that were held. Each effect then
-gets the sounds it names itself: abilities, the spike, knives and the shots of skins. Each skin gets the sounds of its own reload and draw. The
-list is kept in the manifest, so the next list can hold it too. An effect whose sound only some players hear is named and left out.
+gets the sounds it names itself: abilities, the spike, knives and the shots of skins. Each skin gets the sounds of its own reload and draw. Its
+"lines" are the recorded voice lines of agents and announcers by the name of their sound event, in the language that is installed. With "scene" the
+beat and the charge of the planted spike and the sound of a kill are looked up in the packages that play them, and one that names none, or several
+that cannot be told apart, is said to be not found. The list is kept in the manifest, so the next list can hold it too. Its "first" names what the open match uses: that is made before the rest when the
+set gets too large, and "full" of the manifest names what then had no room. An effect whose sound only some players hear is named and left out.
 
 The run goes on where it was stopped, like prepare_characters.py: a finished part stays, an unfinished one is renamed and made again.
 Exit 75: something outside the run was in the way; the same command goes on later.
@@ -28,7 +31,7 @@ from mk_common import Stopped, log, long_path, plain_path, progress, read_json, 
 import mk_common
 import wwise_bank as wwise
 
-SCHEMA, CATALOG, KIT = 'mvm-sounds-1', 'mvm-weapon-audio/1', 2
+SCHEMA, CATALOG, KIT = 'mvm-sounds-1', 'mvm-weapon-audio/1', 3
 GUNS_ROOT, AGENTS_ROOT = 'ShooterGame/Content/Equippables/Guns/', 'ShooterGame/Content/Characters/'
 DEADEYE = AGENTS_ROOT + 'Deadeye/S0/'
 # The name a gun has in the prepared replay, its folder, its class, and the effect of a normal shot. `modes` are the effects of other shots.
@@ -73,14 +76,22 @@ VARIANTS, STEP_VARIANTS, EMBEDDED, VORBIS, PCM = 6, 4, 0, 0x40001, 0x10001
 # Several guns at once add up: the busiest ten seconds of seven matches reached 1.3 of full scale at the banks' own levels.
 LEVEL = 0.6
 # The sounds of recorded effects and of skins. A long list stays within these bounds; what does not fit is named like everything else.
-WANTED, MAX_EFFECTS, MAX_SKINS, MAX_PARENTS, MAX_EXTRA_BYTES = 'mvm-sounds-wanted-1', 4000, 1000, 8, 2 << 30
+WANTED, MAX_EFFECTS, MAX_SKINS, MAX_LINES, MAX_PARENTS, MAX_EXTRA_BYTES = 'mvm-sounds-wanted-1', 4000, 1000, 8000, 8, 2 << 30
 SKIN_VARIANTS, EFFECT_VARIANTS, MAX_LOOPS, ENDLESS = 3, 2, 4, 0
-GAME_PATH = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+')
+GAME_PATH, EVENT_NAME = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+'), re.compile(r'[A-Za-z0-9_\-]{1,128}')
+# The planted spike's class plays its beat, and this effect the five steps of its charge; the effect holds their times too (seconds after the plant).
+SPIKE, CHARGE, CHARGE_AT = ('/Game/GameModes/Bomb/TimedBomb', '/Game/GameModes/Bomb/PlantedBomb'), '/Game/GameModes/Bomb/FXC_Bomb_Ticking_Effects', {1: 25.0, 2: 35.0, 3: 38.0, 4: 41.0, 5: 43.6}
+# A skin's class names the data of its kill banner. The plain one has a usual name, looked for below this folder.
+BANNER_FOLDER, BANNER_NAME = 'ShooterGame/Content/UI/InGame/', r'/KillBanner/(?:[^/]*/)*KillBannerData(?:_?(?:Base|Default|Standard|Core|Generic|Classic))?\.uasset$'
+SCENE_LINKS, SCENE_ROUNDS = r'SkinAttachment|Levels\[|KillBannerData', 12
 # Parts of an effect that say who hears them. The replay does not hold the answer, so their sound is not played to everybody.
 SOME_HEAR = re.compile(r'Alliance|Context(?:Team|Local)Perspective|HitConfirm|HUD|2D|RTPC')
 SOME_NAMES = re.compile(r'_(?:Ally|Allies|Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy|AllyOnly')
 OWN_NAMES, OTHER_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_', re.I), re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
+NO_BASE = 'The effect it is made from could not be read.'
+NO_RECORDING = 'The game plays no recorded sound for it.'
 SOME, NO_ACTION, UNKNOWN_PART, FULL = 'Only some players hear it, and the replay does not say who.', "The skin's own animations name no sound.", 'It names its sound in a way this tool does not know.', 'The set is as large as it may get.'
+NOT_FOUND, SEVERAL = 'Not found: the installed game names no such sound where this tool looks.', 'The game names several sounds and not which one plays: '
 CLOTHES = 'The sound of the clothes is not readable without a key. The shoe plays alone.'
 
 
@@ -100,7 +111,7 @@ def gun_class(gun):
 
 class Effects:
     """What each effect and animation of the game names, by package path."""
-    def __init__(self, packages): self.packages = {row['Path']: row for row in packages if 'Error' not in row}
+    def __init__(self, packages): self.packages, self.failed = {row['Path']: row for row in packages if 'Error' not in row}, {row['Path'] for row in packages if 'Error' in row}
 
     def named(self, path):
         """[(sound event, seconds from the start)] of one package. A notify of an animation has its own time, anything else starts at once."""
@@ -131,9 +142,10 @@ class Effects:
         """What one effect plays: ({'start'/'end': {'first'/'third': [sound events]}}, the reasons for sounds that are left out). A part that an effect
         does not set itself is the one of the effect it is made from."""
         moments, reasons, taken, name = {}, [], set(), path.rsplit('/', 1)[-1].removesuffix('.uasset')
-        for _ in range(MAX_PARENTS):
+        for depth in range(MAX_PARENTS):
             row = self.packages.get(path)
-            if not row: break
+            # What the effect itself is made from could hold its sound, so an effect whose base was not read is not a silent one.
+            if not row: reasons += [NO_BASE] * (depth > 0 and '/FXC_' in path); break
             own = set()
             for event in row['Events']:
                 field = re.sub(r'\[\d+\]', '', event.get('Property') or ''); key = (event['Object'], field); said, kind = event['Event'], event['Type']
@@ -151,6 +163,27 @@ class Effects:
             if not parent: break
             path = f'ShooterGame/Content/{parent[1]}.uasset'
         return moments, sorted(set(reasons))
+
+    def chain(self, game):
+        """The rows of a package and of what it is made from."""
+        for _ in range(MAX_PARENTS):
+            row = self.packages.get(package(game))
+            if not row: return
+            yield row
+            parent = re.match(r'(/Game/[A-Za-z0-9_/\-]+)\.', row.get('Parent') or '')
+            if not parent: return
+            game = parent[1]
+
+    def link(self, game, field):
+        """The package a property names, the nearest class of the chain first."""
+        return next((link['Package'] for row in self.chain(game) for link in row.get('Links') or [] if re.search(rf"\b{field}\b", link['Property'])), None)
+
+    def plays(self, games):
+        """[(property, sound event)] of the first package that names any."""
+        for row in (row for game in games for row in self.chain(game)):
+            said = [(event.get('Property') or '', event['Event']) for event in row['Events']]; said += [('', event) for event in row.get('Imports') or [] if event not in {name for _, name in said}]
+            if said := [(field, event) for field, event in said if event.lower().startswith('play') and event.lower() != 'play_silence']: return said
+        return []
 
     def steps(self, kind):
         """{agent: the events of one kind of step}, from the list each agent's own class holds."""
@@ -200,11 +233,18 @@ def wanted_list(path):
     if not path: return None
     row = read_json(Path(path)); fits = lambda value: isinstance(value, str) and len(value) <= 300 and GAME_PATH.fullmatch(value)
     if not isinstance(row, dict) or row.get('schema') != WANTED or not isinstance(row.get('effects'), list) or not isinstance(row.get('skins'), list): raise SystemExit('The list of wanted sounds has an unknown format.')
+    lines = row.get('lines') or []; named = lambda value: isinstance(value, str) and EVENT_NAME.fullmatch(value) is not None
+    if not isinstance(lines, list) or not all(map(named, lines)) or type(row.get('scene', False)) is not bool: raise SystemExit('The list of wanted sounds holds something that is not the name of a sound.')
     if not all(fits(value) for value in row['effects']) or not all(isinstance(skin, dict) and fits(skin.get('skin')) and fits(skin.get('level')) for skin in row['skins']): raise SystemExit('The list of wanted sounds holds something that is not a game path.')
-    return {'schema': WANTED, 'effects': sorted(set(row['effects']))[:MAX_EFFECTS], 'skins': [{'skin': skin, 'level': level} for skin, level in sorted({(skin['skin'], skin['level']) for skin in row['skins']})[:MAX_SKINS]]}
+    # `first` names the paths of the match that is open now. They come before everything else, also where a list or a set is too long.
+    first = set(row.get('first') or []) if isinstance(row.get('first') or [], list) and all(fits(value) or named(value) for value in row.get('first') or []) else None
+    if first is None: raise SystemExit('The list of wanted sounds holds something that is not a game path.')
+    effects = sorted(sorted(set(row['effects']), key=lambda path: (path not in first, path))[:MAX_EFFECTS]); skins = sorted(sorted({(skin['skin'], skin['level']) for skin in row['skins']}, key=lambda skin: (skin[1] not in first, skin))[:MAX_SKINS])
+    return {'schema': WANTED, 'effects': effects, 'skins': [{'skin': skin, 'level': level} for skin, level in skins], **({'lines': sorted(sorted(set(lines), key=lambda name: (name not in first, name))[:MAX_LINES])} if lines else {}), **({'scene': True} if row.get('scene') else {}), **({'first': sorted(first)} if first else {})}
 
 
 def package(game): return 'ShooterGame/Content/' + game[len('/Game/'):] + '.uasset'
+def game_path(path): return '/Game/' + path[len('ShooterGame/Content/'):].removesuffix('.uasset')
 def gun_of(path): return next((gun for gun in GUNS if path.startswith(gun_folder(gun))), None)
 def short(path): return 'fx-' + re.sub(r'[^a-z0-9]+', '-', path.rsplit('/', 1)[-1].lower())[:60].strip('-') + '-' + hashlib.sha256(path.encode()).hexdigest()[:8]
 
@@ -221,6 +261,77 @@ def extra_jobs(wanted, effects, tried=()):
         folders = sorted({folder for skin in wanted['skins'] if (folder := skin_folder(skin['skin']))})
         return None if not folders and not wanted['effects'] else {'schema': 'sound-events-job/1', 'paths': [package(path) for path in wanted['effects']], 'prefixes': folders, 'pattern': r'/[13]P/Anims/[^/]*(?:Reload|Equip)[^/]*\.uasset$'}
     paths = [path for path in effects.parents() if path not in tried]; return {'schema': 'sound-events-job/1', 'paths': paths[:MAX_EFFECTS]} if paths else None
+
+
+def worn_class(effects, skin, level):
+    """(the class of a skin at one of its levels, a package that has to be read first). A level without a class has the one of the level below it."""
+    record = effects.packages.get(package(skin)); own = [link['Package'] for link in (record or {}).get('Links') or [] if re.search(r'\bLevels\[', link['Property'])]
+    if record is None and package(skin) not in effects.failed: return None, skin
+    place = next((n for n, name in enumerate(own) if name.lower() == level.lower()), 0)
+    for name in (level, *reversed(own[:place])):
+        if package(name) not in effects.packages and package(name) not in effects.failed: return None, name
+        if found := effects.link(name, 'SkinAttachment'): return found, None
+    return None, None
+
+
+def dressed(wanted): return [skin for skin in wanted['skins'] if skin_folder(skin['skin'])]
+
+
+def scene_job(wanted, effects, tried):
+    """The next packages to read for the spike and the sounds of kills, or None when every one was read or asked for."""
+    job = {'schema': 'sound-events-job/1', 'links': SCENE_LINKS, 'imports': True}
+    if not tried: return {**job, 'paths': sorted(map(package, {*SPIKE, CHARGE, *(skin[name] for skin in dressed(wanted) for name in ('skin', 'level'))})), 'prefixes': [BANNER_FOLDER], 'pattern': BANNER_NAME}
+    need = set()
+    for skin in dressed(wanted):
+        worn, more = worn_class(effects, skin['skin'], skin['level']); need |= {name for name in (worn, more) if name}
+        if worn and (banner := effects.link(worn, 'KillBannerData')): need.add(banner)
+    # What a class is made from can hold what it does not set itself.
+    for name in [*need, *SPIKE, CHARGE, *(game_path(path) for path in effects.packages if re.search(BANNER_NAME, path, re.I))]:
+        for row in effects.chain(name):
+            if parent := re.match(r'(/Game/[A-Za-z0-9_/\-]+)\.', row.get('Parent') or ''): need.add(parent[1])
+    paths = sorted({package(name) for name in need} - tried - effects.packages.keys()); return {**job, 'paths': paths} if paths else None
+
+
+def one_of(said):
+    """{0: the event} when there is one, {number: event} when each has its own number, or the reason why none can be chosen."""
+    events = sorted({event for _, event in said})
+    if not events: return NOT_FOUND
+    if len(events) == 1: return {0: events[0]}
+    numbers = {}
+    for event in events: numbers.setdefault(int(found[-1]) if (found := re.findall(r'(?<!\d)0?([1-9])(?=_|$)', event)) else 0, []).append(event)
+    if 0 not in numbers and all(len(row) == 1 for row in numbers.values()): return {number: row[0] for number, row in numbers.items()}
+    places = {}
+    for field, event in said:
+        if found := re.search(r'\[(\d+)\]', field): places.setdefault(int(found[1]) + 1, set()).add(event)
+    if len(places) == len(events) and all(len(row) == 1 for row in places.values()): return {number: min(row) for number, row in places.items()}
+    return SEVERAL + ', '.join(events[:8]) + ('' if len(events) <= 8 else f' and {len(events) - 8} more')
+
+
+def scene_clips(wanted, effects):
+    """The clips of the spike's beat and charge and of kills, what has none with its reason, and the skins whose kill sounds like the plain gun's."""
+    clips, unfound, plain = {}, {}, []
+    beat = [(field, event) for field, event in effects.plays(SPIKE) if re.search('Beep|Tick', event, re.I)]; made = one_of(beat)
+    if isinstance(made, str) or 0 not in made: unfound['spike beep'] = made if isinstance(made, str) else SEVERAL + ', '.join(made.values())
+    else: clips['spike-beep'] = {'place': ('spike', 'beep'), 'first': [(made[0], 0.0)], 'third': [(made[0], 0.0)], 'most': 1}
+    charge = one_of([(field, event) for field, event in effects.plays([CHARGE]) if re.search('Stage', event, re.I)]); charge = {} if isinstance(charge, str) else {step: event for step, event in charge.items() if step in CHARGE_AT}
+    for step, event in charge.items(): clips[f'spike-charge-{step}'] = {'place': ('spike', 'charge', str(step)), 'first': [(event, 0.0)], 'third': [(event, 0.0)], 'most': 1, 'after_ms': round(CHARGE_AT[step] * 1000)}
+    if not charge: unfound['spike charge'] = NOT_FOUND
+    usual = one_of(effects.plays(sorted((game_path(path) for path in effects.packages if re.search(BANNER_NAME, path, re.I)), key=lambda name: (len(name), name))))
+    def kill(label, slug, made):
+        for number, event in made.items(): clips[f'{slug}-{number}'] = {'place': ('kills', label, str(number)), 'first': [(event, 0.0)], 'third': [], 'most': 1}
+    if isinstance(usual, str): unfound['kill sound'] = usual
+    else: kill('plain', 'kill', usual)
+    for skin in dressed(wanted):
+        worn, _ = worn_class(effects, skin['skin'], skin['level']); banner = worn and effects.link(worn, 'KillBannerData'); made = one_of(effects.plays([banner])) if banner else None
+        if isinstance(made, dict) and made != usual: kill(skin['level'], short(skin['level']) + '-kill', made)
+        elif isinstance(made, str): unfound['kill sound ' + skin['level'].rsplit('/', 1)[-1].removesuffix('_PrimaryAsset')] = made
+        else: plain.append(skin['level'])
+    return clips, unfound, plain
+
+
+def line_clips(wanted):
+    """The recorded voice lines, each by its own event. Who hears a line is recorded with it."""
+    return {'vo-' + re.sub(r'[^a-z0-9]+', '-', event.lower())[:70].strip('-') + '-' + hashlib.sha256(event.encode()).hexdigest()[:8]: {'place': ('lines', event), 'first': [(event, 0.0)], 'third': [(event, 0.0)], 'most': 1} for event in wanted.get('lines') or []}
 
 
 def skin_level(name): found = re.search(r'_?(?:Lv|Lvl|Level)_?(\d+)(?:_|$)', name, re.I); return int(found[1]) if found else 1
@@ -274,7 +385,8 @@ def group_of(clip):
     place = clip['place']
     if place[0] == 'weapons' and len(place) > 3 and place[3].startswith('/'): folder = package(place[3])[len(gun_folder(place[1])):]; return f"{place[1]}-{folder.split('/')[0]}" if '/' in folder else place[1]
     if place[0] == 'weapons': return place[1]
-    if place[0] == 'hits': return 'hits'
+    if place[0] in ('hits', 'spike', 'kills'): return place[0]
+    if place[0] == 'lines': return '_'.join(place[1].split('_')[:3])  # Play_VO_<who speaks>
     parts = place[1].split('/')[2:]; return '-'.join(parts[:3] if parts[:2] in (['Equippables', 'Melee'], ['Equippables', 'Totems']) else parts[:2])
 
 
@@ -329,7 +441,8 @@ def plan(clips, media):
         for side, state in (('first', FIRST), ('third', THIRD)):
             made, gone = media.layers(clip[side], state, clip.get('most') or (STEP_VARIANTS if clip['place'][0] == 'movement' else VARIANTS), clip.get('looped')) if clip[side] else (None, set()); lost |= gone
             # Sounds that go on are not one clip: each has its own length, so each repeats by itself.
-            if clip.get('looped') and isinstance(made, list): made = [[{**layer, 'delay': 0.0}] for layer in made[0][:MAX_LOOPS]]
+            # Its silent end is part of its length: without it every round would begin too early.
+            if clip.get('looped') and isinstance(made, list): made = [[{**layer, 'delay': 0.0, 'loop': True}] for layer in made[0][:MAX_LOOPS]]
             if isinstance(made, str) and clip['place'][0] == 'movement':
                 # A step is a shoe and the clothes. The shoe alone is still that agent's step; clothes alone are not.
                 kept = [part for part in clip[side] if isinstance(media.layers([part], state)[0], list)]
@@ -350,10 +463,17 @@ def render_job(ready, media):
     return {'schema': 'sound-render-job/1', 'sounds': {sound: media.places[int(sound)] for sound in sorted(used, key=int)}, 'clips': rows}
 
 
-def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES):
-    """The names of the clips of effects and skins beyond the size a set may have. Shots come first, then effects in the order of the list."""
+def asked_for(clip):
+    """What a clip was asked for by: the path of an effect, the level of a skin, or the event of a voice line."""
+    return clip['place'][3] if clip['place'][0] == 'weapons' else clip['place'][1]
+
+
+def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES, first=()):
+    """The names of the clips of effects and skins beyond the size a set may have. The spike and kills are few and always in it. What the open match uses comes
+    next, then shots, effects and voice lines in the order of the list."""
+    order = {'weapons': 0, 'effects': 1, 'lines': 2}
     size = {row['Clip']: row.get('Channels', 0) * row.get('Frames', 0) * 4 for row in results if 'Error' not in row}; same = shared(ready); used, counted, out = 0, set(), set()
-    for name in sorted((name for name, clip in clips.items() if 'most' in clip), key=lambda name: clips[name]['place'][0] != 'weapons'):
+    for name in sorted((name for name, clip in clips.items() if 'most' in clip), key=lambda name: (-1,) if clips[name]['place'][0] in ('spike', 'kills') else (asked_for(clips[name]) not in first, order[clips[name]['place'][0]])):
         own = {same[f'{name}-{side}-{n}'] for side in ('first', 'third') for n in range(len(ready.get(f'{name}-{side}', [])))} - counted; more = sum(size.get(label, 0) for label in own)
         if used + more > most: out.add(name)
         else: used += more; counted |= own
@@ -368,7 +488,7 @@ def catalog(clips, ready, results, source):
         if not any(sides.values()): continue
         at = found
         for step in clip['place']: at = at.setdefault(step, {})
-        at |= {**sides, 'gain': LEVEL, 'events': sorted({event for side in ('first', 'third') for event, _ in clip[side]})}
+        at |= {**sides, 'gain': LEVEL, 'events': sorted({event for side in ('first', 'third') for event, _ in clip[side]}), **({'after_ms': clip['after_ms']} if 'after_ms' in clip else {})}
     for gun, row in found['weapons'].items(): row['weapon_class'] = gun_class(gun)
     return found
 
@@ -403,10 +523,25 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
             if not job: break
             tried |= set(job['paths'])
             name = f'effects-{number}'
-            if problem := run.export(tool, run.job(folder / f'{name}.job.json', job), folder / name): notes.append(problem); break
+            if problem := run.export(tool, run.job(folder / f'{name}.job.json', job), folder / name):
+                # That none of the packages exists is an answer. A read that failed is not: the effects would look silent for good, so the run ends and can be repeated.
+                answer = folder / name / 'events.json'; rows = read_json(answer).get('Packages') if answer.is_file() else None
+                if not rows or not all('Error' in row for row in rows): raise SystemExit(f'The recorded effects could not be read: {problem}')
+                notes.append(problem); break
             read = Effects(read_json(folder / name / 'events.json')['Packages']).packages
             effects.packages |= read; more = effects
-        extra, gone, rest = wanted_extra(wanted, effects); clips |= extra; missing += gone
+        extra, gone, rest = wanted_extra(wanted, effects); clips |= extra; missing += gone; rest['unfound'] = {}
+        if wanted.get('scene'):
+            progress('Looking up the sounds of the spike and of kills'); scene, tried = Effects([]), set()
+            for number in range(1, SCENE_ROUNDS + 1):
+                job = scene_job(wanted, scene, tried)
+                if not job: break
+                tried |= set(job['paths']); name = f'scene-{number}'; problem = run.export(tool, run.job(folder / f'{name}.job.json', job), folder / name); answer = folder / name / 'events.json'; rows = read_json(answer).get('Packages') if answer.is_file() else None
+                if problem and (not rows or not all('Error' in row for row in rows)): raise SystemExit(f'The sounds of the spike and of kills could not be looked up: {problem}')
+                read = Effects(rows or []); scene.packages |= read.packages; scene.failed |= read.failed
+            extra, rest['unfound'], same = scene_clips(wanted, scene); clips |= extra
+            for level in same: rest['plain'].setdefault((gun_of(package(level)), level), []).append('kill')
+        clips |= line_clips(wanted)
     events = sorted({event for clip in clips.values() for side in ('first', 'third') for event, _ in clip[side]})
     if not events: raise SystemExit("The installed game's effects name no gun sounds this tool knows how to read.")
 
@@ -435,12 +570,17 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     run.need(tool, run.job(folder / 'render.job.json', render_job(ready, media)), folder / 'render', 'The gun sounds could not be made')
     rows = read_json(folder / 'render' / 'export-results.json')['Items']; failed = {row['Clip']: row['Error'] for row in rows if 'Error' in row}; failed |= {label: failed[made] for label, made in shared(ready).items() if made in failed}
     source = {'game_version': version, 'method': 'bank levels, delays and variants; listener close by; distance, direction and the choice of variant are added by the app', 'with_key': bool(key) and any(name.name.startswith('key-') for name in folders)}
-    full = over_budget(clips, ready, rows); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source)
+    full = over_budget(clips, ready, rows, first=frozenset((wanted or {}).get('first') or ())); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source)
     said = set()
     for name, clip in clips.items():
         kind, what = clip['place'][0], clip['place'][1]
         if 'most' in clip:
-            reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith((f'{name}-first-', f'{name}-third-'))), None); game = clip['place'][3] if kind == 'weapons' else what
+            reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith((f'{name}-first-', f'{name}-third-'))), None)
+            if kind in ('lines', 'spike', 'kills'):
+                if kind == 'lines' and what not in listed.get('lines', {}): rest['lacking'][what] = reason or NO_RECORDING
+                elif kind != 'lines' and not any(what in listed.get(kind, {}) and step in listed[kind][what] for step in clip['place'][2:] or ('first',)): rest['unfound'][' '.join((kind.removesuffix('s') + ('' if kind == 'spike' else ' sound'), *clip['place'][1:]))] = reason or NO_RECORDING
+                continue
+            game = clip['place'][3] if kind == 'weapons' else what
             title = f"{clip['place'][4]} {package(game)[len(gun_folder(what)):].split('/')[0]}" if len(clip['place']) > 4 and kind == 'weapons' else game.rsplit('/', 1)[-1]
             if reason and (what, title) not in said: said.add((what, title)); missing.append({'gun': what if kind == 'weapons' else None, 'part': title, 'reason': reason})
             if reason and kind == 'effects' and what not in listed.get('effects', {}): rest['lacking'][what] = reason
@@ -449,7 +589,14 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
         reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith(f'{name}-first-') or label.startswith(f'{name}-third-')), None)
         if reason: missing.append({'gun': what if kind == 'weapons' else None, 'part': part, 'reason': reason})
     if rest:
+        # An effect can name an event that plays no recorded sound at all. Everything that was asked for is answered.
+        known = {*listed.get('effects', {}), *rest['silent'], *rest['lacking'], *(mode for gun in listed['weapons'].values() for mode in gun.get('modes', {}))}
+        for game in wanted['effects']:
+            if game not in known: rest['lacking'][game] = NO_RECORDING; missing.append({'gun': gun_of(package(game)), 'part': game.rsplit('/', 1)[-1], 'reason': NO_RECORDING})
         listed['silent'], listed['lacking'] = rest['silent'], dict(sorted(rest['lacking'].items()))
+        if rest['unfound']: listed['unfound'] = rest['unfound']; missing += [{'gun': None, 'part': part, 'reason': reason} for part, reason in rest['unfound'].items()]
+        lost_lines = [listed['lacking'][event] for event in wanted.get('lines') or [] if event in listed['lacking']]
+        if lost_lines: missing.append({'gun': None, 'part': 'voice lines', 'reason': f"{len(lost_lines)} of {len(wanted['lines'])}. {max(set(lost_lines), key=lost_lines.count)}"})
         for (gun, level), actions in rest['plain'].items(): listed['weapons'].setdefault(gun, {}).setdefault('skins', {}).setdefault(level, {})['plain'] = actions
     if not listed['weapons']: raise SystemExit('No gun sound could be made: ' + next(iter(failed.values()), 'nothing was found'))
     move_aside(library); library.mkdir(parents=True); (library / 'clips').mkdir()
@@ -460,8 +607,8 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     for path in sorted((library / 'clips').glob('*.wav')):
         if f'clips/{path.name}' not in used: path.unlink()
     files = [{'path': path.relative_to(library).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(library.rglob('*')) if path.is_file()]
-    manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'effects': sorted(listed.get('effects', {})),
-                'scope': 'Shots, reloads, drawn guns, footsteps and hits' + (', and the sounds of the recorded effects and skins that were asked for. No voices, announcer or music.' if wanted else ' of the default guns. No skins, abilities or music.')}
+    manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'full': sorted({asked_for(clips[name]) for name in full}), 'effects': sorted(listed.get('effects', {})),
+                'scope': 'Shots, reloads, drawn guns, footsteps and hits' + (', and the sounds of the recorded effects and skins that were asked for: abilities, the spike, kills and voice lines. No music.' if wanted else ' of the default guns. No skins, abilities or music.')}
     write_json(library / 'sounds-manifest.json', manifest)
     log(json.dumps({'guns': len(manifest['made']), 'clips': len(files) - 1, 'left_out': len(missing), 'bytes': sum(row['bytes'] for row in files)}))
     return manifest

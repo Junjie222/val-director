@@ -13,6 +13,7 @@ internal sealed class ContentBlockPathResolver
     private readonly Dictionary<ulong, string> _actorClassPathByChannel = [];
     private readonly Dictionary<uint, string> _subobjectExportGroupPathByClassNetGuid = [];
     private readonly Dictionary<uint, string> _subobjectClassPathByClassNetGuid = [];
+    private readonly Dictionary<string, string> _subobjectClassPathByName = new(StringComparer.Ordinal);
     private long _catalogRevision;
 
     public ContentBlockPathResolver(NetGuidCache netGuidCache, ExportBindingRegistry bindingRegistry)
@@ -101,7 +102,46 @@ internal sealed class ContentBlockPathResolver
         }
 
         var leafName = GetLeafName(objectPath);
-        return _bindingRegistry.GetSubobjectClassPath(leafName);
+        return _bindingRegistry.GetSubobjectClassPath(leafName) ?? ResolveSubobjectByFunctionTable(leafName);
+    }
+
+    // A replay sends the function table of a class before its first call, under the full path of the class.
+    private string? ResolveSubobjectByFunctionTable(string objectName)
+    {
+        if (_subobjectClassPathByName.TryGetValue(objectName, out var known))
+        {
+            return known;
+        }
+
+        if (_bindingRegistry.GetSubobjectClassName(objectName) is not { } className)
+        {
+            return null;
+        }
+
+        string? match = null;
+        var suffix = "." + className + ReplayPath.ClassNetCacheSuffix;
+        foreach (var candidate in _netGuidCache.ExportGroupsByPath.Values)
+        {
+            var path = candidate.PathName;
+            if (!path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || path == match)
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return null;
+            }
+
+            match = path;
+        }
+
+        if (match is null)
+        {
+            return null;
+        }
+
+        return _subobjectClassPathByName[objectName] = match[..^ReplayPath.ClassNetCacheSuffix.Length];
     }
 
     private string? ResolveCachedActorExportGroupPath(ActorChannelState channel)
@@ -355,6 +395,7 @@ internal sealed class ContentBlockPathResolver
         _actorClassPathByChannel.Clear();
         _subobjectExportGroupPathByClassNetGuid.Clear();
         _subobjectClassPathByClassNetGuid.Clear();
+        _subobjectClassPathByName.Clear();
         _catalogRevision = _bindingRegistry.CatalogRevision;
     }
 }

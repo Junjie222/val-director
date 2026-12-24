@@ -181,7 +181,7 @@ def audio_dependencies(session_path, session, replay_sha, build, duration):
     return counts, dependencies
 
 # Written and checked by build_stream_layers.py alone.
-RECORDED_EXTRAS = ('ability_motion', 'spike', 'blinds', 'world_effects', 'map_objects', 'movement_sounds')
+RECORDED_EXTRAS = ('ability_motion', 'spike', 'blinds', 'world_effects', 'map_objects', 'movement_sounds', 'voice_lines')
 SUPPLEMENTAL_LAYERS = ('abilities', 'cosmetics', 'weapon_state', 'inspections',
     'movement_state', 'muzzle', 'deaths', 'dropped_weapons', 'recorded_effects', *RECORDED_EXTRAS)
 

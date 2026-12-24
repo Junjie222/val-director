@@ -52,6 +52,7 @@ Check("Layers start at their delay and keep their level", mix.Channels == 2 && m
 var octave = SoundMix.Mix([(new([.. Enumerable.Range(0, 4800).Select(i => (float)Math.Sin(i * .05))], 1, 48_000), 1, 0, 1200)]);
 Check("Pitch by 1200 cents halves the length", Math.Abs(octave.Frames - 2400) <= 1 && Math.Abs(octave.Samples[100] - Math.Sin(200 * .05)) < .001);
 Check("A level or delay out of range is refused", Refused(() => SoundMix.Mix([(click, 100, 0, 0)])) && Refused(() => SoundMix.Mix([(click, 1, -1, 0)])) && Refused(() => SoundMix.Mix([(click, double.NaN, 0, 0)])));
+Check("A sound that plays once loses its silent end, one that repeats keeps its length", SoundMix.Mix([(click, 1, 0, 0)]).Frames == 2 && SoundMix.Mix([(click, 1, 0, 0)], true) is { Frames: 4 } round && round.Samples[1] == .5f && round.Samples[3] == 0);
 var wave = SoundMix.Wave(pair); Check("A clip is written as float32", BinaryPrimitives.ReadInt16LittleEndian(wave.AsSpan(20)) == 3 && BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(24)) == 48_000 && BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(40)) == 16 && wave.Length == 60 && BinaryPrimitives.ReadSingleLittleEndian(wave.AsSpan(48)) == -.25f);
 
 // ---- bank

@@ -3,11 +3,13 @@
 This is the source-built bounded offline decoder used by the preparation worker.
 It vendors the required parser library projects from
 `michel-giehl/ValorantReplayParser` at commit
-`df428f6ca4ce050589f77ff0cbb545787440f341`, plus three patches in `patches`:
+`df428f6ca4ce050589f77ff0cbb545787440f341`, plus four patches in `patches`:
 `record-effect-container-packages.patch` (recorded effect packages),
-`stand-in-payload-transform.patch` (the `as=` option below) and
+`stand-in-payload-transform.patch` (the `as=` option below),
 `team-state-and-optional-fields.patch` (teams, round results of every round mode,
-knife skins, gun attachments and the optional fields below). No prebuilt parser DLL
+knife skins, gun attachments and the optional fields below) and
+`voice-lines.patch` (the recorded voice lines of agents and announcers, and the
+beeps of the planted spike). No prebuilt parser DLL
 folder is needed. The bounded wrapper and JSON stream exporters match the
 maintained preparation decoder; the wrapper's write boundary is now explicit.
 
@@ -49,7 +51,7 @@ match as not tested. `test_versions.py` checks this with edited copies of a
 small 13.01 replay.
 
 Some fields are optional: the game state, player states, team states, combat
-reports, guns and knives. Such a field that cannot be read is left out from that
+reports, guns, knives, voice lines and the beeps of the spike. Such a field that cannot be read is left out from that
 moment on and listed in the manifest as `dropped_optional_fields` with its export
 group, name, message and time; the export still completes. Treat a listed field
 as not recorded, also where earlier rows carry a value. The link from a player to

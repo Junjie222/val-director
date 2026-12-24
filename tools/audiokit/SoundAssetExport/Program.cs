@@ -1,16 +1,17 @@
 // Offline sound export from an installed game. The game folder is read-only input.
 // Usage: SoundAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> [output-root]
 // Three job schemas:
-//   sound-events-job/1  {schema, paths:["ShooterGame/Content/...uasset"], prefixes:["ShooterGame/Content/.../"], pattern:"<regular expression>"}
+//   sound-events-job/1  {schema, paths:["ShooterGame/Content/...uasset"], prefixes:["ShooterGame/Content/.../"], pattern:"<regular expression>", links:"<regular expression>", imports:true}
 //       events.json: which sound events the objects of each package name, with the package's parent class. Packages are named, or are all
-//       those below a folder whose path fits the pattern
+//       those below a folder whose path fits the pattern. links: also the packages that the properties whose place fits it name. imports: also every
+//       sound event the package uses at all, which is where an event stands that only its functions play
 //   sound-source-job/1  {schema, events:["Play_..."], banks:["Init"], starts:{"<sound id>":{file, offset, size}}, sizes:{"<group>":{all:{"<sound id>":size}, take:["<sound id>"]}},
 //                        files:["<name>.wem", "<name>.bnk"]}
 //       banks/<bank id>.bnk for every bank that holds one of the events or has one of the names, and sounds/<sound id>.wem for every sound whose
 //       first bytes are kept in a bank, or whose exact size and place in the archive fit its group (see SizeMatch): all found among the unencrypted entries of the .pak files, which are known by their content only. "files" are read by
 //       name; that needs the archive key, which is read as one line from standard input and is never written anywhere.
-//   sound-render-job/1  {schema, sounds:{"<id>":{file, offset, size}}, clips:[{name, layers:[{sound, gain, delay, cents}]}]}
-//       clips/<name>.wav: the layers of each clip mixed to float32 at 48 kHz. Files are named relative to the output root.
+//   sound-render-job/1  {schema, sounds:{"<id>":{file, offset, size}}, clips:[{name, layers:[{sound, gain, delay, cents, loop}]}]}
+//       clips/<name>.wav: the layers of each clip mixed to float32 at 48 kHz. A clip with a layer that loops keeps its silent end. Files are named relative to the output root.
 // It never launches the game, uses the network or writes inside the installation; the game must be closed.
 // Exit: 0 finished (single clips or files may be listed as failed), 1 nothing could be made, 2 arguments or refusal.
 using System.Buffers.Binary;
@@ -26,6 +27,7 @@ using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.UObject;
@@ -116,12 +118,13 @@ static class Exporter
         provider.Mount(); var rows = new List<object>(); var made = 0;
         var folders = List(job, "prefixes").Select(p => p.GetString() ?? "").ToArray(); if (folders.Any(f => !f.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) || !f.EndsWith('/'))) throw new InvalidDataException("A folder in the job is not valid.");
         var fits = new Regex(job.TryGetProperty("pattern", out var p) ? p.GetString() ?? "" : @"\.uasset\z", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        var links = job.TryGetProperty("links", out var asked) ? new Regex(asked.GetString() ?? "", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)) : null; var imports = job.TryGetProperty("imports", out var all) && all.ValueKind == JsonValueKind.True;
         IEnumerable<string> listed = folders.Length == 0 ? [] : provider.Files.Values.Select(f => f.Path.Replace('\\', '/')).Select(f => f.StartsWith("../../../") ? f[9..] : f).Where(f => f.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) && folders.Any(d => f.StartsWith(d, StringComparison.OrdinalIgnoreCase)) && fits.IsMatch(f)).Order(StringComparer.Ordinal);
         foreach (var path in List(job, "paths").Select(Game).Concat(listed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxItems))
         {
             try
             {
-                var exports = provider.LoadPackage(path).GetExports().ToArray(); var found = new List<object>(); var marks = new List<object>(); string? parent = null;
+                var package = provider.LoadPackage(path); var exports = package.GetExports().ToArray(); var found = new List<object>(); var marks = new List<object>(); var named = new List<object>(); string? parent = null;
                 foreach (var export in exports)
                 {
                     if (export is UStruct type && export.ExportType.EndsWith("GeneratedClass", StringComparison.Ordinal)) parent = type.SuperStruct?.ResolvedObject?.GetPathName();
@@ -131,12 +134,26 @@ static class Exporter
                         foreach (var n in notifies) if (Regex.Match(n.SelectToken("Notify.ObjectName")?.ToString() ?? "", @"[:.]([A-Za-z0-9_\-]+)'\z") is { Success: true } called) marks.Add(new { Object = called.Groups[1].Value, Seconds = Math.Round(n.Value<double?>("LinkValue") ?? 0, 4) });
                     foreach (var token in json.SelectTokens("..ObjectName"))
                         if (Regex.Match(token.ToString(), @"\AAkAudioEvent'(?:.*[:.])?([A-Za-z0-9_\-]+)'\z") is { Success: true } match) found.Add(new { Object = export.Name, Type = export.ExportType, Property = token.Path, Event = match.Groups[1].Value, Package = ((token.Parent?.Parent as JObject)?["ObjectPath"])?.ToString() });
+                    if (links is not null)
+                        foreach (var token in json.SelectTokens("..ObjectPath").Concat(json.SelectTokens("..AssetPathName")))
+                            if (token.ToString() is { Length: > 1 and <= 300 } target && target[0] == '/' && links.IsMatch(token.Path)) named.Add(new { Object = export.Name, Property = token.Path, Package = PackageOf(target) });
                 }
-                rows.Add(new { Path = path, Parent = parent, Events = found, Marks = marks }); made++;
+                rows.Add(new { Path = path, Parent = parent, Events = found, Marks = marks, Links = named, Imports = imports ? Imported(package) : Array.Empty<string>() }); made++;
             }
             catch (Exception e) { rows.Add(new { Path = path, Error = e.GetBaseException().Message }); }
         }
         WriteText("events.json", new { Schema = "mvm-sound-events-1", Packages = rows }); return (made, [.. rows.Where(r => r.GetType().GetProperty("Error") is not null)]);
+    }
+
+    static string PackageOf(string target) { var dot = target.IndexOf('.', target.LastIndexOf('/') + 1); return dot < 0 ? target : target[..dot]; }
+    // The sound events in the package's list of what it uses from others.
+    static string[] Imported(IPackage package)
+    {
+        var found = new SortedSet<string>(StringComparer.Ordinal); if (package is not IoPackage io) return [];
+        foreach (var index in io.ImportMap)
+            try { if (io.ResolveObjectIndex(index) is { } used && (used.Class?.Name.Text == "AkAudioEvent" || used.GetPathName().Contains("/WwiseAudio/Events/", StringComparison.OrdinalIgnoreCase)) && Regex.IsMatch(used.Name.Text, @"\A[A-Za-z0-9_\-]{1,128}\z")) found.Add(used.Name.Text); }
+            catch (Exception e) when (e is not IOException) { /* what cannot be resolved is no sound event this tool can name */ }
+        return [.. found];
     }
 
     static (int, List<object>) Sources(JsonElement job, string paks, string mapping)
@@ -226,7 +243,7 @@ static class Exporter
             try
             {
                 if (layers.Length is < 1 or > 64) throw new InvalidDataException("A clip has no layers or too many.");
-                var mix = SoundMix.Mix(layers.Select(l => (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble())).ToArray()); var peak = mix.Samples.Max(Math.Abs);
+                var mix = SoundMix.Mix(layers.Select(l => (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble())).ToArray(), layers.Any(l => l.TryGetProperty("loop", out var loop) && loop.ValueKind == JsonValueKind.True)); var peak = mix.Samples.Max(Math.Abs);
                 Write($"clips/{name}.wav", SoundMix.Wave(mix)); made++; rows.Add(new { Clip = name, mix.Channels, mix.Frames, Peak = Math.Round(peak, 6), Layers = layers.Length });
             }
             catch (Exception e) { rows.Add(new { Clip = name, Error = e.GetBaseException().Message }); }

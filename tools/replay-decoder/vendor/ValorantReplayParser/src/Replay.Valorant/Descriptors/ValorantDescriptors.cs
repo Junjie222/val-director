@@ -213,6 +213,8 @@ public static class ValorantDescriptors
         catalog.Add(new BaseReplayControllerDescriptor());
         catalog.Add(new BaseReplayControllerClassNetCacheDescriptor());
         catalog.Add(new BombGameStateClassNetCacheDescriptor());
+        catalog.Add(new VoiceLineClassNetCacheDescriptor());
+        catalog.Add(new TimedBombClassNetCacheDescriptor());
         catalog.Add(new BombObjectiveClassNetCacheDescriptor());
         catalog.Add(new PhoenixPresenceDescriptor(PhoenixPresenceDescriptor.HotHands));
         catalog.Add(new PhoenixPresenceDescriptor(PhoenixPresenceDescriptor.RunItBack));
