@@ -12,6 +12,8 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
 {
  // By the word of the part. A part that is not ready and has no obstacle can simply be made.
  internal IReadOnlyDictionary<string, MatchObstacle> Obstacles { get; init; } = new Dictionary<string, MatchObstacle>();
+ // Which effects and skins the sounds are made for; null = only those of the plain guns and the steps.
+ internal string? SoundsList { get; init; }
  // The skins the installed game could not give, each with the reason.
  internal IReadOnlyList<(PreparationSkin Skin, string Reason)> Unmade { get; init; } = [];
 }
@@ -20,8 +22,9 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
 // is paused, and a part under way goes on where it was.
 static class MapPreparationMatch
 {
- // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 0.5 GB, sounds 0.25 GB.
- const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500, SoundsSize = 250;
+ // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 0.5 GB, sounds 0.25 GB. With the effects
+ // and skins of a match the sounds are larger; that size is an estimate.
+ const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500, SoundsSize = 250, MatchSoundsSize = 800;
  // The spike, as the finished set of agents and guns names it when it is left out.
  internal const string Spike = "spike";
  internal static IReadOnlyList<MatchStep> Steps(MatchFacts facts)
@@ -31,7 +34,7 @@ static class MapPreparationMatch
    facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : "The map of this match is not known to this version."),
    Assets(MapPreparationAssets.Characters, facts.AgentsReady, AgentsSize),
    Skins(),
-   Assets(MapPreparationAssets.Effects, facts.EffectsReady, EffectsSize), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, SoundsSize)
+   Assets(MapPreparationAssets.Effects, facts.EffectsReady, EffectsSize), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList)
   ];
   MatchStep Skins()
   {

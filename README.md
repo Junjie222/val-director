@@ -107,7 +107,7 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 
 - Replays are read up to patch 13.11. After a game update, replays from the new patch stay unsupported until the decoder is updated. Not every older patch has been tried with a whole match.
 - Matches with more than ten players and deathmatch cannot be prepared.
-- Shots, reloads, drawn guns and footsteps get the sounds of the default guns and agents, made on your PC. Skins, abilities, voices and the announcer have none, and the mix is close to the game's, not the same.
+- Shots, reloads, drawn guns, footsteps, skins, abilities and the spike get the game's own sounds, made on your PC for the matches you prepare. A sound that only some players hear is left out. Voices, the announcer, spike beeps and the sounds of hits and kills have none, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
 - Player names are not read. Players are shown by agent.
 

@@ -5,7 +5,7 @@
 `prepare_sounds.py` makes the clips the Studio plays for shots, reloads, drawn guns, footsteps, jumps and landings, from your own installation:
 
 ```
-python -B tools/audiokit/prepare_sounds.py --out <work-folder> --pack <new-folder> --build-scan <build-scan.json>
+python -B tools/audiokit/prepare_sounds.py --out <work-folder> --pack <new-folder> --build-scan <build-scan.json> [--wanted <list.json>]
 ```
 
 **Sounds** in Director's Prepare window runs it; the set takes about a minute and 250 MB. By hand it needs the
@@ -20,7 +20,14 @@ map kit's environment variables (see `../agentkit/README.md`) and `MVM_SOUND_EXP
 - Each agent has its own steps, as its class in the game names them. The ground is not told apart yet: every step has the bank's usual ground.
 - Clips are made from the levels, delays and variants of the banks for a listener close by. Distance, direction and the choice of variant are
   the app's, so the mix is close to the game's and not the same.
-- Not covered: skins, abilities, music and voices.
+- `--wanted` names what matches recorded, as `{"schema": "mvm-sounds-wanted-1", "effects": ["/Game/.../FXC_Name"], "skins": [{"skin": "/Game/...", "level": "/Game/..."}]}`.
+  **Prepare this match** writes it, with everything the last set was asked for. Each effect gets the sounds it names itself or takes from the effect
+  it is made from: abilities, the spike, knives, orbs and the shots of skins. Each skin gets the sounds of its own reload and draw. The set may
+  grow by 2 GB at most; what does not fit is named.
+- A sound that goes on until it is stopped is kept as its own repeating clips. A sound that only allies, enemies or the player hear is left out,
+  because a replay does not say who heard it.
+- `catalog.json` tells the app what has no sound: `silent` are effects without any in the game, `lacking` those with one that could not be used.
+- Not covered: voices, the announcer, music, spike beeps, and the sounds of hits and kills.
 
 The finished folder is game-derived data for the PC it was made on.
 

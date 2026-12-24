@@ -213,7 +213,7 @@ def extra_jobs(wanted, effects, tried=()):
     """The next part of the effects to read: first those that were asked for with the animations of the skins, then what they are made from."""
     if effects is None:
         folders = sorted({folder for skin in wanted['skins'] if (folder := skin_folder(skin['skin']))})
-        return {'schema': 'sound-events-job/1', 'paths': [package(path) for path in wanted['effects']], 'prefixes': folders, 'pattern': r'/[13]P/Anims/[^/]*(?:Reload|Equip)[^/]*\.uasset$'}
+        return None if not folders and not wanted['effects'] else {'schema': 'sound-events-job/1', 'paths': [package(path) for path in wanted['effects']], 'prefixes': folders, 'pattern': r'/[13]P/Anims/[^/]*(?:Reload|Equip)[^/]*\.uasset$'}
     paths = [path for path in effects.parents() if path not in tried]; return {'schema': 'sound-events-job/1', 'paths': paths[:MAX_EFFECTS]} if paths else None
 
 

@@ -239,6 +239,9 @@ class PrepareTests(unittest.TestCase):
         with mock.patch.object(kit, 'over_budget', lambda clips, *_: {name for name in clips if name.startswith('fx-fxc-field')}): manifest, listed = self.wish()
         self.assertEqual(listed['lacking'][SPELL + 'FXC_Field'], kit.FULL); self.assertNotIn(SPELL + 'FXC_Field', listed['effects']); self.assertFalse(any('fx-fxc-field' in row['path'] for row in manifest['files']))
 
+    def test_an_empty_list_makes_the_plain_set(self):
+        manifest, listed = self.wish(effects=[], skins=[]); self.assertEqual((self.calls[:2], manifest['notes'], manifest['effects'], listed['silent']), (['events', 'banks'], [], [], [])); self.assertIn('Vandal', listed['weapons'])
+
     def test_a_list_of_wanted_sounds_holds_only_game_paths(self):
         path = self.root / 'list.json'; path.write_text(json.dumps({**WISHES, 'effects': WISHES['effects'] * 2}), encoding='utf-8'); read = kit.wanted_list(path)
         self.assertEqual(read['effects'], sorted(WISHES['effects'])); self.assertEqual(len(read['skins']), 3); self.assertIsNone(kit.wanted_list(None))

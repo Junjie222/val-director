@@ -33,7 +33,7 @@ static class MapPreparationPlan
   var version = Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan);
   if (selection.Assets is { } assets)
    return [version, Python(assets.Step, assets.Role, null, ["--out", pass, "--pack", PackDirectory(attempt, assets), "--build-scan", scan,
-    .. (effects is null ? Array.Empty<string>() : ["--effects", effects]), .. (assets.ByList ? new[] { "--tuples", ListFile(attempt) } : [])])];
+    .. (effects is null ? Array.Empty<string>() : ["--effects", effects]), .. (assets.ByList ? new[] { "--tuples", ListFile(attempt) } : selection.List is not null ? new[] { "--wanted", ListFile(attempt) } : [])])];
   // PowerShell's -File cannot receive a native string[] correctly. Single-quote every value
   // and escape embedded quotes; no user text is evaluated as PowerShell syntax.
   static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";

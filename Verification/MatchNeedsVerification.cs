@@ -22,9 +22,9 @@ public static class MatchNeedsVerification
    Put("packs/cosmetics/list-1.json",new{schema="mvm-cosmetics-1",game_version=Installed,kit=PreparedCosmetics.Kit,made=Array.Empty<string>(),left_out=new[]{new{part="aa1",reason="no mesh"}}});
    ReplayPacks.RediscoverInventory();
    var worn=Layer(Put("cosmetic-data.json",new{asset_tuples=new[]{new{key="aa1",skin="Gun_One_PrimaryAsset",level="L",chroma="C"},new{key="bb2",skin="Gun_Two_PrimaryAsset",level="L",chroma="C"}}}));
-   PackLayer spike=Layer(Put("spike.json",new{schema=SpikeData.Schema,carried=new[]{new{player=0,start_ms=0,end_ms=1000}}})),none=Layer(Put("no-spike.json",new{schema=SpikeData.Schema}));var count=0;
+   PackLayer spike=Layer(Put("spike.json",new{schema=SpikeData.Schema,carried=new[]{new{player=0,start_ms=0,end_ms=1000}}})),none=Layer(Put("no-spike.json",new{schema=SpikeData.Schema}));var count=0;PackLayer? played=null,dressed=null;
    ReplayPack Match(string build,string[] lacking,PackLayer? carried,params string[] agents)=>new(){Id="synthetic",Title="synthetic",ReplaySha256=new string('c',64),ReplayBytes=1,Build=build,DurationMs=60000,MapCodename="Nowhere",MapName="Nowhere",ReplayPath="",BuiltIn=false,MatchDataSha256="",TracksSha256="",GunfireSha256="",ManifestSha256="",
-    MatchDirectory=Path.GetDirectoryName(Put($"match-{++count}/match-data.json",new{players=agents.Select(a=>new{agent_codename=a})}))!,Counts=new(agents.Length,1,0,0,0,0,0,0,new Dictionary<string,int>()),StandIns=lacking.Length==0?null:new(null,lacking),Cosmetics=worn,Spike=carried};
+    MatchDirectory=Path.GetDirectoryName(Put($"match-{++count}/match-data.json",new{players=agents.Select(a=>new{agent_codename=a})}))!,Counts=new(agents.Length,1,0,0,0,0,0,0,new Dictionary<string,int>()),StandIns=lacking.Length==0?null:new(null,lacking),Cosmetics=dressed??worn,RecordedEffects=played,Spike=carried};
    MatchFacts Needs(ReplayPack pack,string build=Installed)=>MatchNeeds.Of(pack,null,false,"",build,true);string? Why(MatchFacts facts,MapPreparationAssets part)=>facts.Obstacles.GetValueOrDefault(part.Word)?.Text;MapPreparationAssets bodies=MapPreparationAssets.Characters,abilities=MapPreparationAssets.Effects;
 
    var both=Match(Installed,["Beta"],null,"Alpha","Beta");var partly=Needs(both);
@@ -39,6 +39,20 @@ public static class MatchNeedsVerification
    ReplayPack planted=Match(Installed,[],spike,"Alpha"),quiet=Match(Installed,[],none,"Alpha");
    Require(Needs(planted) is{AgentsReady:false,Obstacles.Count:0}&&Needs(quiet).AgentsReady,"A set from before the spike is made again for a match with a spike, not for one without");
    Guns(new{part="spike",reason="no mesh"});Require(Needs(planted) is{AgentsReady:false} spent&&Why(spent,bodies)=="Without the spike. No mesh."&&Needs(quiet) is{AgentsReady:true,Obstacles.Count:0},"A spike the game could not give is said with its reason");
+
+   // Sounds: a set that was never asked for what this match recorded is made again, for that and for everything it already holds.
+   const string cast="/Game/Characters/Alpha/S0/FXC_Cast",old_="/Game/Characters/Beta/FXC_Old",fire="/Game/Equippables/Guns/Made/Gun/Shiny/FXC_Fire",skin="/Game/Equippables/Guns/Made/Gun/Shiny/Shiny_PrimaryAsset",level="/Game/Equippables/Guns/Made/Gun/Shiny/Levels/ShinyLv2_PrimaryAsset";
+   void Sounds(object? list){Put("packs/audio/generated-1/clips.json",new{});Put("packs/audio/generated-1/catalog.json",new{schema=GunSoundBank.Schema,weapons=new{Gun=new{first=new[]{"clips.json"}}}});Put("packs/audio/generated-1/sounds-manifest.json",new{schema="mvm-sounds-1",game_version=Installed,wanted=list});}
+   played=Layer(Put("effects.json",new{effects=new[]{new{path=cast},new{path=cast},new{path="C:/not a game path"}}}));dressed=Layer(Put("worn.json",new{asset_tuples=new[]{new{key="aa1",skin,level,chroma="C"},new{key="cc3",skin="/Game/Equippables/Guns/Made/Gun/Gun_Standard_PrimaryAsset",level="/Game/L",chroma="C"},new{key="dd4",skin="/Game/Equippables/Melee/Knife/Knife_PrimaryAsset",level="/Game/L",chroma="C"}}}));
+   var loud=Match(Installed,[],null,"Alpha");played=dressed=null;
+   Put(Path.GetRelativePath(root,Path.Combine(loud.MatchDirectory,"gunfire.json")),new{events=new object[]{new{effect_class=fire+".FXC_Fire_C"},new{effect_class=""},new{t_ms=1}}});
+   var wishes=SoundWishes.Of(loud);Require(wishes.Effects.SetEquals([cast,fire])&&wishes.Skins.SetEquals([(skin,level)]),"A match asks for the sounds of its effects, its shots and the skins of its guns");
+   var first=Needs(loud);Require(first is{SoundsReady:false,SoundsList:{ } asked}&&asked==wishes.Json(),"Without any sounds the list of the match is asked for");
+   Sounds(null);Require(Needs(loud) is{SoundsReady:false}&&Needs(Match(Installed,[],null,"Alpha")) is{SoundsReady:true,SoundsList:null},"Sounds from before there were lists are made again for a match with effects, not for one without");
+   Sounds(new{schema=SoundWishes.Schema,effects=new[]{old_,cast},skins=Array.Empty<object>()});var more=Needs(loud);
+   Require(more is{SoundsReady:false}&&more.SoundsList!.Contains(old_,StringComparison.Ordinal)&&more.SoundsList.Contains(level,StringComparison.Ordinal),"The next set keeps what the last one was asked for");
+   Sounds(JsonSerializer.Deserialize<JsonElement>(more.SoundsList!));Require(Needs(loud) is{SoundsReady:true,SoundsList:null},"A set that was asked for everything is ready, whatever the game could give");
+   var many=new SoundWishes(Enumerable.Range(0,SoundWishes.MaxEffects).Select(i=>"/Game/A"+i).ToHashSet(),new HashSet<(string Skin,string Level)>());Require(ReferenceEquals(wishes.With(many),wishes)&&many.Covers(many),"A list never grows beyond what a set may hold");
   }
   finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",data);Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",workspace);ReplayPacks.RediscoverInventory();if(Directory.Exists(root))Directory.Delete(root,true);}
   return lines;

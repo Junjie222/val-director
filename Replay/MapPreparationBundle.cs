@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace ValorantMvm;
 
-// Without a mappings file the bundled tool makes one from the installed program. List: what is wanted, for the kinds made from a list (PreparationSkin.List).
+// Without a mappings file the bundled tool makes one from the installed program. List: what is wanted, for the kinds made from a list (PreparationSkin.List, SoundWishes).
 sealed record MapPreparationSelection(string InstallRoot, string? MappingsFile, string NativePackage, string DisplayName, string? List = null) { internal MapPreparationAssets? Assets => MapPreparationAssets.All.FirstOrDefault(a => a.Package == NativePackage); }
 
 // Only the package installed beside Studio is executable. The chooser selects data, never tools.
