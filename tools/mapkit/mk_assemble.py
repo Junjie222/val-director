@@ -38,7 +38,7 @@ APP_GLB_BYTES = 256 * 1024 * 1024
 APP_JSON_BYTES = 16 * 1024 * 1024
 BASE_KEYS = ('PM_Diffuse', 'Diffuse', 'Albedo', 'BaseColor', 'Base Color', 'Base_Color', 'DiffuseTexture', 'Color', 'Texture')
 COLOUR_KEYS = ('DiffuseColor', 'BaseColor', 'Base Color', 'Color', 'Tint', 'TintColor')
-BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate'}
+BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate', 5: 'BLEND_AlphaComposite', 6: 'BLEND_AlphaHoldout'}
 
 
 def words(name):
@@ -598,6 +598,8 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             return None, f'non-surface domain {r["domain"]}'
         if r['blend'] in ('BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaHoldout'):
             return None, f'{r["blend"]} effect material'
+        if r['blend'] == 'BLEND_AlphaComposite' and not r.get('texture') and r['opacity'] == 1 and any('neutral grey' in n for n in r['notes']):
+            return None, 'hologram or water look that only its shader makes'  # a solid grey plate would be plainly wrong
         tex, alpha_mode, cutoff, alpha = None, 'OPAQUE', None, 1.0
         rep = report.get(r.get('embedded')) if r.get('embedded') else None
         if rep is not None and 'error' in rep:

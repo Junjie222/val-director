@@ -674,12 +674,12 @@ def materials_verify(out, map_path, tag='materials'):
                 cut = m['cutoff'] if m['cutoff'] is not None else 0.5
                 if blend != 1 or clip is None or abs(cut - clip) > 1e-6:
                     bad_mask.append(dict(material=m['name'], cutoff=cut, clip=clip, blend=blend))
-            elif m['alpha_mode'] == 'BLEND' and blend not in (1, 2):
+            elif m['alpha_mode'] == 'BLEND' and blend not in (1, 2, 5):
                 bad_blend.append(dict(material=m['name'], blend=blend))
             elif m['alpha_mode'] == 'OPAQUE' and blend in (1, 2):
                 opaque_alpha.append(m['name'])
         check('scene: every glTF MASK has MI BlendMode 1 and alphaCutoff = OpacityMaskClipValue', not bad_mask, dict(roles=roles, refused=bad_mask[:5]))
-        check('scene: every glTF BLEND has MI BlendMode 1 or 2', not bad_blend, bad_blend[:5])
+        check('scene: every glTF BLEND has MI BlendMode 1, 2 or 5 (alpha composite)', not bad_blend, bad_blend[:5])
         bound = set(ev['rule_sets']['alpha'])
         unexplained = [n for n in opaque_alpha if n not in bound and not isinstance((ev['materials'][n]['decisions'] or {}).get('alpha'), list)]
         check('scene: every glTF OPAQUE entry whose MI is Masked/Translucent is in the alpha layer or refused with a reason', not unexplained,

@@ -86,7 +86,7 @@ class MeshOriginTests(unittest.TestCase):
             for package, path in ((self.mesh, source), (missing_mesh, missing)):
                 index['glb'][logical(package).lower()] = {'path': str(path), 'sha256': 'f' * 64}
 
-            def material(name, blend, parent=None):
+            def material(name, blend, parent=None, coloured=True):
                 package = 'ShooterGame/Content/Maps/Test/' + name + '.uasset'
                 props = {'BlendMode': 'EBlendMode::' + blend}
                 if parent:
@@ -95,7 +95,7 @@ class MeshOriginTests(unittest.TestCase):
                 raw = folder / (name + '.properties.json')
                 raw.write_text(json.dumps({'Type': 'MaterialInstanceConstant' if parent else 'Material', 'Properties': props}))
                 summary = folder / (name + '.json')
-                summary.write_text('{}')
+                summary.write_text(json.dumps({'Parameters': {'Colors': {'DiffuseColor': {'R': 0, 'G': 0, 'B': 1}}}} if coloured else {}))
                 key = logical(package).lower()
                 index['props'][key] = {'path': str(raw)}
                 index['json'][key] = {'path': str(summary)}
@@ -105,16 +105,19 @@ class MeshOriginTests(unittest.TestCase):
             composite = material('Composite', 'BLEND_AlphaComposite')
             switched_on = material('CompositeOverride', 'BLEND_AlphaComposite', '/Game/Maps/Test/Opaque.0')
             switched_off = material('OpaqueOverride', 'BLEND_Opaque', '/Game/Maps/Test/Composite.0')
+            hologram = material('Hologram', 'BLEND_AlphaComposite', coloured=False)
             variants, placements = {}, []
             for name, mesh, package in (('opaque', self.mesh, opaque), ('alpha', self.mesh, composite),
                                          ('override-on', self.mesh, switched_on), ('override-off', self.mesh, switched_off),
-                                         ('missing', missing_mesh, composite)):
+                                         ('missing', missing_mesh, composite), ('hologram', self.mesh, hologram)):
                 variants[name] = dict(mesh=mesh, materials=[package])
                 placements.append(dict(level='Test', owner=name, component='Mesh', instance_index=0, variant_id=name,
                                        include=True, cls='art', mesh=mesh, materials=[package], rotation=[0, 0, 0, 1],
                                        translation=[-self.origin[0], 0, 0] if mesh == self.mesh else [0, 0, 0], scale=[1, 1, 1]))
             census = {'Meshes': {mesh: self.census_mesh for mesh in (self.mesh, missing_mesh)}}
-            result = Glb.read(build_scene(folder, 'Test', self.map, 'world', placements, census, variants, index, 128, None, 'a', 'b')['glb'])
+            built = build_scene(folder, 'Test', self.map, 'world', placements, census, variants, index, 128, None, 'a', 'b')
+            result = Glb.read(built['glb'])
+            self.assertNotIn('Hologram', [m['name'] for m in result.doc['materials']])  # left out, never a grey plate
             prims = [result.doc['meshes'][node['mesh']]['primitives'][0] for node in result.doc['nodes']]
             self.assertEqual(['TEXCOORD_1' in p['attributes'] for p in prims], [False, True, True, False, False])
             self.assertEqual(prims[1]['attributes']['TEXCOORD_1'], prims[2]['attributes']['TEXCOORD_1'])
