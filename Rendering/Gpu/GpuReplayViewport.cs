@@ -239,6 +239,11 @@ sealed partial class GpuReplayViewport : Grid
   public void Cancel(){Result.TrySetCanceled();DeepResult?.TrySetCanceled();}public void Error(Exception error){Result.TrySetException(error);DeepResult?.TrySetException(error);}
   public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started,ValidatedOutput;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
  TraceJob? traceJob;
+ bool TracerInUse=>traceJob is not null||tracePasses is not null||viewportTrace is not null;
+ // Asked every few seconds while the Studio does nothing; the deletion itself waits for a draw, which has the GL context.
+ readonly Stopwatch tracerUnused=Stopwatch.StartNew();bool tracerReleaseRequested;internal bool TracerHeld=>renderer.TracerHeld;
+ internal void GiveBackTracer(ulong? available){if(TracerInUse){tracerUnused.Restart();return;}if(renderer.TracerHeld&&TraceInitialization.GiveBack(tracerUnused.Elapsed,available))RequestTracerRelease();}
+ internal void RequestTracerRelease(){tracerReleaseRequested=true;Invalidate();}
  internal bool TraceBusy=>traceJob is not null;
  internal double TraceFocusCm=>renderer.TraceFocusCm;internal double TraceLensRadiusCm=>renderer.TraceLensRadiusCm; internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceCompileMs=>renderer.TraceMetrics.CompileMs;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
@@ -633,6 +638,8 @@ sealed partial class GpuReplayViewport : Grid
    if(PrewarmStepRequested&&!InteractionActive){PrewarmStepRequested=false;PrewarmMaterialsPending=renderer.PrewarmPlayerMaterials(1);}
     using var captureQuality=renderer.UseAtmosphereInteraction(false);
     if(viewportTrace is null&&traceJob is null&&tracePasses is null)renderer.CancelTraceChunks();
+   if(TracerInUse)tracerUnused.Restart();else if(tracerReleaseRequested)renderer.ReleaseTracer();
+   tracerReleaseRequested=false;
    ReleaseAbandonedTracePasses();
    var nowMs=callbackClock.Elapsed.TotalMilliseconds;LastCallbackGapMs=nowMs-lastCallbackMs;lastCallbackMs=nowMs;
    if(gpuQuery==0)gpuQuery=GL.GenQuery();

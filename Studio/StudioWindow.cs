@@ -167,7 +167,7 @@ sealed partial class StudioWindow : Window
   viewport=new Grid{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,ClipToBounds=true};viewportHost.Children.Add(viewport);
   gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+error.Message;status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+error.Message;};
   meterTimer.Tick+=(s,e)=>composition.ShowMeteredExposure(RenderSettings.Composition.AutoExposure?gpu.LiveAutoExposureEv:null);meterTimer.Start();
-  memoryTimer.Tick+=(s,e)=>CheckMemory(false);if(MemoryWatchdog.Enabled(NativePlacement.Offscreen,MemoryWatchdog.ReaderForChecks is not null))memoryTimer.Start();
+  memoryTimer.Tick+=(s,e)=>{CheckMemory(false);if(!rendering)gpu.GiveBackTracer(MemoryWatchdog.Read());};if(MemoryWatchdog.Enabled(NativePlacement.Offscreen,MemoryWatchdog.ReaderForChecks is not null))memoryTimer.Start();
   CrashReporter.SetProject(this,CrashState);
   lookPreview=new LookPreviewController(gpu,()=>!playing&&!rendering&&!looking&&!flyMode&&!flying,(m,b)=>{});composition.SettingsChanged+=OnCompositionChanged;sceneEnvironment.SettingsChanged+=OnSceneEnvironmentChanged;
   string? PresetName(string title,string value)=>Prompt(title,"Preset name",value,title.StartsWith("Rename",StringComparison.Ordinal)?"Rename":"Save");bool PresetSure(string message)=>NativePlacement.Offscreen||MessageBox.Show(this,message,"Valorant Director",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;

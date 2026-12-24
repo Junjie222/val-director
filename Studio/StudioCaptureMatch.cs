@@ -44,5 +44,9 @@ static partial class StudioCapture
   var quality=RenderSettings.TracingProblem is null?2:0;var watch=Stopwatch.StartNew();var files=await w.RenderClipsAsync(new ClipsDialog.Request(plan,PlayerView.FirstPerson,true,null,false,new("Full quality",1920,1080,"30","h264",Quality:2)));
   report.Add(new{Kind="movie",Files=files.Select(Path.GetFileName),Bytes=files.Select(f=>new FileInfo(f).Length),ClipSeconds=Math.Round(plan.Sum(p=>p.Seconds),2),Quality=RenderSettings.Qualities[quality].Label,RenderSeconds=Math.Round(watch.Elapsed.TotalSeconds,1),kill.StartMs,Player=kill.Player,Status=w.StatusText,Memory=MemoryMb()});
   if(files.Count!=plan.Length)throw new InvalidDataException("The clip was not rendered: "+w.StatusText);
+  if(!w.Gpu.TracerHeld)return;
+  // What the Studio does by itself some time after the last traced picture.
+  w.Gpu.RequestTracerRelease();for(var i=0;i<200&&w.Gpu.TracerHeld;i++)await Task.Delay(50);await MemoryRelease.AfterOpeningAsync();
+  report.Add(new{Kind="tracer-given-back",GivenBack=!w.Gpu.TracerHeld,Memory=MemoryMb()});
  }
 }
