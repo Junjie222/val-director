@@ -28,11 +28,28 @@ sealed partial class GpuWorldRenderer
   if((glow!=0||material.SourceMeleeSurface||material.NativeUniformEmission||material.NativeParticle)&&lastNativeEmission!=material.NativeEmission){GL.Uniform3(nativeEmissionLoc,material.NativeEmission.X,material.NativeEmission.Y,material.NativeEmission.Z);lastNativeEmission=material.NativeEmission;}
   SetFx(material);
  }
+ static PreparedPictures.Picture Plain((byte[] Bgra,int Width,int Height) picture)=>new(picture.Bgra,picture.Width,picture.Height);
+ // Surfaces that this frame needs and that were never drawn: the pictures of several are decoded at the same time instead of one after another.
+ void BuildTogether(IEnumerable<Material> wanted)
+ {
+  var batch=new List<Material>();var jobs=new List<PreparedPictures.Job>();var seen=new HashSet<Material>(ReferenceEqualityComparer.Instance);var built=false;
+  void Build()
+  {
+   if(batch.Count==0)return;PreparedPictures.ReadTogether(jobs);foreach(var material in batch)MaterialFor(material);batch.Clear();jobs.Clear();built=true;
+  }
+  foreach(var material in wanted)
+  {
+   if(materials.ContainsKey(material)||!seen.Add(material))continue;var before=jobs.Count;
+   foreach(var job in PreparedPictures.For(material))if(!nativeCosmeticTextures.ContainsKey((job.Key.File,job.Key.Role))&&!jobs.Any(j=>j.Key==job.Key))jobs.Add(job);
+   if(jobs.Count==before)continue;batch.Add(material);if(jobs.Count>=PreparedPictures.Together)Build();
+  }
+  Build();if(built)ResetDrawState();
+ }
  int NativeCosmeticTexture(string file,string role,bool prepared=false)
  {
   // A prepared picture is named by its content, so skins that share one also share it here.
   var key=(prepared?Path.GetFileName(file):file,role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
-  var (bytes,width,height)=NativeCosmeticMaterials.Pixels(file);
+  var (bytes,width,height)=prepared&&role=="normal"?PreparedPictures.Take(PreparedPictures.Normal(file)):Plain(NativeCosmeticMaterials.Pixels(file));
   // The path tracer reads the glow from a picture of its own: in red as it is, or coded as sRGB in all three.
   if(role is "glow" or "glow-srgb")for(var i=0;i<bytes.Length;i+=4){var v=role=="glow"?bytes[i+1]:(byte)MathF.Round(255*NativeSrgb(bytes[i+1]/255f));bytes[i]=bytes[i+1]=bytes[i+2]=v;bytes[i+3]=255;}
   texture=prepared?UploadCompressed(width,height,bytes,role):UploadBgra(width,height,bytes);nativeCosmeticTextures.Add(key,texture);return texture;
@@ -41,9 +58,9 @@ sealed partial class GpuWorldRenderer
  int PreparedBaseTexture(Material material)
  {
   if(!NativeCosmeticMaterials.TryGet(material,out var optional)||optional is not {Prepared:true,BaseColourFile:{ } file} binding)return 0;
-  var role=binding.BlendMode switch{0=>"base",1=>$"cut {binding.Clip:R}",_=>"blend"};var key=(Path.GetFileName(file),role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
-  var (bytes,width,height)=NativeCosmeticMaterials.Pixels(file);NativeCosmeticMaterials.Cut(bytes,binding.BlendMode,binding.Clip);
-  texture=UploadCompressed(width,height,bytes,role);nativeCosmeticTextures.Add(key,texture);return texture;
+  var job=PreparedPictures.Base(file,binding.BlendMode,binding.Clip);var key=(job.Key.File,job.Key.Role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
+  var (bytes,width,height)=PreparedPictures.Take(job);
+  texture=UploadCompressed(width,height,bytes,job.Key.Role);nativeCosmeticTextures.Add(key,texture);return texture;
  }
  // Pictures of prepared skins are held compressed, as the game holds them: a match can bring three hundred of 2048 pixels, which would take 6 GB as they
  // are. A normal picture keeps its two directions in full; the shaders work out the third (surfaceNormal). Smaller sizes are made here, not by the driver.
@@ -61,7 +78,7 @@ sealed partial class GpuWorldRenderer
  int NativeCosmeticMasks(string? mrs,string? aem,bool prepared=false)
  {
   var key=(prepared?Path.GetFileName(mrs)+"|"+Path.GetFileName(aem):mrs+"|"+aem,"masks");if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
-  var (bytes,width,height)=NativeCosmeticMaterials.SurfaceMasks(mrs,aem);texture=prepared?UploadCompressed(width,height,bytes,"masks"):UploadBgra(width,height,bytes);nativeCosmeticTextures.Add(key,texture);return texture;
+  var (bytes,width,height)=prepared?PreparedPictures.Take(PreparedPictures.Masks(mrs,aem)):Plain(NativeCosmeticMaterials.SurfaceMasks(mrs,aem));texture=prepared?UploadCompressed(width,height,bytes,"masks"):UploadBgra(width,height,bytes);nativeCosmeticTextures.Add(key,texture);return texture;
  }
  static float NativeLinear(float srgb)=>srgb<=.04045f?srgb/12.92f:MathF.Pow((srgb+.055f)/1.055f,2.4f);
  static float NativeSrgb(float linear)=>linear<=.0031308f?12.92f*linear:1.055f*MathF.Pow(linear,1/2.4f)-.055f;
@@ -69,8 +86,8 @@ sealed partial class GpuWorldRenderer
  {
   if(!NativeCosmeticMaterials.TryGet(source,out var optional)||optional is not { } binding)return result;
   var normal=binding.NormalFile is { } n?NativeCosmeticTexture(n,"normal",binding.Prepared):0;
-  var mrs=binding.SpecularMasksFile is { } s&&binding.SpecularPacking.StartsWith("MRS:",StringComparison.Ordinal)?s:null;var textured=binding.BaseColourFile is not null;
-  var glows=binding.GlowLinear!=System.Numerics.Vector3.Zero&&binding.AemFile is not null&&!binding.Unlit&&!binding.UniformGlow&&!binding.CoreGlow;var masks=mrs is not null||glows?NativeCosmeticMasks(mrs,binding.AemFile,binding.Prepared):0;
+  var mrs=binding.MetalFile;var textured=binding.BaseColourFile is not null;
+  var glows=binding.Glows;var masks=mrs is not null||glows?NativeCosmeticMasks(mrs,binding.AemFile,binding.Prepared):0;
   var tint=textured?binding.TintLinear:System.Numerics.Vector3.One;
   if(binding.CoreGlow&&binding.ConstantBaseColourLinear is { } core)
    return result with{R=core.X,G=core.Y,B=core.Z,A=1,Blend=false,OpaqueAlpha=true,SourceMeleeSurface=true,NativeEmission=binding.EmissionLinear,NormalMapped=normal!=0,NormalTexture=normal,MraTexture=masks,Emissive=false};

@@ -51,7 +51,7 @@ sealed partial class GpuWorldRenderer
   {
    playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersHip=RecordedPlayers.ThirdPersonAdsOff;playersSkins=frame.WorldSkins;playersHidden=frame.Hidden;playersPovGuid=povGuid;
    IReadOnlySet<int>? skip=frame.Hidden is { } h?(povGuid>0?h.Indexes.Where(i=>h.GuidOf(i)!=povGuid).ToHashSet():h.Indexes):null;
-   sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins,skip);
+   sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins,skip);BuildTogether(sampledPlayers.SelectMany(p=>p.Parts).Select(p=>p.Material));
   }
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
@@ -181,15 +181,16 @@ sealed partial class GpuWorldRenderer
   }
   return parts;
  }
- // Builds the GPU materials (textures, variants) of prewarmed weapon cosmetics, at most `budget` per call, on the GL thread while the
+ // Builds the GPU materials (textures, variants) of prewarmed weapon cosmetics, `budget` per call and more while 25 ms have not passed (their pictures
+ // are mostly decoded already, PreparedPictures), on the GL thread while the
  // Studio is idle, so playback does not build them (measured 90-160 ms each) the first time a skin appears. Returns false when none remain.
  internal bool PrewarmPlayerMaterials(int budget)
  {
-  if(recordedPlayers is null)return false;var built=0;
+  if(recordedPlayers is null)return false;var built=0;var clock=System.Diagnostics.Stopwatch.StartNew();
   foreach(var part in recordedPlayers.PrewarmedWeaponParts())
   {
    var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,16,(string?)null);if(playerMaterialVariants.ContainsKey(key))continue;
-   if(built>=budget)return true;PlayerMaterial(part);built++;
+   if(built>=budget&&clock.ElapsedMilliseconds>=25)return true;PlayerMaterial(part);built++;
   }
   return false;
  }

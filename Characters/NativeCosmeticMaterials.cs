@@ -142,6 +142,9 @@ internal static class NativeCosmeticMaterials
   internal bool UniformGlow{get;init;}internal bool CoreGlow{get;init;}
   // Made on this PC: a match can show sixty of them, so the brush holds a small picture for the WPF view and the renderers take the whole one from its file.
   internal bool Prepared{get;init;}
+  // The metal and roughness picture, where its channels are known; and whether the part shows its masked glow.
+  internal string? MetalFile=>SpecularPacking.StartsWith("MRS:",StringComparison.Ordinal)?SpecularMasksFile:null;
+  internal bool Glows=>GlowLinear!=Vector3.Zero&&AemFile is not null&&!Unlit&&!UniformGlow&&!CoreGlow;
  }
  internal sealed record UnsupportedMaterial(string Name,string Reason);
  static readonly ConditionalWeakTable<Material,Binding> bindings=new();

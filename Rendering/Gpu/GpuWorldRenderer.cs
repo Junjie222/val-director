@@ -1529,6 +1529,11 @@ SourceLighting.Light? sourceLight;
  }
  static double Depth(GpuBounds bounds,Point3D eye,Vector3D forward)=>
   (bounds.X-eye.X)*forward.X+(bounds.Y-eye.Y)*forward.Y+(bounds.Z-eye.Z)*forward.Z;
+ static IEnumerable<Material> MaterialsOf(Model3D node)
+ {
+  if(node is Model3DGroup group){foreach(var child in group.Children)foreach(var inner in MaterialsOf(child))yield return inner;}
+  else if(node is GeometryModel3D geometry&&geometry.Material is { } material)yield return material;
+ }
  void UpdateViewmodel(Model3D? root)
  {
   var control=!ViewmodelWindingFix&&PovFeelModels.Mirrored(root);
@@ -1546,7 +1551,7 @@ SourceLighting.Light? sourceLight;
    if(node is Model3DGroup group){foreach(var child in group.Children)Add(child,transforms);}
    else if(node is GeometryModel3D geometry)viewmodel.Add(Upload(geometry,transforms,mirrored));
   }
-  Add(root,[]);
+  BuildTogether(MaterialsOf(root));Add(root,[]);
   if(control){uncachedViewmodel.AddRange(viewmodel);currentViewmodel=null;return;}
   viewmodelCache[root]=[..viewmodel];viewmodelOrder.AddLast(root);
   while(viewmodelOrder.Count>ViewmodelCacheLimit){var old=viewmodelOrder.First!.Value;viewmodelOrder.RemoveFirst();foreach(var mesh in viewmodelCache[old]){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}viewmodelCache.Remove(old);}

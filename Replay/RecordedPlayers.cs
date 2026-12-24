@@ -713,7 +713,7 @@ sealed partial class RecordedPlayers
    {
     while(busy()&&!token.IsCancellationRequested)Thread.Sleep(100);
     if(token.IsCancellationRequested)return;if(prewarmedWeapons.ContainsKey(key))continue;
-    try{if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {} parts&&HasGeometry(parts))prewarmedWeapons.TryAdd(key,parts);}
+    try{if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {} parts&&HasGeometry(parts)){PreparedPictures.ReadAhead(parts.SelectMany(p=>PreparedPictures.For(p.Material)),token,busy);prewarmedWeapons.TryAdd(key,parts);}}
     catch(Exception error)when(error is InvalidDataException or IOException or InvalidOperationException or NotSupportedException){}// the on-demand path loads and reports it
    }
   },token);
