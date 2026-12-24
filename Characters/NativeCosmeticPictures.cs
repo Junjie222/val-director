@@ -21,6 +21,8 @@ internal static partial class NativeCosmeticMaterials
    "@lights"=>Each(Pixels(parts[1]),(b,g,r)=>TablePart(r,g,b)==2?((byte)0,(byte)255,(byte)255):((byte)0,(byte)0,(byte)255)),
    "@mirror"=>Mirror(Pixels(parts[1]),Numbers(parts[2]),Numbers(parts[3])),
    "@even"=>Even(Pixels(parts[1]),Numbers(parts[2])),
+   "@clear"=>Clear(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3])),
+   "@dull"=>Each(Pixels(parts[1]),(b,g,_)=>(b,g,(byte)0)),
    "@shape"=>Shaped(Pixels(parts[1]),Numbers(parts[2]),parts[3],Numbers(parts[4])),
    _=>throw new InvalidDataException("Unknown picture recipe: "+parts[0])
   };
@@ -47,6 +49,19 @@ internal static partial class NativeCosmeticMaterials
  static (byte[],int,int) Mirror((byte[] Bgra,int Width,int Height) aem,Vector3 open,Vector3 shade)=>
   Each(aem,(_,_,r)=>{var c=Vector3.Lerp(shade*.35f,open,r/255f);return(Byte(Srgb(c.Z)),Byte(Srgb(c.Y)),Byte(Srgb(c.X)));});
  static (byte[],int,int) Even((byte[] Bgra,int Width,int Height) size,Vector3 rgb)=>Each(size,(_,_,_)=>(Byte(rgb.Z),Byte(rgb.Y),Byte(rgb.X)));
+ // The picture at another size, each channel by itself.
+ static byte[] Fit((byte[] Bgra,int Width,int Height) from,int width,int height)
+ {
+  if(from.Width==width&&from.Height==height)return from.Bgra;var to=new byte[width*height*4];
+  for(var y=0;y<height;y++)for(var x=0;x<width;x++)for(var c=0;c<4;c++)to[(y*width+x)*4+c]=Sample(from.Bgra,from.Width,from.Height,x,y,width,height,c);
+  return to;
+ }
+ // Clear plastic and glass: the red of the mask says how much each place covers (X scales it, Y is added everywhere).
+ static (byte[],int,int) Clear((byte[] Bgra,int Width,int Height) picture,(byte[] Bgra,int Width,int Height) mask,Vector3 cover)
+ {
+  int width=Math.Max(picture.Width,mask.Width),height=Math.Max(picture.Height,mask.Height);var pixels=Fit(picture,width,height);var covers=Fit(mask,width,height);
+  for(var i=0;i<pixels.Length;i+=4)pixels[i+3]=Byte(covers[i+2]/255f*cover.X+cover.Y);return(pixels,width,height);
+ }
  // One even colour whose shape is the product of the named channels: raised to a power (X) and times a strength (Y).
  static (byte[],int,int) Shaped((byte[] Bgra,int Width,int Height) mask,Vector3 rgb,string channels,Vector3 curve)
  {
@@ -84,6 +99,14 @@ internal static partial class NativeCosmeticMaterials
   if(b.BaseColourFile is null&&b.AemFile is{} aem&&Colour(colours,"Glass Tint 1")is{} open&&Colour(colours,"AO Color 1")is{} shade)
    return b with{BaseColourFile=$"@mirror|{aem}|{Numbers(open*.8f)}|{Numbers(shade)}",SpecularMasksFile=$"@even|{aem}|{Numbers(new Vector3(Number(scalars,"Metallic",1),Number(scalars,"Roughness",.2f),.5f))}",SpecularPacking="MRS: made from the material's own numbers",
     GlowLinear=Vector3.Zero,Evidence=b.Evidence+" Mirror metal in its own colours; the room it mirrors in the game is left out."};
+  // Here the red of MRS is not metal: the role says that it holds the opacity.
+  if(b.BlendMode>=2&&b.BaseColourFile is{} shell&&b.SpecularMasksFile is{} covers&&Child(m,"textures")is{ValueKind:JsonValueKind.Object}roles&&
+   roles.EnumerateObject().Any(x=>x.Name.StartsWith("MRS (",StringComparison.Ordinal)&&x.Name.Contains("Opacity",StringComparison.Ordinal)))
+  {
+   var rim=Math.Max(0,Number(scalars,"Base Opacity",1))*Rim(Number(scalars,"Opacity Fresnel Exponent",2));
+   return b with{BaseColourFile=$"@clear|{shell}|{covers}|{Numbers(new Vector3(Math.Max(0,Number(scalars,"Opacity Mask Scale",1)),rim,0))}",SpecularMasksFile="@dull|"+covers,Opacity=Math.Clamp(Number(scalars,"Opacity",1),0,1),
+    Evidence=b.Evidence+" Clear plastic: covers as much as its own mask says, plus the average of its rim; best guess. Refraction and the mirrored room are left out."};
+  }
   return ShapedGlow(b,m,directory,colours,scalars)??b;
  }
 }

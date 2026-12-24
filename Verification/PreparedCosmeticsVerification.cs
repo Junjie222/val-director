@@ -119,6 +119,18 @@ public static class PreparedCosmeticsVerification
    var strip=Of("made-up strip",new{Albedo=albedo},new Dictionary<string,object>{["LED Emissive Base Intensity"]=2},null,new Dictionary<string,object>{["LED Emissive Color"]=new{R=0,G=1,B=.5}});
    check(strip is{UniformGlow:true,BaseColourFile:null}&&strip.EmissionLinear==new System.Numerics.Vector3(0,2,1),"A light strip shows its light, not the picture beside it");
    foreach(var role in new[]{"HDRI","Smokyness Texture","Flipbook","Glass UVdist","LightGlow","Alpha_Texture","Fade-In Mask","Noise","Dissolve","MainTexCaustics","AEM"})check(Of("made-up "+role,new Dictionary<string,object>{["PM_Diffuse"]=albedo,[role]=albedo},new{},null,new{}) is null,"No surface colour is taken from: "+role);
+   // Clear plastic: how much it covers is in the red of its mask, which is then not metal.
+   var covering=Picture("covering.png",4,(x,_)=>((byte)(x<2?0:255),60,40));
+   NativeCosmeticMaterials.Binding? Shell(object textures,object scalars)
+   {
+    var row=JsonSerializer.SerializeToElement(new{name="made-up shell",textures,native_parameters=new{BlendMode=2,Scalars=scalars,Colors=new Dictionary<string,object>{["Albedo Tint"]=new{R=.5,G=.5,B=.5}}}});
+    return NativeCosmeticMaterials.Create(row,root) is { } made&&NativeCosmeticMaterials.TryGet(made,out var b)?b:null;
+   }
+   var clear=Shell(new Dictionary<string,object>{["Albedo"]=albedo,["MRS"]=covering,["MRS (Plastic Opacity, Roughness, Specular)"]=covering},new Dictionary<string,object>{["Base Opacity"]=.5,["Opacity Fresnel Exponent"]=1});
+   check(clear is{BlendMode:2,Opacity:1,TintLinear.X:.5f},"Clear plastic keeps its tint");var (shellPixels,_,_)=NativeCosmeticMaterials.Pixels(clear!.BaseColourFile!);var (shellMasks,_,_)=NativeCosmeticMaterials.Pixels(clear.SpecularMasksFile!);
+   check(shellPixels[3] is >40 and <45&&shellPixels[4*3+3]==255&&shellPixels[2]==100&&shellMasks[4*3+2]==0&&shellMasks[4*3+1]==60,"Clear plastic covers as much as its mask says and is not metal");
+   check(Shell(new{Albedo=albedo,MRS=covering},new Dictionary<string,object>{["Opacity Min"]=.5,["Opacity Max"]=.9}) is{Opacity:>.69f and <.71f}&&Shell(new{Albedo=albedo,MRS=covering},new Dictionary<string,object>{["Opacity Fresnel Exponent"]=1,["Opacity Fresnel Intensity"]=2}) is{Opacity:>.66f and <.67f}&&
+    Shell(new{Albedo=albedo,MRS=covering},new{}) is{Opacity:1},"A see-through shell takes the mean of its limits or of its rim");
    // Smoke and outline layers: see-through, in the colour of their glow, shaped by their own picture.
    NativeCosmeticMaterials.Binding? Layer(object textures,object scalars,string colour)
    {

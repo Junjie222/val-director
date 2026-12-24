@@ -234,16 +234,19 @@ internal static partial class NativeCosmeticMaterials
   }
   return null;
  }
+ // See-through shells without one opacity: between two limits, or rising towards the rim, which becomes its average over a round part.
+ static float ViewOpacity(JsonElement scalars)=>Has(scalars,"Opacity Min",out _)&&Has(scalars,"Opacity Max",out _)?(Number(scalars,"Opacity Min",0)+Number(scalars,"Opacity Max",1))/2:
+  Has(scalars,"Opacity Fresnel Exponent",out _)?Rim(Number(scalars,"Opacity Fresnel Exponent",1))*Number(scalars,"Opacity Fresnel Intensity",Number(scalars,"Opacity Fresnel Power",1)):Number(scalars,"Glass Opacity",1);
  static Binding Describe(JsonElement m,string directory)
  {
   var p=Child(m,"native_parameters");var colours=Child(p,"Colors");var scalars=Child(p,"Scalars");var properties=Child(Child(p,"Properties"),"BasePropertyOverrides");
   var blend=(int)Number(p,"BlendMode",0);var clip=Number(properties,"OpacityMaskClipValue",.3333f);
   var shading=Has(properties,"ShadingModel",out var sm)?sm.GetString():null;var unlit=shading=="EMaterialShadingModel::MSM_Unlit";
-  var tint=Colour(colours,"DiffuseColor","Base Color","BaseColor","Base Color Tint","BaseColor Tint")??Vector3.One;
+  var tint=Colour(colours,"DiffuseColor","Base Color","BaseColor","Base Color Tint","BaseColor Tint","Albedo Tint")??Vector3.One;
   var emission=Colour(colours,"Emissive Color","Emissive_Color")??Vector3.Zero;
   var intensity=Number(scalars,"Emissive Intensity",Number(scalars,"Emissive_Intensity",Number(scalars,"Emissive Intensity Light",1)));
   emission*=Math.Max(0,intensity);
-  var opacity=Math.Clamp(Number(scalars,"Opacity",Number(scalars,"Glass Opacity Solo",1)),0,1);
+  var opacity=Math.Clamp(Number(scalars,"Opacity",Number(scalars,"Glass Opacity Solo",blend>=2?ViewOpacity(scalars):1)),0,1);
   var baseDescriptor=BaseColourDescriptor(m);var baseFile=baseDescriptor is{} colourDescriptor?PinDescriptor(colourDescriptor,directory):null;
   if(baseFile is null&&blend==1)baseFile=Pin(m,directory,"Decal Texture","Sticker");
   var normal=Pin(m,directory,"normal","Normal","PM_Normals");var masks=Pin(m,directory,"mrs","MRS","MRA","PM_SpecularMasks");
