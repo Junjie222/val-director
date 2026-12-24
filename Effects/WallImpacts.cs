@@ -210,13 +210,15 @@ internal static partial class NativeVfxScene
 {
  // The hits of the recorded shots on the walls of the map at this moment (WallImpacts), farthest first. all = also the marks the camera does
  // not see, which a traced picture can show in a reflection.
- internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,bool all=false)=>WallImpacts.Map is { } world&&WallImpacts.Current is { } looks?WallHits(frame,looks,world,frame.Shots(ShotEvents.LoadBundled()).All,all):[];
- internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,WallImpacts looks,WorldRays world,IReadOnlyList<ShotEvents.Shot> shots,bool all=false)
+ internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,bool all=false)=>WallImpacts.Map is { } world&&WallImpacts.Current is { } looks?WallHits(frame,looks,world,frame.Shots(ShotEvents.LoadBundled()).All,all,RoundStart(MatchData.LoadBundled().Rounds,frame.TimeMs)):[];
+ // A new round begins with clean walls (assumed: the replay does not say when the game takes the marks away).
+ internal static long RoundStart(IReadOnlyList<MatchRound> rounds,long time){var start=0L;foreach(var round in rounds)if(round.StartMs<=time)start=Math.Max(start,round.StartMs);return start;}
+ internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,WallImpacts looks,WorldRays world,IReadOnlyList<ShotEvents.Shot> shots,bool all=false,long since=0)
  {
   var parts=new List<Part>();var marks=new List<(WallImpacts.Print Print,Vector3D At,Vector3D Normal,double Alpha)>();var t=frame.TimeMs;var view=View.Of(frame.Camera);activeVfxView=view;activeBundle=looks.Vfx;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,looks.Vfx);
   foreach(var shot in shots)
   {
-   if(shot.TimeMs>t)break;var age=t-shot.TimeMs;if(age>=Math.Max(looks.LongestMs,looks.MarksMs))continue;
+   if(shot.TimeMs>t)break;if(shot.TimeMs<since)continue;var age=t-shot.TimeMs;if(age>=Math.Max(looks.LongestMs,looks.MarksMs))continue;
    foreach(var hit in looks.Of(shot,world))
    {
     var at=Ue(hit.At);
