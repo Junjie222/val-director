@@ -13,7 +13,7 @@ readonly record struct EffectSound(long StartMs,long? EndMs,bool Stopped,int Cha
 // which of several similar clips plays, how loud it is and how far it carries is a best guess.
 sealed partial class NativeReplayAudioSession
 {
- internal const string WorldEffectsSchema="mvm-world-effects-1",OldSet="The prepared sounds are from before this match.",NoEnd="It goes on until it is stopped, and its end is not recorded.",NoOwner="Only its player hears it, and the replay does not say who that is.";
+ internal const string WorldEffectsSchema="mvm-world-effects-1",OldSet="The prepared sounds are from before this match.",NoClip="Its prepared sound could not be read, or no memory was left for it.",NoEnd="It goes on until it is stopped, and its end is not recorded.",NoOwner="Only its player hears it, and the replay does not say who that is.";
  const double EffectFarCm=5000,SpikeFarCm=12_000;const int MaxEffectRows=100_000;
  static readonly string[] EffectKinds=["Ability sounds","Spike sounds","Other effect sounds"];
  // The recorded effects without a sound, the most frequent first, each with the reason. Effects that are silent in the game are not among them.
@@ -65,7 +65,7 @@ sealed partial class NativeReplayAudioSession
     if(end is not null&&e.Stopped&&stop is { } over)Add(added,id+"-end",end,n,over,null,false,e,far);
    }
    if(added.Count>before){sounded[kind]++;continue;}
-   var why=lacking.TryGetValue(e.Path,out var reason)?reason:goes is not null||end is not null?NoEnd:once is not null?e.At is null?"Its place is not recorded.":NoOwner:OldSet;without[e.Path]=(without.GetValueOrDefault(e.Path).Count+1,why);
+   var why=lacking.TryGetValue(e.Path,out var reason)?reason:goes is not null||end is not null?NoEnd:once is not null?e.At is null?"Its place is not recorded.":NoOwner:sounds.Lists("effects",e.Path)?NoClip:OldSet;without[e.Path]=(without.GetValueOrDefault(e.Path).Count+1,why);
   }
   Replace(AudioFamily.Effects,added,sounds);UnheardEffects=[..without.OrderByDescending(m=>m.Value.Count).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value.Count,m.Value.Reason))];
   return(IReadOnlyList<ActionCoverage>)[..EffectKinds.Select((name,i)=>new ActionCoverage(name,total[i],sounded[i]))];

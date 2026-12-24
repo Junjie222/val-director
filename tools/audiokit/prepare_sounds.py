@@ -81,6 +81,7 @@ SOME_HEAR = re.compile(r'Alliance|Context(?:Team|Local)Perspective|HitConfirm|HU
 SOME_NAMES = re.compile(r'_(?:Ally|Allies|Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy|AllyOnly')
 OWN_NAMES, OTHER_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_', re.I), re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
 NO_BASE = 'The effect it is made from could not be read.'
+NO_RECORDING = 'The game plays no recorded sound for it.'
 SOME, NO_ACTION, UNKNOWN_PART, FULL = 'Only some players hear it, and the replay does not say who.', "The skin's own animations name no sound.", 'It names its sound in a way this tool does not know.', 'The set is as large as it may get.'
 CLOTHES = 'The sound of the clothes is not readable without a key. The shoe plays alone.'
 
@@ -455,6 +456,10 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
         reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith(f'{name}-first-') or label.startswith(f'{name}-third-')), None)
         if reason: missing.append({'gun': what if kind == 'weapons' else None, 'part': part, 'reason': reason})
     if rest:
+        # An effect can name an event that plays no recorded sound at all. Everything that was asked for is answered.
+        known = {*listed.get('effects', {}), *rest['silent'], *rest['lacking'], *(mode for gun in listed['weapons'].values() for mode in gun.get('modes', {}))}
+        for game in wanted['effects']:
+            if game not in known: rest['lacking'][game] = NO_RECORDING; missing.append({'gun': gun_of(package(game)), 'part': game.rsplit('/', 1)[-1], 'reason': NO_RECORDING})
         listed['silent'], listed['lacking'] = rest['silent'], dict(sorted(rest['lacking'].items()))
         for (gun, level), actions in rest['plain'].items(): listed['weapons'].setdefault(gun, {}).setdefault('skins', {}).setdefault(level, {})['plain'] = actions
     if not listed['weapons']: raise SystemExit('No gun sound could be made: ' + next(iter(failed.values()), 'nothing was found'))

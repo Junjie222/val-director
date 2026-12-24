@@ -108,7 +108,8 @@ EXTRA = [part(CONTENT + SPELL[6:] + 'FXC_Cast.uasset', ('Sound', BASIC, START, '
          part(CONTENT + SPELL[6:] + 'FXC_Mark_Enemy.uasset', ('Sound', BASIC, START, 'Play_Shot')), part(CONTENT + SPELL[6:] + 'FXC_Quiet.uasset', ('Sound', BASIC, START, 'Play_Silence')),
          part(CONTENT + SHINY[6:] + 'FXC_AK_Shiny_Fire.uasset', ('Audio', FIRING, 'Properties.Shot.ObjectName', 'Play_Shiny')), part(CONTENT + SHINY[6:] + 'FXC_AK_Shiny_Same.uasset', parent='/Game/Equippables/Guns/Rifles/AK/FXC_AK_Fire.FXC_AK_Fire_C'),
          fx(CONTENT + SHINY[6:] + '1P/Anims/FP_Core_AK_ShinyLv2_Reload_Montage.uasset', ('Notify_0', 'Aud_AnimNotify_C', 'Play_Shiny'), marks=[('Notify_0', .5)])]
-def hum(): return {91: sound(401, loop=0), 92: action(91), wwise.name_id('Play_Hum'): event(92), 93: sound(402), 94: action(93), wwise.name_id('Play_Shiny'): event(94)}
+EXTRA += [part(CONTENT + SPELL[6:] + 'FXC_Empty.uasset', ('Sound', BASIC, START, 'Play_Empty'))]
+def hum(): return {wwise.name_id('Play_Empty'): event(), 91: sound(401, loop=0), 92: action(91), wwise.name_id('Play_Hum'): event(92), 93: sound(402), 94: action(93), wwise.name_id('Play_Shiny'): event(94)}
 
 
 class PrepareTests(unittest.TestCase):
@@ -265,6 +266,10 @@ class PrepareTests(unittest.TestCase):
         quiet = part('A/FXC_X.uasset', parent='/Game/B/FXC_Base.FXC_Base_C'); self.assertEqual(kit.Effects([quiet]).heard('A/FXC_X.uasset'), ({}, [kit.NO_BASE]))
         self.assertEqual(kit.Effects([part('A/FXC_X.uasset', parent='/Script/Game.Effect')]).heard('A/FXC_X.uasset'), ({}, []))
         self.assertEqual(kit.Effects([quiet, part(CONTENT + 'B/FXC_Base.uasset')]).heard('A/FXC_X.uasset'), ({}, []))
+
+    def test_an_event_without_a_recorded_sound_is_answered(self):
+        manifest, listed = self.wish(effects=[SPELL + 'FXC_Empty', SPELL + 'FXC_Cast'], skins=[]); self.assertEqual((listed['lacking'], list(listed['effects']), listed['silent']), ({SPELL + 'FXC_Empty': kit.NO_RECORDING}, [SPELL + 'FXC_Cast'], []))
+        self.assertIn({'gun': None, 'part': 'FXC_Empty', 'reason': kit.NO_RECORDING}, manifest['left_out'])
 
     def test_an_empty_list_makes_the_plain_set(self):
         manifest, listed = self.wish(effects=[], skins=[]); self.assertEqual((self.calls[:2], manifest['notes'], manifest['effects'], listed['silent']), (['events', 'banks'], [], [], [])); self.assertIn('Vandal', listed['weapons'])
