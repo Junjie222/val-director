@@ -19,7 +19,7 @@ sealed partial class GpuWorldRenderer
  internal readonly record struct TraceVariantKey(string Prefix,int Off,bool LowNoise);
  static readonly string[] TraceOffNames=["MVM_NO_DUST","MVM_NO_SHAFT","MVM_NO_ATMOSPHERE","MVM_NO_WHITE","MVM_NO_OBJECTS","MVM_NO_RELIGHT","MVM_NO_SMOKE","MVM_NO_FX78","MVM_NO_PARTICLES","MVM_PACKED_ONLY"];
  internal const int TracePackedOnlyBit=1<<9;
- // Material kinds as MatRecord writes them at float 12 (kind 9 = native smoke). Kinds 0-4 are world surfaces and always compiled.
+ // Material kinds as MatRecord writes them at float 12 (kind 9 = native smoke). Kinds 0-4 and 10 are world surfaces and always compiled.
  internal static int TraceKindBit(float kind)=>kind is >=0 and <31&&kind==MathF.Floor(kind)?1<<(int)kind:-1;// an unknown kind keeps every kind compiled
  internal static int TraceOffBits(TraceFeatures f,bool specialize,bool packedTriangles)
  {

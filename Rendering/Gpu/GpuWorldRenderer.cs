@@ -69,7 +69,7 @@ SourceLighting.Light? sourceLight;
  public string? Vendor {get;private set;}
  public string? Renderer {get;private set;}
  sealed record GpuMaterial(int Texture,float R,float G,float B,float A,bool Emissive,bool Textured,bool FlipV,bool Blend,bool NormalMapped,int NormalTexture=0,string? SourceNormal=null,int MraTexture=0,int AlphaTexture=0,bool SourceTranslucent=false,float Clip=0)
- {public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public string? NativeGlowFile {get;init;}public bool NativePrepared {get;init;}public bool NativeGlowTimesBase {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
+ {public bool Decal {get;init;}public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public string? NativeGlowFile {get;init;}public bool NativePrepared {get;init;}public bool NativeGlowTimesBase {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
  readonly record struct GpuBounds(double X,double Y,double Z,double ExtentX,double ExtentY,double ExtentZ,bool Empty);
  readonly record struct ClipPlane(double X,double Y,double Z,double Offset,double AbsX,double AbsY,double AbsZ)
  {
@@ -981,7 +981,7 @@ SourceLighting.Light? sourceLight;
     hiTexture=SourceTexture(false);
     if(alphaTexture!=0)hiAlphaTexture=SourceTexture(true);
    }
-   result=new(texture,1,1,1,(float)brush.Opacity,material is EmissiveMaterial||scene.GpuUnlitPosterMaterials.Contains(material),true,flipV,scene.GpuBlendMaterials.Contains(material),wallPanel||sourceNormal is not null,normalTexture,sourceNormal,mraTexture,alphaTexture,sourceTranslucent,clip){OpaqueAlpha=scene.GpuOpaqueAlphaMaterials.Contains(material),MaskClip=scene.GpuMaskCutoff.TryGetValue(material,out var maskClip)?maskClip:0,HiTexture=hiTexture,HiAlphaTexture=hiAlphaTexture};
+   result=new(texture,1,1,1,(float)brush.Opacity,material is EmissiveMaterial||scene.GpuUnlitPosterMaterials.Contains(material),true,flipV,scene.GpuBlendMaterials.Contains(material),wallPanel||sourceNormal is not null,normalTexture,sourceNormal,mraTexture,alphaTexture,sourceTranslucent,clip){Decal=scene.GpuDecalMaterials.Contains(material),OpaqueAlpha=scene.GpuOpaqueAlphaMaterials.Contains(material),MaskClip=scene.GpuMaskCutoff.TryGetValue(material,out var maskClip)?maskClip:0,HiTexture=hiTexture,HiAlphaTexture=hiAlphaTexture};
   }
   else if(brush is SolidColorBrush solid)
   {var color=solid.Color;result=new(whiteTexture,color.R/255f,color.G/255f,color.B/255f,color.A/255f*(float)brush.Opacity,material is EmissiveMaterial||scene.GpuUnlitPosterMaterials.Contains(material),false,flipV,scene.GpuBlendMaterials.Contains(material),false);}
@@ -1514,8 +1514,16 @@ SourceLighting.Light? sourceLight;
   void DrawSorted(List<TranslucentDraw> draws)
   {
    if(draws.Count==0)return;
+   // Marks lie on solid surfaces, so they come first and in the order of the map, a step before their wall however far it is.
+   var marks=draws.FindAll(d=>d.Mesh.Material.Decal);if(marks.Count>0)draws=draws.FindAll(d=>!d.Mesh.Material.Decal);
    draws.Sort((a,b)=>Depth(b.Bounds,eye,basis.Forward).CompareTo(Depth(a.Bounds,eye,basis.Forward)));
    GL.DepthMask(false);sDepth=0;translucentPass=true;
+   if(marks.Count>0)
+   {
+    GL.Enable(EnableCap.PolygonOffsetFill);GL.PolygonOffset(-1,-4);
+    try{foreach(var draw in marks)if(layerMask is not { } mm||!mm.Data&&mm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
+    finally{GL.PolygonOffset(0,0);GL.Disable(EnableCap.PolygonOffsetFill);}
+   }
    try{foreach(var draw in draws)if(layerMask is not { } tm||!tm.Data&&tm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
    finally{translucentPass=false;GL.DepthMask(true);sDepth=-1;}
   }

@@ -183,9 +183,9 @@ sealed partial class GpuWorldRenderer
   vec2 triUv(uvec4 t,vec2 b){vec2 u0=vec2(verts[t.x*3u].w,verts[t.x*3u+1u].w),u1=vec2(verts[t.y*3u].w,verts[t.y*3u+1u].w),u2=vec2(verts[t.z*3u].w,verts[t.z*3u+1u].w);return u0*(1.0-b.x-b.y)+u1*b.x+u2*b.y;}
   vec3 srgbLin0(vec3 c);
   vec4 nativeParticleTex(uvec4 t,vec2 b){Mat m=mats[t.w];vec2 uv=triUv(t,b);vec4 aux=verts[t.x*3u+2u]*(1.0-b.x-b.y)+verts[t.y*3u+2u]*b.x+verts[t.z*3u+2u]*b.y;vec2 uv2=aux.xy;if(m.info.w>0.5){uv.y=1.0-uv.y;uv2.y=1.0-uv2.y;}if(m.emit.w<-0.5&&m.info.x<7.0){vec4 c=textureLod(sampler2D(m.albedo),uv,0.0);return vec4(srgbLin0(c.rgb)*aux.rgb,c.a*clamp(-1.0-aux.w,0.0,1.0));}vec4 a=textureLod(sampler2D(m.albedo),uv,0.0),n=textureLod(sampler2D(m.albedo),uv2,0.0);float f=clamp(aux.z,0.0,1.0);return vec4(mix(srgbLin0(a.rgb),srgbLin0(n.rgb),f),mix(a.a,n.a,f));}
-  float matAlpha(uvec4 t,vec2 b){Mat m=mats[t.w];if(m.info.x>=5.0)return nativeParticleTex(t,b).a*m.color.a;vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;return textureLod(sampler2D(m.albedo),uv,0.0).a*m.color.a;}
+  float matAlpha(uvec4 t,vec2 b){Mat m=mats[t.w];if(m.info.x>=5.0&&m.info.x<9.5)return nativeParticleTex(t,b).a*m.color.a;vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;return textureLod(sampler2D(m.albedo),uv,0.0).a*m.color.a;}
   """+SmokeTraceGlsl+"""
-  // info.x: 0 opaque, 1 cutout, 2 translucent, 3 emissive, 4 translucent emission, 5 native alpha particle, 6 native additive particle; info.y clip.
+  // info.x: 0 opaque, 1 cutout, 2 translucent, 3 emissive, 4 translucent emission, 5 native alpha particle, 6 native additive particle, 10 wall mark; info.y clip.
   bool tri(vec3 o,vec3 d,uint ti,inout float best,out vec2 bary){
    vec3 p0,e1,e2;if(GATE_PACKED){p0=intersectionData[ti*3u].xyz;e1=intersectionData[ti*3u+1u].xyz;e2=intersectionData[ti*3u+2u].xyz;}
    else{uvec4 t=tris[ti];p0=verts[t.x*3u].xyz;e1=verts[t.y*3u].xyz-p0;e2=verts[t.z*3u].xyz-p0;}vec3 pv=cross(d,e2);float det=dot(e1,pv);if(abs(det)<1e-9)return false;
@@ -202,7 +202,7 @@ sealed partial class GpuWorldRenderer
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;if(GATE_SMOKE&&kind==9.0&&mats[t.w].color.r>0.5&&smokeAt(t,b,o,d,cand).a<mats[t.w].color.a)continue;
       // Resolve particle coverage before it can shorten the camera's fog/shaft
       // segment or replace its first-hit depth. Zero alpha consumes no RNG.
-      if(kind==4.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
+      if(kind==4.0||kind==10.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
       tHit=cand;bary=b;triIndex=uint(i);any=true;}}
     else{Node l=nodes[first],r=nodes[first+1];float tl,tr;bool hl=box(o,inv,l.a.xyz,l.b.xyz,tHit,tl),hr=box(o,inv,r.a.xyz,r.b.xyz,tHit,tr);
       if(hl&&hr){if(tl<tr){stack[sp++]=first+1;stack[sp++]=first;}else{stack[sp++]=first;stack[sp++]=first+1;}}else if(hl)stack[sp++]=first;else if(hr)stack[sp++]=first+1;}
@@ -230,7 +230,7 @@ sealed partial class GpuWorldRenderer
     if(descriptor<0){int first=descriptor&0x07ffffff,count=int((uint(descriptor)>>27u)&15u)+1;
      for(int i=first;i<first+count;i++){float cand=tHit;vec2 b;if(!tri(o,d,uint(i),cand,b))continue;uvec4 t=tris[i];float kind=mats[t.w].info.x;
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;if(GATE_SMOKE&&kind==9.0&&mats[t.w].color.r>0.5&&smokeAt(t,b,o,d,cand).a<mats[t.w].color.a)continue;
-      if(kind==4.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
+      if(kind==4.0||kind==10.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
       tHit=cand;bary=b;triIndex=uint(i);any=true;}
     }else{
      #ifdef MVM_WIDE_BVH
@@ -264,7 +264,7 @@ sealed partial class GpuWorldRenderer
     if(descriptor<0){int first=descriptor&0x07ffffff,count=int((uint(descriptor)>>27u)&15u)+1;
      for(int i=first;i<first+count;i++){float cand=tHit;vec2 b;if(!tri(o,d,uint(i),cand,b))continue;uvec4 t=tris[i];float kind=mats[t.w].info.x;
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;if(GATE_SMOKE&&kind==9.0&&mats[t.w].color.r>0.5&&smokeAt(t,b,o,d,cand).a<mats[t.w].color.a)continue;
-      if(kind==4.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
+      if(kind==4.0||kind==10.0||(GATE_PARTICLES&&kind>=5.0&&kind<7.0)){float a=clamp(matAlpha(t,b),0.0,1.0);if(a<=0.0||(kind!=6.0&&rnd()>=a))continue;}
       tHit=cand;bary=b;triIndex=uint(i);any=true;}continue;}
     Node l=nodes[descriptor*2],r=nodes[descriptor*2+1];float tl,tr;bool hl=box(o,inv,l.a.xyz,l.b.xyz,tHit,tl),hr=box(o,inv,r.a.xyz,r.b.xyz,tHit,tr);int li=floatBitsToInt(l.a.w),ri=floatBitsToInt(r.a.w);
     #ifdef MVM_NEAR_CULL
@@ -993,7 +993,8 @@ sealed partial class GpuWorldRenderer
  float[] MatRecord(GpuMaterial m,bool doubleSided,string? name,Dictionary<string,(float R,float G,float B,float Mode,int Mask)> emissive,bool texturesOn,bool alphaOn)
  {
   var useAlpha=alphaOn&&m.AlphaTexture!=0;var albedo=useAlpha?(texturesOn&&m.HiAlphaTexture!=0?m.HiAlphaTexture:m.AlphaTexture):(texturesOn&&m.HiTexture!=0?m.HiTexture:m.Texture);
-  var kind=m.Emissive?(m.Blend?4f:3f):m.Blend||useAlpha&&m.SourceTranslucent?2f:useAlpha||!m.OpaqueAlpha&&m.Textured?1f:0f;var clip=useAlpha?m.Clip:.01f;
+  // Kind 10: a wall mark. It covers its wall by chance as its picture does, is lit like any solid surface then, and throws no shadow.
+  var kind=m.Decal&&!m.Emissive?10f:m.Emissive?(m.Blend?4f:3f):m.Blend||useAlpha&&m.SourceTranslucent?2f:useAlpha||!m.OpaqueAlpha&&m.Textured?1f:0f;var clip=useAlpha?m.Clip:.01f;
   var r=new List<float>(20);void H(long h){r.Add(BitConverter.Int32BitsToSingle((int)(h&0xffffffff)));r.Add(BitConverter.Int32BitsToSingle((int)(h>>32)));}
   var emit=name is { } en&&emissive.TryGetValue(en,out var er)?er:default;
   // Modes 4/5 retain the linear diffuse tint and add uniform or explicitly masked emission.
