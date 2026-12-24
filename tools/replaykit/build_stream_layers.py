@@ -796,7 +796,65 @@ class MovementSounds(Layer):
         return {'kinds': list(self.KINDS), 'columns': ['time_ms', 'player', 'kind', 'surface', 'x', 'y', 'z'], 'rows': sorted(map(list, self.rows))}
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds)
+class VoiceLines(Layer):
+    """What the agents and the announcers say, and how fast the planted spike beeps."""
+    name, file, schema = 'voice_lines', 'voice-lines.json', 'mvm-voice-lines-1'
+    pack = 'source-voice-lines/voice-lines.json'
+    basis = ('Recorded calls for a voice line: the sound event, who speaks, who hears it, and from how near when that is limited. A flag the replay leaves '
+             'out is false. announcer names the side a line of the announcer is for. beeps are the recorded changes of the spike\'s beat, 0 slow to 4 '
+             'about to go off, 5 stopped. The replay does not say in which language or with which of its variants a line was heard.')
+    NEEDLES = (b'"TriggerVOLineTo', b'"MulticastBeep"')
+    MAX_ROWS = 60_000
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.lines, self.beeps = [], []
+
+    def observe(self, row, line):
+        call, time, payload = row.get('function_name'), row['time_ms'], row.get('payload') or {}
+        if row['type'] != 'rpc_received': return
+        if call == 'MulticastBeep':
+            state = payload.get('BombTickState', 0)
+            if type(state) is int and 0 <= state <= 5: self.beeps.append((time, guid(row['actor_net_guid']), state))
+            else: self.lost['beat_not_known'] += 1
+            return
+        if call not in ('TriggerVOLineToAll', 'TriggerVOLineToTeam'): return
+        event = ((payload.get('Event') or {}).get('path') or '').replace(':', '.').rsplit('.', 1)[-1].rsplit('/', 1)[-1]
+        if not event or len(event) > 128 or not event.replace('_', '').replace('-', '').isalnum() or not event.isascii():
+            self.lost['sound_not_named'] += 1
+            return
+        if payload.get('ToSpecificAllies'):
+            self.lost['only_some_players'] += 1
+            return
+        speaker, announcer = None, None
+        if 'Announcer' in (component := payload.get('Component') or leaf(row.get('class_path') or '')):
+            announcer = 'attackers' if 'Attack' in component else 'defenders' if 'Defen' in component else 'all'
+        else:
+            speaker = guid(row['actor_net_guid'])
+        far, delay = payload.get('StartRange') or 0, payload.get('InitialDelay') or 0
+        need(len(self.lines) < self.MAX_ROWS, 'more recorded voice lines than one layer holds')
+        self.lines.append({'time_ms': time, 'event': event, 'player': speaker, 'announcer': announcer, 'self': bool(payload.get('ToSelf')), 'allies': bool(payload.get('ToAllies')),
+                           'enemies': bool(payload.get('ToEnemies')), 'range_cm': round(number(far), 1) if far > 0 else None, 'delay_ms': round(min(max(number(delay), 0), 30) * 1000)})
+
+    @staticmethod
+    def count(data):
+        said = [row['announcer'] is not None for row in data['lines']]
+        return {'agent_lines': len(said) - sum(said), 'announcer_lines': sum(said), 'beeps': len(data['beeps'])}
+
+    def reduce(self):
+        rows = []
+        for row in self.lines:
+            if row['announcer'] is None:
+                row['player'] = self.world.player_of(row['player'], row['time_ms'])[0]
+                if row['player'] is None:
+                    self.lost['speaker_not_known'] += 1
+                    continue
+            rows.append(row)
+        beeps = [{'time_ms': time, 'actor_guid': actor, 'state': state} | at(self.world.position(actor, time)[0]) for time, actor, state in self.beeps]
+        return {'coordinates': 'ue_source_cm', 'lines': rows, 'beeps': beeps}
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds, VoiceLines)
 
 
 def lines(path, expected, statistics, budget):

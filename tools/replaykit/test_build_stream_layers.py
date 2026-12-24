@@ -453,6 +453,32 @@ class MovementSoundTests(LayerCase):
         with self.assertRaises(ValueError): layers.validate_layer('movement_sounds', path, match, layers.sha(Path(self.folder.name) / 'match-data.json'))
 
 
+class VoiceLineTests(LayerCase):
+    def say(self, time, actor, event='/Game/Audio/Play_VO_Made_Up.Play_VO_Made_Up', call='TriggerVOLineToAll', component='AudMadeVOComponent', **payload):
+        self.x.rpc(time, actor, call, {'Event': ref(9, event), 'Component': component} | payload, '/Game/Audio/VOComponent/' + component)
+
+    def test_a_line_names_its_sound_its_speaker_and_who_hears_it(self):
+        self.say(500, 101, ToSelf=True, ToAllies=True, StartRange=2500.0, InitialDelay=0.25); self.say(600, 100, 'Play_VO_Other', 'TriggerVOLineToTeam', ToAllies=True)
+        layer = self.build()['voice_lines']; first, second = layer['lines']
+        self.assertEqual(first, {'time_ms': 500, 'event': 'Play_VO_Made_Up', 'player': 1, 'announcer': None, 'self': True, 'allies': True, 'enemies': False, 'range_cm': 2500.0, 'delay_ms': 250})
+        self.assertEqual((second['event'], second['player'], second['self'], second['range_cm']), ('Play_VO_Other', 0, False, None))
+        self.assertEqual(self.receipt['layers']['voice_lines']['counts'], {'agent_lines': 2, 'announcer_lines': 0, 'beeps': 0})
+
+    def test_each_side_has_its_announcer(self):
+        for time, name in ((500, 'AttackerAnnouncer'), (510, 'DefenderAnnouncer'), (520, 'AnnouncerVOComponent')): self.say(time, 5, component=name, ToSelf=True)
+        self.assertEqual([(row['announcer'], row['player']) for row in self.build()['voice_lines']['lines']], [('attackers', None), ('defenders', None), ('all', None)])
+
+    def test_lines_that_cannot_be_placed_are_counted(self):
+        self.say(500, 7777); self.say(510, 101, None); self.say(520, 101, 'C:/x y'); self.say(530, 101, ToSpecificAllies=True); self.say(540, 101, InitialDelay='soon'); self.say(550, 101)
+        layer = self.build()['voice_lines']; self.assertEqual([row['time_ms'] for row in layer['lines']], [550])
+        self.assertEqual(layer['left_out'], {'only_some_players': 1, 'row_not_readable': 1, 'sound_not_named': 2, 'speaker_not_known': 1})
+
+    def test_the_beat_of_the_spike_is_kept_with_its_place(self):
+        self.x.spawn(400, 900, '/Game/GameModes/Bomb/TimedBomb', v(1, 2, 3))
+        for time, payload in ((500, {}), (600, {'BombTickState': 1}), (700, {'BombTickState': 9})): self.x.rpc(time, 900, 'MulticastBeep', payload, '/Game/GameModes/Bomb/TimedBomb.TimedBomb_C')
+        layer = self.build()['voice_lines']; self.assertEqual([(row['time_ms'], row['state'], row['x']) for row in layer['beeps']], [(500, 0, 1), (600, 1, 1)]); self.assertEqual(layer['left_out'], {'beat_not_known': 1})
+
+
 class ValidationTests(LayerCase):
     def test_a_written_layer_counts_the_same_and_belongs_to_its_match(self):
         self.x.spawn(5000, 500, MapObjectTests.ORB, v(1, 2, 3))
@@ -467,7 +493,7 @@ class ValidationTests(LayerCase):
 
     def test_every_layer_has_its_own_name_and_place(self):
         for field in ('name', 'file', 'pack', 'schema'):
-            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 9, field)
+            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 10, field)
 
 
 if __name__ == "__main__": unittest.main()
