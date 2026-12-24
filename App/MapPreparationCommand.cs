@@ -7,7 +7,8 @@ namespace ValorantMvm;
 //   Valorant-Director.exe --prepare-map <new result.json> <map name or package, "agents", "effects", "skins", "sounds" or "match"> [--replay <replay.vrf>] [--install <folder>] [--mappings <file.usmap>] [--wait-minutes <n>] [--no-graphics-check] [--keep-work-files] [--try-again]
 // "skins" and "match" need --replay: it is read first when this copy of Director has not read it yet. "match" makes everything that match still lacks, in order.
 // --try-again: when nothing is left to make, the parts the installed game could not give whole are made once more.
-// Same service, limits and checks as the window. Progress lines go to <result.json>.log. Exit 0: the map was added; 1: it was not; 2: wrong use.
+// Same service, limits and checks as the window. Progress lines go to <result.json>.log. Exit 0: the map was added, or everything of the match is here;
+// 1: it was not; 2: wrong use; 3: nothing went wrong, but parts of the match are not here and the result names them with the reason.
 static class MapPreparationCommand
 {
  // A match read earlier counts only after this run has checked it again, as on the start screen. Returns why it cannot be used, or null.
@@ -19,15 +20,7 @@ static class MapPreparationCommand
   try
   {
    application.Dispatcher.Invoke(() => { AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(replay, sha); });
-   var end = DateTime.UtcNow.AddHours(1);
-   for (var last = ""; DateTime.UtcNow < end; await Task.Delay(250).ConfigureAwait(false))
-   {
-    var item = AutomaticReplayImport.Find(replay); var line = item is null ? "Reading the replay" : item.Message; if (line != last) say(last = line);
-    if (ReplayPacks.ForSha(sha) is not null && (item is null or { State: ReplayPreparationState.Ready })) return null;
-    if (item is null && !AutomaticReplayImport.Running) return AutomaticReplayImport.Details(replay);
-    if (item?.State is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.Failed or ReplayPreparationState.Cancelled) return item.Message;
-   }
-   return "Reading this replay took more than an hour.";
+   return await MatchReading.UntilReadAsync(replay, sha, say, false, CancellationToken.None).ConfigureAwait(false);
   }
   finally { try { Directory.Delete(empty); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { say("The empty watch folder stays: " + error.Message); } }
  }
@@ -58,12 +51,14 @@ static class MapPreparationCommand
    var package = known.Package ?? args[2]; var problem = "VALORANT was not found. Name its folder with --install.";
    var game = install is null ? GameInstallFinder.Find() : GameInstallFinder.FromChoice(install, out problem);
    string? sha = null; if (byReplay) { if (!File.Exists(replay)) { Say("The replay file was not found."); return 2; } sha = await ReplayPreparationPaths.HashAsync(replay!, CancellationToken.None).ConfigureAwait(false); }
+   var unread = game is not null && byReplay ? await ReadAsync(application, replay!, sha!, Say).ConfigureAwait(false) : null; var card = unread is null ? null : AutomaticReplayImport.Pending(replay!, sha!);
    if (game is null) result = new(false, problem, null, null);
-   else if (byReplay && await ReadAsync(application, replay!, sha!, Say).ConfigureAwait(false) is { } unread) result = new(false, unread, null, null);
+   // Agents and the map are parts of the match: without them it goes on, and the match is read once they are here.
+   else if (unread is not null && !(match && card?.PreparationState is ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.NeedsMapAssets)) result = new(false, unread, null, null);
    else
    {
     Say($"{game.Folder} ({game.FoundBy}), {package}"); var options = MapPreparationWindow.Options(graphics, keep);
-    var end = DateTime.UtcNow + wait; var build = byReplay ? GameInstallFinder.ReadBuild(game.Executable) : null; MatchFacts Facts() => MatchNeeds.Read(sha, null, false, game.Folder, build, true);
+    var end = DateTime.UtcNow + wait; var build = byReplay ? GameInstallFinder.ReadBuild(game.Executable) : null; var reading = new MatchReading(() => sha is null ? null : ReplayPacks.ForSha(sha), card); MatchFacts Facts() => reading.Facts(game.Folder, build, true);
     async Task<MapPreparationResult> Prepare(MapPreparationSelection selection, Action<MapPreparationProgress> progress, CancellationToken token)
     {
      MapPreparationResult made;
@@ -81,7 +76,7 @@ static class MapPreparationCommand
      var said = new Dictionary<string, string>(StringComparer.Ordinal);
      void Changed(IReadOnlyList<MatchStep> steps) { foreach (var s in steps) { var line = s.Name + ": " + s.State + ". " + s.Text; lock (said) if (said.GetValueOrDefault(s.Key) != line) { said[s.Key] = line; Say(line); } } }
      var first = Look(); Say(MapPreparationMatch.Summary(first)); if (!match && first is [{ State: MatchStepState.Unavailable } none]) result = new(false, none.Text, null, null);
-     else result = (await MapPreparationMatch.RunAsync(Look, Prepare, Changed, CancellationToken.None, again).ConfigureAwait(false)).Result;
+     else result = (await MapPreparationMatch.RunAsync(Look, Prepare, Changed, CancellationToken.None, again, reading.SettleAsync).ConfigureAwait(false)).Result;
     }
     else result = await Prepare(new(game.Folder, mappings, package, known.Name ?? package.Split('/')[^1]), p => Say(p.Message), CancellationToken.None).ConfigureAwait(false);
    }
@@ -89,6 +84,6 @@ static class MapPreparationCommand
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or FormatException or NotSupportedException) { result = new(false, error.Message, null, null); }
   finally { application.Dispatcher.Invoke(AutomaticReplayImport.Stop); }
   Say(result.Message); await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
-  return result.Completed ? 0 : 1;
+  return result.Completed ? 0 : result.Skipped ? 3 : 1;
  }
 }

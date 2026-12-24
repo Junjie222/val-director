@@ -16,6 +16,8 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
  internal string? SoundsList { get; init; }
  // The skins the installed game could not give, each with the reason.
  internal IReadOnlyList<(PreparationSkin Skin, string Reason)> Unmade { get; init; } = [];
+ // The match itself was not read, so its map and skins are not known yet.
+ internal bool Unread { get; init; }
 }
 
 // "Prepare this match": the parts that are missing, one after another, each with the ordinary preparation. A finished part stays when the rest
@@ -31,14 +33,14 @@ static class MapPreparationMatch
  {
   return
   [
-   facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : "The map of this match is not known to this version."),
+   facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : facts.Unread ? "The map is known once the match is read." : "The map of this match is not known to this version."),
    Assets(MapPreparationAssets.Characters, facts.AgentsReady, AgentsSize),
    Skins(),
    Assets(MapPreparationAssets.Effects, facts.EffectsReady, EffectsSize), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList)
   ];
   MatchStep Skins()
   {
-   var kind = MapPreparationAssets.Skins; if (facts.Skins is not { } skins) return new(kind.Word, kind.Name, MatchStepState.Unavailable, "The skins of this replay were not read.");
+   var kind = MapPreparationAssets.Skins; if (facts.Skins is not { } skins) return new(kind.Word, kind.Name, MatchStepState.Unavailable, facts.Unread ? "The skins are known once the match is read." : "The skins of this replay were not read.");
    if (skins.Count == 0 && facts.Unmade.Count > 0) { var gone = facts.Unmade.Select(u => u.Skin).ToArray(); return Assets(kind, false, SkinSize * gone.Length, PreparationSkin.List(gone), Without([PreparationSkin.Count(gone)], [.. facts.Unmade.Select(u => u.Reason)])); }
    var step = Assets(kind, skins.Count == 0, SkinSize * skins.Count, PreparationSkin.List(skins)); return step.State == MatchStepState.Needed ? Named(step, skins) : step;
   }
@@ -76,29 +78,34 @@ static class MapPreparationMatch
  internal static string SizeText(int megabytes) => megabytes >= 1000 ? (megabytes / 1000d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB" : megabytes + " MB";
  internal static string Summary(IReadOnlyList<MatchStep> steps)
  {
-  var needed = steps.Where(s => s.State is MatchStepState.Needed or MatchStepState.Paused).ToArray(); var failed = steps.Count(s => s.State == MatchStepState.Failed); var lacks = failed == 0 ? "" : (failed == 1 ? "1 part is" : failed + " parts are") + " not complete.";
-  if (needed.Length == 0) return failed > 0 ? lacks : steps.Any(s => s.State == MatchStepState.Unavailable) ? "Everything this copy can prepare for the match is ready." : "Everything for this match is ready.";
+  var needed = steps.Where(s => s.State is MatchStepState.Needed or MatchStepState.Paused).ToArray(); var failed = steps.Count(s => s.State is MatchStepState.Failed or MatchStepState.Unavailable); var lacks = failed == 0 ? "" : (failed == 1 ? "1 part is" : failed + " parts are") + " not complete.";
+  if (needed.Length == 0) return failed > 0 ? lacks : "Everything for this match is ready.";
   return (needed.Length == 1 ? "1 part" : needed.Length + " parts") + " to prepare, about " + SizeText(needed.Sum(s => s.Megabytes ?? 0)) + (needed.Any(s => s.Megabytes is null) ? " or more." : ".") + (failed > 0 ? " " + lacks : "");
  }
  internal static bool CanTryAgain(IReadOnlyList<MatchStep> steps) => !steps.Any(s => s.State is MatchStepState.Needed or MatchStepState.Paused) && steps.Any(s => s is { State: MatchStepState.Failed, Selection: not null });
+ // "Map: The map is known once the match is read; 3 skins: Without 1 skin."
+ static string Named(IEnumerable<MatchStep> steps) => string.Join("; ", steps.Select(s => s.Name + ": " + s.Text.TrimEnd('.'))) + ".";
  // Runs what is needed in order, or with again, when nothing is needed, the parts that are not complete, each once. look is asked again before each
- // part, because one part can answer for another. A part that cannot be made does not hold up the others; anything outside the run (paused, the game
- // started, too little memory) stops here with the reason.
- internal static async Task<(IReadOnlyList<MatchStep> Steps, MapPreparationResult Result)> RunAsync(Func<IReadOnlyList<MatchStep>> look, Func<MapPreparationSelection, Action<MapPreparationProgress>, CancellationToken, Task<MapPreparationResult>> prepare, Action<IReadOnlyList<MatchStep>> changed, CancellationToken token, bool again = false)
+ // part, because one part can answer for another and a match read meanwhile can need more. A part that cannot be made does not hold up the others;
+ // anything outside the run (paused, the game started, too little memory) stops here with the reason. settle runs after every finished part and
+ // returns why the match could not be read again, or null. The run is complete only when no part of the match is left out; the others are named.
+ internal static async Task<(IReadOnlyList<MatchStep> Steps, MapPreparationResult Result)> RunAsync(Func<IReadOnlyList<MatchStep>> look, Func<MapPreparationSelection, Action<MapPreparationProgress>, CancellationToken, Task<MapPreparationResult>> prepare, Action<IReadOnlyList<MatchStep>> changed, CancellationToken token, bool again = false, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
  {
-  var results = new Dictionary<string, MatchStep>(StringComparer.Ordinal); var steps = Look(); changed(steps); string? details = null; again = again && CanTryAgain(steps);
-  foreach (var key in steps.Select(s => s.Key).ToArray())
+  var results = new Dictionary<string, MatchStep>(StringComparer.Ordinal); var steps = Look(); changed(steps); string? details = null, unread = null; again = again && CanTryAgain(steps); var tried = new HashSet<string>(StringComparer.Ordinal);
+  while ((steps = Look()).FirstOrDefault(s => s.Selection is not null && !tried.Contains(s.Key) && s.State == (again ? MatchStepState.Failed : MatchStepState.Needed)) is { } step)
   {
-   steps = Look(); var step = steps.First(s => s.Key == key); if (step.Selection is not { } selection || step.State != (again ? MatchStepState.Failed : MatchStepState.Needed)) continue;
+   var key = step.Key; var selection = step.Selection!; tried.Add(key);
    if (token.IsCancellationRequested) return Stop(step, "Paused.");
    Set(step with { State = MatchStepState.Working, Text = "Starting" });
    var result = await prepare(selection, p => Set(step with { State = MatchStepState.Working, Text = p.Message, Progress = Math.Max(results.GetValueOrDefault(key)?.Progress ?? 0, Fraction(p.Message)) }), token).ConfigureAwait(false);
    details = result.DetailsDirectory ?? details;
    if (result.Stopped) return Stop(step, result.Message);
+   if (result.Completed && settle is not null) unread = await settle(line => Set(step with { State = MatchStepState.Working, Text = line, Progress = 1 }), token).ConfigureAwait(false);
    Set(step with { State = result.Completed ? MatchStepState.Done : MatchStepState.Failed, Text = result.Message, Progress = result.Completed ? 1 : 0 });
   }
-  steps = Look(); changed(steps); var failed = steps.Where(s => results.GetValueOrDefault(s.Key)?.State == MatchStepState.Failed).ToArray();
-  return (steps, new(failed.Length == 0, failed.Length == 0 ? Summary(steps) : "Not made: " + string.Join("; ", failed.Select(s => s.Name + ": " + s.Text)), null, details));
+  changed(steps); var open = steps.Where(s => s.State is not (MatchStepState.Ready or MatchStepState.Done)).ToArray(); var failed = open.Where(s => results.GetValueOrDefault(s.Key)?.State == MatchStepState.Failed).ToArray(); var skipped = open.Except(failed).ToArray();
+  var said = new[] { failed.Length == 0 ? null : "Not made: " + Named(failed), skipped.Length == 0 ? null : "Not ready: " + Named(skipped), unread is null ? null : "The match was not read: " + unread.TrimEnd('.') + "." }.Where(s => s is not null);
+  return (steps, new(open.Length == 0 && unread is null, open.Length == 0 && unread is null ? Summary(steps) : string.Join(' ', said), null, details) { Skipped = failed.Length == 0 });
 
   // A part that was made and still lacks something says what, instead of only that it is done.
   IReadOnlyList<MatchStep> Look() => [.. look().Select(s => results.GetValueOrDefault(s.Key) is { } own && !(own.State == MatchStepState.Done && s.State == MatchStepState.Failed) ? own : s)];

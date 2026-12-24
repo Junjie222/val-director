@@ -12,6 +12,8 @@ sealed record MapPreparationResult(bool Completed, string Message, string? Manif
 {
  // Something outside the run was in the way or the user stopped it; the same request goes on later.
  internal bool Stopped { get; init; }
+ // With Completed false: nothing went wrong in the run, but parts of the match are not here and the message names them.
+ internal bool Skipped { get; init; }
 }
 sealed class MapPreparationOptions
 {
