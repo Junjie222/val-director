@@ -1,15 +1,37 @@
 using System.Text.Json;
+using System.Windows;
 
 namespace ValorantMvm;
 
 // The Prepare map window without the window, for long runs from a console and for checks:
 //   Valorant-Director.exe --prepare-map <new result.json> <map name or package, "agents", "effects", "skins", "sounds" or "match"> [--replay <replay.vrf>] [--install <folder>] [--mappings <file.usmap>] [--wait-minutes <n>] [--no-graphics-check] [--keep-work-files] [--try-again]
-// "skins" and "match" need --replay: a replay this copy of Director has read already. "match" makes everything that match still lacks, in order.
+// "skins" and "match" need --replay: it is read first when this copy of Director has not read it yet. "match" makes everything that match still lacks, in order.
 // --try-again: when nothing is left to make, the parts the installed game could not give whole are made once more.
 // Same service, limits and checks as the window. Progress lines go to <result.json>.log. Exit 0: the map was added; 1: it was not; 2: wrong use.
 static class MapPreparationCommand
 {
- internal static async Task<int> RunAsync(string[] args)
+ // A match read earlier counts only after this run has checked it again, as on the start screen. Returns why it cannot be used, or null.
+ static async Task<string?> ReadAsync(Application application, string replay, string sha, Action<string> say)
+ {
+  if (ReplayPacks.ForSha(sha) is not null) return null;
+  // The service watches a folder; an empty one keeps this run to the named replay.
+  var empty = Path.Combine(Path.GetTempPath(), "mvm-prepare-map-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(empty);
+  try
+  {
+   application.Dispatcher.Invoke(() => { AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(replay, sha); });
+   var end = DateTime.UtcNow.AddHours(1);
+   for (var last = ""; DateTime.UtcNow < end; await Task.Delay(250).ConfigureAwait(false))
+   {
+    var item = AutomaticReplayImport.Find(replay); var line = item is null ? "Reading the replay" : item.Message; if (line != last) say(last = line);
+    if (ReplayPacks.ForSha(sha) is not null && (item is null or { State: ReplayPreparationState.Ready })) return null;
+    if (item is null && !AutomaticReplayImport.Running) return AutomaticReplayImport.Details(replay);
+    if (item?.State is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.Failed or ReplayPreparationState.Cancelled) return item.Message;
+   }
+   return "Reading this replay took more than an hour.";
+  }
+  finally { try { Directory.Delete(empty); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { say("The empty watch folder stays: " + error.Message); } }
+ }
+ internal static async Task<int> RunAsync(Application application, string[] args)
  {
   if (args.Length < 3) return 2;
   var output = Path.GetFullPath(args[1]); var log = output + ".log"; if (File.Exists(output) || File.Exists(log)) return 2;
@@ -37,7 +59,7 @@ static class MapPreparationCommand
    var game = install is null ? GameInstallFinder.Find() : GameInstallFinder.FromChoice(install, out problem);
    string? sha = null; if (byReplay) { if (!File.Exists(replay)) { Say("The replay file was not found."); return 2; } sha = await ReplayPreparationPaths.HashAsync(replay!, CancellationToken.None).ConfigureAwait(false); }
    if (game is null) result = new(false, problem, null, null);
-   else if (byReplay && ReplayPacks.ForSha(sha!) is null) result = new(false, "This replay has not been read yet. Open it in Director once, or run --prepare-replay first.", null, null);
+   else if (byReplay && await ReadAsync(application, replay!, sha!, Say).ConfigureAwait(false) is { } unread) result = new(false, unread, null, null);
    else
    {
     Say($"{game.Folder} ({game.FoundBy}), {package}"); var options = MapPreparationWindow.Options(graphics, keep);
@@ -65,6 +87,7 @@ static class MapPreparationCommand
    }
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or FormatException or NotSupportedException) { result = new(false, error.Message, null, null); }
+  finally { application.Dispatcher.Invoke(AutomaticReplayImport.Stop); }
   Say(result.Message); await File.WriteAllTextAsync(output, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
   return result.Completed ? 0 : 1;
  }

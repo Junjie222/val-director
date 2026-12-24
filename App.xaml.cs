@@ -22,7 +22,7 @@ public partial class App : Application
    catch(Exception error){var file=Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
   }
   if(e.Args.FirstOrDefault()=="--prepare-replay"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await ReplayPreparationCommand.RunAsync(this,e.Args));return;}
-  if(e.Args.FirstOrDefault()=="--prepare-map"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await Task.Run(()=>MapPreparationCommand.RunAsync(e.Args)));return;}
+  if(e.Args.FirstOrDefault()=="--prepare-map"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await Task.Run(()=>MapPreparationCommand.RunAsync(this,e.Args)));return;}
   if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try
