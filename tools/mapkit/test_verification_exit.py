@@ -4,7 +4,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from mapkit import require_verified
+from mapkit import Checks, require_verified
 from mk_common import sha256, write_json
 from mk_glb import GlbWriter
 from mk_materials import materials_verify
@@ -25,6 +25,28 @@ class VerificationExitTests(unittest.TestCase):
         for report in ({}, {'passed': 0, 'total': 0}, {'passed': True, 'total': 1}):
             with self.assertRaises(SystemExit):
                 require_verified(report, 'source')
+
+    def test_a_whole_run_goes_on_and_names_every_failed_check(self):
+        made = []
+        with self.assertRaises(SystemExit) as error, Checks(True) as checks:
+            checks.add({'passed': 22, 'of': 23}, 'lighting')
+            made.append('environment')
+            checks.add({'passed': 26, 'total': 26}, 'environment')
+            checks.add({'passed': 31, 'total': 32}, 'materials')
+        self.assertEqual(made, ['environment'])
+        self.assertIn('lighting validation failed: 22/23', error.exception.code)
+        self.assertIn('materials validation failed: 31/32', error.exception.code)
+        self.assertNotIn('environment validation', error.exception.code)
+        with self.assertRaises(SystemExit) as error, Checks(True) as checks:
+            checks.add({'passed': 1, 'total': 2}, 'geometry')
+            raise ValueError('no light data')  # a later stage that cannot work with what failed before
+        self.assertIn('geometry validation failed', error.exception.code)
+        self.assertIn('no light data', error.exception.code)
+        with self.assertRaises(SystemExit), Checks(False) as checks:
+            checks.add({'passed': 1, 'total': 2}, 'geometry')
+            self.fail('a single stage stops at once')
+        with Checks(True) as checks:
+            checks.add({'passed': 2, 'total': 2}, 'geometry')
 
 
 class MaterialVerificationTests(unittest.TestCase):

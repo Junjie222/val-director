@@ -111,6 +111,30 @@ def require_verified(report, stage):
         raise SystemExit(f'{stage} validation failed: {passed}/{total}; preserved report has the details')
 
 
+class Checks:
+    """The verdicts of a whole run. A failed one does not end it: the stages after it are made too, so one run names everything that is wrong
+    with a map. The run still fails at its end, and nothing is added."""
+
+    def __init__(self, whole_run):
+        self.whole_run, self.failed = whole_run, []
+
+    def add(self, report, stage):
+        try:
+            require_verified(report, stage)
+        except SystemExit as error:
+            if not self.whole_run:
+                raise
+            self.failed.append(str(error))
+            log(error, '- the other stages are still made')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, _):
+        if self.failed and (kind is None or issubclass(kind, (SystemExit, Exception)) and kind.__name__ != 'Stopped'):
+            raise SystemExit('; '.join(self.failed + ([f'then: {error}'] if error else [])))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
@@ -158,6 +182,11 @@ def main(argv=None):
             raise SystemExit(f'{out} belongs to {read_json(manifest)["map"]}')
     else:
         write_json(manifest, dict(schema='mapkit-map/1', map=args.map, code=code))
+    with Checks(args.stage == 'run') as checks:
+        stages(args, out, code, checks)
+
+
+def stages(args, out, code, checks):
     from mk_plan import plan
     from mk_export import export
     if args.stage == 'run':
@@ -192,8 +221,8 @@ def main(argv=None):
     if args.stage in ('verify', 'run'):
         progress('Checking the geometry')
         from mk_verify import verify
-        require_verified(verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census,
-                                far_vistas=args.far_vistas), 'geometry')
+        checks.add(verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census,
+                          far_vistas=args.far_vistas), 'geometry')
     if args.stage in ('builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting', 'run'):
         import mk_lighting
         progress('Building the baked light')
@@ -205,7 +234,7 @@ def main(argv=None):
             mk_lighting.volume(out, args.map)
         if args.stage in ('lighting-verify', 'lighting', 'run'):
             progress('Checking the baked light')
-            require_verified(mk_lighting.verify(out, args.map), 'lighting')
+            checks.add(mk_lighting.verify(out, args.map), 'lighting')
     env_tag = args.tag if args.tag and args.stage in ('env', 'environment', 'env-verify', 'env-compare') else 'env'
     if args.stage in ('env', 'envdump', 'environment', 'env-verify', 'run'):
         import mk_env
@@ -215,7 +244,7 @@ def main(argv=None):
         if args.stage in ('env', 'environment', 'run'):
             mk_env.environment(out, args.map, tag=env_tag)
         if args.stage in ('env', 'env-verify', 'run'):
-            require_verified(mk_env.env_verify(out, args.map, tag=env_tag), 'environment')
+            checks.add(mk_env.env_verify(out, args.map, tag=env_tag), 'environment')
     if args.stage in ('env', 'backdrop', 'run'):
         from mk_backdrop import backdrop
         backdrop(out, args.map)
@@ -235,7 +264,7 @@ def main(argv=None):
         if args.stage in ('look', 'materials', 'run'):
             mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):
-            require_verified(mk_materials.materials_verify(out, args.map, tag=tag), 'materials')
+            checks.add(mk_materials.materials_verify(out, args.map, tag=tag), 'materials')
     if args.stage in ('objects', 'run'):
         from mk_objects import objects
         try:
