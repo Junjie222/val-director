@@ -25,6 +25,7 @@ internal static partial class NativeCosmeticMaterials
    "@clear"=>Clear(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3])),
    "@dull"=>Each(Pixels(parts[1]),(b,g,_)=>(b,g,(byte)0)),
    "@cut"=>CutBy(Pixels(parts[1]),Pixels(parts[2])),
+   "@frame"=>Frame(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3])),
    "@mark"=>Mark(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3]),Numbers(parts[4])),
    "@shape"=>Shaped(Pixels(parts[1]),Numbers(parts[2]),parts[3],Numbers(parts[4])),
    _=>throw new InvalidDataException("Unknown picture recipe: "+parts[0])
@@ -72,6 +73,24 @@ internal static partial class NativeCosmeticMaterials
   var used=false;for(var i=0;i<aem.Bgra.Length&&!used;i+=4)used=aem.Bgra[i]>127;if(!used)return picture;
   int width=Math.Max(picture.Width,aem.Width),height=Math.Max(picture.Height,aem.Height);var pixels=Fit(picture,width,height);var cut=Fit(aem,width,height);
   for(var i=0;i<pixels.Length;i+=4)pixels[i+3]=Math.Min(pixels[i+3],cut[i]);return(pixels,width,height);
+ }
+ // The first picture of a sheet of them (X columns, Y rows), cut out by its AEM: by the blue, or by the red where the blue is full everywhere.
+ static (byte[],int,int) Frame((byte[] Bgra,int Width,int Height) sheet,(byte[] Bgra,int Width,int Height) aem,Vector3 grid)
+ {
+  int width=Math.Max(1,sheet.Width/(int)grid.X),height=Math.Max(1,sheet.Height/(int)grid.Y),lane=2;for(var i=0;i<aem.Bgra.Length&&lane==2;i+=4)if(aem.Bgra[i]<128)lane=0;
+  var marks=Fit(aem,sheet.Width,sheet.Height);var pixels=new byte[width*height*4];
+  for(var y=0;y<height;y++)for(var x=0;x<width;x++){int from=(y*sheet.Width+x)*4,to=(y*width+x)*4;for(var c=0;c<3;c++)pixels[to+c]=sheet.Bgra[from+c];pixels[to+3]=marks[from+lane];}
+  return(pixels,width,height);
+ }
+ // The eyes of a buddy: a sheet of faces with columns and rows, one sheet for each mood. Null where it is not told which sheet shows.
+ static Binding? Eyes(Binding b,JsonElement m,string directory,JsonElement scalars)
+ {
+  if(b.BlendMode is not(1 or 2)||b.BaseColourFile is not null||Child(m,"textures")is not{ValueKind:JsonValueKind.Object}pictures)return null;
+  float columns=Number(scalars,"Columns",0),rows=Number(scalars,"Rows",0);if(columns is <1 or >16||rows is <1 or >16)return null;
+  var sheets=pictures.EnumerateObject().Select(x=>x.Name).Where(x=>x.EndsWith(" DF",StringComparison.Ordinal)).ToArray();
+  if(sheets.Length>1&&Has(scalars,"IsHappy",out _)){var mood=Number(scalars,"IsHappy",0)>=.5f?"Happy DF":"Sad DF";sheets=[..sheets.Where(x=>x==mood)];}
+  if(sheets is not[var sheet]||Pin(m,directory,sheet)is not{} faces||Pin(m,directory,sheet[..^2]+"AEM")is not{} shape)return null;
+  return b with{BaseColourFile=$"@frame|{faces}|{shape}|{Numbers(new Vector3(MathF.Floor(columns),MathF.Floor(rows),0))}",Opacity=1,Evidence=b.Evidence+" Eyes: the first face of their sheet, cut out by its mask; blinking and changes of mood are left out. Best guess."};
  }
  // Lettering drawn in white on black, in the first colour where its colour picture is white and in the second where that is grey.
  static (byte[],int,int) Mark((byte[] Bgra,int Width,int Height) drawing,(byte[] Bgra,int Width,int Height) areas,Vector3 first,Vector3 second)
@@ -141,6 +160,6 @@ internal static partial class NativeCosmeticMaterials
    return b with{BaseColourFile=$"@mark|{drawing}|{areas}|{Numbers(ink)}|{Numbers(Colour(colours,"Color 02")??ink)}",TintLinear=Vector3.One,Evidence=b.Evidence+" Lettering in its own colours, cut out along its drawing; its wear is left out."};
   if(b.BaseColourFile is{} card&&b.AemFile is{} outline&&CardCutByAem(b,m,scalars))
    return b with{BaseColourFile=$"@cut|{card}|{outline}",Evidence=b.Evidence+" Cut out by the blue of AEM."};
-  return ShapedGlow(b,m,directory,colours,scalars)??b;
+  return Eyes(b,m,directory,scalars)??ShapedGlow(b,m,directory,colours,scalars)??b;
  }
 }

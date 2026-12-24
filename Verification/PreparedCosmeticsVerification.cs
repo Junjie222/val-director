@@ -147,6 +147,11 @@ public static class PreparedCosmeticsVerification
    check(Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit") is { } badge&&badge[3]==0&&badge[4*3+3]==255&&Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit",new Dictionary<string,object>{["Opacity"]=1}) is { } stated&&stated[3]==255,"A glowing logo without an opacity is cut out along its outline");
    var ink=new Dictionary<string,object>{["Color 01"]=new{R=1,G=0,B=0},["Color 02"]=new{R=0,G=1,B=0}};var lettering=new Dictionary<string,object>{["Albedo"]=albedo,["Decal Texture"]=letters,["Decal Color Mask"]=inks};
    check(Card("made-up lettering",1,lettering,ink) is { } text&&text[3]==0&&text[4*12+3]==255&&text[4*12+2]==255&&text[4*12+1]==0&&text[4*15+2]==0&&text[4*15+1]==255,"Lettering takes its two colours and leaves its black ground out");
+   // A buddy's eyes: the first face of the sheet that shows, cut out by the mask that has a shape.
+   var faces=Picture("faces.png",4,(x,y)=>((byte)(x*50),(byte)(y*50),7));var faceMask=Picture("face-mask.png",4,(x,_)=>((byte)(x==0?255:0),0,255));var gladMask=Picture("glad-mask.png",4,(x,_)=>(255,0,(byte)(x==0?0:255)));var grid=new Dictionary<string,object>{["Columns"]=2,["Rows"]=2};
+   check(Card("made-up eyes",1,new Dictionary<string,object>{["Eye DF"]=faces,["Eye AEM"]=faceMask},null,null,grid) is{Length:16} look&&look[3]==255&&look[7]==0&&look[4+2]==50&&look[8+1]==50,"A buddy's eyes show one face of their sheet, without the card around it");
+   var moods=new Dictionary<string,object>{["Happy DF"]=albedo,["Happy AEM"]=gladMask,["Sad DF"]=faces,["Sad AEM"]=faceMask};
+   check(Card("made-up moods",2,moods,null,null,new Dictionary<string,object>(grid){["IsHappy"]=0}) is{Length:16} sad&&sad[0]==7&&Card("made-up moods",2,moods,null,null,new Dictionary<string,object>(grid){["IsHappy"]=1}) is{Length:16} glad&&glad[2]==100&&glad[3]==0&&glad[7]==255&&Card("made-up moods",2,moods,null,null,grid) is null,"The mood that is set chooses the sheet, and eyes without one stay out");
    // Smoke and outline layers: see-through, in the colour of their glow, shaped by their own picture.
    NativeCosmeticMaterials.Binding? Layer(object textures,object scalars,string colour)
    {
