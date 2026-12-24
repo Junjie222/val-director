@@ -202,6 +202,10 @@ static class WorldEffectsVerification
    require(hole[0].Surface is {Width:8} picture&&picture.Bgra[(3*8+3)*4+3]==255&&picture.Bgra[(6*8+6)*4+3]==0&&picture.Bgra[3]==0&&hole[0].Emission==default,"A picture that multiplies the wall darkens it where it is dark and leaves it alone elsewhere");
    require(Holes(14500,shot) is [{Alpha:>.49f and<.51f}]&&Holes(15000,shot).Length==0&&Holes(4999,shot).Length==0,"The mark stays as long as in the game and fades at the end");
    var edge=Holes(5100,Shot(5000,4,"Vandal",[new Vector3D(1000,890,0)/Math.Sqrt(1000*1000+890*890)]));require(edge is [{Indices.Length:>0 and<96} cut]&&cut.Indices.All(i=>Math.Abs(cut.Vertices[i*12+1])<900.01),"A mark ends where its wall ends");
+   ReplayFrame away=At(5100,0,0,0) with{Camera=new(0,0,0,-90,0,0,90)};ShotEvents.Shot[] burst=[shot,Shot(5050,5,"Vandal",[new Vector3D(1000,100,0)/Math.Sqrt(1000*1000+100*100)])];int Marks(ReplayFrame frame,bool all)=>NativeVfxScene.WallHits(frame,holes,room,burst,all).Count(p=>p.Kind=="wall_mark");
+   require(NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,burst) is [{Kind:"wall_mark",Indices.Length:192} both,..]&&both.Vertices.Length==2*25*12&&both.Indices.Max()==49,"Marks with the same picture are drawn as one, before everything see-through");
+   require(Marks(away,false)==0&&Marks(away,true)==1&&NativeVfxScene.WallHits(away,holes,room,burst).Count==NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,burst).Count-1,"A mark behind the camera costs nothing, and a traced picture still has it");
+   var ahead=NativeVfxScene.View.Of(new(0,0,0,0,0,0,90));require(NativeVfxScene.MarkSeen(ahead,new(0,-1000,0),3,90)&&!NativeVfxScene.MarkSeen(ahead,new(0,1000,0),3,90)&&NativeVfxScene.MarkSeen(ahead,new(0,2,0),3,90)&&!NativeVfxScene.MarkSeen(ahead,new(0,-30000,0),3,90)&&NativeVfxScene.MarkSeen(ahead,new(0,-30000,0),3,20),"Only marks behind the camera or below half a pixel are left out");
    require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
   }
   finally{Directory.Delete(folder,true);}

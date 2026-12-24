@@ -122,7 +122,7 @@ sealed partial class GpuWorldRenderer
  internal static bool RasterOnly(NativeVfxScene.Part part)=>part.Smoke is null&&MatchEffects is { } v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame,true);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
   void Add(NativeVfxScene.Part part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];
@@ -141,7 +141,7 @@ sealed partial class GpuWorldRenderer
  // opaque lit native meshes are unchanged until the switch turns the family off.
  static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)=>VfxAtStrength(parts,EffectSwitches.Drawn.Abilities.Strength);
  // Hits on walls belong to the Impacts switch.
- static IReadOnlyList<NativeVfxScene.Part> WallHitParts(ReplayFrame frame)=>ShotEffectsEnabled&&EffectSwitches.ImpactsOn?VfxAtStrength(NativeVfxScene.WallHits(frame),EffectSwitches.Drawn.Impacts.Strength):[];
+ static IReadOnlyList<NativeVfxScene.Part> WallHitParts(ReplayFrame frame,bool all=false)=>ShotEffectsEnabled&&EffectSwitches.ImpactsOn?VfxAtStrength(NativeVfxScene.WallHits(frame,all),EffectSwitches.Drawn.Impacts.Strength):[];
  static IReadOnlyList<NativeVfxScene.Part> VfxAtStrength(IReadOnlyList<NativeVfxScene.Part> parts,double strength)
  {
   var s=(float)strength;if(s==1f)return parts;
