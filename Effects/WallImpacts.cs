@@ -148,17 +148,23 @@ internal sealed class WallImpacts
  // Whether a bullet stops at it: not at the far backdrop, at a picture on a wall or between the leaves of a cut-out plant.
  internal static bool Stops(string? material,bool cutOut)=>material is null||!Words(material).Any(noWall.Contains)&&!(cutOut&&SurfaceOf(material)=="Grass");
  // Where the bullets of a shot meet the map, found once per shot.
- internal IReadOnlyList<WallHit> Of(ShotEvents.Shot shot,WorldRays world)
+ // standing: what else stood in a bullet's way at the time, a door or a wall that breaks (MatchMapObjects.InTheWay).
+ internal IReadOnlyList<WallHit> Of(ShotEvents.Shot shot,WorldRays world,Standing? standing=null)
  {
   if(GeneralPovWeapon.EquipmentCode(shot.Weapon) is not { } code||!guns.TryGetValue(code,out var surfaces))return [];
   ConditionalWeakTable<ShotEvents.Shot,WallHit[]> known;lock(rayGate){if(!ReferenceEquals(rays,world)){rays=world;found=new();}known=found;}
-  return known.GetValue(shot,s=>[..Find(s,surfaces,gunMarks.GetValueOrDefault(code),world)]);
+  return known.GetValue(shot,s=>[..Find(s,surfaces,gunMarks.GetValueOrDefault(code),world,standing)]);
  }
- static IEnumerable<WallHit> Find(ShotEvents.Shot shot,Dictionary<string,Look> surfaces,Dictionary<string,Mark>? marks,WorldRays world)
+ internal delegate (double Distance,Vector3D Normal)? Standing(double time,Point3D from,Vector3D way,double range);
+ static IEnumerable<WallHit> Find(ShotEvents.Shot shot,Dictionary<string,Look> surfaces,Dictionary<string,Mark>? marks,WorldRays world,Standing? standing)
  {
   foreach(var path in ShotEvents.GetPaths(shot))
   {
-   if(path.RecordedEndpoint||world.Wall(path.StartCm,path.Direction,RangeCm) is not { } wall)continue;
+   if(path.RecordedEndpoint)continue;var first=world.Wall(path.StartCm,path.Direction,RangeCm);
+   // A door or a wall that breaks does not tell what it is made of, so it is taken for stone. It gets no mark: it moves or falls apart.
+   if(standing?.Invoke(shot.TimeMs,path.StartCm,path.Direction,first?.Distance??RangeCm) is { } thing)
+   {if(surfaces.TryGetValue(Usual,out var plain))yield return new(path.Projectile,path.StartCm+path.Direction*thing.Distance,thing.Normal,Usual,plain,thing.Distance);continue;}
+   if(first is not { } wall)continue;
    // The table's own entry for an unknown surface is a splash of water, so a wall that does not tell is taken for stone.
    var surface=SurfaceOf(wall.Material) is { } said&&surfaces.ContainsKey(said)?said:Usual;
    if(!surfaces.TryGetValue(surface,out var look))continue;var at=path.StartCm+path.Direction*wall.Distance;var mark=marks?.GetValueOrDefault(surface);var seed=unchecked(shot.EffectId*31+path.Projectile);
@@ -210,16 +216,17 @@ internal static partial class NativeVfxScene
 {
  // The hits of the recorded shots on the walls of the map at this moment (WallImpacts), farthest first. all = also the marks the camera does
  // not see, which a traced picture can show in a reflection.
- internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,bool all=false)=>WallImpacts.Map is { } world&&WallImpacts.Current is { } looks?WallHits(frame,looks,world,frame.Shots(ShotEvents.LoadBundled()).All,all,RoundStart(MatchData.LoadBundled().Rounds,frame.TimeMs)):[];
+ internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,bool all=false)=>WallImpacts.Map is { } world&&WallImpacts.Current is { } looks?WallHits(frame,looks,world,frame.Shots(ShotEvents.LoadBundled()).All,all,RoundStart(MatchData.LoadBundled().Rounds,frame.TimeMs),Standing()):[];
+ static WallImpacts.Standing? Standing()=>MapObjectAssets.Shared(ReplayPacks.MapFor(ReplayPacks.Active)) is {Count:>0} assets?(time,from,way,range)=>MatchMapObjects.LoadBundled().InTheWay(time,assets,from,way,range):null;
  // A new round begins with clean walls (assumed: the replay does not say when the game takes the marks away).
  internal static long RoundStart(IReadOnlyList<MatchRound> rounds,long time){var start=0L;foreach(var round in rounds)if(round.StartMs<=time)start=Math.Max(start,round.StartMs);return start;}
- internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,WallImpacts looks,WorldRays world,IReadOnlyList<ShotEvents.Shot> shots,bool all=false,long since=0)
+ internal static IReadOnlyList<Part> WallHits(ReplayFrame frame,WallImpacts looks,WorldRays world,IReadOnlyList<ShotEvents.Shot> shots,bool all=false,long since=0,WallImpacts.Standing? standing=null)
  {
   var parts=new List<Part>();var marks=new List<(WallImpacts.Print Print,Vector3D At,Vector3D Normal,double Alpha)>();var t=frame.TimeMs;var view=View.Of(frame.Camera);activeVfxView=view;activeBundle=looks.Vfx;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,looks.Vfx);
   foreach(var shot in shots)
   {
    if(shot.TimeMs>t)break;if(shot.TimeMs<since)continue;var age=t-shot.TimeMs;if(age>=Math.Max(looks.LongestMs,looks.MarksMs))continue;
-   foreach(var hit in looks.Of(shot,world))
+   foreach(var hit in looks.Of(shot,world,standing))
    {
     var at=Ue(hit.At);
     if(hit.Mark is { } mark&&age<mark.LifeMs&&(all||MarkSeen(view,at,mark.HalfAt(hit.FlownCm)*1.5,frame.Camera.Fov))&&hit.Print?.Value is { } print)marks.Add((print,(Vector3D)at,Ue(hit.Normal),mark.FadeMs>0?Math.Min(1,(mark.LifeMs-age)/mark.FadeMs):1));

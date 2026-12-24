@@ -75,6 +75,8 @@ static class PlayerScreenVerification
    Point3D Place(int guid,long t)=>At(t).Single(o=>o.Pose.Object.Id==Name(guid)).Pose.Transform.Transform(new Point3D());
    check((Place(8,3000)-new Point3D(10,-20,30)).Length<1e-6,"A wall stands where the level puts it");
    check((Place(9,3000)-new Point3D(0,0,500)).Length<1e-6&&(Place(9,11_000)-new Point3D(0,0,350)).Length<1e-6&&(Place(9,30_000)-new Point3D(0,0,200)).Length<1e-6,"A door is drawn on its way");
+   var plate=At(3000).Single(o=>o.Pose.Object.Id==Name(8)).Pose.Transform.Transform(new Point3D(10,0,40));(double Distance,Vector3D Normal)? Ahead(long t,double range=5000)=>match.InTheWay(t,assets,plate+new Vector3D(-1000,0,0),new(1,0,0),range);
+   check(Ahead(3000) is { Distance:>800 and<1000,Normal.X:<-.99 } first&&Ahead(20_000) is null&&Ahead(41_000) is { } again&&Near(again.Distance,first.Distance)&&Ahead(3000,first.Distance-1) is null,"A wall stands in the way of a line until it breaks and when it is whole again");
    var way=Assets(folder,Asset("box.glb",name:Box,at:[0,0,500],curve:new[]{new[]{0d,0},[.2,.6],[1,1]})).Placed.Single();check(way.Way(0)==0&&Near(way.Way(.1),.3)&&Near(way.Way(.6),.8)&&way.Way(1)==1,"A door follows the game's own movement curve");
    check(Refused(()=>Assets(folder,Asset("box.glb",name:Box,at:[0,0,0],curve:new[]{new[]{0d,0},[.2]})))&&Refused(()=>Assets(folder,Asset("box.glb",name:Box,at:[0,0,0],curve:new[]{new[]{0d,0},[.2,.6]}))),"A broken movement curve is refused");
    check(assets.Load(assets.For(Row(8))!)is{Length:>0} parts&&ReferenceEquals(parts,assets.Load(assets.For(Row(8))!))&&assets.Load(assets.Placed.Single(a=>a.ActorName.EndsWith('9')))is null,"A prepared mesh loads once, and a missing one is left out");

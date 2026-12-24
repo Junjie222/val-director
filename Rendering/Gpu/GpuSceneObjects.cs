@@ -34,7 +34,7 @@ sealed partial class GpuWorldRenderer
  (SceneObjectPose Pose,MapObjectAsset Asset)[] MatchObjectsAt(long time)
  {
   if(mapPreview||scene.SourceMap is null){LastMatchMapObjects=0;return [];}
-  mapObjectAssets??=MapObjectAssets.LoadFor(scene.SourceMap);(SceneObjectPose Pose,MapObjectAsset Asset)[] shown=mapObjectAssets.Count==0?[]:[..MatchMapObjects.LoadBundled().At(time,mapObjectAssets).Where(o=>mapObjectAssets.Load(o.Asset) is not null)];
+  mapObjectAssets??=MapObjectAssets.Shared(scene.SourceMap);(SceneObjectPose Pose,MapObjectAsset Asset)[] shown=mapObjectAssets.Count==0?[]:[..MatchMapObjects.LoadBundled().At(time,mapObjectAssets).Where(o=>mapObjectAssets.Load(o.Asset) is not null)];
   LastMatchMapObjects=shown.Length;return shown;
  }
  void PrepareObjects(CompositionSettings settings,long time)
