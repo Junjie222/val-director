@@ -9,8 +9,8 @@
 //       banks/<bank id>.bnk for every bank that holds one of the events or has one of the names, and sounds/<sound id>.wem for every sound whose
 //       first bytes are kept in a bank, or whose exact size and place in the archive fit its group (see SizeMatch): all found among the unencrypted entries of the .pak files, which are known by their content only. "files" are read by
 //       name; that needs the archive key, which is read as one line from standard input and is never written anywhere.
-//   sound-render-job/1  {schema, sounds:{"<id>":{file, offset, size}}, clips:[{name, layers:[{sound, gain, delay, cents}]}]}
-//       clips/<name>.wav: the layers of each clip mixed to float32 at 48 kHz. Files are named relative to the output root.
+//   sound-render-job/1  {schema, sounds:{"<id>":{file, offset, size}}, clips:[{name, layers:[{sound, gain, delay, cents, loop}]}]}
+//       clips/<name>.wav: the layers of each clip mixed to float32 at 48 kHz. A clip with a layer that loops keeps its silent end. Files are named relative to the output root.
 // It never launches the game, uses the network or writes inside the installation; the game must be closed.
 // Exit: 0 finished (single clips or files may be listed as failed), 1 nothing could be made, 2 arguments or refusal.
 using System.Buffers.Binary;
@@ -226,7 +226,7 @@ static class Exporter
             try
             {
                 if (layers.Length is < 1 or > 64) throw new InvalidDataException("A clip has no layers or too many.");
-                var mix = SoundMix.Mix(layers.Select(l => (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble())).ToArray()); var peak = mix.Samples.Max(Math.Abs);
+                var mix = SoundMix.Mix(layers.Select(l => (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble())).ToArray(), layers.Any(l => l.TryGetProperty("loop", out var loop) && loop.ValueKind == JsonValueKind.True)); var peak = mix.Samples.Max(Math.Abs);
                 Write($"clips/{name}.wav", SoundMix.Wave(mix)); made++; rows.Add(new { Clip = name, mix.Channels, mix.Frames, Peak = Math.Round(peak, 6), Layers = layers.Length });
             }
             catch (Exception e) { rows.Add(new { Clip = name, Error = e.GetBaseException().Message }); }

@@ -337,7 +337,8 @@ def plan(clips, media):
         for side, state in (('first', FIRST), ('third', THIRD)):
             made, gone = media.layers(clip[side], state, clip.get('most') or (STEP_VARIANTS if clip['place'][0] == 'movement' else VARIANTS), clip.get('looped')) if clip[side] else (None, set()); lost |= gone
             # Sounds that go on are not one clip: each has its own length, so each repeats by itself.
-            if clip.get('looped') and isinstance(made, list): made = [[{**layer, 'delay': 0.0}] for layer in made[0][:MAX_LOOPS]]
+            # Its silent end is part of its length: without it every round would begin too early.
+            if clip.get('looped') and isinstance(made, list): made = [[{**layer, 'delay': 0.0, 'loop': True}] for layer in made[0][:MAX_LOOPS]]
             if isinstance(made, str) and clip['place'][0] == 'movement':
                 # A step is a shoe and the clothes. The shoe alone is still that agent's step; clothes alone are not.
                 kept = [part for part in clip[side] if isinstance(media.layers([part], state)[0], list)]

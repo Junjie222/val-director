@@ -234,6 +234,7 @@ class PrepareTests(unittest.TestCase):
         cast, child, field = (listed['effects'][SPELL + name] for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field'))
         self.assertEqual((cast['events'], heard(cast), heard(cast['end'])), (['Play_Shot'], [['104', '105']], [['303']])); self.assertNotIn('loop', cast)
         self.assertEqual(child['events'], ['Play_Shoe_Jump', 'Play_Shoe_Run'])  # its own sound in the part it sets, and the other part of what it is made from
+        self.assertEqual({clip['name'].split('-')[-3] for clip in self.job['clips'] if any(layer.get('loop') for layer in clip['layers'])}, {'loop'})  # only what repeats keeps its silent end
         self.assertEqual(heard(field['loop']), [['401']]); self.assertNotIn('third', field); self.assertNotIn('end', field)
         self.assertEqual((listed['silent'], sorted(listed['lacking'].values())), ([SPELL + 'FXC_Quiet'], [kit.SOME, 'The installed game has no readable effect of this name.']))
         self.assertEqual({row['part'] for row in manifest['left_out'] if row['part'].startswith('FXC_')}, {'FXC_Mark_Enemy', 'FXC_Unknown'})
