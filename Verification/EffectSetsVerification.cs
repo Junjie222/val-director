@@ -189,6 +189,15 @@ public static class EffectSetsVerification
   require(NativeVfxScene.FlatScreenCard(shown,rewind,OnScreen(6.4,3))&&!NativeVfxScene.FlatScreenCard(shown,rewind,OnScreen(50,1))&&!NativeVfxScene.FlatScreenCard(shown,rewind,OnScreen(6.4,3,true))&&!NativeVfxScene.LargeOnScreen([]),"A large card on the player's own screen is drawn only when its look is known");
   NativeVfx.RecordedEffect Played(string path,string kind="play")=>new(1000,1,0,kind,1,path,"recorded",2000,null,null,null,null,0);var leftOut=NativeVfxScene.ScreenEffectsLeftOut(shown,[Played(rewind),Played(rewind,"oneshot"),Played(rewind,"at_location"),Played(aura),Played(aura+"_Unknown")]);
   require(leftOut.Count==1&&leftOut[rewind]==2&&MatchGaps.ForScreens(leftOut).ToArray() is [{Kind:MatchGaps.Abilities,Mark:GapMark.Missing}]&&!MatchGaps.ForScreens(new Dictionary<string,int>()).Any(),"Such effects are named as missing; what others see on the body is not one of them");
+  // Storm clouds and fog far outside a map are listed by its preparation, not drawn, and named; the sky dome is drawn.
+  MapPack Far(string mapName,string? evidence)
+  {
+   var mapRoot=Path.Combine(at,mapName);var listed=Path.Combine(mapRoot,"mapkit-evidence","backdrop");Directory.CreateDirectory(listed);if(evidence is not null)File.WriteAllText(Path.Combine(listed,"backdrop-evidence.json"),evidence);
+   return new(){Codename="Testmap",Name="Test map",BuiltIn=false,Placeholder=false,ScenePath=Path.Combine(mapRoot,"scene.glb"),SceneSha256=new string('a',64),Root=mapRoot};
+  }
+  const string dome="\"sky\":{\"kind\":\"sky\",\"placement_count\":1}";
+  require(MatchGaps.ForBackdrop(Far("far-storm","{\"elements\":{\"vista:Storm\":{\"kind\":\"vista\",\"placement_count\":3},"+dome+"}}")).ToArray() is [{Kind:MatchGaps.Map,Mark:GapMark.Missing} storm]&&storm.Note.StartsWith("3 pieces",StringComparison.Ordinal)&&
+   !MatchGaps.ForBackdrop(Far("far-sky","{\"elements\":{"+dome+"}}")).Any()&&!MatchGaps.ForBackdrop(Far("far-none",null)).Any()&&!MatchGaps.ForBackdrop(Far("far-broken","{")).Any(),"Moving scenery far outside the map is named as missing");
   // The game renamed the property of the lasting effect, and a smoke can have another structure than the shared one.
   string renamed=Class("Newagent","GameObject_Newagent_Q_NewSmoke"),unlike=Class("Newagent","GameObject_Newagent_4_Smoke"),omen="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
   var later=Effects((renamed,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(unlike,Puffs()),(omen,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(loop,new{spawners}));File.WriteAllBytes(Path.Combine(at,"later.json"),later);
