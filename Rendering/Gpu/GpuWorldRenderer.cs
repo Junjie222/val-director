@@ -37,7 +37,9 @@ sealed partial class GpuWorldRenderer
  public int SourceAlphaWorldModels=>world.Count(x=>x.Material.AlphaTexture!=0);
  public int LastSourceTranslucentDrawn {get;private set;}
  public int LastSourceCutoutDrawn {get;private set;}
- int sunTintLoc,skyTintLoc,mraLoc=-1;SourceMraBindings.Set? mraSet;readonly Dictionary<string,int> mraTextures=new(StringComparer.Ordinal);bool disableMraForFrame;
+ int sunTintLoc,skyTintLoc,mraLoc=-1;SourceMraBindings.Set? mraSet;readonly Dictionary<string,int> mraTextures=new(StringComparer.Ordinal);bool disableMraForFrame,surfaceMraEnabled;
+ // Set with the program, not with the map: guns and players bring normals, metal, roughness and glow of their own to a map that has none.
+ internal static readonly (string Sampler,int Unit)[] SurfaceSamplers=[("uTexture",0),("uNormalTexture",1),("uMraTexture",3)];
  public bool SourceMraEnabled {get;private set;}
  internal int SurfaceMaskUnit {get;private set;}
  public int SourceMraWorldModels=>world.Count(x=>x.Material.MraTexture!=0);
@@ -424,7 +426,7 @@ SourceLighting.Light? sourceLight;
    return uSourceMeleeSurface?vec4(sourceMeleeSrgb(srgbToLinear(tex.rgb)*uColor.rgb),tex.a*uColor.a):tex*uColor;
   }
   vec3 sourceSurfaceEmission(vec2 uv){
-   if(uNativeGlow!=0)return texture(uMraTexture,uv).a*uNativeEmission*(uNativeGlow==2?srgbToLinear(texture(uTexture,uv).rgb):vec3(1.0));
+   if(uNativeGlow!=0){vec3 g=texture(uMraTexture,uv).a*uNativeEmission*(uNativeGlow==2?srgbToLinear(texture(uTexture,uv).rgb):vec3(1.0));float most=max(g.r,max(g.g,g.b));return most>4.0?g*(4.0/most):g;}
    if(!uSourceMeleeSurface)return vec3(0.0);
    return uSourceMeleeMask?srgbToLinear(texture(uMraTexture,uv).rgb)*uNativeEmission:uNativeEmission;
   }
@@ -705,9 +707,7 @@ SourceLighting.Light? sourceLight;
   var fragment=FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade(");
   var vert=Compile(ShaderType.VertexShader,VertexShader);var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(fragment):fragment);
   program=GL.CreateProgram();GL.AttachShader(program,vert);GL.AttachShader(program,frag);GL.LinkProgram(program);GL.GetProgram(program,GetProgramParameterName.LinkStatus,out var linked);if(linked==0)throw new InvalidOperationException("OpenGL program rejected: "+GL.GetProgramInfoLog(program));GL.DeleteShader(vert);GL.DeleteShader(frag);
-  GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uNormalTexture"),1);GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
-  // Guns, agents and the spike have metal/roughness/glow pictures of their own, also on a map without that layer.
-  mraLoc=GL.GetUniformLocation(program,"uMra");var maskLoc=GL.GetUniformLocation(program,"uMraTexture");GL.Uniform1(maskLoc,3);GL.Uniform1(mraLoc,0);GL.GetUniform(program,maskLoc,out int maskUnit);SurfaceMaskUnit=maskUnit;
+  GL.UseProgram(program);foreach(var (sampler,unit) in SurfaceSamplers)GL.Uniform1(GL.GetUniformLocation(program,sampler),unit);mraLoc=GL.GetUniformLocation(program,"uMra");GL.Uniform1(mraLoc,0);GL.GetUniform(program,GL.GetUniformLocation(program,"uMraTexture"),out int maskUnit);SurfaceMaskUnit=maskUnit;GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
   eyeLoc=GL.GetUniformLocation(program,"uEye");forwardLoc=GL.GetUniformLocation(program,"uForward");rightLoc=GL.GetUniformLocation(program,"uRight");upLoc=GL.GetUniformLocation(program,"uUp");tanHLoc=GL.GetUniformLocation(program,"uTanH");tanVLoc=GL.GetUniformLocation(program,"uTanV");nearLoc=GL.GetUniformLocation(program,"uNear");farLoc=GL.GetUniformLocation(program,"uFar");lightLoc=GL.GetUniformLocation(program,"uLightDirection");cutoutLoc=GL.GetUniformLocation(program,"uCutout");clipLoc=GL.GetUniformLocation(program,"uClip");sunTintLoc=GL.GetUniformLocation(program,"uSunTint");skyTintLoc=GL.GetUniformLocation(program,"uSkyTint");colorLoc=GL.GetUniformLocation(program,"uColor");emissiveLoc=GL.GetUniformLocation(program,"uEmissive");flipVLoc=GL.GetUniformLocation(program,"uFlipV");normalMappedLoc=GL.GetUniformLocation(program,"uNormalMapped");actorEnabledLoc=GL.GetUniformLocation(program,"uActorEnabled");actorOriginLoc=GL.GetUniformLocation(program,"uActorOrigin");actorCosLoc=GL.GetUniformLocation(program,"uActorCos");actorSinLoc=GL.GetUniformLocation(program,"uActorSin");
   whiteTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,whiteTexture);GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.Rgba8,1,1,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,new byte[]{255,255,255,255});GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);ApplyAniso();
   var initClock=Stopwatch.StartNew();var initLog=new List<string>();void Mark(string n){initLog.Add($"{n} {initClock.Elapsed.TotalMilliseconds:F0}");}Mark("start");InitProfile.Mark("renderer started");
@@ -1418,7 +1418,7 @@ SourceLighting.Light? sourceLight;
    GL.Uniform1(fogMinOpacityLoc,(float)(1-fog.MaxOpacity));GL.Uniform3(fogColorLoc,fog.Inscattering.R,fog.Inscattering.G,fog.Inscattering.B);GL.Uniform3(fogDirColorLoc,fog.Directional.R,fog.Directional.G,fog.Directional.B);GL.Uniform3(GL.GetUniformLocation(program,"uFogColorLinear"),fog.InscatteringLinear.R,fog.InscatteringLinear.G,fog.InscatteringLinear.B);GL.Uniform3(GL.GetUniformLocation(program,"uFogDirLinear"),fog.DirectionalLinear.R,fog.DirectionalLinear.G,fog.DirectionalLinear.B);
   }
   else GL.Uniform1(fogLoc,0);
-  SourceMraEnabled=sunOn&&mraSet is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";disableMraForFrame=!SourceMraEnabled;LastMraModelsDrawn=0;
+  SourceMraEnabled=sunOn&&mraSet is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";surfaceMraEnabled=SourceMraEnabled||SourceIblEnabled&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";disableMraForFrame=!surfaceMraEnabled;LastMraModelsDrawn=0;
   // A custom sun relights the bake (MVM_RELIGHT_OFF=1 restores the old sun-only shading without lightmaps).
   var relight=(environment.CustomLighting||environment.CloudShadowsActive&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1")&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
   SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapFill"),Environment.GetEnvironmentVariable("MVM_LIGHTMAP_EDGE_OFF")=="1"?0:1);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
@@ -1573,7 +1573,7 @@ SourceLighting.Light? sourceLight;
   GL.Uniform1(GL.GetUniformLocation(program,"uObjectLights"),0);// viewmodel vertices use camera-local coordinates
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);
-  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform3(lightLoc,1f,0f,0f);if(LastAtmosphere.Active)ViewmodelAtmosphere();GL.Uniform3(sunTintLoc,1f,1f,1f);GL.Uniform3(skyTintLoc,1f,1f,1f);GL.Uniform1(mShadowsLoc,0);disableMraForFrame=!SourceMraEnabled;GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);hiForFrame=false;LastViewVolumeSh=null;
+  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform3(lightLoc,1f,0f,0f);if(LastAtmosphere.Active)ViewmodelAtmosphere();GL.Uniform3(sunTintLoc,1f,1f,1f);GL.Uniform3(skyTintLoc,1f,1f,1f);GL.Uniform1(mShadowsLoc,0);disableMraForFrame=!surfaceMraEnabled;GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);hiForFrame=false;LastViewVolumeSh=null;
   if(activeDisplayMode==ViewportDisplayMode.Lit&&!realmLightingForFrame&&sceneComposition?.CustomLighting!=true&&pose is { } p&&volume is not null&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_VOLUME_OFF")!="1"&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1")
   {
    var b=NativeStage.CameraBasis(p);var r=System.Windows.Media.Media3D.Vector3D.CrossProduct(b.Forward,b.Up);r.Normalize();LastViewVolumeSh=SampleVolume(p.X,p.Y,p.Z);
