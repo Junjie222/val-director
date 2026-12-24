@@ -30,7 +30,7 @@ static partial class StudioCapture
   var report=new List<object>();
   try
   {
-   for(var i=0;i<(mode=="photographic-production"?1200:400)&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);if(mode!="photographic-production")w.RequireGpu();w.SeekTo(timeMs);
+   for(var i=0;i<(mode=="photographic-production"?1200:400)&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);if(mode!="photographic-production")w.RequireGpu();await MemoryRelease.AfterOpeningAsync();w.SeekTo(timeMs);
    async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(250);}
    async Task Shot(string name){await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,name+".png"));}
    if(mode is "ui" or "all")

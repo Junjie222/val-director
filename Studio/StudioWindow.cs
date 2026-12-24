@@ -1715,7 +1715,7 @@ sealed partial class StudioWindow : Window
  readonly RenderEta renderEta=new();
  bool BeginRender(string title,string subtitle,string unit)
  {
-  if(rendering||!CommitEnvironmentEdits())return false;if(LookShaderProblem is { } shaderProblem){status.Text=shaderProblem;return false;}renderEta.Reset();StopPlayback();StopFly();if(flyMode)ToggleUi();EndLook();objectPanel?.PaintCancel();paintCursor?.Clear();rendering=true;animations?.Suspend();LookShaders.Held=true;AutomaticReplayImport.SetRendering(true);if(objectGizmo is not null)objectGizmo.IsEnabled=false;lookPreview?.Cancel();StopViewportTrace();renderCts=new();foreach(var c in lockable)c.IsEnabled=false;SyncNativeAudioMenu();progressOverlay.Begin(title,subtitle,unit);CheckMemory(true);return true;
+  if(rendering||!CommitEnvironmentEdits())return false;if(LookShaderProblem is { } shaderProblem){status.Text=shaderProblem;return false;}renderEta.Reset();StopPlayback();StopFly();if(flyMode)ToggleUi();EndLook();objectPanel?.PaintCancel();paintCursor?.Clear();rendering=true;animations?.Suspend();LookShaders.Held=true;AutomaticReplayImport.SetRendering(true);if(objectGizmo is not null)objectGizmo.IsEnabled=false;lookPreview?.Cancel();StopViewportTrace();renderCts=new();foreach(var c in lockable)c.IsEnabled=false;SyncNativeAudioMenu();progressOverlay.Begin(title,subtitle,unit);if(MemoryRelease.BeforeRender(RenderSettings.PathTraced,HostMemory.Read()?.Available))MemoryRelease.Collect(false);CheckMemory(true);return true;
  }
  bool CommitEnvironmentEdits()
  {var worldReady=sceneEnvironment.CommitPendingEdits();if(worldReady&&(objectPanel?.Commit()??true))return true;properties.Select(worldReady?"objects":"scene");status.Text="Check the highlighted value on the "+(worldReady?"Objects":"World")+" page before saving or rendering.";return false;}
@@ -2299,6 +2299,7 @@ static class StudioStartup
     for(var i=0;i<1200&&window.Gpu.RenderCallbacks<2&&window.GpuFailure is null;i++)await Task.Delay(50);
     if(window.GpuFailure is { } gpuError)throw new InvalidOperationException(StartupChecks.RendererFailure(gpuError),gpuError);
     if(window.Gpu.RenderCallbacks<2)throw new TimeoutException("The renderer did not draw a first frame in 60 s.");
+    await MemoryRelease.AfterOpeningAsync();
     InitProfile.Mark("first frame");if(session is not null){store.TryTouch(session.PathName,session.Project);window.EnsureProjectThumbnail();}
     await LoaderLaunch.FinishAsync();if(opened is not null)await opened(window);
     await closed.Task;studioOpen=false;
