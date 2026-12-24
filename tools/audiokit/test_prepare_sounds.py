@@ -113,7 +113,7 @@ def hum(): return {91: sound(401, loop=0), 92: action(91), wwise.name_id('Play_H
 
 class PrepareTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.stop_at = None; self.rest = True; self.broken = self.unfound = ()
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.stop_at = self.fails = None; self.rest = True; self.broken = self.unfound = ()
         import prepare_characters; self.characters = prepare_characters; self.said = []
         for target, name in ((kit, 'progress'), (kit, 'log')): patch = mock.patch.object(target, name, lambda *text: self.said.append(text)); patch.start(); self.addCleanup(patch.stop)
         self.banks = {'7.bnk': bank(shots(), {101: b'1111', 102: b'2222', 103: b'3333', 104: b'4444', 105: b'5555', 201: b'part'}), '8.bnk': bank(steps())}
@@ -122,6 +122,7 @@ class PrepareTests(unittest.TestCase):
         job, folder, out = map(Path, arguments); work = json.loads(job.read_text(encoding='utf-8')); self.calls.append(folder.name)
         if self.stop_at == folder.name: raise kit.Stopped('VALORANT was started.')
         folder.mkdir(parents=True); items = []
+        if folder.name == self.fails: return 1, ['The mapping could not be read.', 'exit=1']
         if folder.name.startswith('effects-'):
             every = {row['Path']: row for row in PACKAGES + EXTRA}; paths = work['paths'] + [path for path in every if path.startswith(tuple(work.get('prefixes') or ['none'])) and kit.re.search(work['pattern'], path)]
             (folder / 'events.json').write_text(json.dumps({'Packages': [every.get(path, {'Path': path, 'Error': 'not found'}) for path in paths]}), encoding='utf-8')
@@ -249,6 +250,21 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(kit.over_budget(clips, ready, rows, 200), {'a'}); self.assertEqual(kit.over_budget(clips, ready, rows, 300), set())
         with mock.patch.object(kit, 'over_budget', lambda clips, *_: {name for name in clips if name.startswith('fx-fxc-field')}): manifest, listed = self.wish()
         self.assertEqual(listed['lacking'][SPELL + 'FXC_Field'], kit.FULL); self.assertNotIn(SPELL + 'FXC_Field', listed['effects']); self.assertFalse(any('fx-fxc-field' in row['path'] for row in manifest['files']))
+
+    def test_effects_that_could_not_be_read_end_the_run_and_it_can_be_repeated(self):
+        for failing in ('effects-1', 'effects-2'):
+            self.fails = failing
+            with self.subTest(failing), self.assertRaises(SystemExit) as end: self.wish()
+            self.assertTrue(str(end.exception).startswith('The recorded effects could not be read: ')); self.assertFalse((self.root / 'pack').exists())
+        self.fails = None; _, listed = self.wish(); self.assertIn(SPELL + 'FXC_Cast', listed['effects'])
+
+    def test_effects_the_game_does_not_have_are_an_answer(self):
+        manifest, listed = self.wish(effects=[SPELL + 'FXC_Unknown'], skins=[]); self.assertEqual((list(listed['lacking']), listed['silent'], len(manifest['notes'])), ([SPELL + 'FXC_Unknown'], [], 1))
+
+    def test_an_effect_whose_base_was_not_read_is_not_called_silent(self):
+        quiet = part('A/FXC_X.uasset', parent='/Game/B/FXC_Base.FXC_Base_C'); self.assertEqual(kit.Effects([quiet]).heard('A/FXC_X.uasset'), ({}, [kit.NO_BASE]))
+        self.assertEqual(kit.Effects([part('A/FXC_X.uasset', parent='/Script/Game.Effect')]).heard('A/FXC_X.uasset'), ({}, []))
+        self.assertEqual(kit.Effects([quiet, part(CONTENT + 'B/FXC_Base.uasset')]).heard('A/FXC_X.uasset'), ({}, []))
 
     def test_an_empty_list_makes_the_plain_set(self):
         manifest, listed = self.wish(effects=[], skins=[]); self.assertEqual((self.calls[:2], manifest['notes'], manifest['effects'], listed['silent']), (['events', 'banks'], [], [], [])); self.assertIn('Vandal', listed['weapons'])

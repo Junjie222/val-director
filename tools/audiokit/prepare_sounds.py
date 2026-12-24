@@ -80,6 +80,7 @@ GAME_PATH = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+')
 SOME_HEAR = re.compile(r'Alliance|Context(?:Team|Local)Perspective|HitConfirm|HUD|2D|RTPC')
 SOME_NAMES = re.compile(r'_(?:Ally|Allies|Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy|AllyOnly')
 OWN_NAMES, OTHER_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_', re.I), re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
+NO_BASE = 'The effect it is made from could not be read.'
 SOME, NO_ACTION, UNKNOWN_PART, FULL = 'Only some players hear it, and the replay does not say who.', "The skin's own animations name no sound.", 'It names its sound in a way this tool does not know.', 'The set is as large as it may get.'
 CLOTHES = 'The sound of the clothes is not readable without a key. The shoe plays alone.'
 
@@ -131,9 +132,10 @@ class Effects:
         """What one effect plays: ({'start'/'end': {'first'/'third': [sound events]}}, the reasons for sounds that are left out). A part that an effect
         does not set itself is the one of the effect it is made from."""
         moments, reasons, taken, name = {}, [], set(), path.rsplit('/', 1)[-1].removesuffix('.uasset')
-        for _ in range(MAX_PARENTS):
+        for depth in range(MAX_PARENTS):
             row = self.packages.get(path)
-            if not row: break
+            # What the effect itself is made from could hold its sound, so an effect whose base was not read is not a silent one.
+            if not row: reasons += [NO_BASE] * (depth > 0 and '/FXC_' in path); break
             own = set()
             for event in row['Events']:
                 field = re.sub(r'\[\d+\]', '', event.get('Property') or ''); key = (event['Object'], field); said, kind = event['Event'], event['Type']
@@ -403,7 +405,11 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
             if not job: break
             tried |= set(job['paths'])
             name = f'effects-{number}'
-            if problem := run.export(tool, run.job(folder / f'{name}.job.json', job), folder / name): notes.append(problem); break
+            if problem := run.export(tool, run.job(folder / f'{name}.job.json', job), folder / name):
+                # That none of the packages exists is an answer. A read that failed is not: the effects would look silent for good, so the run ends and can be repeated.
+                answer = folder / name / 'events.json'; rows = read_json(answer).get('Packages') if answer.is_file() else None
+                if not rows or not all('Error' in row for row in rows): raise SystemExit(f'The recorded effects could not be read: {problem}')
+                notes.append(problem); break
             read = Effects(read_json(folder / name / 'events.json')['Packages']).packages
             effects.packages |= read; more = effects
         extra, gone, rest = wanted_extra(wanted, effects); clips |= extra; missing += gone
