@@ -181,14 +181,15 @@ class AbilityMotion(Layer):
     name, file, schema = 'ability_motion', 'ability-motion.json', 'mvm-ability-motion-2'
     pack = 'source-ability-motion/ability-motion.json'
     basis = ('Rows are [time_ms, x, y, z, yaw, pitch] in the replay\'s centimetres and degrees. Creatures come from their movement '
-             'updates, projectiles from ReplicatedMovement after their spawn; the unit of the latter is checked against the spawn.')
-    NEEDLES = (b'"ReplicatedMovement"',)
+             'updates, projectiles from ReplicatedMovement after their spawn; the unit of the latter is checked against the spawn. A '
+             'projectile the game sends its whole path for at the launch follows that path until it stops; its angles are null.')
+    NEEDLES = (b'"ReplicatedMovement"', b'"MulticastSetPath"', b'"MulticastStopProjectile"')
     LIMIT = (32 << 20) - 1
     MAX_ROWS, SLACK_CM = 1_000_000, 300
 
     def __init__(self, world):
         super().__init__(world)
-        self.moved, self.replicated, self.rows = {}, {}, 0
+        self.moved, self.replicated, self.paths, self.stops, self.rows = {}, {}, {}, {}, 0
 
     def keep(self, store, actor, row):
         self.rows += 1
@@ -200,8 +201,34 @@ class AbilityMotion(Layer):
         else:
             track.append(row)
 
+    def follow(self, actor, launched, points):
+        """The path the game worked out at the launch, in centimetres; a new one replaces what was still ahead."""
+        if not actor: return
+        rows = [(launched + round(number(point['ElapsedSeconds']) * 1000), *xyz(point['Location'])) for point in points]
+        if len(rows) < 2 or rows[0][0] < launched or any(later[0] <= sooner[0] for sooner, later in zip(rows, rows[1:])):
+            raise ValueError('not a path')
+        self.rows += len(rows)
+        need(self.rows <= self.MAX_ROWS, 'more recorded positions than one layer holds')
+        self.paths[actor] = [row for row in self.paths.get(actor, ()) if row[0] < rows[0][0]] + rows
+
+    def flown(self, actor):
+        """That path until the projectile stopped or the replay ends."""
+        rows, end = self.paths[actor], min(self.stops.get(actor, self.world.duration), self.world.duration)
+        kept = [row for row in rows if row[0] <= end]
+        if kept and len(kept) < len(rows) and kept[-1][0] < end:
+            a, b = kept[-1], rows[len(kept)]
+            share = (end - a[0]) / (b[0] - a[0])
+            kept.append((end, *(p + (q - p) * share for p, q in zip(a[1:], b[1:]))))
+        return [(row[0], *cm(row[1:]), None, None) for row in kept]
+
     def observe(self, row, line):
-        movement, actor = (row.get('payload') or {}).get('ReplicatedMovement'), guid(row.get('actor_net_guid'))
+        name, actor = row.get('function_name'), guid(row.get('actor_net_guid'))
+        if name == 'MulticastSetPath':
+            return self.follow(actor, row['time_ms'], row['payload']['NetworkedProjectilePath'])
+        if name == 'MulticastStopProjectile':
+            self.stops.setdefault(actor, row['time_ms'])
+            return
+        movement = (row.get('payload') or {}).get('ReplicatedMovement')
         if not movement or not row.get('is_actor') or 'EquippablePickup' in self.world.path(actor):
             return
         speed = math.dist(xyz(movement['linear_velocity']), (0, 0, 0)) if movement.get('linear_velocity') else 0
@@ -241,13 +268,18 @@ class AbilityMotion(Layer):
 
     def reduce(self):
         scales, tracks, units = self.scales(), [], collections.Counter()
-        for actor in sorted(self.moved.keys() | self.replicated.keys()):
+        for actor in sorted(self.moved.keys() | self.replicated.keys() | self.paths.keys()):
             spawn = self.world.actor(actor)
             if not spawn or not spawn.path.startswith('/Game/') or len(self.world.actors[actor]) > 1:
                 self.lost['actor_without_one_recorded_spawn'] += 1
                 continue
             if actor in self.moved:
                 source, rows = 'movement', [(row[0], *cm(row[1:4]), *row[4:6]) for row in self.moved[actor]]
+            elif actor in self.paths:
+                if spawn.location and math.dist(self.paths[actor][0][1:], spawn.location) > self.SLACK_CM:
+                    self.lost['path_does_not_start_at_the_spawn'] += 1
+                    continue
+                source, rows = 'replicated_movement', self.flown(actor)
             else:
                 if not spawn.location or self.misses(actor, scales[spawn.path]):
                     self.lost['position_does_not_fit_the_spawn_in_either_unit'] += 1
