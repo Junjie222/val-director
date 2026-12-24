@@ -439,10 +439,12 @@ internal static partial class NativeVfxScene
  internal static bool PassesWalls(string classPath)=>LineMissile(classPath)||classPath.EndsWith("/Projectile_Mage_Q_Wall",StringComparison.Ordinal)||classPath[(classPath.LastIndexOf('/')+1)..].Contains("ThroughWall",StringComparison.Ordinal);
  // How far that wall is from the recorded launch, by the loaded map; asked once for each flight. Infinite without a wall in range or without a map.
  static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Map,Point3D From,Vector3D Way,double Range),double> wallsAhead=new();
+ // The first metre leaves the hand: a launch recorded against or just inside a wall does not end there.
+ const double LeavesHandCm=100;
  internal static double WallAhead(Point3D fromUe,Vector3D way,double range)
  {
-  if(WorldRays.Current is not { } rays||range<=0)return double.PositiveInfinity;if(wallsAhead.Count>4096)wallsAhead.Clear();
-  return wallsAhead.GetOrAdd((rays.Identity,fromUe,way,range),k=>rays.Wall(new(k.From.X,-k.From.Y,k.From.Z),new(k.Way.X,-k.Way.Y,k.Way.Z),k.Range) is { } wall?wall.Distance:double.PositiveInfinity);
+  if(WorldRays.Current is not { } rays||range<=LeavesHandCm)return double.PositiveInfinity;if(wallsAhead.Count>4096)wallsAhead.Clear();
+  return wallsAhead.GetOrAdd((rays.Identity,fromUe,way,range),k=>rays.Wall(new Point3D(k.From.X,-k.From.Y,k.From.Z)+new Vector3D(k.Way.X,-k.Way.Y,k.Way.Z)*LeavesHandCm,new(k.Way.X,-k.Way.Y,k.Way.Z),k.Range-LeavesHandCm) is { } wall?wall.Distance+LeavesHandCm:double.PositiveInfinity);
  }
  // A gravity of 0 in the class, or one of the two line missiles whose class leaves the gravity out: 13 recorded flights of them (13.11) keep
  // to the launch line (nine within 2 cm, four within 63 cm) at the class's own speed (2000 and 2250 cm/s).
