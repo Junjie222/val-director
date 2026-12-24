@@ -28,6 +28,12 @@ public static class GunSoundVerification
    Check(heard is {Shots:2,Sounded:2,Borrowed:1}&&heard.ToString()=="Gun sounds: 2 of 2 shots. 1 of skins with the plain gun's sound","A skin shot without its own sound is counted as the plain gun's");
    Check(Math.Abs(Mix(dressed,1000,7,0,0).Peak*4-Mix(dressed,4000,7,0,0).Peak)<.01,"A skin shot is heard with the skin's own clip");
    Check(!NativeReplayAudioSession.IsSkinShot("/Game/Equippables/Guns/Made/Alpha/FXC_Alpha_Fire.FXC_Alpha_Fire_C")&&!NativeReplayAudioSession.IsSkinShot("/Game/Equippables/Guns/Made/Alpha/S0/FXC_Alpha_Fire")&&!NativeReplayAudioSession.IsSkinShot(""),"The plain gun's own effects are not a skin");
+   // Hits: the shooter hears one sound a shot, the one of the head when any pellet hit it, and nobody else does.
+   File.WriteAllText(Path.Combine(skins,"catalog.json"),"{\"schema\":\"mvm-weapon-audio/1\",\"weapons\":{\"Other\":{\"first\":[\"a1.wav\"]}},\"hits\":{\"body\":{\"first\":[\"a1.wav\"]},\"headshot\":{\"first\":[\"s1.wav\"],\"gain\":0.25}}}");
+   File.WriteAllText(worn,"{\"events\":[{\"t_ms\":1000,\"shooter_guid\":7,\"weapon\":\"Alpha\",\"impacts\":[{\"regional\":\"normal\"},{\"regional\":\"legshot\"}]},{\"t_ms\":4000,\"shooter_guid\":7,\"weapon\":\"Alpha\",\"impacts\":[{\"regional\":\"normal\"},{\"regional\":\"headshot\"}]},{\"t_ms\":7000,\"shooter_guid\":7,\"weapon\":\"Alpha\",\"impacts\":[]}]}");
+   var struck=NativeReplayAudioSession.ForShots(Sha,"made-up",10_000);var hits=struck.AddWeaponShots(skins,worn);
+   Check(hits is {Shots:3,Hits:2,HitsSounded:2}&&struck.PlayableEventCount==2&&hits.ToString()=="Gun sounds: 0 of 3 shots. No sound for Alpha (3). Hits: 2 of 2","Each shot that hit somebody is counted once");
+   Check(Math.Abs(Mix(struck,4000,7,0,0).Peak*4-Mix(struck,1000,7,0,0).Peak)<.01&&Mix(struck,1000,9,0,0).Ids.Length==0,"The shooter hears a hit or a headshot, and the player who was hit hears neither");
    var own=Mix(session,1000,7,0,0);var other=Mix(session,1000,9,500,0);var far=Mix(session,1000,9,9000,0);
    Check(own.Ids is ["weapon-first-1"]&&own.Peak>.1,"The shooter hears the first-person clip only");
    Check(other.Ids is ["weapon-third-1"]&&other.Peak>0&&other.Peak<own.Peak,"Another player hears the third-person clip only, and quieter");

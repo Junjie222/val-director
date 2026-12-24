@@ -99,11 +99,15 @@ sealed partial class NativeReplayAudioSession
   var sounds=OpenBank(bankFolder);var gunfireBytes=ReadBytes(gunfirePath,MaxGunfireBytes,default);using var fire=JsonDocument.Parse(gunfireBytes);
   GunClips? Find(string gun,string mode)=>mode.Length>0?sounds.Find("weapons",gun,"modes",mode):sounds.Find("weapons",gun);
   static string Field(JsonElement shot,string name)=>shot.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
-  var added=new List<AudioEvent>();var missing=new Dictionary<string,int>(StringComparer.Ordinal);var bursts=new Dictionary<(int Shooter,string Gun),long>();int total=0,sounded=0,unplaced=0,borrowed=0;
+  var added=new List<AudioEvent>();var missing=new Dictionary<string,int>(StringComparer.Ordinal);var bursts=new Dictionary<(int Shooter,string Gun),long>();int total=0,sounded=0,unplaced=0,borrowed=0,hits=0,hitsSounded=0;
   foreach(var shot in fire.RootElement.GetProperty("events").EnumerateArray())
   {
    total++;var gun=Field(shot,"weapon");var ms=shot.GetProperty("t_ms").GetInt64();var guid=shot.TryGetProperty("shooter_guid",out var id)&&id.ValueKind==JsonValueKind.Number?id.GetInt32():0;
-   var effect=Field(shot,"effect_class");var mode=Field(shot,"fire_mode");var own=effect.Length>0?Find(gun,effect)??Find(gun,ClassPackage(effect)):null;var clips=own??(mode.Length>0?Find(gun,mode):null)??Find(gun,"");
+   var effect=Field(shot,"effect_class");var mode=Field(shot,"fire_mode");var hit=HitKind(shot);if(hit is not null)hits++;
+   // Only the shooter hears that a shot hit, once for all its pellets. The replay says where it hit, and the game has one sound for the head and one for the rest.
+   if(hit is not null&&guid>0&&ms>=0&&ms*TimelineSampleRate/1000<=DurationFrames&&sounds.Find("hits",hit) is { First.Length:>0 } confirm)
+   {hitsSounded++;added.Add(new("hit-"+total,confirm.First[total%confirm.First.Length],ms*TimelineSampleRate/1000,null,0,false,confirm.Gain,confirm.Gain,1,new(guid,true,null,null,null,null),AudioFamily.Weapons));}
+   var own=effect.Length>0?Find(gun,effect)??Find(gun,ClassPackage(effect)):null;var clips=own??(mode.Length>0?Find(gun,mode):null)??Find(gun,"");
    if(clips is null){var name=gun.Length>0?gun:"unknown gun";missing[name]=missing.GetValueOrDefault(name)+1;continue;}
    var start=checked(ms*TimelineSampleRate/1000);if(start<0||start>DurationFrames||guid<=0){unplaced++;continue;}
    sounded++;if(own is null&&IsSkinShot(effect))borrowed++;
@@ -112,7 +116,14 @@ sealed partial class NativeReplayAudioSession
    if(clips.Third.Length>0)added.Add(new("weapon-third-"+total,clips.Third[total%clips.Third.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,false,null,null,null,null,ThirdPersonOnly:true),AudioFamily.Weapons,WeaponFarCm));
   }
   if(added.Count>0){SetEvents(events.Where(e=>e.Family!=AudioFamily.Weapons).Concat(added));WeaponBankSha256=sounds.Sha256;GunfireSha256=Hash(gunfireBytes);if(ResolutionPolicyId==ShotsPolicyId){BankSha256=WeaponBankSha256;CapturedEventsSha256=GunfireSha256;}}
-  return new(total,sounded,unplaced,[..missing.OrderByDescending(m=>m.Value).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value))]){Borrowed=borrowed};
+  return new(total,sounded,unplaced,[..missing.OrderByDescending(m=>m.Value).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value))]){Borrowed=borrowed,Hits=hits,HitsSounded=hitsSounded};
+ }
+ // The strongest hit of a shot on a player: headshot, or body for every other place. Null when it hit nobody.
+ static string? HitKind(JsonElement shot)
+ {
+  string? kind=null;if(!shot.TryGetProperty("impacts",out var impacts)||impacts.ValueKind!=JsonValueKind.Array)return null;
+  foreach(var impact in impacts.EnumerateArray())if(impact.ValueKind==JsonValueKind.Object&&impact.TryGetProperty("regional",out var place)&&place.ValueKind==JsonValueKind.String){if(place.GetString()=="headshot")return "headshot";kind="body";}
+  return kind;
  }
  // A skin brings its own fire effects in a folder below its gun: /Game/Equippables/Guns/<kind>/<gun>/<skin>/. S0 is the plain gun itself.
  internal static bool IsSkinShot(string effect)=>effect.StartsWith("/Game/Equippables/Guns/",StringComparison.OrdinalIgnoreCase)&&effect.Split('/') is { Length: >7 } parts&&!parts[6].Equals("S0",StringComparison.OrdinalIgnoreCase);

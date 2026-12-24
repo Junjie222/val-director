@@ -60,7 +60,9 @@ ABILITY_GUNS = ('Headhunter', 'Tour de Force')  # their animations lie beside th
 # Each agent names a shoe and a sound of the clothes for every step. Agents without a list of their own get the usual ones.
 STEPS, USUAL = {'footstep': 'RunFootstep', 'jump_launch': 'JumpTakeOff', 'jump_land': 'JumpLanding'}, 'TrainingBot'
 EFFECTS = (r'^(?:.*/Equippables/Guns/[^/]+/[^/]+/(?:FXC_[^/]*|S0/[13]P/Anims/[^/]*_Core_[^/]*(?:Reload|Equip)[^/]*)|.*/Equippables/Guns/_Core/FXC/[^/]*|'
-           r'.*/Deadeye/S0/Ability_[QX]/(?:.*/)?(?:FXC_[^/]*|[^/]*(?:Reload|Equip)[^/]*)|.*/Characters/([^/]+)/\1_PC)\.uasset$')
+           r'.*/Deadeye/S0/Ability_[QX]/(?:.*/)?(?:FXC_[^/]*|[^/]*(?:Reload|Equip)[^/]*)|.*/Characters/([^/]+)/\1_PC|.*/Characters/_Core/BasePlayerCharacter)\.uasset$')
+# What a player hears of their own hits: the class every agent is made from names both sounds.
+HITS, HIT_CLASS = {'body': 'HitConfirmEvent', 'headshot': 'HitConfirmHeadshotEvent'}, '_Core/BasePlayerCharacter.uasset'
 # The switch that tells the player's own sounds from everybody else's, and where a listener stands for a clip: close by and to one side.
 # Distance and direction are added by the app.
 VIEW, FIRST, THIRD = 3838734001, 1204257842, 1878706709
@@ -77,7 +79,7 @@ GAME_PATH = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+')
 # Parts of an effect that say who hears them. The replay does not hold the answer, so their sound is not played to everybody.
 SOME_HEAR = re.compile(r'Alliance|Context(?:Team|Local)Perspective|HitConfirm|HUD|2D|RTPC')
 SOME_NAMES = re.compile(r'_(?:Ally|Allies|Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy|AllyOnly')
-OWN_NAMES, OTHER_NAMES = re.compile(r'_(?:1P|FP|Self|Caster)(?:_|$)|InstigatorOnly|^Play_UI_', re.I), re.compile(r'_(?:3P|TP)(?:_|$)', re.I)
+OWN_NAMES, OTHER_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_', re.I), re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
 SOME, NO_ACTION, UNKNOWN_PART, FULL = 'Only some players hear it, and the replay does not say who.', "The skin's own animations name no sound.", 'It names its sound in a way this tool does not know.', 'The set is as large as it may get.'
 CLOTHES = 'The sound of the clothes is not readable without a key. The shoe plays alone.'
 
@@ -179,6 +181,10 @@ def wanted_clips(effects):
             sides = {side: sorted({*own, *(item for path in effects.under(clip_folder(gun), rf'(^|/){view}/Anims/[^/]*(?<!Fast)(?<!Fast_)_{said}(_[LU]B)?(_Montage)?\.uasset$') for item in effects.named(path))}, key=lambda item: (item[1], item[0])) for side, view in (('first', '1P'), ('third', '3P'))}
             if any(sides.values()): clips[f'{slug}-{action}'] = {'place': ('weapons', gun, action), **sides}
             else: missing.append({'gun': gun, 'part': action, 'reason': 'The game names no sound for it.'})
+    fields = {re.sub(r'^Properties\.|\.ObjectName$', '', event.get('Property') or ''): event['Event'] for event in effects.packages.get(AGENTS_ROOT + HIT_CLASS, {'Events': []})['Events']}
+    for kind, field in HITS.items():
+        if field in fields: clips[f'hit-{kind}'] = {'place': ('hits', kind), 'first': [(fields[field], 0.0)], 'third': []}
+        else: missing.append({'gun': None, 'part': f'hit {kind}', 'reason': 'The game names no sound for it.'})
     for kind in STEPS:
         agents = effects.steps(kind)
         for agent, events in agents.items():
@@ -268,6 +274,7 @@ def group_of(clip):
     place = clip['place']
     if place[0] == 'weapons' and len(place) > 3 and place[3].startswith('/'): folder = package(place[3])[len(gun_folder(place[1])):]; return f"{place[1]}-{folder.split('/')[0]}" if '/' in folder else place[1]
     if place[0] == 'weapons': return place[1]
+    if place[0] == 'hits': return 'hits'
     parts = place[1].split('/')[2:]; return '-'.join(parts[:3] if parts[:2] in (['Equippables', 'Melee'], ['Equippables', 'Totems']) else parts[:2])
 
 
@@ -438,7 +445,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
             if reason and (what, title) not in said: said.add((what, title)); missing.append({'gun': what if kind == 'weapons' else None, 'part': title, 'reason': reason})
             if reason and kind == 'effects' and what not in listed.get('effects', {}): rest['lacking'][what] = reason
             continue
-        part = clip['place'][-1] if kind == 'weapons' and len(clip['place']) > 2 else 'shots' if kind == 'weapons' else ' '.join((what, *clip['place'][3:]))
+        part = clip['place'][-1] if kind == 'weapons' and len(clip['place']) > 2 else 'shots' if kind == 'weapons' else f'hit {what}' if kind == 'hits' else ' '.join((what, *clip['place'][3:]))
         reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith(f'{name}-first-') or label.startswith(f'{name}-third-')), None)
         if reason: missing.append({'gun': what if kind == 'weapons' else None, 'part': part, 'reason': reason})
     if rest:
@@ -454,7 +461,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
         if f'clips/{path.name}' not in used: path.unlink()
     files = [{'path': path.relative_to(library).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(library.rglob('*')) if path.is_file()]
     manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'effects': sorted(listed.get('effects', {})),
-                'scope': 'Shots, reloads, drawn guns and footsteps' + (', and the sounds of the recorded effects and skins that were asked for. No voices, announcer or music.' if wanted else ' of the default guns. No skins, abilities or music.')}
+                'scope': 'Shots, reloads, drawn guns, footsteps and hits' + (', and the sounds of the recorded effects and skins that were asked for. No voices, announcer or music.' if wanted else ' of the default guns. No skins, abilities or music.')}
     write_json(library / 'sounds-manifest.json', manifest)
     log(json.dumps({'guns': len(manifest['made']), 'clips': len(files) - 1, 'left_out': len(missing), 'bytes': sum(row['bytes'] for row in files)}))
     return manifest

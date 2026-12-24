@@ -80,6 +80,7 @@ def fx(path, *events, parent=None, marks=()): return {'Path': path, 'Parent': pa
 def agent(name, **lists): return {'Path': f'{kit.AGENTS_ROOT}{name}/{name}_PC.uasset', 'Parent': None, 'Marks': [], 'Events': [{'Object': 'Steps', 'Type': 'Footsteps_C', 'Property': f'Properties.{kind}Events[{n}].ObjectName', 'Event': event} for kind, events in lists.items() for n, event in enumerate(events)]}
 
 
+HIT = {'Path': kit.AGENTS_ROOT + kit.HIT_CLASS, 'Parent': None, 'Marks': [], 'Events': [{'Object': 'Default', 'Type': 'C', 'Property': f'Properties.{field}.ObjectName', 'Event': event} for field, event in (('HitConfirmEvent', 'Play_Shot'), ('HitConfirmHeadshotEvent', 'Play_Shoe_Jump'), ('Other', 'Play_Wrong'))]}
 AK, FIRING = kit.GUNS_ROOT + 'Rifles/AK/', 'Comp_FXC_Gun_Firing_Audio_C'
 PACKAGES = [
     fx(AK + 'FXC_AK_Fire.uasset', ('Hit', 'Comp_Other_C', 'Play_Impact'), ('Audio', FIRING, 'Play_Shot')),
@@ -90,7 +91,7 @@ PACKAGES = [
     fx(kit.GUNS_ROOT + 'SniperRifles/Boltsniper/FXC_BoltSniper_FireZoomed.uasset', parent='/Game/Equippables/Guns/SniperRifles/Boltsniper/FXC_BoltSniper_Fire.FXC_BoltSniper_Fire_C'),
     fx(kit.GUNS_ROOT + 'Rifles/Burst/FXC_Burst_Automatic_Fire.uasset', ('Audio', FIRING, 'Play_Nowhere')),
     agent('TrainingBot', RunFootstep=['Play_Shot'], JumpTakeOff=['Play_Shoe_Jump']), agent('Made', RunFootstep=['Play_Shoe_Run', 'Play_Mvt_Cloth_Run'], AltRunFootstep=['Play_Wrong']), agent('Second', RunFootstep=['Play_Shoe_Run', 'Play_Nowhere']),
-    {'Path': kit.AGENTS_ROOT + 'Third/Third_PC.uasset', 'Error': 'damaged'}, fx(kit.AGENTS_ROOT + 'Made/Other_PC.uasset', ('Steps', 'C', 'Play_Shot'))]
+    {'Path': kit.AGENTS_ROOT + 'Third/Third_PC.uasset', 'Error': 'damaged'}, fx(kit.AGENTS_ROOT + 'Made/Other_PC.uasset', ('Steps', 'C', 'Play_Shot')), HIT]
 
 
 def part(path, *events, parent=None): return {'Path': path, 'Parent': parent, 'Marks': [], 'Events': [{'Object': o, 'Type': t, 'Property': p, 'Event': e} for o, t, p, e in events]}
@@ -154,7 +155,7 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn('jump_land', listed['movement'])
         self.assertNotIn('modes', listed['weapons']['Operator'])  # its zoomed shot has the same sound
         for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((self.root / 'pack' / row['path']).stat().st_size, kit.sha256(self.root / 'pack' / row['path'])))
-        self.assertEqual({row['path'] for row in manifest['files']}, {'catalog.json', *(clip for gun in listed['weapons'].values() for part in (gun, gun.get('reload', {})) for side in ('first', 'third') for clip in part.get(side, [])), *(clip for kind in listed['movement'].values() for part in (kind, *kind.get('agents', {}).values()) for side in ('first', 'third') for clip in part[side])})
+        self.assertEqual({row['path'] for row in manifest['files']}, {'catalog.json', *(clip for gun in listed['weapons'].values() for part in (gun, gun.get('reload', {})) for side in ('first', 'third') for clip in part.get(side, [])), *(clip for kind in listed['hits'].values() for clip in kind['first']), *(clip for kind in listed['movement'].values() for part in (kind, *kind.get('agents', {}).values()) for side in ('first', 'third') for clip in part[side])})
 
     def test_each_agent_has_its_own_steps_and_the_same_sound_is_made_once(self):
         manifest, listed = self.make(); own = listed['movement']['footstep']['agents']['Made']; clips = {clip['name']: [layer['sound'] for layer in clip['layers']] for clip in self.job['clips']}
@@ -163,8 +164,18 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual({row['part']: row['reason'] for row in manifest['left_out'] if row['gun'] is None}, {'footstep Second': kit.CLOTHES, 'jump_land': 'The game names no sound for it.'})
         self.assertEqual(clips['footstep-second-first-1'], ['302'])  # the shoe without the clothes
 
+    def test_hits_are_heard_by_the_shooter_only(self):
+        _, listed = self.make(); hits = listed['hits']; self.assertEqual({kind: (row['events'], row['third']) for kind, row in hits.items()}, {'body': (['Play_Shot'], []), 'headshot': (['Play_Shoe_Jump'], [])}); self.assertTrue(all(row['first'] for row in hits.values()))
+        with mock.patch.dict(HIT, Error='damaged'): _, missing = kit.wanted_clips(kit.Effects(PACKAGES))
+        self.assertEqual([row['part'] for row in missing if row['part'].startswith('hit')], ['hit body', 'hit headshot']); self.assertTrue(kit.re.search(kit.EFFECTS, HIT['Path']))
+
+    def test_a_name_can_say_who_hears_it(self):
+        heard = lambda event, name='FXC_X', kind=BASIC: kit.Effects([part(name + '.uasset', ('Sound', kind, START, event))]).heard(name + '.uasset'); both = lambda *sides: ({'start': dict(zip(('first', 'third'), sides))}, [])
+        self.assertEqual(heard('Play_X_Cast'), both(['Play_X_Cast'], ['Play_X_Cast'])); self.assertEqual(heard('Play_X_StartCaster'), both(['Play_X_StartCaster'], [])); self.assertEqual(heard('Play_X', 'FXC_X_Audio_3P'), both([], ['Play_X']))
+        self.assertEqual(heard('Play_X_Enemy'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_FXC_AudioBasic_Alliance_C'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_New_C'), ({}, [kit.UNKNOWN_PART]))
+
     def test_loose_sounds_are_asked_for_by_their_group_and_exact_size(self):
-        self.make(); self.assertEqual(self.sizes, {'Play-Mvt-Cloth': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}, 'Play-Shoe': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}})
+        self.make(); self.assertEqual(self.sizes.pop('hits')['take'], ['301', '302', '303', '304']); self.assertEqual(self.sizes, {'Play-Mvt-Cloth': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}, 'Play-Shoe': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}})
 
     def test_a_variant_that_lacks_a_sound_is_passed_over(self):
         self.unfound = ('301',); manifest, _ = self.make(); clips = {clip['name']: [layer['sound'] for layer in clip['layers']] for clip in self.job['clips']}

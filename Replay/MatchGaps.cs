@@ -86,7 +86,7 @@ static class MatchGaps
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }
-  const string unheard="announcer, spike beeps, sounds of hits and kills",why="This app cannot tell yet which sound file the game plays for them.";
+  const string unheard="announcer, spike beeps, sounds of kills",why="This app cannot tell yet which sound file the game plays for them.";
   if(pack.NativeAudio is null){yield return new(Sounds,"voices, "+unheard,missing,why);yield break;}
   yield return new(Sounds,"voices",guess,"The game's own sound files at their recorded times.");yield return new(Sounds,unheard,missing,why);
  }

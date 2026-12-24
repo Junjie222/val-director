@@ -8,8 +8,10 @@ sealed record GunSoundCoverage(int Shots,int Sounded,int Unplaced,IReadOnlyList<
 {
  // Shots of a skin whose own sound is not prepared: the plain gun is heard instead.
  internal int Borrowed {get;init;}
+ // Recorded shots that hit somebody, and how many of them the shooter hears.
+ internal int Hits {get;init;}internal int HitsSounded {get;init;}
  static string N(int n)=>n.ToString("N0",CultureInfo.InvariantCulture);
- public override string ToString()=>$"Gun sounds: {N(Sounded)} of {N(Shots)} shots"+(Missing.Count==0?"":". No sound for "+string.Join(", ",Missing.Select(m=>$"{m.Gun} ({N(m.Shots)})")))+(Borrowed==0?"":$". {N(Borrowed)} of skins with the plain gun's sound")+(Unplaced==0?"":$". {N(Unplaced)} without a known shooter");
+ public override string ToString()=>$"Gun sounds: {N(Sounded)} of {N(Shots)} shots"+(Missing.Count==0?"":". No sound for "+string.Join(", ",Missing.Select(m=>$"{m.Gun} ({N(m.Shots)})")))+(Borrowed==0?"":$". {N(Borrowed)} of skins with the plain gun's sound")+(Unplaced==0?"":$". {N(Unplaced)} without a known shooter")+(Hits==0?"":$". Hits: {N(HitsSounded)} of {N(Hits)}");
 }
 
 // The fire sounds made on this PC from the installed game: catalog.json plus float32 WAV clips. They are looked up in the prepared sets

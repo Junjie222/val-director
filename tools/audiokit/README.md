@@ -27,7 +27,8 @@ map kit's environment variables (see `../agentkit/README.md`) and `MVM_SOUND_EXP
 - A sound that goes on until it is stopped is kept as its own repeating clips. A sound that only allies, enemies or the player hear is left out,
   because a replay does not say who heard it.
 - `catalog.json` tells the app what has no sound: `silent` are effects without any in the game, `lacking` those with one that could not be used.
-- Not covered: voices, the announcer, music, spike beeps, and the sounds of hits and kills.
+- The sounds a player hears for a hit and for a headshot are the ones the game's base character names.
+- Not covered: voices, the announcer, music, spike beeps and the sounds of kills.
 
 The finished folder is game-derived data for the PC it was made on.
 
