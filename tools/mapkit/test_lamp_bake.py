@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mk_env import lamp_cells, within_reach
 from mk_lamp_bake import lamp_bake_evidence
 
 
@@ -99,6 +100,26 @@ class LampBakeTests(unittest.TestCase):
         pin.update(Bytes=self.registry.stat().st_size, Sha256=self.sha(self.registry))
         self.save_manifest()
         self.assertFalse(self.run_proof()['verified'])
+
+
+class LampReach(unittest.TestCase):
+    def lamp(self, x, y=0, z=0, reach=16384):
+        row = [0.0] * 28
+        row[1:4], row[17], row[18] = [x, y, z], reach, 50
+        return row
+
+    def test_a_map_that_fits_keeps_every_lamp(self):
+        self.assertEqual(within_reach([self.lamp(x * 1000, x * 500) for x in range(-20, 20)]), [True] * 40)
+        self.assertEqual(within_reach([]), [])
+
+    def test_lamps_of_distant_scenery_are_left_out_farthest_first(self):
+        near = [self.lamp(x * 100, y * 100, 200) for x in range(-50, 50, 5) for y in range(-50, 50, 5)]
+        far = [self.lamp(260_000, 100_000, 50_000), self.lamp(150_000, -140_000, 30_000), self.lamp(-150_000, 0, 60_000)]
+        keep = within_reach([far[0], *near, *far[1:]])
+        self.assertFalse(keep[0])
+        self.assertTrue(all(keep[1:1 + len(near)]))
+        kept = [row for row, k in zip([far[0], *near, *far[1:]], keep) if k]
+        self.assertLessEqual(lamp_cells(kept, lambda r: min(r[17], 3000)), 8_000_000)
 
 
 if __name__ == '__main__':

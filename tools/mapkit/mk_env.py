@@ -35,7 +35,8 @@ Rules (map-agnostic; every one is recorded in the evidence):
   * Lamps: every Point/Spot/RectLightComponent of an included level, in census level order then export order, converted with
     pathtrace-pass-20261017/build_lights_data.py's formulas (UE4 ComputeLightBrightness units). Skipped: Intensity <= 0 or no
     transform (as that script), and disabled lights: bAffectsWorld false, bVisible false or a bHidden owner (the game neither
-    renders nor bakes them; Pearl has none, so its file is unchanged).
+    renders nor bakes them; Pearl has none, so its file is unchanged). Lamps kilometres outside the map are left out when the app's lamp
+    box cannot hold them (within_reach), and named.
   * Missing properties: a cooked component omits every property equal to its archetype. When the app reads a property the
     export lacks, the product is the cooked JSON plus that UE4 engine class default, listed under "MvmResolvedDefaults"
     (e.g. Corrode's Sun_0 has no LightColor: ULightComponentBase's FColor::White). Only defaults listed in DEFAULTS are
@@ -452,13 +453,18 @@ def environment(out, map_path, tag='env'):
                           cooked_file=r['file'], cooked_sha256=r['sha256'],
                           mobility=props(r).get('Mobility') or 'absent (unknown)',
                           bake_evidence=lamp_bake_evidence(out, map_path, r['level'], r['file'], r['sha256'])))
+    near = within_reach([l['row'] for l in lamps])
+    distant = [dict(level=l['level'], owner=l['owner'], export=l['export'], place_ue_cm=[round(v) for v in l['row'][1:4]]) for l, keep in zip(lamps, near) if not keep]
+    lamps = [l for l, keep in zip(lamps, near) if keep]
+    if distant:
+        log(f'environment: {len(distant)} lamps far outside the map are left out')
     if lamps:
         data = pack_lamps([l['row'] for l in lamps])
         name = f'{code.lower()}-lights'
         (target / 'source-lights').mkdir(parents=True, exist_ok=True)
         with open(target / 'source-lights' / f'{name}.bin', 'xb') as f:
             f.write(data)
-        manifest = dict(Lights=len(lamps), Skipped=len(skipped) + len(disabled), FloatsPerLight=28, Sha256=hashlib.sha256(data).hexdigest(),
+        manifest = dict(Lights=len(lamps), Skipped=len(skipped) + len(disabled) + len(distant), FloatsPerLight=28, Sha256=hashlib.sha256(data).hexdigest(),
                         Counts={k: sum(1 for l in lamps if l['row'][0] == v) for k, v in (('point', 0), ('spot', 1), ('rect', 2))})
         with open(target / 'source-lights' / f'{name}.json', 'x') as f:
             f.write(json.dumps(manifest, indent=1))
@@ -466,7 +472,7 @@ def environment(out, map_path, tag='env'):
         for l in lamps:
             mobility[l['mobility']] = mobility.get(l['mobility'], 0) + 1
         ev['products']['lamps'] = dict(file=f'source-lights/{name}.bin', sha256=manifest['Sha256'], bytes=len(data), lights=len(lamps), counts=manifest['Counts'],
-                                       skipped=skipped, disabled=disabled, components=len(lamps) + len(skipped) + len(disabled), mobility=mobility,
+                                       skipped=skipped, disabled=disabled, distant=distant, components=len(lamps) + len(skipped) + len(disabled) + len(distant), mobility=mobility,
                                        per_level={lv: sum(1 for l in lamps if l['level'] == lv) for lv in dict.fromkeys(l['level'] for l in lamps)},
                                        order='census level order, then export order', manifest=f'source-lights/{name}.json',
                                        lamps=[{k: l[k] for k in ('level', 'owner', 'export', 'cls', 'mobility', 'cooked_file', 'cooked_sha256', 'bake_evidence')} for l in lamps])
@@ -477,6 +483,31 @@ def environment(out, map_path, tag='env'):
 
 # ------------------------------------------------------------------------------------------------------------------ verify
 LAMP_CELL_CM = 400  # GpuPathTracer.LampCellCm
+LAMP_CELLS = 8_000_000
+NIGHT_REACH_CM = 3000  # GpuAtmosphereTrace.EnsureNightLampCells
+
+
+def lamp_cells(rows, reach):
+    low, high = ([edge(r[1 + k] + side * reach(r) for r in rows) for k in range(3)] for edge, side in ((min, -1), (max, 1)))
+    return math.prod(math.ceil((b - a) / LAMP_CELL_CM) for a, b in zip(low, high))
+
+
+def within_reach(rows):
+    """Which lamps the app can take. It keeps them in one box of 4 m cells with a limit; a few lamps that light distant scenery, kilometres from
+    all others, make that box too large. Those farthest from the middle lamp go first, until the box fits (their light on that scenery is baked)."""
+    if not rows:
+        return []
+    fits = lambda some: all(lamp_cells(some, reach) <= LAMP_CELLS for reach in (lambda r: r[18], lambda r: min(r[17], NIGHT_REACH_CM)))
+    if fits(rows):
+        return [True] * len(rows)
+    middle = [sorted(r[1 + k] for r in rows)[len(rows) // 2] for k in range(3)]
+    order = sorted(range(len(rows)), key=lambda i: max(abs(rows[i][1 + k] - middle[k]) for k in range(3)))
+    low, high = 1, len(rows)  # the box only grows with every farther lamp
+    while high - low > 1:
+        half = (low + high) // 2
+        low, high = (half, high) if fits([rows[i] for i in order[:half]]) else (low, half)
+    kept = set(order[:low])
+    return [i in kept for i in range(len(rows))]
 
 
 def lamp_grid(data):
