@@ -124,6 +124,10 @@ static class PlayerScreenVerification
   var silent=MapObjectAssets.Read(Json(new{schema=MapObjectAssets.Schema,codename="Test",objects=Array.Empty<int>(),not_read=new[]{"TimedDoor_1","WindowShieldA"}}),"","test");
   File.WriteAllText(Path.Combine(sample.Root,"objects.json"),"{}");var heard=For(Pack(m=>{m["preparation"]=Receipt();m["layers"]!["map_objects"]=new JsonObject{["file"]="objects.json",["sha256"]=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("{}"u8))};}),null,objects:known,assets:silent);
   check(heard.Single(r=>r.Kind==MatchGaps.Doors)is{Mark:GapMark.Missing,Text:"1 moving door"}&&heard.Single(r=>r.Kind==MatchGaps.Walls)is{Mark:GapMark.Missing,Text:"1 breakable wall"} shield&&shield.Note.Contains("not when one is closed",StringComparison.Ordinal),"A door whose state no replay tells is named as missing once");
+  // What a finished map was built without is named, with the numbers in the panel.
+  var bare=new MapPack{Codename="Test",Name="Made-up",BuiltIn=false,Placeholder=false,ScenePath=Path.Combine(sample.Root,"scene.glb"),SceneSha256=new string('a',64)};
+  var holed=MapObjectAssets.Read(Json(new{schema=MapObjectAssets.Schema,codename="Test",objects=Array.Empty<int>(),left_out=new{water=3,decals=1,later=2,particles=0}}),"","test");
+  check(For(pack,bare,assets:holed).Single(r=>r.Kind==MatchGaps.Map&&r.Mark==GapMark.Missing)is{Text:"map details (water, wall marks)",Note:"The map is built without 3 water surfaces, 1 wall mark or sign."}&&For(pack,bare).Count(r=>r.Kind==MatchGaps.Map)==1,"What a map is built without is named");
   // Rows any part may add: one per kind and mark, the latest wins.
   const string kind="Check";var changes=0;void Count()=>changes++;MatchGaps.Changed+=Count;
   try

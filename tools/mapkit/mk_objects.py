@@ -4,7 +4,8 @@
 
 The world scene leaves these out: their actors sit in gameplay levels, and a replay says when they are there. One GLB is built per actor
 whose state a replay records, and per frame around such a door (CHANGING), placed where the level puts it. Actors whose state is not read
-from replays (UNREAD) are only named (`not_read`), so the app can say so: drawing them could be wrong. Small breakable props (SMALL) are part of the world scene, except in levels it
+from replays (UNREAD) are only named (`not_read`), so the app can say so: drawing them could be wrong. `left_out` counts what else the map is
+built without (water, decals, light sheets, particles). Small breakable props (SMALL) are part of the world scene, except in levels it
 leaves out: those are built here. Objects that differ only in place, turn and size share one GLB.
 Geometry and materials go through the same scene builder as the world (mk_assemble), with its approximations."""
 import hashlib
@@ -18,12 +19,12 @@ from mk_assemble import build_scene
 from mk_backdrop import index_folder, run_job
 from mk_common import log, map_identity, progress, read_json, sha256, write_json
 from mk_glb import Glb, matmul, quat_matrix, transpose
-from mk_plan import EXPORTABLE, classify_component, classify_levels, effective_materials, variant_id
+from mk_plan import EXPORTABLE, NON_ART_OWNER, classify_component, classify_levels, effective_materials, left_out, variant_id
 
 ASSETS = 'mvm-map-object-assets-1'
 CHANGING = re.compile(r'^(?:Respawning\w*|DescentBox\w*|DroppableDoorCover)_C$')
 SMALL = re.compile(r'^BP_\w*Breakable\w*_C$')
-UNREAD = re.compile(r'(?i)^(?:WindowShield|TimedDoor|garagedoor)\w*_C$')
+UNREAD = re.compile(r'(?i)^(?:(?:WindowShield|Drawbridge)\w*|\w*Door\w*)_C$')  # every other door: a map nobody built before can have one of its own
 # How far a moving actor goes and how, from its class: a descent box comes down 300 cm, fast at first (share of the time, share of the way).
 MOVES = ((re.compile(r'^DescentBox'), dict(move=[0, 0, -300], move_curve=[[0, 0], [.1, .5], [.2, .65], [.4, .75], [1, 1]])),)
 
@@ -39,7 +40,7 @@ def level_actors(census, code):
         if c['Level'] not in loaded:
             continue
         cls = c.get('OwnerClass') or ''
-        if UNREAD.search(cls):
+        if UNREAD.search(cls) and not CHANGING.search(cls) and not NON_ART_OWNER.search(cls):
             unread.setdefault(cls, set()).add(c['Owner'])
         if (CHANGING.search(cls) or SMALL.search(cls) and c['Level'] not in world) and classify_component(c, 'non-art', census['Meshes'])[1] and c['Mesh'].startswith(EXPORTABLE):
             actors.setdefault((c['Level'], c['Owner']), []).append(c)
@@ -123,7 +124,7 @@ def objects(out, map_path):
                 problems.append(f'{name}: {error}')
         if built[product]:
             listed.append(dict(entry, file=file, sha256=built[product]))
-    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed, not_read=sorted(n for names in unread.values() for n in names)))
+    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed, not_read=sorted(n for names in unread.values() for n in names), left_out=left_out(census, code)))
     # ---- read the products back
     checks = [dict(name='every object is built', passed=len(listed) == len(plan) or bool(problems)), dict(name='the list names this map', passed=read_json(pack / 'objects.json')['codename'] == code)]
     for file, digest in sorted({(o['file'], o['sha256']) for o in listed}):

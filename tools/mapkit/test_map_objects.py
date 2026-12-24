@@ -28,12 +28,13 @@ def part(owner, cls, component, at, mesh=GLASS, level=PLAY, turn=(0, 0, 0, 1), *
 
 def census():
     return dict(Schema='mapkit-census/1', Map=MAP, Levels=[dict(Package=p, StreamingClass='LevelStreamingDynamic' if p == OLD else 'LevelStreamingAlwaysLoaded') for p in (PLAY, ART, EXTRA, OLD)],
-                Meshes={m + '.uasset': dict(Slots=[dict(Index=0, Material=STONE + '.uasset')], Sections=[dict(MaterialIndex=0, NumTriangles=1)], Triangles=n) for m, n in ((GLASS, 1), (DOOR, 1), (GAME + 'Props/Ground', 1000))},
+                Meshes={m + '.uasset': dict(Slots=[dict(Index=0, Material=STONE + '.uasset')], Sections=[dict(MaterialIndex=0, NumTriangles=1)], Triangles=n) for m, n in ((GLASS, 1), (GAME + 'Props/VFX/Water', 1), (DOOR, 1), (GAME + 'Props/Ground', 1000))},
                 Components=[part('RespawningGlass_2', 'RespawningGlass_C', 'Left', [1000, 200, 50]), part('RespawningGlass_2', 'RespawningGlass_C', 'Right', [1100, 200, 50]),
                             part('RespawningGlass_2', 'RespawningGlass_C', 'Broken', [1000, 200, 50], bHiddenInGame=True), part('DescentBox_v9', 'DescentBox_v9_C', 'Door', [0, 0, 400], DOOR),
                             part('StaticMeshActor_7', 'DroppableDoorCover_C', 'Frame', [0, 0, 400]),
                             part('WindowShieldA', 'WindowShield_C', 'Shield', [5, 5, 5]), part('RespawningGlass_0', 'RespawningGlass_C', 'Left', [1000, 200, 50], level=OLD),
-                            part('Ground', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/Ground', ART), part('Pot', 'BP_Breakable_Pot_C', 'Original_Mesh', [0, 0, 0], level=ART),
+                            part('Ground', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/Ground', ART), part('Bridge_1', 'Drawbridge_C', 'Leaf', [0, 0, 0]), part('Hum', 'DoorSoundVolume_C', 'Box', [0, 0, 0]),
+                            part('Pond', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/VFX/Water', EXTRA), part('Pot', 'BP_Breakable_Pot_C', 'Original_Mesh', [0, 0, 0], level=ART),
                             *[dict(part(name, 'BP_Breakable_Salt_C', piece, [at[0], at[1], at[2] + up * size], mesh, EXTRA, turn), Scale3D=[size] * 3)
                               for name, at, turn, size in (('Salt1', [10, 0, 0], [0, 0, 0, 1], 1), ('Salt2', [50, 60.004, 70.0031], QUARTER, 2))
                               for piece, up, mesh in (('Original_Mesh', 0, DOOR), ('Hat', 30, GLASS))]])
@@ -91,9 +92,9 @@ class MapObjectTests(unittest.TestCase):
 
     def test_objects_of_the_level(self):
         out, report, exporter = self.run_stage()
-        self.assertEqual((report['passed'], report['built'], report['left_out'], report['state_not_read']), (report['total'], 5, [], {'WindowShield_C': 1}))
+        self.assertEqual((report['passed'], report['built'], report['left_out'], report['state_not_read']), (report['total'], 5, [], {'Drawbridge_C': 1, 'WindowShield_C': 1}))
         listed = json.loads((out / 'objects' / 'pack' / 'objects.json').read_text())
-        self.assertEqual((listed['schema'], listed['codename'], listed['not_read']), ('mvm-map-object-assets-1', 'Canyon', ['WindowShieldA']))
+        self.assertEqual((listed['schema'], listed['codename'], listed['not_read'], listed['left_out']), ('mvm-map-object-assets-1', 'Canyon', ['Bridge_1', 'WindowShieldA'], {'water': 1}))
         salt, turned, door, glass, frame = listed['objects']
         self.assertEqual((glass['actor_name'], glass['location'], 'move' in glass), ('RespawningGlass_2', [1050, 200, 50], False))  # the hidden part does not count
         self.assertEqual((door['actor_name'], door['location'], door['move'], door['move_curve'][-1]), ('DescentBox_v9', [0, 0, 400], [0, 0, -300], [1, 1]))

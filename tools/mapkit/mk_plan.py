@@ -32,6 +32,10 @@ BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
 LIGHT_BLOCKER = re.compile(r'(?i)(light|shadow|vision|vis)_?blocker')
 SCENERY_MESH = re.compile(r'(?i)^ShooterGame/Content/Environment/(?!.*/VFX/)')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
+# A climbing rope stands by itself in a gameplay level; it moves, so it has no baked light of its own.
+ROPE_MESH = re.compile(r'(?i)(ascender|rope|zip_?line)')
+WATER = re.compile(r'(?i)(water|fountain|pond|shoreline|caustic)')
+SPLINE = re.compile(r'(?i)^U?SplineMesh')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
 BASIC_SHAPES = ENGINE_SHAPES = 'Engine/Content/BasicShapes/'
 ART_SHARE = .6          # a level no name rule knows is art when at least this share of its placements is static art and some of it has baked light
@@ -72,6 +76,8 @@ def classify_component(c, level_cls, meshes):
     mesh = meshes.get(mesh_path) if mesh_path else None
     if not mesh or 'Sections' not in mesh or not mesh['Sections']:
         return 'unresolved-mesh', False, 'mesh not resolved to a UStaticMesh with LOD0 sections (blueprint template or empty)'
+    if any(SPLINE.search(c.get(k) or '') for k in ('ComponentType', 'ComponentClass')):
+        return 'bent-mesh', False, 'mesh bent along a curve: its straight form would stand in the wrong place'
     flags, owner_flags = c.get('Flags') or {}, c.get('OwnerFlags') or {}
     owner, owner_class = c.get('Owner') or '', c.get('OwnerClass') or ''
     if owner_flags.get('bHidden') is True:
@@ -91,7 +97,9 @@ def classify_component(c, level_cls, meshes):
         return 'light-blocker', False, 'blocker by name (inferred)'
     if level_cls == 'lighting' and (flags.get('bCastHiddenShadow') is True or mesh_path.startswith(BASIC_SHAPES)):
         return 'light-blocker', False, 'lighting-level basic shape or bCastHiddenShadow (inferred blocker)'
-    if BARRIER_CLASS.search(owner_class) or NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner):
+    # An actor is named freely ("Wall_BombVolumeEdge"); a plain wall with baked light in an art level is not a volume because of that.
+    plain = level_cls == 'art' and owner_class == 'StaticMeshActor' and has_baked_light(c) and SCENERY_MESH.search(mesh_path) and not NON_ART_OWNER.search(mesh_path.rsplit('/', 1)[-1])
+    if BARRIER_CLASS.search(owner_class) or NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner) and not plain:
         return 'gameplay-actor', False, 'gameplay/volume actor class or name'
     if c.get('InstanceCount') == 0:
         return 'no-instances', False, 'instanced component with zero instances'
@@ -107,13 +115,41 @@ def has_baked_light(c):
 
 
 def is_stray_scenery(c, level_cls, meshes):
-    """A plain mesh with baked light in an always loaded gameplay or effects level, such as a painted wall kept with an event: it stands
-    there in every match. Effect sheets, volumes and everything with a class of its own are not that."""
-    if level_cls not in ('non-art', 'vfx') or c.get('OwnerClass') != 'StaticMeshActor' or not has_baked_light(c):
+    """A plain mesh with baked light, or a rope, in an always loaded gameplay, effects or unknown level, such as a painted wall kept with an
+    event: it stands there in every match. Effect sheets, volumes and everything with a class of its own are not that. A mesh with one glowing
+    part among ordinary ones, such as a cable with a lit core, is scenery."""
+    if level_cls not in ('non-art', 'vfx', 'unclassified') or c.get('OwnerClass') not in ('StaticMeshActor', 'Actor'):
         return False
     if not classify_component(c, level_cls, meshes)[1] or not SCENERY_MESH.search(c['Mesh']):
         return False
-    return not any('/VFX/' in (m or '') for m in effective_materials(c, meshes[c['Mesh']])[0])
+    effects = ['/VFX/' in (m or '') for m in effective_materials(c, meshes[c['Mesh']])[0]]
+    return not all(effects) if effects and has_baked_light(c) else not any(effects) and bool(ROPE_MESH.search(c['Mesh'].rsplit('/', 1)[-1]))
+
+
+def left_out(census, code):
+    """{what: how many} of the things a player sees in the game that the map is built without. Counted from the levels every match loads,
+    so that the app can name them instead of showing a map that only looks complete."""
+    found, meshes, rows = Counter(), census['Meshes'], {}
+    for level, row in zip(census['Levels'], classify_levels(census, code)):
+        if level.get('StreamingClass') not in (None, 'LevelStreamingAlwaysLoaded') or level.get('Error'):
+            continue
+        rows[level['Package']] = row
+        classes = level.get('ExportClasses') or {}
+        if row[1] in ('art', 'persistent', 'lighting', 'vfx'):
+            for what, name in (('decals', 'DecalComponent'), ('particles', 'ParticleSystemComponent'), ('terrain', 'LandscapeComponent')):
+                found[what] += classes.get(name, 0)
+    for c in census['Components']:
+        if c['Level'] not in rows:
+            continue
+        _, level_cls, include, _ = rows[c['Level']]
+        cls, shown, _ = classify_component(c, level_cls, meshes)
+        n = c['InstanceCount'] if c.get('InstanceCount') is not None else 1
+        if include and (cls in ('bent-mesh', 'census-error') or cls == 'unresolved-mesh' and c.get('Mesh')):
+            found['unreadable'] += n
+        elif cls == 'vfx-mesh' or level_cls == 'vfx' and shown and not is_stray_scenery(c, level_cls, meshes) and c.get('OwnerClass') in ('StaticMeshActor', 'Actor'):
+            names = [c['Mesh'].rsplit('/', 1)[-1], *((m or '').rsplit('/', 1)[-1] for m in effective_materials(c, meshes[c['Mesh']])[0])]
+            found['water' if any(WATER.search(x) for x in names) else 'glows'] += n
+    return {k: v for k, v in sorted(found.items()) if v}
 
 
 def level_content(components, meshes, level_cls):
@@ -156,6 +192,9 @@ def classify_levels(census, code):
         waiting = [i for i, (_, cls, _, _) in enumerate(result) if cls == 'lighting' and not rows[i].get('Error') and has_sun(rows[i])]
         if len(waiting) == 1:
             result[waiting[0]] = (result[waiting[0]][0], 'lighting', True, 'included class lighting (no lighting level is always loaded and this is the only standard one; inferred)')
+    for i, row in enumerate(rows):
+        if result[i][2] and is_moved(row.get('Streaming') or {}):
+            result[i] = (*result[i][:2], False, 'the game puts this level at another place, which the map tools cannot do')
     kept = left = 0
     missing = []
     for i, row in enumerate(rows):
@@ -173,6 +212,11 @@ def classify_levels(census, code):
         names = ', '.join(n for _, n in sorted(missing, reverse=True)[:8]) or 'none'
         raise SystemExit(f'This map is built in a way the map tools do not know: {left} of {kept + left} static triangles are in levels they would leave out ({names})')
     return result
+
+
+def is_moved(streaming):
+    at, turn, size = (streaming.get(k) or v for k, v in (('TranslationUECm', [0, 0, 0]), ('RotationUEQuat', [0, 0, 0, 1]), ('Scale3D', [1, 1, 1])))
+    return max(map(abs, at)) > .01 or max(map(abs, turn[:3])) > 1e-5 or max(abs(s - 1) for s in size) > 1e-5
 
 
 def variant_id(mesh_path, materials):
@@ -267,6 +311,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
                    engine_shape_placements=sum(1 for p in inc if p.get('geometry_source') == 'engine-shape-library'),
                    engine_shape_meshes=sorted({v['mesh'] for v in shape_variants}),
                    included_triangles=tri, app_triangle_budget=3_200_000,
+                   left_out=left_out(census, code),
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],
                               level_art_share=ART_SHARE, level_left_out_share=LEFT_OUT_SHARE,
