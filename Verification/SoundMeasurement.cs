@@ -17,8 +17,8 @@ public static class SoundMeasurement
   {
    var pack=ReplayPacks.ReadReplay(manifest);var id=Path.GetFileName(Path.GetDirectoryName(manifest))!;var match=MatchData.Load(pack.MatchDirectory,pack);var guids=match.Players.Select(p=>p.CharacterGuid).ToArray();var fire=Path.Combine(pack.MatchDirectory,"gunfire.json");
    var steps=Path.Combine(j.GetProperty("steps").GetString()!,id,"movement-sounds.json");
-   var sounds=GunSoundBank.Load(null,pack.ReplaySha256,pack.Build,match.DurationMs,fire,()=>bank,(s,b)=>pack.WeaponState is { } w?s.AddGunActions(b,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.Load(w,pack))):[],
-    (s,b)=>File.Exists(steps)?[s.AddSteps(b,new(steps,Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(steps))),default),[..match.Players.Select(p=>(p.CharacterGuid,p.AgentCodename))])]:[]);
+   var sounds=GunSoundBank.Load(null,pack.ReplaySha256,pack.Build,match.DurationMs,fire,()=>bank,(s,b)=>pack.WeaponState is { } w?s.AddGunActions(b,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.Load(w,pack),pack.Cosmetics is { } skins?CosmeticData.Load(skins,pack):null)):[],
+    (s,b)=>File.Exists(steps)?[s.AddSteps(b,new(steps,Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(steps))),default),[..match.Players.Select(p=>(p.CharacterGuid,p.AgentCodename))])]:[],(s,b)=>s.AddEffectSounds(b,NativeReplayAudioSession.EffectSounds(match,pack)));
    var session=sounds.Session??throw new InvalidDataException(id+": "+sounds.GunText);
    using var shots=JsonDocument.Parse(File.ReadAllBytes(fire));var times=shots.RootElement.GetProperty("events").EnumerateArray().Select(e=>(Ms:e.GetProperty("t_ms").GetInt64(),Guid:e.GetProperty("shooter_guid").ValueKind==JsonValueKind.Number?e.GetProperty("shooter_guid").GetInt32():0,Gun:e.GetProperty("weapon").GetString()??"")).OrderBy(e=>e.Ms).ToArray();
    // The window with the most shots that starts half a second before a shot of a player with a view of their own.

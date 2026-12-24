@@ -112,5 +112,7 @@ public sealed class CosmeticData
  }
  // The charm and its level on one weapon actor, held or on the ground.
  public (string Charm,string Level)? CharmAt(int weaponGuid,long timeMs)=>weapons.TryGetValue(weaponGuid,out var w)&&Last(w.Appearances,timeMs,a=>a.Time) is>=0 and var i&&w.Appearances[i] is{Charm.Path:{ } charm,CharmLevel.Path:{ } level}?(charm,level):null;
+ // The level of the skin on one gun, or null for a plain or unknown gun. A gun has the skin it was first seen with from the start.
+ public string? SkinLevelAt(int weaponGuid,long timeMs)=>weapons.TryGetValue(weaponGuid,out var w)&&w.Appearances.Length>0&&w.Appearances[Math.Max(0,Last(w.Appearances,timeMs,a=>a.Time))].Tuple is { } tuple&&!PreparedCosmetics.IsPlainGun(tuple)?tuple.Level:null;
  public int? EquipmentGuidAt(int player,long timeMs)=>At(player,timeMs)?.ActorGuid;
 }

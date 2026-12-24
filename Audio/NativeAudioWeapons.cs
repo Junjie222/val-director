@@ -11,10 +11,14 @@ sealed partial class NativeReplayAudioSession
  internal int FamilyCount(AudioFamily family)=>events.Count(e=>e.Family==family);
  internal int VoiceEventCount=>FamilyCount(AudioFamily.Agents)+FamilyCount(AudioFamily.Abilities);
  const double WeaponNearCm=600,WeaponFarCm=7000,PanWidth=.8,PanNearCm=150;
+ // A sound that goes on follows both the player and the listener: its loudness is read every step of the match time and runs straight in between, so a
+ // block of any size gives the same mix.
+ const int FollowStepMs=50;static bool Follows(AudioEvent e)=>e.Loop&&e.FarCm>0;
  // Loudness and side as the listener stood when the sound began: they stay the same until its end. Without a known view direction both sides are equal.
  static (double Left,double Right) WeaponPlacement(NativeAudioListenerContext context,AudioEvent e,double startMs)
  {
-  if(context.ListenerAtMs(startMs) is not {} at||context.EmitterAtMs(e.Route.SpeakerActorGuid,startMs) is not {} from)return default;
+  if(context.ListenerAtMs(startMs) is not {} at)return default;
+  if(e.Route.At is not { } from){if(context.EmitterAtMs(e.Route.SpeakerActorGuid,startMs) is not {} body)return default;from=(body.X,body.Y,body.Z);}
   var x=from.X-at.X;var y=from.Y-at.Y;var z=from.Z-at.Z;var d=Math.Sqrt(x*x+y*y+z*z);if(!double.IsFinite(d)||d>=e.FarCm)return default;
   var fade=1-Math.Clamp((d-e.FarCm*.5)/(e.FarCm*.5),0,1);var gain=WeaponNearCm/(WeaponNearCm+d)*fade;var flat=Math.Sqrt(x*x+y*y);if(!double.IsFinite(at.YawDeg)||flat<1e-6)return(gain,gain);
   // The camera's right is (cos yaw, -sin yaw), see NativeStage.CameraBasis. Equal power: the middle keeps both sides at 1.
@@ -50,13 +54,15 @@ sealed partial class NativeReplayAudioSession
  // The prepared bank: its list, and the clips that were asked for, each read once.
  sealed class Bank(string folder,JsonElement catalog,string sha256)
  {
-  readonly Dictionary<string,GunClips?> found=new(StringComparer.Ordinal);readonly Dictionary<string,PcmClip> read=new(StringComparer.OrdinalIgnoreCase);long pcm;
+  readonly Dictionary<string,GunClips?> found=new(StringComparer.Ordinal);readonly Dictionary<string,PcmClip> read=new(StringComparer.OrdinalIgnoreCase);long pcm;bool small;
   internal string Folder=>folder;internal string Sha256=>sha256;internal JsonElement Catalog=>catalog;
   // The clips at a place of the list, for example weapons, Vandal, modes, alternate. Null when there are none or they cannot be read.
   internal GunClips? Find(params string[] place)
   {
    var key=string.Join('\n',place);if(!found.TryGetValue(key,out var clips))found[key]=clips=Load(place);return clips;
   }
+  // The same for effects and skins, of which a match has many: they are kept in half the memory.
+  internal GunClips? FindSmall(params string[] place){small=true;try{return Find(place);}finally{small=false;}}
   GunClips? Load(string[] place)
   {
    try
@@ -71,7 +77,7 @@ sealed partial class NativeReplayAudioSession
   PcmClip Clip(string path)
   {
    var full=Inside(folder,path);if(read.TryGetValue(full,out var known))return known;
-   var clip=ReadWeaponClip(full);pcm+=clip.Frames*clip.Channels*4;if(pcm>MaxWeaponPcmBytes)throw Bad("The gun sounds are too large.");return read[full]=clip;
+   var clip=ReadWeaponClip(full);if(small)clip=clip.Pack();pcm+=clip.Frames*clip.Channels*(small?2:4);if(pcm>MaxWeaponPcmBytes)throw Bad("The gun sounds are too large.");return read[full]=clip;
   }
  }
  Bank? opened;
