@@ -59,13 +59,16 @@ class JobRules(unittest.TestCase):
                  C + 'Characters/Smonk/S0/Ability_X/3P/Anims/TP_Smonk_S0_X_Death_Montage.uasset', C + 'Characters/Smonk/S0/Ability_X/3P/Anims/TP_Smonk_S0_X_Cast.uasset',
                  C + 'Characters/Smonk/S0/Ability_X/1P/Anims/FP_Smonk_S0_X_Death.uasset',
                  C + 'Equippables/Melee/S0/3P/Anims/TP_Core_Melee_S0_Idle_UB.uasset', C + 'Equippables/Guns/Rifles/AK/S0/3P/Anims/TP_Core_AK_S0_Fire.uasset',
+                 C + 'Equippables/Bomb/S0/3P/Anims/TP_Core_Bomb_S0_Activate_UB.uasset', C + 'Equippables/Bomb/S0/3P/Anims/EQTP_Core_Bomb_S0_Activate.uasset', C + 'Equippables/Bomb/S0/1P/Anims/FP_Core_Bomb_S0_Activate.uasset',
+                 C + 'Equippables/Totems/Toy/3P/Anims/TP_Core_Totems_Toy_Idle_UB.uasset', C + 'Equippables/Totems/Toy/Anims/FP_Core_Totems_Toy_Idle.uasset',
                  C + 'Equippables/Guns/Rifles/AK/Skin9/3P/Anims/TP_Core_AK_Skin9_Fire.uasset', C + 'Equippables/Guns/Rifles/AK/S0/1P/Anims/FP_AK_Fire.uasset', 'Engine/Content/X.uasset']
         job = animkit.export_job(paths)
         self.assertEqual(job['schema'], 'animation-export-job/1'); self.assertEqual(job['skeleton'], paths[0])
         self.assertEqual({(i['path'].rsplit('/', 1)[1], i['tag']) for i in job['items']},
                          {('TP_Core_RunN_LB.uasset', 'core'), ('Rifle_Fire.uasset', 'core'), ('TP_Core_Death_01.uasset', 'death'),
                           ('TP_Smonk_S0_X_Death_Montage.uasset', 'agent-death:Smonk'),
-                          ('TP_Core_Melee_S0_Idle_UB.uasset', 'weapon:Melee'), ('TP_Core_AK_S0_Fire.uasset', 'weapon:AK')})
+                          ('TP_Core_Melee_S0_Idle_UB.uasset', 'weapon:Melee'), ('TP_Core_AK_S0_Fire.uasset', 'weapon:AK'),
+                          ('TP_Core_Bomb_S0_Activate_UB.uasset', 'weapon:Bomb'), ('TP_Core_Totems_Toy_Idle_UB.uasset', 'weapon:Totems')})
         self.assertEqual([i['path'] for i in job['items']], sorted(i['path'] for i in job['items']))
 
     def test_refuses_a_listing_without_the_shared_skeleton_or_without_animations(self):

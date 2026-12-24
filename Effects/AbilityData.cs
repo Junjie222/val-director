@@ -45,7 +45,7 @@ internal sealed class AbilityData
   using var doc=JsonDocument.Parse(bytes);var d=doc.RootElement;var duration=d.GetProperty("duration_ms").GetInt64();var builtIn=pack.BuiltIn;
   Need(d.GetProperty("schema").GetString()=="mvm-ability-data-1"&&d.GetProperty("source_replay_sha256").GetString()==pack.ReplaySha256&&duration==pack.DurationMs,"source identity");
   var objects=d.GetProperty("objects").EnumerateArray().Select(x=>
-  {var p=x.GetProperty("location_source_cm");return new Object(x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_path").GetString()!,x.GetProperty("archetype_path").GetString()!,x.GetProperty("kind").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64(),x.GetProperty("end_recorded").GetBoolean(),new(p[0].GetDouble(),-p[1].GetDouble(),p[2].GetDouble()),x.GetProperty("rotation_source_deg").GetProperty("yaw").GetDouble(),x.GetProperty("effect_context_character_guid").GetInt32(),x.GetProperty("rotation_source_deg").GetProperty("pitch").GetDouble(),x.GetProperty("rotation_source_deg").GetProperty("roll").GetDouble());}).ToArray();
+  {var p=x.GetProperty("location_source_cm");return new Object(x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_path").GetString()!,x.GetProperty("archetype_path").GetString()!,x.GetProperty("kind").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64(),x.GetProperty("end_recorded").GetBoolean(),new(p[0].GetDouble(),-p[1].GetDouble(),p[2].GetDouble()),x.GetProperty("rotation_source_deg").GetProperty("yaw").GetDouble(),x.GetProperty("effect_context_character_guid").GetInt32(),x.GetProperty("rotation_source_deg").GetProperty("pitch").GetDouble(),x.GetProperty("rotation_source_deg").GetProperty("roll").GetDouble()){OrientationEvidence=x.TryGetProperty("rotation_basis",out var turned)&&turned.ValueKind==JsonValueKind.String&&turned.GetString()=="omitted_by_the_network_means_zero"?"rotation omitted: zero":"recorded rotation"};}).ToArray();
   var equipment=d.GetProperty("equipment").EnumerateArray().Select(x=>new Equipment(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_name").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64())).ToArray();
   var realms=d.GetProperty("realm_intervals").EnumerateArray().Select(x=>new Realm(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("arena_guid").GetInt32(),x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_inclusive").GetInt64(),x.GetProperty("sample_count").GetInt32())).ToArray();
   Need((builtIn?objects.Length==518:objects.Length==layer.Count("objects"))&&objects.Select(x=>x.ActorGuid).Distinct().Count()==objects.Length,"actor identities");
@@ -59,6 +59,15 @@ internal sealed class AbilityData
  internal Equipment? EquippedAt(int player,long timeMs)=>EquipmentIntervals.LastOrDefault(x=>x.Player==player&&x.Active(timeMs));
  internal bool InRealm(int player,long timeMs)=>RealmIntervals.Any(x=>x.Player==player&&x.Active(timeMs));
  internal Realm? RealmAt(int player,long timeMs)=>RealmIntervals.FirstOrDefault(x=>x.Player==player&&x.Active(timeMs));
+ // The arenas stand for the whole match and every ultimate uses one of them again: the latest use of this arena that has begun by this time.
+ // Stays less than five seconds apart belong to one use.
+ internal (long StartMs,long EndMsInclusive)? RealmUseAt(int arenaGuid,long timeMs)
+ {
+  (long StartMs,long EndMsInclusive)? use=null;
+  foreach(var r in RealmIntervals.Where(x=>x.ArenaGuid==arenaGuid).OrderBy(x=>x.StartMs))
+  {if(use is { } u&&r.StartMs<=u.EndMsInclusive+5000)use=(u.StartMs,Math.Max(u.EndMsInclusive,r.EndMsInclusive));else if(r.StartMs>timeMs)break;else use=(r.StartMs,r.EndMsInclusive);}
+  return use;
+ }
  internal Point3D? RealmAnchorAt(int player,long timeMs)=>RealmAt(player,timeMs) is { } r?WorldObjects.First(x=>x.ActorGuid==r.ArenaGuid).LocationCm:null;
  // The arena source sky hemisphere has 42 m radius (source mesh 150 cm * native CDO scale 28).
  // This detects a camera inside a recorded arena's own space, including authored shot cameras.

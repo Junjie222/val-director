@@ -22,7 +22,7 @@ public sealed class RecordedInspections
  public static RecordedInspections Load(string directory)=>Load(new PackLayer(Path.Combine(directory,FileName),DataSha256,default),ReplayPacks.Pearl);
  internal static RecordedInspections Load(PackLayer layer,ReplayPack pack)
  {
-  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(2<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).Equals(layer.Sha256,StringComparison.OrdinalIgnoreCase),"hash");
+  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(16<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).Equals(layer.Sha256,StringComparison.OrdinalIgnoreCase),"hash");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;var builtIn=pack.BuiltIn;var duration=builtIn?1016006:pack.DurationMs;
   Need(root.GetProperty("schema").GetString()=="mvm-recorded-inspection-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)&&root.GetProperty("duration_ms").GetInt64()==duration,"source identity");
   double? Number(JsonElement e,string name)=>e.GetProperty(name).ValueKind==JsonValueKind.Number?e.GetProperty(name).GetDouble():null;

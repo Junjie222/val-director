@@ -27,15 +27,21 @@ sealed class ReplayPack
  internal ReplayStandIns? StandIns {get;init;}internal bool VersionTested {get;init;}=true;
  internal PreparedAgentSelection? AgentSelection {get;init;}
  internal string? CachedManifestSha256 {get;init;}
+ internal string? ToolVersion {get;init;}
  internal required string ReplayPath {get;init;}internal required bool BuiltIn {get;init;}internal string? Root {get;init;}
  internal int? RecordingGuid {get;init;}internal string RecordingBasis {get;init;}="";internal double? EyeOffsetCm {get;init;}internal double? PovFov {get;init;}internal string ConventionBasis {get;init;}="";
  internal required string MatchDirectory {get;init;}internal required string MatchDataSha256 {get;init;}internal required string TracksSha256 {get;init;}internal required string GunfireSha256 {get;init;}internal required string ManifestSha256 {get;init;}
  internal required ReplayCounts Counts {get;init;}
- internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
+ internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? MovementSounds {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
  internal PackLayer? RecordedEffects {get;init;}internal PackLayer? AbilityPresentation {get;init;}internal PackLayer? AbilityMotion {get;init;}
+ internal PackLayer? Spike {get;init;}internal PackLayer? Blinds {get;init;}internal PackLayer? WorldEffects {get;init;}internal PackLayer? MapObjects {get;init;}
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
+ // Game versions whose real replays went through the whole preparation (the list in tools/replaykit/prepare_match.py). Asked when a pack is read, so a
+ // match prepared before its version was tested is not called untested for ever.
+ static readonly string[] TestedVersions=["12.08","12.10","12.11","13.00","13.01","13.08","13.09","13.11"];
+ internal static bool IsTested(string build)=>TestedVersions.Any(v=>build=="++Ares-Core+release-"+v);
  internal string AbsentReason(string layer)=>Absent.TryGetValue(layer,out var r)?r:"not staged for this replay";
  public override string ToString()=>$"{MapName} · {Id}";
 }
@@ -251,7 +257,7 @@ static class ReplayPacks
  internal static void RediscoverInventory()=>RediscoverPacks(retryOnly:true);
  static void RediscoverPacks(bool retryOnly)
  {
-  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();PreparedCosmetics.Rediscover();
+  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();PreparedCosmetics.Rediscover();EffectSets.Rediscover();
   NativeVfxScene.RediscoverRecordedWorld(retryOnly);
  }
  internal static IEnumerable<string> AssetRoots(string appRoot)
@@ -295,7 +301,7 @@ static class ReplayPacks
    try
    {
     foreach(var path in Directory.EnumerateFiles(root,"*-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" or PreparedCharacters.Manifest &&!LinkPaths.HasLink(path,root)&&
+     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" or PreparedCharacters.Manifest or EffectSets.Manifest &&!LinkPaths.HasLink(path,root)&&
         !AutomaticReplayImport.IsCached(path)&&paths.Add(path))stamps.Add(StampInstalledFile(path));
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException){/* A pack root may disappear between scans. */}
@@ -339,7 +345,7 @@ static class ReplayPacks
      var cached=AutomaticReplayImport.IsCached(file);
      var bytes=cached?AutomaticReplayImport.ReadAcceptedPublication(file):null;
      if(cached&&bytes is null)continue;
-    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
+    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);var same=replays.FindIndex(x=>x.ReplaySha256==p.ReplaySha256);if(same>=0&&cached&&!AutomaticReplayImport.IsCached(replays[same].Root!)&&replays[same].ToolVersion!=p.ToolVersion){replays[same]=p;continue;}/* prepared again by this version */if(p.ReplaySha256==Pearl.ReplaySha256||same>=0){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
@@ -426,8 +432,9 @@ static class ReplayPacks
   {
    Id=m.GetProperty("id").GetString()!,Title=m.TryGetProperty("title",out var t)&&t.GetString() is { Length: >0 } title?title:"Owned replay",ReplaySha256=sha,ReplayBytes=m.GetProperty("replay_bytes").GetInt64(),Build=build,
    DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=PublicMapName(map.GetProperty("codename").GetString()!,map.GetProperty("name").GetString()!),MapPin=ReadMapPin(m,map,build),
-   StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
+   StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=ReplayPack.IsTested(build)||!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
    AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
+   ToolVersion=m.TryGetProperty("tool_version",out var tool)&&tool.ValueKind==JsonValueKind.String?tool.GetString():null,
    CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
    RecordingGuid=rec.GetProperty("character_guid").ValueKind==JsonValueKind.Number?rec.GetProperty("character_guid").GetInt32():null,RecordingBasis=rec.TryGetProperty("basis",out var b)?b.GetString()??"":"",
    EyeOffsetCm=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("eye_offset_cm").ValueKind==JsonValueKind.Number?conv.GetProperty("eye_offset_cm").GetDouble():null,
@@ -435,7 +442,8 @@ static class ReplayPacks
    ConventionBasis=conv.ValueKind==JsonValueKind.Object&&conv.TryGetProperty("basis",out var cb)?cb.GetString()??"":"",
    MatchDirectory=Path.GetDirectoryName(data)!,MatchDataSha256=dataSha,TracksSha256=tracksSha,GunfireSha256=gunSha,ManifestSha256=manSha,
    Counts=new(c.GetProperty("players").GetInt32(),c.GetProperty("rounds").GetInt32(),c.GetProperty("kills").GetInt32(),c.GetProperty("self_kills").GetInt32(),c.GetProperty("track_samples").GetInt32(),c.GetProperty("weapon_windows").GetInt32(),c.GetProperty("shots").GetInt32(),c.GetProperty("impacts").GetInt32(),ev),
-   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
+   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),MovementSounds=Layer("movement_sounds"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),
+   Spike=Layer("spike"),Blinds=Layer("blinds"),WorldEffects=Layer("world_effects"),MapObjects=Layer("map_objects"),Absent=absent
   };
  }
  internal static MapPack ReadMap(string file)=>ReadMapFile(file,false);

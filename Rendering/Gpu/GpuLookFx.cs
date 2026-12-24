@@ -253,10 +253,10 @@ sealed partial class GpuWorldRenderer
  }
  internal LookSun? LastWorldSun {get;private set;}
  // The same for a traced frame, from the tracer's own record of which camera rays reached the sky (no extra rays are traced).
- internal LookSun? TracedSun(CameraPose camera,long timeMs,CompositionSettings s)
+ internal LookSun? TracedSun(CameraPose camera,CompositionSettings s)
  {
   if(s.FlareAnchor!=0)return LookLens.Anchored(camera,s,traceW,traceH);
-  if(sourceLight is null||traceW<=0||s.FlareSun<=0||(AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(camera,timeMs)))return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),traceW,traceH);if(at is not { } uv)return null;
+  if(sourceLight is null||traceW<=0||s.FlareSun<=0||traceInRealm)return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),traceW,traceH);if(at is not { } uv)return null;
   var radius=LookLens.ProbeRadius(traceH);var (cx,cy)=LookLens.ProbeCentre(uv.U,uv.V,traceW,traceH,radius);float open=0;var bg=new float[4];var hit=new float[4];
   for(var y=-1;y<=1;y++)for(var x=-1;x<=1;x++)
   {

@@ -35,7 +35,7 @@ def build(export, match_path, out, root):
     mapping = canonical_players(match)
     generations = {g['character_guid']:(p['character_guid'],g['start_ms'],g['end_ms']) for p in mapping for g in p['actor_generations']}
     rows, stats, budget = [], {}, Budget()
-    unknown_actors = 0
+    unknown_actors, dropped = 0, dict(invalid=0, outside_pawn_lifetime=0, repeated_time=0)
     for event in stream(source_stream(export,'events.ndjson'),stats,budget):
         need(stats['bytes'] <= MAX_STREAM, 'event stream byte limit')
         payload = event.get('payload')
@@ -45,24 +45,25 @@ def build(export, match_path, out, root):
         if actor not in generations:
             unknown_actors += 1
             continue
-        need(event.get('is_actor') is True and pc_class(event.get('export_group_path')), 'movement field must be primary character actor export')
+        # An odd row costs only itself; the receipt counts it.
         time, packet, mode = event.get('time_ms'), event.get('packet_id'), payload['ReplicatedMovementMode']
-        need(type(time) is int and 0 <= time <= duration and type(packet) is int and 0 <= packet < 2**31, 'movement timestamp/packet')
-        need(type(mode) is int and 0 <= mode <= 255, 'movement mode must be decoded byte')
+        if not (event.get('is_actor') is True and pc_class(event.get('export_group_path')) and
+                type(time) is int and 0 <= time <= duration and type(packet) is int and 0 <= packet < 2**31 and
+                type(mode) is int and 0 <= mode <= 255):
+            dropped['invalid'] += 1
+            continue
+        if not generations[actor][1] <= time <= generations[actor][2]:
+            dropped['outside_pawn_lifetime'] += 1
+            continue
         rows.append(dict(actor=actor,time_ms=time,mode_raw=mode,packet=packet,line=stats['lines']))
         need(len(rows) <= MAX_ROWS, 'movement observation limit')
     need(stats['lines'] == manifest['counts']['events'], 'export event count mismatch')
     budget.check()
-    reasons = []
-    if not rows: reasons.append('No decoded player movement-mode observations are available.')
-    if any(not generations[r['actor']][1] <= r['time_ms'] <= generations[r['actor']][2] for r in rows):
-        reasons.append('Movement observations fall outside canonical pawn lifetimes.')
-    states={}
-    for r in rows:
-        key=(r['actor'],r['time_ms'])
-        if key in states and states[key] != r['mode_raw']:
-            reasons.append('Conflicting raw movement modes at the same actor timestamp.'); break
-        states[key]=r['mode_raw']
+    # The last mode recorded in one millisecond is the one the app would show.
+    last = {(r['actor'],r['time_ms']):r['mode_raw'] for r in rows}
+    kept = [r for r in rows if last[r['actor'],r['time_ms']] == r['mode_raw']]
+    dropped['repeated_time'], rows = len(rows)-len(kept), kept
+    reasons = [] if rows else ['No decoded player movement-mode observations are available.']
     payload = dict(schema='mvm-recorded-movement-modes-2',players=mapping,source_replay_sha256=match['source_replay_sha256'],
         match_data_sha256=sha(match_path),duration_ms=duration,mode_packing_validated=False,raw_fields=rows,
         interpretation='Raw recorded bytes only. Base walking/falling labels are candidates; jump intent and native packing remain unverified.')
@@ -73,7 +74,7 @@ def build(export, match_path, out, root):
     receipt = dict(schema='mvm-movement-reduction-1',status='unavailable' if reasons else 'ready',reasons=reasons,
         source_replay_sha256=match['source_replay_sha256'],match_data_sha256=sha(match_path),
         source_events=stats,source_manifest_sha256=sha(export/'manifest.json'),producer_sha256=sha(Path(__file__)),
-        observed_rows=len(rows),non_roster_mode_observations=unknown_actors,
+        observed_rows=len(rows),dropped_rows=dropped,non_roster_mode_observations=unknown_actors,
         evidence=dict(file=evidence.name,sha256=sha(evidence)))
     if not reasons:
         layer=out/'movement-state-data.json'; layer.write_bytes(encoded)

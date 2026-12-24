@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -39,6 +40,55 @@ COLOUR_KEYS = ('DiffuseColor', 'BaseColor', 'Base Color', 'Color', 'Tint', 'Tint
 BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate'}
 
 
+def words(name):
+    """'Tile_M6_MoroccanDamagedA_MI' -> {'tile', 'moroccan', 'damaged'}"""
+    found = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?![a-z])', name)
+    return {w.lower().rstrip('s') for w in found if len(w) > 2} - {'diff', 'blend', 'uber', 'low', 'blank', 'flat'}
+
+
+def painted_colours(rows, variants, meshes):
+    """{material: mean R, G, B, A its vertices are painted with, over every placement}. A vertex without a colour counts as white, as in the engine.
+    One material gets one colour here, so placements painted differently share their mean."""
+    sums = {}
+    for row in rows:
+        v = variants[row['variant_id']]
+        mesh = meshes.get(v['mesh']) or {}
+        colours = row.get('painted') or mesh.get('VertexColours') or []
+        for k, section in enumerate(mesh.get('Sections') or []):
+            slot = section.get('MaterialIndex')
+            if slot is None or slot >= len(v['materials']):
+                continue
+            colour = colours[k] if k < len(colours) else None
+            total = sums.setdefault(v['materials'][slot], [0, [0.0] * 4, False])
+            count = section.get('MaxVertexIndex', 0) - section.get('MinVertexIndex', 0) + 1
+            total[0] += count
+            total[1] = [t + count * c for t, c in zip(total[1], colour or (1, 1, 1, 1))]
+            total[2] |= colour is not None
+    return {package: [c / count for c in total] for package, (count, total, any_colour) in sums.items() if any_colour and count > 0}
+
+
+FIRST_LAYER, SECOND_LAYER = 0.5, 0.7  # painted alpha is the second layer's share; between the two neither layer clearly covers more
+
+
+def blend_layer(name, textures, key, second=None):
+    """A material that blends two layers by painted vertices is drawn with one of them. The game names a stand-in picture (PM_Diffuse); when
+    that is layer B's, the painted share of layer B (second) decides. Without a clear one, layer A is drawn when only its picture has to do with the
+    material's name (a tile material whose stand-in is loose sand). Returns (texture key, 'A' / 'B' / None for a material without layers)."""
+    base = textures.get(key)
+    same = lambda layer: base is not None and base in (textures.get(f'Diffuse {layer}'), textures.get(f'Diffuse {layer} Low'))
+    if same('A'):
+        return key, 'A'
+    if not same('B'):
+        return key, None
+    first = textures.get('Diffuse A')
+    if second is not None and not FIRST_LAYER <= second <= SECOND_LAYER:
+        return ('Diffuse A', 'A') if key == 'PM_Diffuse' and first and second < FIRST_LAYER else (key, 'B')
+    own = words(name)
+    if key == 'PM_Diffuse' and first and own & words(first.rsplit('.', 1)[-1]) and not own & words(base.rsplit('.', 1)[-1]):
+        return 'Diffuse A', 'A'
+    return key, 'B'
+
+
 def enum_tail(value, default):
     return value.split('::')[-1] if isinstance(value, str) and value else default
 
@@ -46,8 +96,9 @@ def enum_tail(value, default):
 class Materials:
     """Resolves exported material packages into glTF material decisions."""
 
-    def __init__(self, index):
+    def __init__(self, index, painted=None):
         self.index = index
+        self.painted = painted or {}
         self.cache = {}
 
     def props(self, stem):
@@ -137,7 +188,15 @@ class Materials:
                 if isinstance(v, str) and any(object_name(v.split('.')[0] + '.x').upper().endswith(s) for s in ('_DF', '_D', '_BC', '_ALBEDO', '_DIFFUSE', '_BASECOLOR')):
                     ref, key = v, k
                     break
+        layer, switches, painted = None, params.get('Switches') or {}, self.painted.get(package)
         if ref:
+            second = None if painted is None else 1 - painted[3] if switches.get('Reverse Layer Blend') else painted[3]
+            chosen, layer = blend_layer(row['name'], textures, key, second)
+            if chosen != key and self.index['png'].get(game_ref_to_logical(textures[chosen]).lower()):
+                ref, key = textures[chosen], chosen
+                row['notes'].append('two blended layers: layer A is drawn, ' + ('chosen by its name (inferred)' if second is None or second >= FIRST_LAYER else f'painted share of layer B {second:.2f}'))
+            elif chosen != key:
+                layer = 'B'
             tex_stem = game_ref_to_logical(ref)
             png = self.index['png'].get(tex_stem.lower())
             if png:
@@ -145,15 +204,21 @@ class Materials:
             else:
                 row['notes'].append(f'base texture {tex_stem} not exported')
         colours = params.get('Colors') or {}
-        c = colours.get('DiffuseColor') if row['texture'] else next((colours[k] for k in COLOUR_KEYS if k in colours), None)
+        c = next((colours[k] for k in ('DiffuseColor', *((f'Layer {layer} Tint', f'Diffuse {layer} Tint') if layer else ())) if k in colours), None) if row['texture'] else next((colours[k] for k in COLOUR_KEYS if k in colours), None)
         if c:
             row['colour'] = [max(0.0, min(1.0, float(c.get(ch, 1)))) for ch in ('R', 'G', 'B')]
         elif not row['texture']:
             row['colour'] = [0.5, 0.5, 0.5]
             row['notes'].append('untextured without a colour parameter; neutral grey (labelled fallback)')
+        if painted is not None and switches.get('Use Vertex Color'):
+            row['colour'] = [round(max(0.0, min(1.0, c * p)), 6) for c, p in zip(row['colour'], painted)]
+            row['notes'].append('mean of the colours painted on its placements')
         scalars = params.get('Scalars') or {}
         if 'Opacity' in scalars:
             row['opacity'] = max(0.0, min(1.0, float(scalars['Opacity'])))
+        elif not row['texture'] and row['blend'].startswith('BLEND_Translucent') and 'Opacity_Near' in scalars:
+            # Map glass gets denser with distance; one value stands for all of it (best guess: the most it reaches close by).
+            row['opacity'] = max(0.0, min(1.0, float(scalars.get('Opacity_Near_Max', scalars['Opacity_Near']))))
         self.cache[package] = row
         return row
 
@@ -473,7 +538,6 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     if glb_path.exists():
         log('exists:', glb_path)
         return read_json(scene_dir / f'{code.lower()}-{product}.evidence.json')['summary']
-    mats = Materials(index)
     meshes = census['Meshes']
     skipped = Counter()
     skipped_rows = []
@@ -490,6 +554,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     used_variants = OrderedDict()
     for p in usable:
         used_variants.setdefault(p['variant_id'], variants[p['variant_id']])
+    mats = Materials(index, painted_colours(usable, variants, meshes))
     mat_rows = {m: mats.resolve(m) for v in used_variants.values() for m in v['materials']}
     mat_rows[None] = mats.resolve(None)  # unmapped section or empty slot
     textured = {m: r for m, r in mat_rows.items() if r.get('texture') and r['domain'] == 'MD_Surface' and r['blend'] not in ('BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaHoldout')}

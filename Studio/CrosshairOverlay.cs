@@ -16,6 +16,9 @@ public sealed record CrosshairStyle(uint ColorArgb,bool Outlines,double OutlineO
  // VALORANT's default primary crosshair: white, outlines on (0.5, 1), no centre dot, inner 0.8/6/2/3, outer 0.35/2/2/10. Drawn static: the
  // in-game movement and firing error (which only widen the lines while moving or shooting) are not reproduced.
  public static readonly CrosshairStyle ValorantDefault=new(0xFFFFFFFF,true,.5,1,false,2,.8,6,2,3,true,.35,2,2,10);
+ // In a scope the game shows a small red dot instead (the default of its sniper settings).
+ internal static readonly CrosshairStyle ScopeDot=new(0xFFFF0000,false,0,0,true,4,0,0,0,0,false,0,0,0,0){CenterDotOpacity=.75};
+ internal static CrosshairStyle For(ReplayFrame frame)=>AimView.Scoped(frame)?ScopeDot:ValorantDefault;
 }
 
 // One exact integer-pixel rule set, used by both the export raster and the WPF overlay:

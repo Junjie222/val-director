@@ -220,10 +220,11 @@ static class DeepOverlays
    else if(frame.Linear is { } l){for(var c=0;c<3;c++)l[dst+c]=(float)(ToLinear(p[src+2-c]/(double)a)*a/255+l[dst+c]*k);l[dst+3]=(float)(a/255d+l[dst+3]*k);}
   }
  }
- // AgentKitStates.ApplyBgra's reconstructed screen tint (only active without the native VFX bundle), for deep frames.
- public static void ScreenTint(DeepFrame frame,ReplayFrame source)
+ // AgentKitStates.ApplyBgra's screen layers (state tint, recorded flash) for deep frames.
+ public static void ScreenTint(DeepFrame frame,ReplayFrame source){foreach(var layer in AgentKitStates.ScreenLayers(source))ScreenTint(frame,layer);}
+ static void ScreenTint(DeepFrame frame,(System.Windows.Media.Color Tint,float Center,float Edge) e)
  {
-  if(AgentKitStates.Screen(source) is not { } e)return;var w=frame.Width;var h=frame.Height;
+  var w=frame.Width;var h=frame.Height;
   Parallel.For(0,h,y=>{var ny=(y+.5)*2/h-1;for(var x=0;x<w;x++){var nx=(x+.5)*2/w-1;var r=Math.Sqrt(nx*nx+ny*ny)/Math.Sqrt(2);var t=Math.Clamp((r-.25)/.75,0,1);t=t*t*(3-2*t);var a=e.Center+(e.Edge-e.Center)*t;var i=(y*w+x)*4;
    if(frame.Rgba16 is { } d){d[i]=(ushort)Math.Round(d[i]*(1-a)+e.Tint.R*257*a);d[i+1]=(ushort)Math.Round(d[i+1]*(1-a)+e.Tint.G*257*a);d[i+2]=(ushort)Math.Round(d[i+2]*(1-a)+e.Tint.B*257*a);}
    else if(frame.Linear is { } l){l[i]=(float)(l[i]*(1-a)+ToLinear(e.Tint.R/255d)*a);l[i+1]=(float)(l[i+1]*(1-a)+ToLinear(e.Tint.G/255d)*a);l[i+2]=(float)(l[i+2]*(1-a)+ToLinear(e.Tint.B/255d)*a);}}});

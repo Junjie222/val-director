@@ -12,7 +12,8 @@ static partial class PreparedCosmetics
 {
  internal const string Record = "skin.json", Schema = "mvm-prepared-skin-1", Folder = "cosmetics";
  internal const string Rigs = "cosmetic-manifest.json", Clips = "skin-clips.json", Sights = "sight-manifest.json";
- internal const int Kit = 1;
+ // The same number as KIT in tools/skinkit/stage_skin.py. A folder of another kit is not read, and Prepare this match makes it again.
+ internal const int Kit = 3;
  // Kind: "skin", "default" (the game itself shows the plain gun for this record) or "buddy". Hashes: the pinned lists inside the folder.
  internal sealed record Skin(string Key, string Directory, string Kind, string Weapon, CosmeticAssetTuple? Tuple, string Name, string? Level, string? Variant, bool DefaultVariant,
   bool ThirdPerson, string GameVersion, IReadOnlyList<string> LeftOut, IReadOnlyDictionary<string, string> Hashes);
@@ -21,7 +22,7 @@ static partial class PreparedCosmetics
  internal static int Revision => Volatile.Read(ref revision);
  internal static void Rediscover() { lock (gate) { skins = buddies = null; revision++; } CinematicSkinCatalog.Rediscover(); }
  internal static string Key(string skin, string level, string chroma) => Short(skin + "\n" + level + "\n" + chroma);
- internal static string BuddyKey(string charm, string level) => Short("buddy\n" + charm + "\n" + level);
+ internal static string BuddyKey(string charm, string level) => PreparationSkin.BuddyKey(charm, level);
  static string Short(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..20];
  [GeneratedRegex(@"\A[0-9a-f]{20}\z")] private static partial Regex KeyForm();
  [GeneratedRegex(@"Lv([0-9]{1,2})_PrimaryAsset\z", RegexOptions.IgnoreCase)] private static partial Regex LevelForm();
@@ -103,12 +104,13 @@ static partial class PreparedCosmetics
 
 // What is shown for a recorded skin. Exact: the recorded skin, level and colours. PlainGun: the game shows the plain gun for it. The others are
 // said in plain words wherever the weapon is named, because they are not what the player carried.
-enum SkinMatch { Exact, PlainGun, StandardColours, OtherColours, OtherLevel, Missing }
+// DefaultKnife: the recorded knife is there, but not how it is held; the hands show the default one and the other players see the recorded one.
+enum SkinMatch { Exact, PlainGun, StandardColours, OtherColours, OtherLevel, DefaultKnife, Missing }
 sealed record ShownSkin(string? Key, SkinMatch Match)
 {
  internal string? Note => Match switch
  {
-  SkinMatch.StandardColours => "shown in the skin's standard colours", SkinMatch.OtherColours => "shown in other colours of the skin", SkinMatch.OtherLevel => "shown at another upgrade level of the skin", SkinMatch.Missing => "skin not prepared, plain gun shown", _ => null
+  SkinMatch.StandardColours => "shown in the skin's standard colours", SkinMatch.OtherColours => "shown in other colours of the skin", SkinMatch.OtherLevel => "shown at another upgrade level of the skin", SkinMatch.DefaultKnife => "its animations are not prepared, default knife shown in the hands", SkinMatch.Missing => "skin not prepared, plain gun shown", _ => null
  };
 }
 static class SkinChoice
@@ -117,13 +119,20 @@ static class SkinChoice
  internal static string? Told(IReadOnlyCollection<ShownSkin> skins)
  {
   int Count(params SkinMatch[] kinds) => skins.Count(s => kinds.Contains(s.Match)); string Skins(int n) => n == 1 ? "1 weapon skin" : n + " weapon skins";
-  int exact = Count(SkinMatch.Exact), near = Count(SkinMatch.StandardColours, SkinMatch.OtherColours, SkinMatch.OtherLevel), missing = Count(SkinMatch.Missing); if (exact + near + missing == 0) return null;
-  var parts = new List<string>(); if (exact > 0) parts.Add(exact + " shown as recorded"); if (near > 0) parts.Add(near + " in another version of the same skin"); if (missing > 0) parts.Add(missing + " as the plain gun, because " + (missing == 1 ? "it is" : "they are") + " not prepared on this PC");
-  return $"{Skins(exact + near + missing)} in this match: {string.Join(", ", parts)}.";
+  int exact = Count(SkinMatch.Exact), near = Count(SkinMatch.StandardColours, SkinMatch.OtherColours, SkinMatch.OtherLevel), knives = Count(SkinMatch.DefaultKnife), missing = Count(SkinMatch.Missing); if (exact + near + knives + missing == 0) return null;
+  var parts = new List<string>(); if (exact > 0) parts.Add(exact + " shown as recorded"); if (near > 0) parts.Add(near + " in another version of the same skin"); if (knives > 0) parts.Add(knives + " as the default knife in the hands, because " + (knives == 1 ? "its" : "their") + " animations are not prepared"); if (missing > 0) parts.Add(missing + " as the plain gun, because " + (missing == 1 ? "it is" : "they are") + " not prepared on this PC");
+  return $"{Skins(exact + near + knives + missing)} in this match: {string.Join(", ", parts)}.";
  }
  // The recorded look itself is there. The plain gun can be prepared like a skin (its silencer or scope comes with it) and stays a plain gun.
  internal static ShownSkin Itself(CosmeticAssetTuple wanted) => new(wanted.Key, PreparedCosmetics.IsPlainGun(wanted) ? SkinMatch.PlainGun : SkinMatch.Exact);
  internal sealed record Candidate(string Key, CosmeticAssetTuple Tuple, bool StandardColours);
+ // What a prepared skin lacks that is seen at once: its colours, or how a knife is held. Anything smaller stays in the skin's own record.
+ internal static ShownSkin Honest(ShownSkin shown, PreparedCosmetics.Skin made, bool animationsFailed)
+ {
+  if (shown.Match == SkinMatch.PlainGun) return shown;
+  if (made.Weapon == "Melee" && (animationsFailed || !made.Hashes.ContainsKey(PreparedCosmetics.Clips) || made.LeftOut.Contains("animation: idle (arms)"))) return shown with { Match = SkinMatch.DefaultKnife };
+  return shown.Match == SkinMatch.Exact && !made.DefaultVariant && made.LeftOut.Contains("variant colours") ? shown with { Match = SkinMatch.StandardColours } : shown;
+ }
  // The recorded combination, else the same skin and level in its standard colours, else the highest level of the same skin that is there
  // (standard colours first), else the plain gun. Never another skin, and never another colour while the standard one is there.
  internal static ShownSkin Choose(CosmeticAssetTuple wanted, bool plain, IReadOnlyCollection<Candidate> sameSkin)

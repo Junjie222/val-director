@@ -16,6 +16,8 @@ Stages (each resumable; finished products are kept and skipped):
               -> <out>/backdrop/backdrop-evidence.json
     look      materials + materials-verify (mk_materials.py): MRA, normal, alpha, hi-res/colour/alpha base colour and
               emissive bindings in the app's formats -> <out>/materials/
+    objects   (mk_objects.py) walls that break and come back and doors that move, each as its own small GLB
+              -> <out>/objects/; a map that cannot give them is packed without them
 Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py census  --map /Game/Maps/Pitt/Pitt --out <output-root>\\map-pitt-pass
     python mapkit.py plan    --map /Game/Maps/Pitt/Pitt --out <output-root>\\map-pitt-pass
@@ -76,7 +78,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
                                        'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare',
-                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing', 'same-products'])
+                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'objects'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <output-root>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -105,7 +107,7 @@ def main(argv=None):
     out = long_path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
                       'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
-                      'materials-verify', 'materials-compare', 'mra-pairing', 'same-products') and not args.map:
+                      'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'objects') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -121,6 +123,9 @@ def main(argv=None):
         write_json(manifest, dict(schema='mapkit-map/1', map=args.map, code=code))
     from mk_plan import plan
     from mk_export import export
+    if args.stage == 'run':
+        from mk_resume import keep_what_still_fits
+        keep_what_still_fits(out)
     if args.stage in ('census', 'run'):
         progress('Listing what the map is made of')
         census(out, args.map)
@@ -183,6 +188,16 @@ def main(argv=None):
             mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):
             require_verified(mk_materials.materials_verify(out, args.map, tag=tag), 'materials')
+    if args.stage in ('objects', 'run'):
+        from mk_objects import objects
+        try:
+            require_verified(objects(out, args.map), 'objects')
+        except Stopped:
+            raise
+        except (SystemExit, OSError, ValueError, KeyError, TypeError) as error:
+            if args.stage == 'objects':
+                raise
+            log('The objects that change during a match are left out:', error)  # the map itself is complete
     if args.stage == 'materials-compare':
         import mk_materials
         if not (args.reference and args.reference_app):

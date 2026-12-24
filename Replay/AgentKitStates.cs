@@ -19,7 +19,7 @@ namespace ValorantMvm;
 //                 Both edges are recorded; the cast-to-orb linkage is inferred. Without a unique matching orb: cast start + 3 s
 //                 (inferred). Death/round boundaries cap inferred states. A replay-end bound never proves consumption.
 //  Dismiss can link the unique soul orb whose recorded close equals her E start. Ambiguous closes remain unlinked.
-//  Soul orbs and Leer eyes are recorded world actors (position and lifetime); without the native bundle their look is reconstructed.
+//  Soul orbs and Leer eyes are recorded world actors (position and lifetime); with the native effects switched off (MVM_NATIVE_VFX_OFF=1) their look is reconstructed.
 static class AgentKitStates
 {
  internal const string Reyna="Vampire";
@@ -101,7 +101,7 @@ static class AgentKitStates
  // inclusive; kit windows are end-exclusive. Independent world-orb tails (player -1) retain their native lifetime.
  internal static long OwnerEndMs(MatchData match,int player,long startMs,long endMs)
  {
-  if(player<0)return endMs;var death=match.Kills.Where(k=>k.Victim==player&&k.TimeMs>=startMs).Select(k=>k.TimeMs).DefaultIfEmpty(long.MaxValue).Min();
+  if(player<0)return endMs;var death=match.Deaths.Where(k=>k.Victim==player&&k.TimeMs>=startMs).Select(k=>k.TimeMs).DefaultIfEmpty(long.MaxValue).Min();
   var round=match.RoundAt(startMs)?.EndMs??long.MaxValue;var roundEnd=round==long.MaxValue?round:round+1;return Math.Max(startMs,Math.Min(endMs,Math.Min(death,roundEnd)));
  }
  // The soul orb a Devour cast consumed: alive before the cast, closing within OrbHealWindowMs of it, not taken by a Dismiss.
@@ -132,8 +132,8 @@ static class AgentKitStates
  // Reyna from enemies.
  internal static bool VisibleTo(RecordedPlayers.Instance player,ReplayFrame frame)
  {
-  if(player.Effect!="reyna_dismiss_hidden")return true;var match=MatchData.LoadBundled();var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;
-  return match.SameTeam(viewer,player.Player) is not false;
+  if(player.Effect!="reyna_dismiss_hidden")return true;var match=MatchData.LoadBundled();var viewer=ViewerSide.Viewer(match,frame);
+  return ViewerSide.Ally(match,viewer,player.Player);
  }
  static string? IsoBodyEffect(int player,long timeMs)=>NativeVfxScene.IsoBodyDissolve(player,timeMs) is { } d?(d.Container==NativeVfxScene.IsoToArena?"iso_teleport_dissolve@":"iso_return_dissolve@")+(Math.Round(d.Age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
  // Third-person corpse look (null = normal): the recorded loser-kill death override of Iso's arena dissolves the captured player's corpse.
@@ -155,15 +155,18 @@ static class AgentKitStates
   return null;
  }
  static float ScreenAlpha((Color Tint,float Center,float Edge) e,double nx,double ny){var r=Math.Sqrt(nx*nx+ny*ny)/Math.Sqrt(2);var t=Math.Clamp((r-.25)/.75,0,1);t=t*t*(3-2*t);return (float)(e.Center+(e.Edge-e.Center)*t);}
- // Same formula as the GPU pass, for traced frames (top-down BGRA, in place).
- internal static void ApplyBgra(byte[] pixels,int width,int height,ReplayFrame frame)
+ // Everything laid over the finished picture of a player's own view, in order: the agent state tint, then a recorded flash.
+ internal static (Color Tint,float Center,float Edge)[] ScreenLayers(ReplayFrame frame)
  {
-  ApplyScreen(pixels,width,height,Screen(frame));
+  using var effects=EffectSwitches.ForFrame(frame.TimeMs);var tint=Screen(frame);var blind=PlayerBlinds.View(frame);
+  return tint is null&&!blind.HasFlash?[]:[..tint is { } t?new[]{t}:[],..blind.HasFlash?new[]{(blind.Flash,blind.FlashCover,blind.FlashCover)}:[]];
  }
+ // Same formula as the GPU pass, for traced frames (top-down BGRA, in place).
+ internal static void ApplyBgra(byte[] pixels,int width,int height,ReplayFrame frame)=>ApplyScreen(pixels,width,height,ScreenLayers(frame));
+ internal static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge)[] layers){foreach(var layer in layers)ApplyScreen(pixels,width,height,layer);}
  // The tint itself; `Screen` is evaluated by the caller (the Rendered viewport runs this on a worker thread).
- internal static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge)? screen)
+ static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge) e)
  {
-  if(screen is not { } e)return;
   Parallel.For(0,height,y=>{var ny=(y+.5)*2/height-1;for(var x=0;x<width;x++){var a=ScreenAlpha(e,(x+.5)*2/width-1,ny);var i=(y*width+x)*4;pixels[i]=(byte)Math.Round(pixels[i]*(1-a)+e.Tint.B*a);pixels[i+1]=(byte)Math.Round(pixels[i+1]*(1-a)+e.Tint.G*a);pixels[i+2]=(byte)Math.Round(pixels[i+2]*(1-a)+e.Tint.R*a);}});
  }
  // Recorded Reyna world actors drawn as glowing spheres: soul orbs (Devour/Dismiss pickups) and Leer eyes.
@@ -178,12 +181,11 @@ static class AgentKitStates
  }
  internal static IEnumerable<RecordedPlayers.Instance> WorldActors(AbilityData data,long timeMs)
  {
-  if(!Enabled||Environment.GetEnvironmentVariable("MVM_REYNA_ACTORS_OFF")=="1")yield break;
+  // Only when the game's own effects are switched off. An orb or eye whose effect is not prepared is named as missing instead of shown as a ball.
+  if(!Enabled||Environment.GetEnvironmentVariable("MVM_REYNA_ACTORS_OFF")=="1"||Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1")yield break;
   orbPart??=Sphere(11,Color.FromRgb(214,150,255));eyePart??=Sphere(22,Color.FromRgb(150,52,255));
-  var native=NativeVfxScene.Enabled?NativeVfx.LoadBundled():null;
   foreach(var o in data.PresentationWorldObjects.Where(o=>o.Active(timeMs)))
   {
-   if(native?.ActorFor(o.ClassPath) is {Components.Length:>0})continue;
    if(IsSoulOrb(o))yield return new(o.ActorGuid,-1,o.LocationCm,0,[orbPart],1,0,o.ClassPath,"reyna_soul_orb_reconstructed");
    else if(o.ClassPath.Contains("Vampire_4_NearsightAOE_Source",StringComparison.Ordinal))yield return new(o.ActorGuid,-1,o.LocationCm,0,[eyePart],1,0,o.ClassPath,"reyna_leer_eye_reconstructed");
   }

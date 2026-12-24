@@ -41,6 +41,7 @@ sealed partial class GpuWorldRenderer
  // Set with the program, not with the map: guns and players bring normals, metal, roughness and glow of their own to a map that has none.
  internal static readonly (string Sampler,int Unit)[] SurfaceSamplers=[("uTexture",0),("uNormalTexture",1),("uMraTexture",3)];
  public bool SourceMraEnabled {get;private set;}
+ internal int SurfaceMaskUnit {get;private set;}
  public int SourceMraWorldModels=>world.Count(x=>x.Material.MraTexture!=0);
  public int LastMraModelsDrawn {get;private set;}
 SourceLighting.Light? sourceLight;
@@ -706,7 +707,7 @@ SourceLighting.Light? sourceLight;
   var fragment=FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade(");
   var vert=Compile(ShaderType.VertexShader,VertexShader);var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(fragment):fragment);
   program=GL.CreateProgram();GL.AttachShader(program,vert);GL.AttachShader(program,frag);GL.LinkProgram(program);GL.GetProgram(program,GetProgramParameterName.LinkStatus,out var linked);if(linked==0)throw new InvalidOperationException("OpenGL program rejected: "+GL.GetProgramInfoLog(program));GL.DeleteShader(vert);GL.DeleteShader(frag);
-  GL.UseProgram(program);foreach(var (sampler,unit) in SurfaceSamplers)GL.Uniform1(GL.GetUniformLocation(program,sampler),unit);mraLoc=GL.GetUniformLocation(program,"uMra");GL.Uniform1(mraLoc,0);GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
+  GL.UseProgram(program);foreach(var (sampler,unit) in SurfaceSamplers)GL.Uniform1(GL.GetUniformLocation(program,sampler),unit);mraLoc=GL.GetUniformLocation(program,"uMra");GL.Uniform1(mraLoc,0);GL.GetUniform(program,GL.GetUniformLocation(program,"uMraTexture"),out int maskUnit);SurfaceMaskUnit=maskUnit;GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
   eyeLoc=GL.GetUniformLocation(program,"uEye");forwardLoc=GL.GetUniformLocation(program,"uForward");rightLoc=GL.GetUniformLocation(program,"uRight");upLoc=GL.GetUniformLocation(program,"uUp");tanHLoc=GL.GetUniformLocation(program,"uTanH");tanVLoc=GL.GetUniformLocation(program,"uTanV");nearLoc=GL.GetUniformLocation(program,"uNear");farLoc=GL.GetUniformLocation(program,"uFar");lightLoc=GL.GetUniformLocation(program,"uLightDirection");cutoutLoc=GL.GetUniformLocation(program,"uCutout");clipLoc=GL.GetUniformLocation(program,"uClip");sunTintLoc=GL.GetUniformLocation(program,"uSunTint");skyTintLoc=GL.GetUniformLocation(program,"uSkyTint");colorLoc=GL.GetUniformLocation(program,"uColor");emissiveLoc=GL.GetUniformLocation(program,"uEmissive");flipVLoc=GL.GetUniformLocation(program,"uFlipV");normalMappedLoc=GL.GetUniformLocation(program,"uNormalMapped");actorEnabledLoc=GL.GetUniformLocation(program,"uActorEnabled");actorOriginLoc=GL.GetUniformLocation(program,"uActorOrigin");actorCosLoc=GL.GetUniformLocation(program,"uActorCos");actorSinLoc=GL.GetUniformLocation(program,"uActorSin");
   whiteTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,whiteTexture);GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.Rgba8,1,1,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,new byte[]{255,255,255,255});GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);ApplyAniso();
   var initClock=Stopwatch.StartNew();var initLog=new List<string>();void Mark(string n){initLog.Add($"{n} {initClock.Elapsed.TotalMilliseconds:F0}");}Mark("start");InitProfile.Mark("renderer started");
@@ -861,6 +862,7 @@ SourceLighting.Light? sourceLight;
  {
   var set=ReadOptionalMapLayer("MRA",()=>inputs is not null?Ready(inputs.Mra):SourceMraBindings.Load(mapPack!));
   if(set is null)return;
+  GL.UseProgram(program);
   var byFile=new Dictionary<string,int>(StringComparer.Ordinal);GL.PixelStore(PixelStoreParameter.UnpackAlignment,1);
   foreach(var (file,t) in set.Textures.OrderBy(x=>x.Key,StringComparer.Ordinal))
   {
@@ -1399,7 +1401,7 @@ SourceLighting.Light? sourceLight;
    var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(GL.GetUniformLocation(program,"uBloodB"),BloodFx.MaxDecals,blood.B);bloodLook=BloodFx.Look(environment);GL.Uniform4(GL.GetUniformLocation(program,"uBloodLook"),1,bloodLook);GL.Uniform3(GL.GetUniformLocation(program,"uBloodStain"),1,BloodFx.Stain(environment));}}
   {var waves=ColourWaves.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?ColourWaves.Active(environment,frame.TimeMs):[]);GL.Uniform1(GL.GetUniformLocation(program,"uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(GL.GetUniformLocation(program,"uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(GL.GetUniformLocation(program,"uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
   GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldShadowDepthOffset"),(float)environment.WhiteWorldShadowDepthOffset);GL.Uniform1(GL.GetUniformLocation(program,"uBloodWhiteWorld"),BloodFx.WhiteWorldOff?0:1);SetRasterPaint(environment,frame.TimeMs);
-  realmLightingForFrame=!mapPreview&&AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
+  realmLightingForFrame=!mapPreview&&RealmLit(frame);
   maskCutoutForFrame=Environment.GetEnvironmentVariable("MVM_MASK_CUTOUT_OFF")!="1";
   var litDisplay=activeDisplayMode==ViewportDisplayMode.Lit;var sunOn=litDisplay&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1";
   SourceShadowsEnabled=sunOn&&shadowProgram!=0&&Environment.GetEnvironmentVariable("MVM_SOURCE_SHADOWS_OFF")!="1";LastShadowCastersDrawn=0;

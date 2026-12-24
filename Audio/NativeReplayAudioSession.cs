@@ -9,7 +9,7 @@ sealed record NativeAudioRenderPlan(long ReplayStartFrame,long ReplayEndFrame,in
 {internal NativeAudioListenerContext? Listener {get;init;}internal AudioMix? Mix {get;init;}}
 sealed record NativeAudioEvaluation(double[] InterleavedStereo,IReadOnlyList<NativeAudioDiagnostic> Diagnostics,IReadOnlyList<string> ContributingEventIds,double PeakAmplitude);
 
-internal readonly record struct NativeAudioListenerFrame(int? CharacterGuid,char Team,double X,double Y,double Z);
+internal readonly record struct NativeAudioListenerFrame(int? CharacterGuid,char Team,double X,double Y,double Z,double YawDeg=double.NaN);
 internal readonly record struct NativeAudioEmitterFrame(int CharacterGuid,char Team,double X,double Y,double Z);
 internal sealed record NativeAudioListenerContext(string Identity,Func<double,NativeAudioListenerFrame?> ListenerAtMs,Func<int,double,NativeAudioEmitterFrame?> EmitterAtMs,bool DynamicPreview=false);
 
@@ -91,15 +91,27 @@ static class NativeAudioAudibility
 
 sealed partial class NativeReplayAudioSession
 {
- internal const int MaxBlockFrames=65_536;
+ internal const int MaxBlockFrames=65_536;const int MaxMixedFrames=4_194_304;
  const int MaxJsonBytes=16<<20,MaxClipBytes=32<<20,MaxSourceBankBytes=64<<20,MaxBankPcmBytes=128<<20;
- AudioEvent[] events;
+ // Events keep the order of their names, so a mix never depends on how they were added. The index finds the ones that touch a block.
+ AudioEvent[] events=[];int[] byStart=[];long[] starts=[];double[] reach=[];
+ void SetEvents(IEnumerable<AudioEvent> value)
+ {
+  events=[..value.OrderBy(e=>e.Id,StringComparer.Ordinal)];byStart=[..Enumerable.Range(0,events.Length).OrderBy(i=>events[i].Start)];starts=[..byStart.Select(i=>events[i].Start)];
+  reach=new double[byStart.Length];var latest=double.NegativeInfinity;for(var i=0;i<reach.Length;i++)reach[i]=latest=Math.Max(latest,End(events[byStart[i]]));
+ }
+ double End(AudioEvent e)=>Math.Min((double?)e.Stop??double.PositiveInfinity,e.Loop?double.PositiveInfinity:e.Start+(e.Clip.Frames-e.Offset)*(double)TimelineSampleRate/e.Clip.Rate/e.Pitch);
+ List<int> Touching(double firstTime,double lastTime)
+ {
+  int low=0,high=starts.Length;while(low<high){var mid=(low+high)/2;if(starts[mid]<=lastTime)low=mid+1;else high=mid;}
+  var found=new List<int>();for(var i=low-1;i>=0&&reach[i]>firstTime;i--)if(End(events[byStart[i]])>firstTime)found.Add(byStart[i]);found.Sort();return found;
+ }
  readonly IReadOnlyList<NativeAudioDiagnostic> diagnostics;
  internal string ReplaySha256 {get;}
  internal string ReplayBuild {get;}
  internal string ManifestSha256 {get;}
- internal string BankSha256 {get;}
- internal string CapturedEventsSha256 {get;}
+ internal string BankSha256 {get;private set;}
+ internal string CapturedEventsSha256 {get;private set;}
  internal int TimelineSampleRate {get;}
  internal long DurationFrames {get;}
  internal string ResolutionPolicyId {get;}
@@ -113,7 +125,7 @@ sealed partial class NativeReplayAudioSession
  internal JsonElement CapturedSource {get;}
 
  sealed record Member(string NativePath,string Language,HashSet<uint> Media,HashSet<uint> Decoded,HashSet<uint> SoundBanks,HashSet<uint> RecordedGuids);
- sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,bool Distance=false);
+ sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,double FarCm=0);
  sealed class PcmClip
  {
   readonly float[] samples;
@@ -135,7 +147,7 @@ sealed partial class NativeReplayAudioSession
   TimelineSampleRate=manifest.GetProperty("timeline_sample_rate").GetInt32();DurationFrames=manifest.GetProperty("duration_frames").GetInt64();ResolutionPolicyId=Text(manifest,"resolution_policy_id");ListenerPolicyId=Text(manifest,"listener_policy_id");
   CaptureComplete=captured.GetProperty("capture_complete").GetBoolean();ReachedEof=captured.GetProperty("reached_eof").GetBoolean();CapturedEventCount=captured.GetProperty("events").GetArrayLength();
   CaptureCutoffDeliveryMs=captured.TryGetProperty("capture",out var capture)&&capture.ValueKind==JsonValueKind.Object&&capture.TryGetProperty("cutoff_delivery_time_ms",out var cutoff)&&cutoff.ValueKind==JsonValueKind.Number?cutoff.GetInt64():null;
-  CapturedSource=captured.Clone();this.events=events;diagnostics=Array.AsReadOnly(problems.Distinct().OrderBy(d=>d.EventId,StringComparer.Ordinal).ThenBy(d=>d.Code,StringComparer.Ordinal).ToArray());
+  CapturedSource=captured.Clone();SetEvents(events);diagnostics=Array.AsReadOnly(problems.Distinct().OrderBy(d=>d.EventId,StringComparer.Ordinal).ThenBy(d=>d.Code,StringComparer.Ordinal).ToArray());
  }
 
  internal static NativeReplayAudioSession Load(string resolvedManifestPath,string expectedReplaySha256,string expectedReplayBuild,CancellationToken cancellationToken=default)
@@ -236,22 +248,32 @@ sealed partial class NativeReplayAudioSession
  internal NativeAudioEvaluation EvaluateBlock(NativeAudioRenderPlan plan,long firstOutputFrame,int outputFrameCount)
  {
   if(plan.OutputSampleRate is <8000 or >192000||plan.ReplayStartFrame<0||plan.ReplayEndFrame<=plan.ReplayStartFrame||plan.ReplayEndFrame>DurationFrames||plan.ExactOutputFrames<=0||plan.ExactOutputFrames>14_400L*plan.OutputSampleRate||!double.IsFinite(plan.PlaybackRate)||plan.PlaybackRate is <.1 or >4||firstOutputFrame<0||outputFrameCount<0||outputFrameCount>MaxBlockFrames||firstOutputFrame>plan.ExactOutputFrames-outputFrameCount)throw new ArgumentOutOfRangeException(nameof(plan),"Native audio render block is invalid or too large.");
-  var output=new double[outputFrameCount*2];var contributing=new List<string>();var resampling=new List<NativeAudioDiagnostic>();long work=0;
+  var output=new double[outputFrameCount*2];var contributing=new List<string>();var resampling=new List<NativeAudioDiagnostic>();
   var firstTime=plan.ReplayStartFrame+firstOutputFrame*(double)TimelineSampleRate/plan.OutputSampleRate*plan.PlaybackRate;
   var lastTime=plan.ReplayStartFrame+(firstOutputFrame+Math.Max(0,outputFrameCount-1))*(double)TimelineSampleRate/plan.OutputSampleRate*plan.PlaybackRate;
-  foreach(var e in events)
+  // Everything that is heard in this block, with its loudness on both sides. Silent sounds do not count against the mixing limit.
+  var heard=new List<(AudioEvent Event,double Left,double Right)>();
+  if(outputFrameCount>0&&firstTime<plan.ReplayEndFrame)foreach(var index in Touching(firstTime,lastTime))
   {
-   var naturalEnd=e.Loop?double.PositiveInfinity:e.Start+(e.Clip.Frames-e.Offset)*(double)TimelineSampleRate/e.Clip.Rate/e.Pitch;var eventEnd=Math.Min((double?)e.Stop??double.PositiveInfinity,naturalEnd);
-   if(outputFrameCount==0||firstTime>=plan.ReplayEndFrame||firstTime>=eventEnd||lastTime<e.Start)continue;
+   var e=events[index];var startMs=e.Start*1000d/TimelineSampleRate;
    if(plan.Listener is {} listener)
    {
-    var audibility=NativeAudioAudibility.Decide(e.Route,listener,e.Start*1000d/TimelineSampleRate);
+    var audibility=NativeAudioAudibility.Decide(e.Route,listener,startMs);
     if(!audibility.Audible){if(audibility.Diagnostic is {} reason)resampling.Add(new(e.Id,reason));continue;}
    }
    var mixGain=plan.Mix?.Gain(e.Family)??1;if(mixGain<=0)continue;
-   if(e.Distance&&plan.Listener is {} hearing)mixGain*=WeaponDistanceGain(hearing,e);
-   if(mixGain<=0)continue;
-   work+=outputFrameCount;if(work>4_194_304)throw Bad("Native audio overlap exceeds this block's bounded mixing work.");
+   var (left,right)=e.FarCm>0&&plan.Listener is {} hearing?WeaponPlacement(hearing,e,startMs):(1,1);
+   left*=e.Left*mixGain;right*=e.Right*mixGain;if(left>0||right>0)heard.Add((e,left,right));
+  }
+  // More sounds at once than one block may mix: the loudest ones stay.
+  var most=MaxMixedFrames/Math.Max(1,outputFrameCount);
+  if(heard.Count>most)
+  {
+   var kept=heard.Select((h,i)=>(h,i)).OrderByDescending(x=>Math.Max(x.h.Left,x.h.Right)).ThenBy(x=>x.i).Take(most).Select(x=>x.i).ToHashSet();
+   for(var i=0;i<heard.Count;i++)if(!kept.Contains(i))resampling.Add(new(heard[i].Event.Id,"quietest_sound_skipped_at_mix_limit"));heard=[..heard.Where((_,i)=>kept.Contains(i))];
+  }
+  foreach(var (e,left,right) in heard)
+  {
    var active=false;
    for(var i=0;i<outputFrameCount;i++)
    {
@@ -259,7 +281,7 @@ sealed partial class NativeReplayAudioSession
     if(timeline>=plan.ReplayEndFrame||timeline<e.Start||e.Stop is { } stop&&timeline>=stop)continue;
     var frame=e.Offset+(timeline-e.Start)*e.Clip.Rate/TimelineSampleRate*e.Pitch;
     if(e.Loop)frame%=e.Clip.Frames;else if(frame>=e.Clip.Frames)continue;
-    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*e.Left*mixGain;output[i*2+1]+=sample.Right*e.Right*mixGain;active=true;
+    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*left;output[i*2+1]+=sample.Right*right;active=true;
    }
    if(active){contributing.Add(e.Id);if(e.Pitch!=1||plan.PlaybackRate!=1||e.Clip.Rate!=plan.OutputSampleRate)resampling.Add(new(e.Id,"linear_resampling_approximation"));}
   }

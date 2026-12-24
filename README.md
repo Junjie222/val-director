@@ -69,13 +69,13 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
 - **Moment effects.** Optional authored effects tied to recorded kills and deaths, such as colour waves and flower blooms.
 - **Time.** Speed ramps from 0.01× to 4× for slow motion, and frozen moments that hold the replay still while the camera orbits.
 - **Rendering.** A fast OpenGL raster preview, and a GPU path tracer with adaptive sampling and denoising for final frames, also live in the viewport.
-- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264 out of the box; H.265 10-bit with FFmpeg) and QuickTime ProRes (with FFmpeg), with an attached audio file, and game sound only where a prepared replay already has it; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
+- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264 out of the box; H.265 10-bit with FFmpeg) and QuickTime ProRes (with FFmpeg), with an attached audio file, and the gun and footstep sounds of the match once they are prepared; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
 
 ## What you need
 
 - Windows 10 or 11, 64-bit.
 - A graphics card and driver with OpenGL 4.6. Path tracing also needs `GL_ARB_bindless_texture`; without it the Studio still opens and renders in the faster raster mode, and the start screen says so.
-- Your own VALORANT installation. Maps are read from its files while the game is closed.
+- Your own VALORANT installation. Maps, agents, guns, skins, ability effects and sounds are read from its files while the game is closed.
 - Your own replay, a `.vrf` file saved by the game.
 - 16 GB of memory is what development uses. Preparing a map needs 15 GB of free disk space and can take hours.
 
@@ -86,29 +86,28 @@ No game files, maps, agents, sounds or replays are included in this repository o
 1. Get a build. There is no download yet, so [build it from source](#building). A plain build has no map tools and no replay tools; [CONTRIBUTING.md](CONTRIBUTING.md#pre-alpha-candidate-builds) shows how to add them. Steps 4 and 5 need them.
 2. Open `Start Valorant Director.cmd`. If Microsoft's .NET 10 Desktop Runtime is missing, it offers to download and install it.
 3. Look at **Setup** on the start screen. It lists what is ready and what is missing on your PC.
-4. Close VALORANT, choose **Prepare map** and pick the map your replay was played on.
-5. Go back to the start screen. Replays in the game's `Demos` folder appear there by themselves, and **Browse demo** opens one from anywhere else. Each replay shows whether it is ready or what it still needs.
+4. Choose your replay. Replays in the game's `Demos` folder appear on the start screen by themselves, and **Browse demo** opens one from anywhere else. Director reads the match and shows what it still needs.
+5. Close VALORANT and choose **Prepare this match**. It lists the map, the agents and guns, the skins, the abilities and the sounds this PC still lacks, and makes them from your installation. You can pause it and go on later.
 
-On a new PC a replay stops at the last step with "Agent assets needed". [What does not work yet](#what-does-not-work-yet) explains why.
+A match opens once the agents and guns are made. Without its map it plays on a flat stand-in. In the Studio, **What this match shows** marks every part as exact, best guess or missing.
 
 ## Maps
 
-**Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
+**Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split, Summit and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
 
 ## Status
 
 | | |
 |---|---|
 | **Works today** | The Studio, campaths, free and player cameras, scene and look settings, raster preview, path tracing, every export format above. |
-| **Partial** | Animation phases, some visual states and effect placements are inferred rather than recorded. Cosmetics and several agents' ability effects are still tied to the development replays and are skipped on other replays. |
-| **In progress** | Replay preparation: the tools that turn your install and your replays into the data the Studio opens. Maps can be prepared from the start screen; agents, weapons and animations cannot yet. |
+| **Partial** | Animation phases, some visual states and effect placements are inferred rather than recorded. Some moving glows of skins and some ability objects are left out; **What this match shows** names them. |
+| **In progress** | Replay preparation: the tools that turn your install and your replays into the data the Studio opens. They run from the start screen and are tested with patch 13.11. |
 
 ### What does not work yet
 
-- Agent bodies, first-person arms, weapons and animations have no preparation in the app. The command-line tools in `tools/agentkit`, `tools/animkit` and `tools/povkit` cover parts of it. Until this is done, a replay on a new PC does not open in the Studio.
 - Replays are read up to patch 13.11. After a game update, replays from the new patch stay unsupported until the decoder is updated. Not every older patch has been tried with a whole match.
-- Only matches with ten players can be prepared. Deathmatch and custom games with fewer players cannot.
-- Game sound is not produced from your replay.
+- Matches with more than ten players and deathmatch cannot be prepared.
+- Shots, reloads, drawn guns and footsteps get the sounds of the default guns and agents, made on your PC. Skins, abilities, voices and the announcer have none, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
 - Player names are not read. Players are shown by agent.
 

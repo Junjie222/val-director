@@ -14,9 +14,10 @@ namespace ValorantMvm;
 // ColorArgb is drawn as the team colour. IsRecording (optional) puts a POV badge on the recording player. AgentInferred / TeamInferred
 // (optional, default inferred) say whether the label's agent and team are recorded; Codename is the recorded agent codename. A player whose
 // label is the bare codename (no display name known) is CodenameOnly. Labels that carry TimelineInk.InferredFlag keep it as a flag.
-sealed record TimelineRound(int Number,long StartMs,long EndMs);
+sealed record TimelineRound(int Number,long StartMs,long EndMs)
+{public uint WinnerArgb {get;init;} public string Score {get;init;}="";public IReadOnlyList<string> Facts {get;init;}=[];}
 sealed record TimelinePlayer(string Label,uint ColorArgb,char Team,int Kills,int Deaths,IReadOnlyList<(long Start,long End)> Alive,bool IsRecording=false,bool AgentInferred=true,bool TeamInferred=true,string Codename="")
-{public bool IsSceneActor {get;init;} public bool CodenameOnly=>!AgentInferred&&Codename.Length>0&&TimelineInk.Agent(Label)==Codename;}
+{public bool IsSceneActor {get;init;} public string TeamName {get;init;}="";public bool CodenameOnly=>!AgentInferred&&Codename.Length>0&&TimelineInk.Agent(Label)==Codename;}
 sealed record TimelineMarker(long TimeMs,int Player,int OtherPlayer,MatchEventKind Kind,string Label);
 sealed record TimelineBand(long StartMs,long EndMs,PovKind Kind);
 // A highlight label for the Moments lane (MatchMoments via TimelineFeed.Moments). Id is the caller's moment id; Priority decides which label
@@ -43,17 +44,17 @@ static class TimelineInk
  public static string Tag(string label){var i=label.LastIndexOf('#');if(i<0)return "";var j=i+1;while(j<label.Length&&char.IsDigit(label[j]))j++;return j>i+1?label[i..j]:"";}
  public static string Clock(long ms,bool millis=true){var neg=ms<0;ms=Math.Abs(ms);var s=millis?string.Create(Inv,$"{ms/60000}:{ms/1000%60:00}.{ms%1000:000}"):string.Create(Inv,$"{ms/60000}:{ms/1000%60:00}");return neg?"-"+s:s;}
  public static string Sec(long ms)=>(ms/1000d).ToString("0.000",Inv)+" s";
- // Team A first, then everyone else; stable inside a team.
- public static int[] TeamOrder(IReadOnlyList<TimelinePlayer> players)=>[..Enumerable.Range(0,players.Count).OrderBy(i=>players[i].Team=='A'?0:1)];
+ // Team A first, then team B, then players without a known team; stable inside a team.
+ public static int[] TeamOrder(IReadOnlyList<TimelinePlayer> players)=>[..Enumerable.Range(0,players.Count).OrderBy(i=>players[i].Team switch{'A'=>0,'B'=>1,_=>2})];
  // recorded vs inferred, for hover text: agent display names come from codename knowledge, teams are not recorded, names never decoded
  public const string InferredFlag="[agent names inferred]";
  public static (string Text,bool Inferred) SplitFlag(string label){var i=label.IndexOf(InferredFlag,StringComparison.Ordinal);return i<0?(label,false):((label[..i]+label[(i+InferredFlag.Length)..]).Trim(),true);}
  public static string AgentNote(TimelinePlayer p){var a=Agent(p.Label);return p.CodenameOnly?$"{a}: recorded agent codename; display name unknown offline":p.AgentInferred?(p.Codename.Length>0&&p.Codename!=a?$"{a}: display name inferred from agent codename {p.Codename}":$"{a}: agent name inferred"):$"{a}: agent name recorded";}
- public static string TeamNote(TimelinePlayer p)=>!MatchTeams.Known(p.Team)?"Team not decoded":p.TeamInferred?$"Team {p.Team}: inferred, not recorded":$"Team {p.Team}: recorded";
+ public static string TeamNote(TimelinePlayer p)=>!MatchTeams.Known(p.Team)?"Team unknown":$"Team {(p.TeamName.Length>0?p.TeamName:p.Team)}: {(p.TeamInferred?"inferred, not recorded":"recorded")}";
  public static string? Basis(IEnumerable<TimelinePlayer> who,bool labelInferred=false)
  {
   var list=who.ToList();var agent=labelInferred||list.Any(p=>p.AgentInferred);var team=list.Any(p=>p.TeamInferred);var parts=new List<string>();
-  if(agent||team)parts.Add(agent&&team?"Agent names and teams inferred":agent?"Agent names inferred":"Teams inferred");if(list.Any(p=>!MatchTeams.Known(p.Team)))parts.Add("Teams not decoded");
+  if(agent||team)parts.Add(agent&&team?"Agent names and teams inferred":agent?"Agent names inferred":"Teams inferred");if(list.Any(p=>!MatchTeams.Known(p.Team)))parts.Add("Teams unknown");
   parts.AddRange(list.Where(p=>p.CodenameOnly).Select(p=>$"{Agent(p.Label)} = codename, display name unknown").Distinct());return parts.Count==0?null:string.Join(" · ",parts);
  }
  public static StreamGeometry Poly(params Point[] points){var g=new StreamGeometry();using(var ctx=g.Open()){ctx.BeginFigure(points[0],true,true);for(var i=1;i<points.Length;i++)ctx.LineTo(points[i],true,false);}g.Freeze();return g;}
@@ -467,12 +468,16 @@ sealed partial class SequencerTimeline : FrameworkElement
   foreach(var r in rounds)
   {
    var x0=X(r.StartMs);var x1=X(r.EndMs);if(x1<HeaderWidth||x0>w)continue;dc.DrawRoundedRectangle(r.Number%2==1?RoundOdd:RoundEven,RoundPen,new Rect(x0,y,Math.Max(1,x1-x0),hh),2,2);
+   if(r.WinnerArgb!=0)dc.DrawRectangle(B(r.WinnerArgb),null,new Rect(x0+1,y+hh-3,Math.Max(1,x1-x0-2),2.5));
    var t=T($"R{r.Number}",10.5,Text,true);var lx=Math.Max(x0,HeaderWidth)+5;if(lx+t.Width+3<x1)Mid(dc,t,lx,y+hh/2);
+   if(r.Score.Length>0){var s=T(r.Score,10,Label);lx+=t.Width+6;if(lx+s.Width+3<x1)Mid(dc,s,lx,y+hh/2);}
   }
   foreach(var m in spikes){var x=X(m.TimeMs);if(x<HeaderWidth-8||x>w+8)continue;if(m.Kind==MatchEventKind.SpikePlant)Spike(dc,x,row.Top+row.Height/2,1);else DefuseMark(dc,x,row.Top+row.Height/2,1);}
  }
  int Emphasis(in KillMark k)=>selectedPlayer<0?0:k.Killer==selectedPlayer?1:k.Victim==selectedPlayer?2:0;
- string SelectedLabel(in KillMark k)=>Emphasis(k)==1?$"Kill: {Short(k.Victim)}":$"Death: {Short(k.Killer)}";
+ // A recorded death whose killer is not known (a fall, the spike, no matching hit).
+ static bool Alone(TimelineMarker m)=>m.Kind==MatchEventKind.Death&&m.OtherPlayer<0;
+ string SelectedLabel(in KillMark k)=>Emphasis(k)==1?$"Kill: {Short(k.Victim)}":Alone(k.Marker)?"Death: unknown":$"Death: {Short(k.Killer)}";
  void DrawKills(DrawingContext dc,Row row,double w)
  {
   var top=row.Top;var visible=kills.Where(k=>Emphasis(k)!=0&&X(k.Marker.TimeMs)>=HeaderWidth-4&&X(k.Marker.TimeMs)<=w+4).ToArray();
@@ -653,11 +658,12 @@ sealed partial class SequencerTimeline : FrameworkElement
  (int Killer,int Victim) Pair(TimelineMarker m)=>m.Kind==MatchEventKind.Death?(m.OtherPlayer,m.Player):(m.Player,m.OtherPlayer);
  string Head(TimelineMarker m)=>m.Kind switch
  {
+  MatchEventKind.Death when Alone(m)=>$"{PlayerName(m.Player)} died · killer unknown",
   MatchEventKind.Kill or MatchEventKind.Death=>$"{PlayerName(Pair(m).Killer)}  ›  {PlayerName(Pair(m).Victim)}",
   MatchEventKind.SpikePlant=>m.Player>=0?$"Spike planted · {PlayerName(m.Player)}":"Spike planted",MatchEventKind.SpikeDefuse=>m.Player>=0?$"Spike defused · {PlayerName(m.Player)}":"Spike defused",
   MatchEventKind.Ultimate=>$"Ultimate · {PlayerName(m.Player)}",_=>m.Kind.ToString()
  };
- string SelectedHead(TimelineMarker m){var (killer,victim)=Pair(m);return killer==selectedPlayer?$"{Short(selectedPlayer)} killed {PlayerName(victim)}":$"{Short(selectedPlayer)} died to {PlayerName(killer)}";}
+ string SelectedHead(TimelineMarker m){var (killer,victim)=Pair(m);return killer==selectedPlayer?$"{Short(selectedPlayer)} killed {PlayerName(victim)}":Alone(m)?$"{Short(selectedPlayer)} died · killer unknown":$"{Short(selectedPlayer)} died to {PlayerName(killer)}";}
  string When(long ms)=>$"{TimelineInk.Clock(ms)}  ·  {TimelineInk.Sec(ms)}{RoundSuffix(ms)}";
  IEnumerable<TimelinePlayer> Involved(TimelineMarker m)=>new[]{m.Player,m.OtherPlayer}.Where(i=>i>=0&&i<players.Count).Distinct().Select(i=>players[i]);
  string Detail(TimelineMarker m)=>TimelineInk.SplitFlag(m.Label).Text;
@@ -676,9 +682,9 @@ sealed partial class SequencerTimeline : FrameworkElement
   if(p.X<HeaderWidth)return row.Kind switch
   {
    Lane.Moments=>[..new[]{"Moments",$"{moments.Length} highlights from the recorded kills, ultimates and spike events","Multi-kills, first bloods, clutches (derived), ult + kill (derived), headshot streaks, plants and defuses",selectedPlayer>=0?"Dimmed: other players' moments":"","Click a label to jump 2 s before it"}.Where(x=>x.Length>0)],
-   Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused"],
+   Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused",..(rounds.Any(r=>r.WinnerArgb!=0)?new[]{"Bar colour: team that won the round"}:[])],
    Lane.Kills=>[SelectedHeaderForChecks,"Only this player's kills and deaths","Teal: kill · red: death",..(selectedPlayer>=0&&selectedPlayer<players.Count&&TimelineInk.Basis([players[selectedPlayer]]) is { } basis?new[]{basis,"Person names are not decoded"}:[])],
-   Lane.MatchEvents=>["Match events",$"All {kills.Length} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
+   Lane.MatchEvents=>["Match events",$"All {kills.Count(k=>k.Marker.Kind==MatchEventKind.Kill)} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
    Lane.Player=>[players[row.Player].Label,$"{players[row.Player].Kills} kills · {players[row.Player].Deaths} deaths (whole match)",TimelineInk.AgentNote(players[row.Player]),TimelineInk.TeamNote(players[row.Player]),"Person names are not decoded","Click to select this player"],
    Lane.Coverage=>[coverageLabel??"","Solid: POV + weapon (first-person weapon rebuilt)","Hatched: POV camera only (weapon not rebuilt)","Empty: no POV (dead / between rounds)",PovBasis],
    Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Click a key to select it · double-click to go to it · drag to retime · right-click for options"],
@@ -712,7 +718,7 @@ sealed partial class SequencerTimeline : FrameworkElement
     if(near.Count==1){var m=near[0];return [..new[]{EventHead(m),Detail(m),When(m.TimeMs),Basis(near),"Click to jump here"}.Where(s=>s.Length>0)];}
     if(near.Count>1)return [..new[]{$"{near.Count} events here · zoom in to separate"}.Concat(near.Take(5).Select(m=>$"{TimelineInk.Clock(m.TimeMs)}  {EventHead(m)}{(Detail(m).Length>0?" ("+Detail(m)+")":"")}")).Concat(near.Count>5?[$"+{near.Count-5} more"]:[]).Append(Basis(near)).Where(s=>s.Length>0)];
     var ms=Ms(p.X);
-    if(row.Kind==Lane.Rounds&&rounds.FirstOrDefault(r=>r.StartMs<=ms&&ms<=r.EndMs) is { } round)return [$"Round {round.Number}",$"{TimelineInk.Clock(round.StartMs)} – {TimelineInk.Clock(round.EndMs)}  ({TimelineInk.Clock(round.EndMs-round.StartMs,false)})","Double-click to fit this round"];
+    if(row.Kind==Lane.Rounds&&rounds.FirstOrDefault(r=>r.StartMs<=ms&&ms<=r.EndMs) is { } round)return [$"Round {round.Number}",$"{TimelineInk.Clock(round.StartMs)} – {TimelineInk.Clock(round.EndMs)}  ({TimelineInk.Clock(round.EndMs-round.StartMs,false)})",..round.Facts,"Double-click to fit this round"];
     if(row.Kind==Lane.Player){var a=players[row.Player].Alive.FirstOrDefault(a=>a.Start<=ms&&ms<=a.End);if(a.End>a.Start)return [..new[]{players[row.Player].Label,$"Alive {TimelineInk.Clock(a.Start)} – {TimelineInk.Clock(a.End)}",TimelineInk.Basis([players[row.Player]])??""}.Where(s=>s.Length>0)];}
     return null;
    }

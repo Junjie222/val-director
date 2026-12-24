@@ -245,6 +245,9 @@ def package(args):
     stages = [('lighting', 'mapkit-lighting-layers/1', 'mapkit-lighting-verification/1'),
               (args.env_tag, 'mapkit-env-layers/1', 'mapkit-env-verification/1'),
               (args.materials_tag, 'mapkit-material-layers/1', 'mapkit-materials-verification/1')]
+    # Made by newer map tools; a pass without them still gives a complete map.
+    if (source / 'objects' / 'verification.json').exists():
+        stages.append(('objects', 'mapkit-object-layers/1', 'mapkit-objects-verification/1'))
     for tag, schema, report_schema in stages:
         additions = validate_handoff(inputs, tag, schema, report_schema, map_path, scene_sha, copied)
         need(not set(layers).intersection(additions), f'{tag} duplicates another stage layer')

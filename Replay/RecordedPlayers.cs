@@ -20,6 +20,9 @@ sealed partial class RecordedPlayers
  internal sealed record AbilityAttachmentContext(int Player,long TimeMs,string Agent,int CharacterGuid,Func<string,Matrix4x4?> BodyBone);
  internal static Func<AbilityAttachmentContext,IReadOnlyList<Part>>? AbilityPartsSelector;
  internal static Func<AbilityAttachmentContext,bool>? AbilityReplacesWeaponSelector;
+ // Clips of this library laid over a recorded player's locomotion while it holds the spike, the defuser or a totem (SpikePresentation).
+ internal readonly record struct HeldLayer(string Clip,double Seconds,double Weight,bool Upper,bool Loop);
+ internal static Func<int,long,IReadOnlyList<HeldLayer>>? HeldPoseSelector;
  sealed record Clip(string Name,int Offset,int Frames,float Length,float Rate,string Keyed,bool Additive,string AdditiveType,int Reference,int ReferenceFrame,string Unsafe);
   internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity)
   {
@@ -70,7 +73,7 @@ sealed partial class RecordedPlayers
  internal RecordedPlayers(string root,MatchData source)
  {
    var replay=ReplayPacks.Active;
-   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
+   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Deaths.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
    var manifestPath=Path.Combine(root,"players-manifest.json");
    // A copy without bodies of its own takes everything from what was prepared on this PC: the agents as packs, the clips from PreparedCharacters.
    var hasBundled=File.Exists(manifestPath);
@@ -112,7 +115,7 @@ sealed partial class RecordedPlayers
   void AddBody(string directory,JsonElement entry)
   {
    var code=entry.GetProperty("code").GetString()!;
-   rigs.Add(code,ReadRig(code,Pin(directory,entry.GetProperty("rig")),Pin(directory,entry.GetProperty("appearance")),Pin(directory,entry.GetProperty("skeleton")),textureShare));
+   bodyRoots[code]=directory;rigs.Add(code,ReadRig(code,Pin(directory,entry.GetProperty("rig")),Pin(directory,entry.GetProperty("appearance")),Pin(directory,entry.GetProperty("skeleton")),textureShare));
   }
   if(replay.AgentSelection is { } prepared)
   {
@@ -388,7 +391,7 @@ sealed partial class RecordedPlayers
    var native=nativeDeaths.AtDeath(death.Victim,death.TimeMs);
    if(native is {MontageGuid:>0,MontageObjectPath:{ } path}&&deathMontages.TryGetValue(path,out var montage)&&montage.Segments.All(s=>clips.ContainsKey(s.Sequence)))return(montage.Segments[0].Sequence,montage,"recorded native montage / "+montage.BlendEvidence+"; "+montage.At(0).TailPolicy,native.FatalRpcTimeMs);
    if(native is null&&NativeVfxScene.RecordedDeathAnimation(death.Victim,death.TimeMs) is { } recorded&&clips.ContainsKey(recorded))return(recorded,null,"recorded native VFX montage name / inferred 110 ms blend; held tail without native physics",death.TimeMs);
-  var side="Front";if(match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
+  var side="Front";if(death.Killer>=0&&match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
   {var v=killer.NativeRootCm-victim.NativeRootCm;var radians=victim.ViewYawDeg*Math.PI/180;var forward=v.X*Math.Cos(radians)-v.Y*Math.Sin(radians);var right=-v.X*Math.Sin(radians)-v.Y*Math.Cos(radians);side=Math.Abs(forward)>=Math.Abs(right)?forward>=0?"Front":"Back":right>=0?"Right":"Left";}
    var name=$"TP_Core_Death_{(death.Headshot?"Head":"Body")}_{side}_SM";return(clips.ContainsKey(name)?name:"TP_Core_Death_BodyN_Small",null,native is null?"inferred fallback: no recorded native death montage":"inferred fallback: recorded montage unavailable "+(native.MontageObjectPath??"GUID "+native.MontageGuid),death.TimeMs);
  }
@@ -416,6 +419,8 @@ sealed partial class RecordedPlayers
   if(air=="Landing")Add(pose,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_JumpLandAdd":"TP_Core_JumpLandAdd_UB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false);
   var action=ActionAt(state);var actionWeight=action is null?0:ActionWeight(action,state.TimeMs);if(action is not null)Replace(pose,action.Clip,(state.TimeMs-action.Start)/1000f,actionWeight,true,false);
   if(state.Actor is { } performer&&AuthoredPlay(state,performer) is { } play)ApplyPreset(pose,play,1-move);
+  if(state.Actor is null&&state.Weapon.Length==0&&HeldPoseSelector?.Invoke(state.Player,state.TimeMs) is {Count:>0} held)foreach(var layer in held)if(clips.GetValueOrDefault(layer.Clip) is { } laid)
+  {if(laid.Additive)Add(pose,laid,(float)layer.Seconds,(float)layer.Weight,layer.Loop);else Replace(pose,laid,(float)layer.Seconds,(float)layer.Weight,layer.Upper,layer.Loop);}
   var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;
   if(ads>0&&clips.GetValueOrDefault(prefix+(pitch>=0?"AltAimN_UB":"AltAimS_UB")) is { } sighted)
   {

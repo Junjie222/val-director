@@ -1,6 +1,7 @@
 using Replay.Encoding.Archives;
 using Replay.Models.Descriptors;
 using Replay.Models.Diagnostics;
+using Replay.Models.Net;
 using Replay.Unreal.Parsing;
 using Replay.Valorant.Descriptors;
 
@@ -199,7 +200,7 @@ internal sealed class AresRoundResultsDecoder : IFieldDecoder
             message);
 }
 
-internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder
+internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder, IExportGroupAwareFieldDecoder
 {
     private readonly AresRoundResultHandles _handles;
     private readonly AresRoundResultsDecoder _decoder;
@@ -209,6 +210,11 @@ internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder
         _handles = handles;
         _decoder = new AresRoundResultsDecoder(handles);
     }
+
+    public IFieldDecoder ResolveForGroup(NetFieldExportGroup group, uint handle) =>
+        AresRoundResultHandles.FromFieldTable(group, handle) is { } handles && handles != _handles
+            ? new CompatibleAresRoundResultsDecoder(handles)
+            : this;
 
     public DecodedFieldValue Decode(ref FieldDecodeContext context, FBitArchive archive)
     {
@@ -257,6 +263,29 @@ internal readonly record struct AresRoundResultHandles(
     public static AresRoundResultHandles Release1305 { get; } = new("13.05", 82, 83, 84, 85);
     public static AresRoundResultHandles Release1309 { get; } =
         new("13.09", 83, 84, 91, 92, WinningTeamMode: 82, TeamResults: 85);
+
+    // The struct is flattened behind its array in the field table. The span only has to end before unrelated fields.
+    private const uint StructSpan = 24;
+
+    /// <summary>
+    /// The handles this replay itself gives the struct members, so a patch that moves them still reads. A member the
+    /// replay never sent has no name in the table and gets no handle. Null when no member is named.
+    /// </summary>
+    public static AresRoundResultHandles? FromFieldTable(NetFieldExportGroup group, uint roundResults)
+    {
+        uint? Handle(string name)
+        {
+            for (var i = roundResults + 1; i <= roundResults + StructSpan && i < group.NetFieldExportsLength; i++)
+                if (group.NetFieldExports[i]?.Name == name) return i;
+            return null;
+        }
+
+        const uint None = uint.MaxValue - 1;
+        return Handle("WinningTeam") is null && Handle("RoundResult") is null
+            ? null
+            : new("replay field table", Handle("WinningTeam") ?? None, Handle("WinningTeamRole") ?? None, Handle("RoundResult") ?? None,
+                Handle("EliminatedTeams") ?? None, Handle("WinningTeamMode"), Handle("TeamResults"));
+    }
 }
 
 internal sealed class UnsupportedRoundResultsLayoutException(uint handle)

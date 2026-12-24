@@ -50,6 +50,8 @@ internal static class GeneralPovWeapon
   if(equipment is null)return null;var end=equipment.IndexOf(" (",StringComparison.Ordinal);if(end>=0)equipment=equipment[..end];
   var code=EquipmentClass(equipment);return restoredGunsOff&&code is "HMG" or "DoubleSniper" or "AutoPistol" or "Vector" or "PumpShotgun" or "AutoShotgun"?null:code;
  }
+ // This app's spelling of a gun code in a prepared set, which older sets take from the game's folder names (Doublesniper = DoubleSniper).
+ internal static string SetCode(string code)=>EquipmentClass(code) is { } own&&own.Equals(code,StringComparison.OrdinalIgnoreCase)?own:code;
  static string? EquipmentClass(string equipment)
  {
   return equipment switch
@@ -66,7 +68,7 @@ internal static class GeneralPovWeapon
   };
  }
  // A gun this app does not know (a newer patch) is drawn as the default gun of its recorded class folder; its recorded name stays as it is.
- static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> standInGuns=new(StringComparer.Ordinal);
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> standInGuns=new(StringComparer.Ordinal);internal static IReadOnlyDictionary<string,string> StandInGuns=>standInGuns;
  internal static void RegisterGun(string name,string classPath)
  {
   const string guns="/Game/Equippables/Guns/";if(!classPath.StartsWith(guns,StringComparison.Ordinal)||name.Length==0||EquipmentClass(name) is not null)return;

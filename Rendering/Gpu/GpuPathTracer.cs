@@ -760,7 +760,8 @@ sealed partial class GpuWorldRenderer
   #version 460
   layout(local_size_x=8,local_size_y=8) in;
   layout(rgba32f,binding=0) uniform readonly image2D uAccum;layout(rgba32f,binding=1) uniform readonly image2D uAccumBg;layout(rgba32f,binding=6) uniform readonly image2D uPrimaryAdditive;layout(rgba8,binding=2) uniform writeonly image2D uOut;
-  layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;
+  layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;layout(rgba32f,binding=3) uniform readonly image2D uAux;
+  NEARSIGHT
   uniform sampler2D uHdr;uniform float uBloom,uMaxLod,uSamples,uExposure;
   uniform ivec2 uSize;uniform vec3 uBackground,uBackgroundLinear;uniform int uAtmSkyBg;
   TONEMAP
@@ -774,17 +775,19 @@ sealed partial class GpuWorldRenderer
     bloom*=0.675*uBloom;}
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;
    vec3 bgLin=bgLinear(px,imageLoad(uAccumBg,px).x);vec3 bgOut=(uAtmSkyBg!=0?atmEncode(bgLin):uBackground)+(acesTonemap(bgLin+additive+bloom)-acesTonemap(bgLin));
-   vec3 o=f>=1.0?bgOut:mix(acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
+   vec3 o=f>=1.0?bgOut:mix(acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,f));imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
   """;
+ // Recorded nearsight by the mean distance of the pixel's camera rays; sky counts as out of sight.
+ const string NearShareGlsl=NearsightGlsl+"  float nearShare(ivec2 px,float samples,float f){float hits=samples*(1.0-f);return mix(hits<0.5?uNear.z:nearsight(imageLoad(uAux,px).a/hits),uNear.z,f);}\n";
  // The 16-bit display resolve: the same tonemap/background mix stored as RGBA16 (not BGRA8). uStraight writes the straight foreground
  // with sky coverage as alpha; over the flat background it reproduces the opaque frame (mix(fg,bg,f)).
  static string Resolve16Source(string tonemap)
  {
-  const string store="vec3 o=f>=1.0?bgOut:mix(acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}";
+  const string store="vec3 o=f>=1.0?bgOut:mix(acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,f));imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}";
   const string image="layout(rgba8,binding=2) uniform writeonly image2D uOut;";
   if(!ResolveShader.Contains(store)||!ResolveShader.Contains(image))throw new InvalidOperationException("Resolve shader markers not found.");
-  return ResolveShader.Replace("TONEMAP",tonemap).Replace(image,"layout(rgba16,binding=2) uniform writeonly image2D uOut;uniform bool uStraight;")
-   .Replace(store,"vec3 fg=acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom);vec3 o=f>=1.0?bgOut:mix(fg,bgOut,f);imageStore(uOut,px,uStraight?(f>=1.0?vec4(bgOut,0.0):vec4(fg,1.0-f)):vec4(o,1.0));}");
+  return ResolveShader.Replace("TONEMAP",tonemap).Replace("NEARSIGHT",NearShareGlsl).Replace(image,"layout(rgba16,binding=2) uniform writeonly image2D uOut;uniform bool uStraight;")
+   .Replace(store,"vec3 fg=acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom);vec3 o=f>=1.0?bgOut:mix(fg,bgOut,f);if(uNear.z>0.0){o=mix(o,uNearColour,nearShare(px,pixelSamples,f));if(f<1.0)fg=mix(fg,uNearColour,nearShare(px,pixelSamples,0.0));}imageStore(uOut,px,uStraight?(f>=1.0?vec4(bgOut,0.0):vec4(fg,1.0-f)):vec4(o,1.0));}");
  }
  const string HdrShader="""
   #version 460
@@ -793,9 +796,10 @@ sealed partial class GpuWorldRenderer
   layout(rgba16f,binding=2) uniform writeonly image2D uHdr;
   layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;
   uniform ivec2 uSize;uniform float uSamples,uExposure;uniform bool uDenoised;uniform vec3 uBackgroundLinear;uniform int uAtmSkyBg;
+  NEARSIGHT
   void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(px.x>=uSize.x||px.y>=uSize.y)return;
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;float bgCount=imageLoad(uAccumBg,px).x;float hits=pixelSamples-bgCount;vec3 hdr=hits>0.0?(uDenoised?imageLoad(uDemod,px).rgb*imageLoad(uAux,px).rgb/hits:imageLoad(uAccum,px).rgb/hits):vec3(0.0);
-   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;vec3 bgLin=uAtmSkyBg!=0&&bgCount>0.0?vec3(imageLoad(uAccumBg,px).zw,imageLoad(uPrimaryAdditive,px).a)/bgCount:uBackgroundLinear;imageStore(uHdr,px,vec4(mix(hdr*uExposure,bgLin,f)+additive,f));}
+   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;vec3 bgLin=uAtmSkyBg!=0&&bgCount>0.0?vec3(imageLoad(uAccumBg,px).zw,imageLoad(uPrimaryAdditive,px).a)/bgCount:uBackgroundLinear;vec3 o=mix(hdr*uExposure,bgLin,f)+additive;if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,f));imageStore(uHdr,px,vec4(o,f));}
   """;
  const string PrepShader="""
   #version 460
@@ -925,7 +929,7 @@ sealed partial class GpuWorldRenderer
   // Raw string literals drop their common indentation, so the markers have none.
   var i0=FragmentShader.IndexOf("const mat3 ACES_INPUT",StringComparison.Ordinal);var i1=FragmentShader.IndexOf("// HQ lightmap decode",StringComparison.Ordinal);
   if(i0<0||i1<=i0||!ResolveShader.Contains("TONEMAP"))throw new InvalidOperationException("Tonemap source markers not found.");
-  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=-1;resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));traceTonemapSource=FragmentShader[i0..i1];
+  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader.Replace("NEARSIGHT",NearShareGlsl));atrousProgram=Program(AtrousShader);traceProgram=-1;resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]).Replace("NEARSIGHT",NearShareGlsl));traceTonemapSource=FragmentShader[i0..i1];
   TraceTriangles=sorted.Length/4;TraceBvhNodes=nodes.Length/8;TraceBuildMs=clock.Elapsed.TotalMilliseconds;
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Path tracer upload failed: "+error);
  }
@@ -1046,7 +1050,7 @@ sealed partial class GpuWorldRenderer
  public void SetTraceDynamics(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov,CompositionSettings? composition=null,int layers=-1)
  {
   using var effects=EffectSwitches.ForFrame(frame.TimeMs);
-  var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;ActorsFrom(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs);
+  var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;traceBlind=layers==-1?PlayerBlinds.View(frame):default;ActorsFrom(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs);
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var groups=new List<int>();bool Has(int g)=>(layers&(1<<g))!=0;void Tag(int g){while(groups.Count<parts.Count)groups.Add(g);}
   if(Has(LayerWorld)){parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));parts.AddRange(DroppedWeaponTraceParts(frame));}Tag(LayerWorld);
   if(Has(LayerEffects))parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));Tag(LayerEffects);
@@ -1209,7 +1213,7 @@ sealed partial class GpuWorldRenderer
  public TraceSettings LoadTraceSettings()
  {
   if(sourceTraceSettings is { } cached)return cached with{SunAngleDeg=TraceSunAngle()};
-  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException("Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException(RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
   var sunPath=sunLayer.Path;var skyPath=skyLayer.Path;
   if(ProjectSession.Hash(sunPath)!=sunLayer.Sha256||ProjectSession.Hash(skyPath)!=skyLayer.Sha256)throw new InvalidDataException("Recovered source lighting changed.");
   using var sun=JsonDocument.Parse(File.ReadAllText(sunPath));using var sky=JsonDocument.Parse(File.ReadAllText(skyPath));var sp=sun.RootElement.GetProperty("Properties");var kp=sky.RootElement.GetProperty("Properties");
@@ -1271,8 +1275,8 @@ sealed partial class GpuWorldRenderer
    if(TraceConverged)return true;
   // A fixed render has no dependency on the adaptive estimator/reduction programs.
   if(traceAdaptiveSampling&&traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
-  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
-  var inRealm=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
+  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
+  var inRealm=RealmLit(frame);traceInRealm=inRealm;
   var atmosphere=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   var shaft=inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*lens.ShaftAmount*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1));var dust=inRealm?0f:(float)lens.DustAmount;
   var relight=lens.CustomLighting&&!inRealm&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
@@ -1453,6 +1457,8 @@ sealed partial class GpuWorldRenderer
   var whiteWorld=composition?.WhiteWorldAmount??traceWhiteWorldAmount;
   var bgLin=new[]{191f/255,203f/255,208f/255}.Select(c=>WhiteWorldBackground((float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4)),whiteWorld)).ToArray();
   GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);
+  // Scene-linear frames leave here, so they take the nearsight in this pass; display frames take it after the tonemap.
+  NearsightUniforms(hdrProgram,depth==FrameDepth.SceneLinear?traceBlind:default,true);
   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
   GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
@@ -1481,6 +1487,7 @@ sealed partial class GpuWorldRenderer
   GL.ActiveTexture(TextureUnit.Texture7);GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uHdr"),7);GL.Uniform1(U("uBloom"),(float)bloom);GL.Uniform1(U("uMaxLod"),(float)(hdrLevels-1));GL.Uniform3(U("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);
   GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),WhiteWorldBackground(191f/255,whiteWorld),WhiteWorldBackground(203f/255,whiteWorld),WhiteWorldBackground(208f/255,whiteWorld));GL.Uniform1(U("uAtmSkyBg"),traceAtmosphereSky?1:0);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
   if(deep)GL.Uniform1(U("uStraight"),transparentSky?1:0);
+  NearsightUniforms(resolver,traceBlind,false);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);
   GL.BindImageTexture(2,deep?out16Tex:outTex,0,false,0,TextureAccess.WriteOnly,deep?SizedInternalFormat.Rgba16:SizedInternalFormat.Rgba8);
   GL.DispatchCompute((traceW+7)/8,(traceH+7)/8,1);GL.MemoryBarrier(MemoryBarrierFlags.TextureUpdateBarrierBit|MemoryBarrierFlags.ShaderImageAccessBarrierBit);
   RequireTraceCommand("display resolve");

@@ -69,7 +69,7 @@ static class MultiReplayVerification
    }
    var cosmetics=CosmeticData.LoadBundled();Check(cosmetics.AssetTupleCount==52&&cosmetics.WeaponCount==170&&cosmetics.CharacterGuids.SequenceEqual(m.Players.Select(p=>p.CharacterGuid))&&cosmetics.DurationMs==608669,"Corrode cosmetics: 52 tuples, 170 weapons, roster in MatchData order");
    var states=RecordedWeaponState.LoadBundled();var equipped=Enumerable.Range(0,10).Count(p=>states.At(p,60000) is not null);Check(RecordedWeaponState.Available&&equipped>0,"Corrode weapon state answers for equipped players");
-   Check(!RecordedInspections.Available&&!RecordedMovementState.Available&&!NativeMuzzleProfiles.Available&&!NativeMuzzlePresentation.Available,"Fail-soft: Corrode inspections, movement modes and native muzzle profiles are off (not regenerated)");
+   Check(!RecordedInspections.Available&&!RecordedMovementState.Available&&NativeMuzzleProfiles.Available==NativeMuzzlePresentation.Available&&corrode.Muzzle is null,"Fail-soft: Corrode inspections and movement modes are off; its muzzle flashes come from the gun data, or stay plain without it");
    Refused(()=>RecordedInspections.LoadBundled(),"An absent layer refuses with its pack reason",corrode.AbsentReason("inspections"));
    Check(corrode.Absent.ContainsKey("first_person_clip")&&!corrode.HasFirstPersonClip,"No owned first-person clip for Corrode (stated in its pack)");
    var players=RecordedPlayers.LoadBundled();Check(players.AgentCount==13,"Body rigs follow the roster: 8 bundled agents plus 5 from the agent pack");

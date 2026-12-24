@@ -22,12 +22,14 @@ public sealed class RecordedWeaponState
  sealed record Ammo(long Time,string Role,int Value);
  sealed record Weapon(long SpawnMs,long CloseMs,State[] Main,State[] ZoomStates,Zoom[] Projection,Reload[] Reloads,Ammo[] Ammo,string? ClassPath);
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly RecordedInspections? inspections;readonly long durationMs;
+ // Whether this replay's data holds the native zoom lens. Without it the zoom state edges say when a player aims (RecordedAim).
+ public bool HasProjection{get;}
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-weapon-state");
  // Per replay (ReplayPack.WeaponState); a replay without the layer has no recorded weapon state (fail-soft).
  public static bool Available=>ReplayPacks.Active.WeaponState is { } layer&&File.Exists(layer.Path);
  static readonly ReplayCache<RecordedWeaponState> bundled=new();
  public static RecordedWeaponState LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.WeaponState??throw new InvalidDataException("This replay has no recorded weapon state: "+p.AbsentReason("weapon_state")),p));
- RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i,long duration){equipment=e;weapons=w;inspections=i;durationMs=duration;}
+ RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i,long duration){equipment=e;weapons=w;inspections=i;durationMs=duration;HasProjection=w.Values.Any(x=>x.Projection.Length>0);}
  static void Need(bool v,string m){if(!v)throw new InvalidDataException("Recorded weapon state is inconsistent: "+m);}
  static double? Number(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():null;
  static int? Integer(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetInt32():null;
@@ -37,7 +39,7 @@ public sealed class RecordedWeaponState
  // the pack holds that layer.
  internal static RecordedWeaponState Load(PackLayer layer,ReplayPack pack,string? pearlDirectory=null)
  {
-  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
+  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(128<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;var builtIn=pack.BuiltIn;var duration=builtIn?1016006:pack.DurationMs;
   Need(root.GetProperty("schema").GetString()=="mvm-recorded-weapon-state-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)&&root.GetProperty("duration_ms").GetInt64()==duration,"source identity");
   var ps=root.GetProperty("players").EnumerateArray().ToArray();var count=builtIn?10:pack.Counts.Players;Need(MatchTeams.CountValid(count)&&ps.Length==count,"players");var eq=new Equip[count][];
@@ -95,6 +97,9 @@ public sealed class RecordedWeaponState
   if(player<0||player>=equipment.Length)throw new ArgumentOutOfRangeException(nameof(player));
   return equipment[player].Where(e=>e.Actor!=0&&weapons.ContainsKey(e.Actor)).Select(e=>new EquipmentInterval(e.Actor,weapons[e.Actor].ClassPath,e.Start,e.End+1)).ToArray();
  }
+ internal IReadOnlyList<State> ZoomStates(int weaponGuid)=>weapons.TryGetValue(weaponGuid,out var w)?w.ZoomStates:[];
+ // Every reload of one weapon, whoever held it.
+ internal IReadOnlyList<Reload> Reloads(int weaponGuid)=>weapons.TryGetValue(weaponGuid,out var w)?w.Reloads:[];
  public long? InspectionInterruptionAt(int player,long startMs,long timeMs)
  {
   var current=At(player,timeMs);if(current is null||!weapons.TryGetValue(current.WeaponGuid,out var weapon))return null;

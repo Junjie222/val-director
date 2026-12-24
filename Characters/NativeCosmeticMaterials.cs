@@ -214,7 +214,7 @@ internal static partial class NativeCosmeticMaterials
   }
   return null;
  }
- static string? PinDescriptor(JsonElement descriptor,string directory)
+ internal static string? PinDescriptor(JsonElement descriptor,string directory)
  {
   if(!TextureDescriptor(descriptor))return null;
   var relative=descriptor.GetProperty("file").GetString();if(string.IsNullOrWhiteSpace(relative)||Path.IsPathRooted(relative))throw new InvalidDataException("Native material texture path is invalid.");
@@ -310,6 +310,17 @@ internal static partial class NativeCosmeticMaterials
   var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);image.Freeze();
   var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();return brush;
  }
+ // A lit surface cut out by the alpha of a picture that is already in memory (straight colour, as Texture makes it).
+ internal static Material Cutout(string name,byte[] bgra,int width,int height,float clip)
+ {
+  var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,bgra,width*4);image.Freeze();var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();
+  var material=new DiffuseMaterial(brush);material.Freeze();lock(bindings)bindings.Add(material,new(name,null,null,null,null,1,Math.Clamp(clip,.0001f,.9999f),false,Vector3.One,Vector3.Zero,1,"none","Cut out by its own mask.",default));return material;
+ }
+ // Smoke, flames and outlines around a gun: see-through light whose shape is only in its mask and noise pictures. One colour over the whole sheet would
+ // cover the gun with a solid blot, so such a part is left out and named as missing.
+ static bool ShapedByPictures(JsonElement m,Binding b)=>b.BlendMode>=2&&b.Unlit&&b.BaseColourFile is null&&
+  Child(m,"textures")is{ValueKind:JsonValueKind.Object}pictures&&pictures.EnumerateObject().Any()&&
+  Child(Child(m,"native_parameters"),"Scalars")is var s&&!Has(s,"Opacity",out _)&&!Has(s,"Glass Opacity Solo",out _);
  internal static Material? Create(JsonElement descriptor,string directory)
  {
   if(!Has(descriptor,"native_parameters",out _))return null;
@@ -319,7 +330,7 @@ internal static partial class NativeCosmeticMaterials
   if(Colour(colours,"LED Emissive Color")is{} led&&Number(Child(p,"Scalars"),"LED Emissive Base Intensity",0)is>0 and var power)
   {led=HeldGlow(led*power);brush=Solid(led/Math.Max(1,Math.Max(led.X,Math.Max(led.Y,led.Z))),1);emissive=true;binding=binding with{EmissionLinear=led,UniformGlow=true,BlendMode=0,BaseColourFile=null,Evidence=binding.Evidence+" Light strip in its own colour; best guess."};}
   else if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip,binding.Prepared);
-  else if(binding.BlendMode!=1&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
+  else if(binding.BlendMode!=1&&!ShapedByPictures(descriptor,binding)&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
   {brush=Solid(constant,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=constant,TintLinear=Vector3.One};}
   // Glowing parts and gems have no surface picture; what they are is told by the parameters they carry.
   else if(binding.AemFile is not null&&binding.GlowLinear!=Vector3.Zero)
@@ -361,6 +372,10 @@ internal static partial class NativeCosmeticMaterials
   Check("Missing masked graph stays explicitly unsupported",mask is null);
   var glass=Make("""{"name":"verification glass","native_parameters":{"BlendMode":2,"Colors":{"Glass Tint":{"R":0.9,"G":0.5,"B":0.27,"A":0}},"Scalars":{"Glass Opacity Solo":0.6}}}""");
   Check("Glass source tint and opacity retained",glass is not null&&TryGet(glass,out var g)&&g!.BlendMode==2&&g.Opacity==.6f&&g.ConstantBaseColourLinear==new Vector3(.9f,.5f,.27f));
+  string Smoke(string textures,string scalars)=>"{\"name\":\"verification smoke\",\"native_parameters\":{\"BlendMode\":2,\"Colors\":{\"BaseColor\":{\"R\":0.1,\"G\":2,\"B\":0.4}},\"Scalars\":{"+scalars+"},\"Properties\":{\"BasePropertyOverrides\":{\"ShadingModel\":\"EMaterialShadingModel::MSM_Unlit\"}}},\"textures\":{"+textures+"}}";
+  const string shape="\"Alpha\":{\"file\":\"must-not-be-read.png\",\"sha256\":\"invalid\"}";
+  Check("See-through light shaped by a mask is left out, not drawn as a solid blot",Make(Smoke(shape,""))is null);
+  Check("See-through light with an opacity of its own, or without pictures, stays",Make(Smoke(shape,"\"Opacity\":0.5"))is not null&&Make(Smoke("",""))is not null);
   var hdr=Make("""{"name":"verification unlit HDR","native_parameters":{"BlendMode":0,"Colors":{"Emissive Color":{"R":3,"G":2,"B":1}},"Scalars":{"Emissive Intensity":10},"Properties":{"BasePropertyOverrides":{"ShadingModel":"EMaterialShadingModel::MSM_Unlit"}}},"textures":{}}""");
   Check("HDR emission preserved as linear source values",hdr is EmissiveMaterial&&TryGet(hdr,out var h)&&h!.EmissionLinear==new Vector3(30,20,10));
   bool Near(Vector3 a,Vector3 b)=>(a-b).Length()<1e-3f*(1+b.Length());

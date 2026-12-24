@@ -14,4 +14,5 @@ public struct FieldBinding
     public Action<object, DecodedFieldValue, object?>? Assigner;
     public object? AssignerState;
     public string? DecodedMarker;
+    public bool Optional;
 }

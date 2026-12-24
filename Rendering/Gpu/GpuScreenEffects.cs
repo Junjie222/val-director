@@ -1,8 +1,8 @@
 using OpenTK.Graphics.OpenGL4;
 namespace ValorantMvm;
 
-// First-person screen states (AgentKitStates.Screen): one blended full-screen triangle after the viewmodel. Traced frames apply the
-// same formula on the CPU (AgentKitStates.ApplyBgra), so raster and traced POV renders match.
+// First-person screen layers (AgentKitStates.ScreenLayers): one blended full-screen triangle each, after the viewmodel. Traced frames
+// apply the same formula on the CPU (AgentKitStates.ApplyBgra), so raster and traced POV renders match.
 sealed partial class GpuWorldRenderer
 {
  int screenProgram,screenVao;
@@ -19,7 +19,7 @@ sealed partial class GpuWorldRenderer
   """;
  internal void DrawScreenEffects(ReplayFrame frame,int width,int height)
  {
-  LastScreenEffectsDrawn=0;if(AgentKitStates.Screen(frame) is not { } e)return;
+  LastScreenEffectsDrawn=0;var layers=AgentKitStates.ScreenLayers(frame);if(layers.Length==0)return;
   if(screenProgram==0)
   {
    var v=Compile(ShaderType.VertexShader,ScreenVertex);var f=Compile(ShaderType.FragmentShader,ScreenFragment);screenProgram=GL.CreateProgram();GL.AttachShader(screenProgram,v);GL.AttachShader(screenProgram,f);GL.LinkProgram(screenProgram);GL.GetProgram(screenProgram,GetProgramParameterName.LinkStatus,out var linked);GL.DeleteShader(v);GL.DeleteShader(f);
@@ -28,10 +28,14 @@ sealed partial class GpuWorldRenderer
   GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);var depth=GL.IsEnabled(EnableCap.DepthTest);var blend=GL.IsEnabled(EnableCap.Blend);
   try
   {
-   GL.Disable(EnableCap.DepthTest);GL.Enable(EnableCap.Blend);GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.Viewport(0,0,width,height);GL.UseProgram(screenProgram);
+   // The picture's own coverage stays as it was: a half faded flash must not make a saved still see-through.
+   GL.Disable(EnableCap.DepthTest);GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);GL.Viewport(0,0,width,height);GL.UseProgram(screenProgram);GL.BindVertexArray(screenVao);
    // sRGB tint blended in display space, matching the CPU path on 8-bit frames
-   if(hdrOutput)GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),(float)DeepOverlays.ToLinear(e.Tint.R/255d),(float)DeepOverlays.ToLinear(e.Tint.G/255d),(float)DeepOverlays.ToLinear(e.Tint.B/255d));else GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),e.Tint.R/255f,e.Tint.G/255f,e.Tint.B/255f);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uCenter"),e.Center);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uEdge"),e.Edge);
-   GL.BindVertexArray(screenVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);LastScreenEffectsDrawn=1;
+   foreach(var e in layers)
+   {
+    if(hdrOutput)GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),(float)DeepOverlays.ToLinear(e.Tint.R/255d),(float)DeepOverlays.ToLinear(e.Tint.G/255d),(float)DeepOverlays.ToLinear(e.Tint.B/255d));else GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),e.Tint.R/255f,e.Tint.G/255f,e.Tint.B/255f);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uCenter"),e.Center);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uEdge"),e.Edge);
+    GL.DrawArrays(PrimitiveType.Triangles,0,3);LastScreenEffectsDrawn++;
+   }
   }
   finally{if(depth)GL.Enable(EnableCap.DepthTest);if(!blend)GL.Disable(EnableCap.Blend);GL.BindVertexArray(oldVao);GL.UseProgram(oldProgram);ResetDrawState();}
  }

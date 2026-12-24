@@ -14,11 +14,10 @@ sealed partial class GpuWorldRenderer
 {
  internal sealed record DismissFxParameters(System.Numerics.Vector3 Base,System.Numerics.Vector3 Rim,System.Numerics.Vector3 Edge,float AlphaMultiply,float AlphaPower,float RimPower,float EdgePower,float ColorMultiply,System.Numerics.Vector4 Detail,System.Numerics.Vector4 Brightness,string? DetailFile);
  internal const string DismissMaterialPath="/Game/Characters/Vampire/S0/VFX/Ability_E/3P_Vampire_E_FX_Inst";
- static DismissFxParameters? dismissFx;static bool dismissFxLoaded;
+ static DismissFxParameters? dismissFx;static NativeVfx? dismissFxFrom;
  internal static DismissFxParameters? DismissFx()
  {
-  if(!NativeVfx.AbilityPatchCompatible)return null;
-  if(dismissFxLoaded)return dismissFx;dismissFxLoaded=true;if(!NativeVfx.BundleAvailable)return null;var vfx=NativeVfx.LoadBundled();if(vfx.MaterialData(DismissMaterialPath) is not { } m)return null;
+  if(!NativeVfx.Available)return null;var vfx=NativeVfx.LoadBundled();if(ReferenceEquals(dismissFxFrom,vfx))return dismissFx;dismissFxFrom=vfx;dismissFx=null;if(vfx.MaterialData(DismissMaterialPath) is not { } m)return null;
   System.Numerics.Vector3 C(string name){var c=NativeVfx.Color(m,name,out _)??default;return new((float)c.X,(float)c.Y,(float)c.Z);}float S(string name,double fallback)=>(float)(NativeVfx.Scalar(m,name)??fallback);
   return dismissFx=new(C("BaseColor"),C("BaseHighlight"),C("BaseHighlightB"),S("Fresnel_Alpha Multiply",.75),S("Fresnel_Alpha Power",1),S("Fresnel_Color_B Power",3),S("Fresnel_Color_C Power",30),S("Fresnel_Color Multiply",.01)*S("Emissive Brightness",100),
    new(S("TextureDUtile",3),S("TextureDVtile",3),S("TextureDUScoll",0),S("TextureDVScoll",-.1)),new(S("Brightness Min Distance",0),S("Brightness Max Distance",2000),S("Brightness Min Value",1),S("Brightness Max Value",2.75)),vfx.TexturePath(m,"TextureD"));

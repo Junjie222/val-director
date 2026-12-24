@@ -288,8 +288,10 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
         opaque_gltf = r['alpha_modes'] == ['OPAQUE']
         # mra
         mra_ref = t.get('MRA') or t.get('PM_SpecularMasks')
+        stand_in = t.get('PM_Diffuse')  # the scene can draw layer A of a blend instead; the top-level MRA then belongs to the other layer
+        other_layer = bool(stand_in) and any(e['ref'] and e['ref'] == t.get('Diffuse A') != stand_in for e in r.get('base', {}).values())
         why = [w for w, bad in (('no MRA texture', not mra_ref), ('glTF not OPAQUE', not opaque_gltf), ('BlendMode != 0', r['blend'] != 0),
-                                ('no HasTopSpecularMasks', not r['has_top']['specular'])) if bad]
+                                ('no HasTopSpecularMasks', not r['has_top']['specular']), ('it belongs to the blend layer that is not drawn', other_layer)) if bad]
         png = src.png(mra_ref) if mra_ref else None
         if mra_ref and not png:
             why.append('MRA PNG not exported')

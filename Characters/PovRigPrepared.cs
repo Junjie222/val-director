@@ -30,7 +30,7 @@ internal sealed partial class PovRigAnimation
     if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1"||rows.GetArrayLength()!=1||rows[0].GetProperty("key").GetString()!=key||rows[0].GetProperty("weapon_code").GetString()!=skin.Weapon||rows[0].GetProperty("rig").ValueKind!=JsonValueKind.Object)throw new InvalidDataException("The prepared skin's model list has another form.");
     preparedSkins[key]=skin;cosmeticGuns[key]=(skin.Weapon,rows[0].Clone(),skin.Directory,"Skin prepared on this PC from the installed game; animation phase reconstructed");return true;
    }
-   catch(Exception error)when(Unreadable(error)){PreparedFailures[key]=error.Message;return false;}
+   catch(Exception error)when(Unreadable(error)){PreparedFailures[key]=error.Message;shown.Clear();return false;}
   }
  }
  // Takes a prepared skin out of use for this session; what is shown for it is chosen again without it.
@@ -47,9 +47,11 @@ internal sealed partial class PovRigAnimation
    if(!preparedSkins.TryGetValue(key!,out var skin))return;
    while(recentPrepared.Count>=PreparedBankLimit){var old=recentPrepared.First!.Value;recentPrepared.RemoveFirst();preparedBanks.TryRemove(old,out _);nativeClipRoutes.TryRemove(old,out _);cosmeticRigCache.Remove(old);preparedSights.Remove(old);}
    PreparedBank bank;try{bank=ReadPreparedBank(skin);}catch(Exception error)when(Unreadable(error)){PreparedFailures[key+" animations"]=error.Message;bank=new([],null,new Dictionary<string,double>());}
+   if(skin.Weapon=="Melee"&&!SaysHowItIsHeld(bank.Routes))PreparedFailures.TryAdd(key+" animations","No animation says how this knife is held.");
    preparedBanks[key!]=bank;recentPrepared.AddLast(key!);if(bank.Routes is { } routes)nativeClipRoutes[key!]=(skin.Weapon,routes,"Clips prepared with this skin from its own classes");
   }
  }
+ internal static bool SaysHowItIsHeld(JsonElement? states)=>states is { } s&&s.TryGetProperty("idle",out var idle)&&idle.TryGetProperty("arms",out _);
  float[] PreparedBuffer(string directory,JsonElement row)
  {
   var sha=row.GetProperty("sha256").GetString()!;if(preparedBuffers.TryGetValue(sha,out var weak)&&weak.TryGetTarget(out var held))return held;
@@ -133,6 +135,11 @@ internal sealed partial class PovRigAnimation
  // What is shown for a recorded skin, once per combination.
  readonly System.Collections.Concurrent.ConcurrentDictionary<string,ShownSkin> shown=new(StringComparer.Ordinal);int shownRevision=-1;
  internal ShownSkin Shown(CosmeticAssetTuple tuple)
+ {
+  // A skin's animations are only read when it is first held, so what they lack is asked each time.
+  var said=ShownAs(tuple);return said.Key is { } key&&(preparedSkins.ContainsKey(key)||!cosmeticGuns.ContainsKey(key))&&PreparedCosmetics.Find(key) is { } made?SkinChoice.Honest(said,made,PreparedFailures.ContainsKey(key+" animations")):said;
+ }
+ ShownSkin ShownAs(CosmeticAssetTuple tuple)
  {
   var revision=PreparedCosmetics.Revision;if(shownRevision!=revision){shown.Clear();shownRevision=revision;}
   return shown.GetOrAdd(tuple.Key,_=>

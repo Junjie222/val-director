@@ -37,6 +37,7 @@ using CUE4Parse.UE4.Assets.Objects.Properties;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Engine;
+using CUE4Parse.UE4.Objects.Meshes;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Versions;
 
@@ -146,6 +147,18 @@ static partial class Census
   return (j["LODData"] as Newtonsoft.Json.Linq.JArray)?.Select(x=>x["MapBuildDataId"]?.ToString()??"").ToArray()??[];
  }
 
+ // Mean colour of the painted vertices each section uses, 0..1 as stored (linear); null for a section without any.
+ static float[]?[]? SectionColours(FColorVertexBuffer? buffer,(int Min,int Max)[] sections)
+ {
+  if(buffer?.Data is not {Length:>0} data)return null;
+  return sections.Select(s=>
+  {
+   if(s.Min<0||s.Max<s.Min||s.Max>=data.Length)return null;
+   double r=0,g=0,b=0,a=0;for(var i=s.Min;i<=s.Max;i++){r+=data[i].R;g+=data[i].G;b+=data[i].B;a+=data[i].A;}
+   var n=255d*(s.Max-s.Min+1);return new[]{r/n,g/n,b/n,a/n}.Select(v=>(float)Math.Round(v,4)).ToArray();
+  }).ToArray();
+ }
+
  static FPackageIndex[] MaterialOverrides(UStaticMeshComponent component)
  {
   UStaticMeshComponent? current=component;
@@ -177,6 +190,18 @@ static partial class Census
   Directory.CreateDirectory(output);var empty=Path.Combine(output,"empty-provider-root");Directory.CreateDirectory(empty);
   var containers=new List<Dictionary<string,object?>>();string? refused=null,fatal=null;var exit=0;int mounted=-1,indexed=-1;
   var levels=new List<object>();var components=new List<object>();var meshes=new SortedDictionary<string,object>(StringComparer.Ordinal);var closure=new List<object>();var errors=new List<object>();
+  // Which vertices belong to which section, for the colours painted on one placement; read once per painted mesh.
+  var painted=new Dictionary<string,(int Min,int Max)[]>(StringComparer.Ordinal);
+  float[]?[]? Painted(DefaultFileProvider files,UStaticMeshComponent c,string? mesh)
+  {
+   if(mesh is null||mesh.StartsWith("unresolved:")||c.LODData is not {Length:>0} lods||lods[0].OverrideVertexColors is not {Data.Length:>0} colours)return null;
+   if(!painted.TryGetValue(mesh,out var ranges))
+   {
+    var lod=files.TryGetGameFile(mesh,out var file)?files.LoadPackage(file).GetExports().OfType<UStaticMesh>().FirstOrDefault()?.RenderData?.LODs is {Length:>0} all?all[0]:null:null;
+    painted[mesh]=ranges=(lod?.Sections??[]).Select(s=>((int)s.MinVertexIndex,(int)s.MaxVertexIndex)).ToArray();
+   }
+   return SectionColours(colours,ranges);
+  }
   var meshPaths=new SortedSet<string>(StringComparer.Ordinal);var materialPaths=new SortedSet<string>(StringComparer.Ordinal);
   var bindingProbeRows=new List<object>();
   try
@@ -246,7 +271,7 @@ static partial class Census
        UObject? owner=null;try{owner=c.Outer?.Load();}catch{}
        components.Add(new{Level=level,Owner=owner?.Name??c.Outer?.Name.Text,OwnerClass=owner?.ExportType,OwnerFlags=Scalars(owner),Component=c.Name,ComponentType=c.GetType().Name,ComponentClass=c.ExportType,
         Mesh=mesh,MeshBinding=meshBinding,Overrides=overrides,TranslationUECm=V(transform.Translation),RotationUEQuat=Q(transform.Rotation),Scale3D=V(transform.Scale3D),WorldBasisPointsUECm=basis,
-        Flags=Scalars(c),MapBuildDataIds=BuildDataIds(c),InstanceCount=matrices?.Count,InstanceMatrices=matrices});
+        Flags=Scalars(c),MapBuildDataIds=BuildDataIds(c),PaintedColours=Painted(provider,c,mesh),InstanceCount=matrices?.Count,InstanceMatrices=matrices});
        meshComponents++;
       }
       catch(Exception e){components.Add(new{Level=level,Owner=c.Outer?.Name.Text,Component=c.Name,ComponentType=c.GetType().Name,Error=e.GetBaseException().Message});errors.Add(new{Level=level,Component=c.Name,Error=e.GetBaseException().Message});}
@@ -273,7 +298,7 @@ static partial class Census
       var sections=(lod0?.Sections??[]).Select(s=>new{s.MaterialIndex,s.FirstIndex,s.NumTriangles,s.MinVertexIndex,s.MaxVertexIndex,s.bCastShadow,s.bEnableCollision}).ToArray();
       var bounds=mesh.RenderData?.Bounds;
       meshes[path]=new{Name=mesh.Name,LightMapCoordinateIndex=mesh.GetOrDefault("LightMapCoordinateIndex",0),LightMapResolution=mesh.GetOrDefault("LightMapResolution",4),
-       NumTexCoords=(int?)lod0?.VertexBuffer?.NumTexCoords,NumVertices=(int?)lod0?.VertexBuffer?.NumVertices,Lods=lods?.Length,Slots=slots,Sections=sections,Triangles=sections.Sum(s=>(long)s.NumTriangles),
+       NumTexCoords=(int?)lod0?.VertexBuffer?.NumTexCoords,NumVertices=(int?)lod0?.VertexBuffer?.NumVertices,Lods=lods?.Length,Slots=slots,Sections=sections,VertexColours=SectionColours(lod0?.ColorVertexBuffer,(lod0?.Sections??[]).Select(s=>((int)s.MinVertexIndex,(int)s.MaxVertexIndex)).ToArray()),Triangles=sections.Sum(s=>(long)s.NumTriangles),
        BoundsOriginUECm=bounds is null?null:V(bounds.Origin),BoundsExtentUECm=bounds is null?null:V(bounds.BoxExtent),Flags=Scalars(mesh)};
      }
      catch(Exception e){meshes[path]=new{Error=e.GetBaseException().Message};errors.Add(new{Mesh=path,Error=e.GetBaseException().Message});}

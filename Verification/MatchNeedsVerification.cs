@@ -1,0 +1,46 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+namespace ValorantMvm;
+
+// What "Prepare this match" finds out about a match and this PC. Made-up agents, skins and game versions in folders of their own.
+public static class MatchNeedsVerification
+{
+ const string Installed="++Ares-Core+release-99.01";
+ public static IReadOnlyList<string> Run()
+ {
+  var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
+  var root=Path.Combine(Path.GetTempPath(),"mvm-needs-"+Guid.NewGuid().ToString("N"));string? data=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS"),workspace=Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT");
+  string Put(string name,object content){var file=Path.Combine(root,name);Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,JsonSerializer.Serialize(content));return file;}
+  static string Sha(string file)=>Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));PackLayer Layer(string file)=>new(file,Sha(file),default);
+  void Guns(params object[] left)=>Put("packs/characters/generated-1/"+PreparedCharacters.Manifest,new{schema=PreparedCharacters.Schema,game_version=Installed,agents=new[]{"Alpha"},left_out=new[]{new{code="Beta",reason="too little memory"}},guns_left_out=left});
+  try
+  {
+   Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",Path.Combine(root,"packs"));Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",Path.Combine(root,"workspace"));
+   Guns();Put("packs/characters/generated-1/body/library-manifest.json",new{});var effects=Put("packs/effects/generated-1/Alpha/native-vfx.json",new{});
+   Put("packs/effects/generated-1/"+EffectSets.Manifest,new{schema=EffectSets.Schema,kit=EffectSets.Kit,game_version=Installed,replay_builds=new[]{Installed},agents=new[]{"Alpha","Gamma"}.Select(code=>new{code,manifest=code+"/native-vfx.json",sha256=Sha(effects),bytes=new FileInfo(effects).Length}),left_out=new[]{new{agent="Beta",@class=(string?)null,reason="no picture"},new{agent="Gamma",@class=(string?)EffectSets.Animations,reason="too little memory"}}});Directory.CreateDirectory(Path.Combine(root,"packs/effects/generated-1/Gamma"));File.Copy(effects,Path.Combine(root,"packs/effects/generated-1/Gamma/native-vfx.json"));
+   Put("packs/cosmetics/list-1.json",new{schema="mvm-cosmetics-1",game_version=Installed,kit=PreparedCosmetics.Kit,made=Array.Empty<string>(),left_out=new[]{new{part="aa1",reason="no mesh"}}});
+   ReplayPacks.RediscoverInventory();
+   var worn=Layer(Put("cosmetic-data.json",new{asset_tuples=new[]{new{key="aa1",skin="Gun_One_PrimaryAsset",level="L",chroma="C"},new{key="bb2",skin="Gun_Two_PrimaryAsset",level="L",chroma="C"}}}));
+   PackLayer spike=Layer(Put("spike.json",new{schema=SpikeData.Schema,carried=new[]{new{player=0,start_ms=0,end_ms=1000}}})),none=Layer(Put("no-spike.json",new{schema=SpikeData.Schema}));var count=0;
+   ReplayPack Match(string build,string[] lacking,PackLayer? carried,params string[] agents)=>new(){Id="synthetic",Title="synthetic",ReplaySha256=new string('c',64),ReplayBytes=1,Build=build,DurationMs=60000,MapCodename="Nowhere",MapName="Nowhere",ReplayPath="",BuiltIn=false,MatchDataSha256="",TracksSha256="",GunfireSha256="",ManifestSha256="",
+    MatchDirectory=Path.GetDirectoryName(Put($"match-{++count}/match-data.json",new{players=agents.Select(a=>new{agent_codename=a})}))!,Counts=new(agents.Length,1,0,0,0,0,0,0,new Dictionary<string,int>()),StandIns=lacking.Length==0?null:new(null,lacking),Cosmetics=worn,Spike=carried};
+   MatchFacts Needs(ReplayPack pack,string build=Installed)=>MatchNeeds.Of(pack,null,false,"",build,true);string? Why(MatchFacts facts,MapPreparationAssets part)=>facts.Obstacles.GetValueOrDefault(part.Word)?.Text;MapPreparationAssets bodies=MapPreparationAssets.Characters,abilities=MapPreparationAssets.Effects;
+
+   var both=Match(Installed,["Beta"],null,"Alpha","Beta");var partly=Needs(both);
+   Require(partly is{AgentsReady:false,EffectsReady:false}&&Why(partly,bodies)=="Without Beta. Too little memory."&&Why(partly,abilities)=="Without Beta. No picture.","A finished set that lacks an agent of this match is not ready and says why");
+   Require(Needs(Match(Installed,[],null,"Alpha")) is{AgentsReady:true,EffectsReady:true,Obstacles.Count:0},"An agent of no concern to this match does not matter");
+   Require(Needs(Match(Installed,[],null,"Alpha","Gamma")) is{EffectsReady:false} still&&Why(still,abilities)=="Without Gamma. Too little memory."&&still.Obstacles[abilities.Word].CanTryAgain,"An agent whose ability animations could not be made can be tried again");
+   Require(Needs(both,"++Ares-Core+release-99.02") is{AgentsReady:false,EffectsReady:false,Obstacles.Count:0},"After a game update the missing agents can be made again");
+   Require(Needs(Match("++Ares-Core+release-99.00",[],null,"Alpha")).EffectsReady&&Needs(Match("++Ares-Core+release-98.01",[],null,"Alpha")) is{EffectsReady:false} old&&old.Obstacles[abilities.Word] is{CanTryAgain:false,Text:"Abilities of game version 99.01 do not fit this match (98.01)."},"Abilities of the installed game count for a match of the same release line, for another one they cannot be made");
+   Require(partly.Skins is[{Key:"bb2"}]&&partly.Unmade is[{Skin.Key:"aa1",Reason:"no mesh"}],"Skins still to make are apart from those the game could not give");
+   var unread=Match(Installed,[],null,"Alpha");File.WriteAllText(Path.Combine(unread.MatchDirectory,"match-data.json"),"{");Require(Needs(unread).Obstacles.Count==0,"A list of players that cannot be read stops nothing");
+
+   ReplayPack planted=Match(Installed,[],spike,"Alpha"),quiet=Match(Installed,[],none,"Alpha");
+   Require(Needs(planted) is{AgentsReady:false,Obstacles.Count:0}&&Needs(quiet).AgentsReady,"A set from before the spike is made again for a match with a spike, not for one without");
+   Guns(new{part="spike",reason="no mesh"});Require(Needs(planted) is{AgentsReady:false} spent&&Why(spent,bodies)=="Without the spike. No mesh."&&Needs(quiet) is{AgentsReady:true,Obstacles.Count:0},"A spike the game could not give is said with its reason");
+  }
+  finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",data);Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",workspace);ReplayPacks.RediscoverInventory();if(Directory.Exists(root))Directory.Delete(root,true);}
+  return lines;
+ }
+}

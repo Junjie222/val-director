@@ -1,0 +1,211 @@
+"""CPU checks for the sound preparation with a hand-built sound bank and a stand-in for the exporter. They read no game files."""
+import io, json, struct, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+import prepare_sounds as kit
+import wwise_bank as wwise
+
+VERSION, KEY = '++Ares-Core+release-13.11', '0x' + 'Ab' * 32
+pack = lambda layout, *values: struct.pack('<' + layout, *values)
+
+
+def props(values): return pack('B', len(values)) + bytes(values) + b''.join(pack('f', v) if key != wwise.ACTION_DELAY else pack('i', v) for key, v in values.items())
+def node(parent=0, curves=(), out=0, **values):
+    """The settings every playing object has, without effects, position or states."""
+    own = {getattr(wwise, key.upper()): value for key, value in values.items()}
+    driven = pack('H', len(curves)) + b''.join(pack('IBB', parameter, 0, 0) + bytes([target]) + pack('IBH', 1, scaling, len(points)) + b''.join(pack('ffI', x, y, 4) for x, y in points) for parameter, target, scaling, points in curves)
+    return bytes([0, 0, 0, 0, 0]) + pack('IIB', out, parent, 0) + props(own) + b'\0' + b'\0' + b'\0' + pack('I', 0) + bytes(6) + b'\0' + b'\0' + driven
+def sound(media, stream=0, plugin=kit.VORBIS, size=4, **more): return wwise.SOUND, pack('IBIIB', plugin, stream, media, size, 0) + node(**more)
+def random(children, **more): return wwise.RANDOM, node(**more) + pack('HHH', 1, 0, 0) + bytes(12) + pack('H', 0) + bytes(4) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('H', len(children)) + b''.join(pack('Ii', c, 50) for c in children)
+def switch(cases, default, **more):
+    children = [c for row in cases.values() for c in row]
+    return wwise.SWITCH, node(**more) + pack('BIIB', 0, kit.VIEW, default, 0) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('I', len(cases)) + b''.join(pack('II', value, len(row)) + b''.join(pack('I', c) for c in row) for value, row in cases.items()) + pack('I', 0)
+def action(target, delay=0): return wwise.ACTION, pack('HIB', 0x0403, target, 0) + props({wwise.ACTION_DELAY: delay} if delay else {}) + b'\0' + b'\0' + pack('I', 0)
+def channel(parent=0, **levels): return wwise.BUS, pack('I', parent) + (b'' if parent else bytes(4)) + props({getattr(wwise, key.upper()): value for key, value in levels.items()}) + bytes(30)
+def event(*actions): return wwise.EVENT, bytes([len(actions)]) + b''.join(pack('I', a) for a in actions)
+
+
+def bank(items, media=(), version=145):
+    """items: {id: (type, body)}; media: {id: bytes}."""
+    media = dict(media); index, data = b'', b''
+    for key, value in media.items(): index += pack('III', key, len(data), len(value)); data += value
+    objects = pack('I', len(items)) + b''.join(pack('BII', kind, len(body) + 4, key) + body for key, (kind, body) in items.items())
+    return b''.join(name + pack('I', len(body)) + body for name, body in ((b'BKHD', pack('II', version, 99) + bytes(8)), (b'DIDX', index), (b'DATA', data), (b'HIRC', objects)))
+
+
+def shots():
+    """One gun shot: a switch for the view, a random choice of three, and a second layer 20 ms later. Another event with a streamed sound."""
+    one, two = wwise.name_id('Play_Shot'), wwise.name_id('Play_Streamed')
+    return {1: sound(101), 2: sound(102, volume=-6.0), 3: sound(103), 4: random([1, 2, 3], volume=6.0), 5: sound(104), 6: switch({kit.FIRST: [4], kit.THIRD: [5]}, kit.THIRD, parent=7), 7: (wwise.MIXER, node(pitch=100.0) + pack('I', 0)),
+            8: sound(105), 9: action(6), 10: action(8, 20), one: event(9, 10), 11: sound(201, stream=1), 12: action(11), two: event(12)}
+
+
+def steps():
+    """Shoes and clothes whose sounds are not in their bank: only their exact sizes are."""
+    ids = {name: wwise.name_id(name) for name in ('Play_Shoe_Run', 'Play_Shoe_Jump', 'Play_Mvt_Cloth_Run')}
+    return {81: sound(301, size=5001), 82: sound(302, size=5002), 83: random([81, 82]), 84: action(83), ids['Play_Shoe_Run']: event(84), 85: sound(303, size=5003), 86: action(85), ids['Play_Shoe_Jump']: event(86), 87: sound(304, size=5004), 88: action(87), ids['Play_Mvt_Cloth_Run']: event(88)}
+
+
+class BankTests(unittest.TestCase):
+    def test_views_choices_levels_and_delays(self):
+        read = wwise.Bank(bank(shots(), {101: b'aaaa'})); reader = wwise.Event([read], {kit.VIEW: kit.FIRST}, kit.NEARBY); trees = reader.trees(wwise.name_id('play_SHOT'))
+        self.assertEqual([wwise.variants(tree) for *_, tree in trees], [3, 1]); self.assertEqual([round(row[0], 3) for row in trees], [0, .02])
+        rows = [[(layer['media'], round(layer['gain'], 3), layer['cents']) for _, gain, cents, tree in trees for layer in wwise.play(tree, n, gain, cents)] for n in range(3)]
+        self.assertEqual(rows[0], [(101, 1.995, 100), (105, 1, 0)]); self.assertEqual(rows[1][0], (102, 1, 100)); self.assertEqual(rows[2][0][0], 103)
+        other = wwise.Event([read], {kit.VIEW: kit.THIRD}).trees(wwise.name_id('Play_Shot')); self.assertEqual(wwise.play(other[0][3], 0)[0]['media'], 104)
+
+    def test_a_curve_can_mute_a_layer_at_the_place_of_the_listener(self):
+        far = {1: sound(101, curves=[(171483834, wwise.VOLUME, 2, [(0, -1), (2000, -1), (3000, 0)])]), 2: action(1), 3: event(2)}; read = wwise.Bank(bank(far))
+        self.assertEqual(wwise.Event([read], {}, kit.NEARBY).trees(3), []); self.assertEqual(len(wwise.Event([read], {}, {171483834: 5000.0}).trees(3)), 1)
+
+    def test_the_mixer_levels_of_the_nearest_channel_are_applied(self):
+        guns = wwise.Bank(bank({1: sound(101), 2: sound(102, out=52), 3: random([1, 2]), 4: (wwise.MIXER, node(out=51) + pack('I', 0)), 5: random([3], parent=4), 6: action(5), 7: event(6)}))
+        init = wwise.Bank(bank({50: channel(bus_volume=-6.0), 51: channel(50, volume=-6.0, bus_volume=-8.0), 52: channel(50, make_up=6.0), 53: (wwise.SIDE_BUS, channel(50)[1])}))
+        gains = lambda banks: [round(wwise.play(tree, n, gain)[0]['gain'], 3) for _, gain, _, tree in wwise.Event(banks).trees(7) for n in ((0, 1))]
+        self.assertEqual(gains([guns, init]), [.1, 1.0]); self.assertEqual(gains([guns]), [1, 1])
+
+    def test_other_formats_and_damaged_banks_are_refused(self):
+        whole = bank(shots())
+        for data in (bank(shots(), version=150), b'', b'RIFF' + bytes(40), whole[:-3], bank({1: (wwise.SOUND, sound(1)[1] + b'\0')}), bank({1: (wwise.SOUND, sound(1)[1][:-4])})):
+            with self.assertRaises(wwise.BankError): wwise.Bank(data)
+
+    def test_a_loop_in_the_bank_ends(self):
+        read = wwise.Bank(bank({1: random([2]), 2: random([1]), 3: action(1), 4: event(3)})); self.assertEqual(wwise.Event([read]).trees(4), [])
+
+
+def fx(path, *events, parent=None, marks=()): return {'Path': path, 'Parent': parent, 'Events': [{'Object': o, 'Type': t, 'Event': e} for o, t, e in events], 'Marks': [{'Object': o, 'Seconds': s} for o, s in marks]}
+
+
+def agent(name, **lists): return {'Path': f'{kit.AGENTS_ROOT}{name}/{name}_PC.uasset', 'Parent': None, 'Marks': [], 'Events': [{'Object': 'Steps', 'Type': 'Footsteps_C', 'Property': f'Properties.{kind}Events[{n}].ObjectName', 'Event': event} for kind, events in lists.items() for n, event in enumerate(events)]}
+
+
+AK, FIRING = kit.GUNS_ROOT + 'Rifles/AK/', 'Comp_FXC_Gun_Firing_Audio_C'
+PACKAGES = [
+    fx(AK + 'FXC_AK_Fire.uasset', ('Hit', 'Comp_Other_C', 'Play_Impact'), ('Audio', FIRING, 'Play_Shot')),
+    fx(AK + 'S0/1P/Anims/FP_Core_AK_S0_Reload_Montage.uasset', ('Notify_1', 'AnimNotify_AkEvent', 'Play_Shot'), ('Notify_0', 'AnimNotify_AkEvent', 'Play_Shot'), marks=[('Notify_0', .25), ('Notify_1', 1.5), ('Other', 2)]),
+    fx(AK + 'S0/1P/Anims/FP_Core_AK_S0_EquipFast_Montage.uasset', ('Notify_0', 'AnimNotify_AkEvent', 'Play_Wrong'), marks=[('Notify_0', .1)]),
+    fx(kit.GUNS_ROOT + 'Rifles/BattleRifle/FXC_BattleRifle_Fire.uasset', ('Audio', FIRING, 'Play_Streamed')),
+    fx(kit.GUNS_ROOT + 'SniperRifles/Boltsniper/FXC_BoltSniper_Fire.uasset', ('Audio', FIRING, 'Play_Shot')),
+    fx(kit.GUNS_ROOT + 'SniperRifles/Boltsniper/FXC_BoltSniper_FireZoomed.uasset', parent='/Game/Equippables/Guns/SniperRifles/Boltsniper/FXC_BoltSniper_Fire.FXC_BoltSniper_Fire_C'),
+    fx(kit.GUNS_ROOT + 'Rifles/Burst/FXC_Burst_Automatic_Fire.uasset', ('Audio', FIRING, 'Play_Nowhere')),
+    agent('TrainingBot', RunFootstep=['Play_Shot'], JumpTakeOff=['Play_Shoe_Jump']), agent('Made', RunFootstep=['Play_Shoe_Run', 'Play_Mvt_Cloth_Run'], AltRunFootstep=['Play_Wrong']), agent('Second', RunFootstep=['Play_Shoe_Run', 'Play_Nowhere']),
+    {'Path': kit.AGENTS_ROOT + 'Third/Third_PC.uasset', 'Error': 'damaged'}, fx(kit.AGENTS_ROOT + 'Made/Other_PC.uasset', ('Steps', 'C', 'Play_Shot'))]
+
+
+class PrepareTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.stop_at = None; self.rest = True; self.broken = self.unfound = ()
+        import prepare_characters; self.characters = prepare_characters; self.said = []
+        for target, name in ((kit, 'progress'), (kit, 'log')): patch = mock.patch.object(target, name, lambda *text: self.said.append(text)); patch.start(); self.addCleanup(patch.stop)
+        self.banks = {'7.bnk': bank(shots(), {101: b'1111', 102: b'2222', 103: b'3333', 104: b'4444', 105: b'5555', 201: b'part'}), '8.bnk': bank(steps())}
+
+    def native(self, tool, arguments, minutes):
+        job, folder, out = map(Path, arguments); work = json.loads(job.read_text(encoding='utf-8')); self.calls.append(folder.name)
+        if self.stop_at == folder.name: raise kit.Stopped('VALORANT was started.')
+        folder.mkdir(parents=True); items = []
+        if work['schema'] == 'sound-events-job/1': (folder / 'events.json').write_text(json.dumps({'Packages': PACKAGES}), encoding='utf-8')
+        elif 'events' in work:
+            (folder / 'banks').mkdir()
+            for name, data in self.banks.items(): (folder / 'banks' / name).write_bytes(data)
+        elif 'starts' in work:
+            self.sizes = work['sizes']; place = work['starts']['201']; data = (out / place['file']).read_bytes()[place['offset']:place['offset'] + place['size']]; assert data == b'part'
+            if not self.rest: return 1, ['made 0 of 1', 'exit=1']
+            (folder / 'sounds').mkdir(); (folder / 'sounds' / '201.wem').write_bytes(b'partwhole')
+            for sound_id in {'301', '302', '303', '304'} - set(self.unfound): (folder / 'sounds' / f'{sound_id}.wem').write_bytes(b'loose')
+        else:
+            (folder / 'clips').mkdir(); self.job = work
+            for clip in work['clips']:
+                for layer in clip['layers']: place = work['sounds'][layer['sound']]; assert len((out / place['file']).read_bytes()) >= place['offset'] + place['size']
+                if clip['name'] in self.broken: items.append({'Clip': clip['name'], 'Error': 'The sound is damaged.'}); continue
+                (folder / 'clips' / (clip['name'] + '.wav')).write_bytes(clip['name'].encode()); items.append({'Clip': clip['name'], 'Peak': .5})
+        (folder / 'export-results.json').write_text(json.dumps({'Items': items}), encoding='utf-8'); return 0, ['exit=0']
+
+    def make(self, key=None, opener=None):
+        run = self.characters.Run(self.root / 'work', self.native); manifest = kit.make(run, run.out, self.root / 'pack', 'tool', VERSION, key, opener or (lambda *_: self.fail('no key was given')))
+        return manifest, json.loads((self.root / 'pack' / 'catalog.json').read_text(encoding='utf-8'))
+
+    def test_a_whole_run(self):
+        manifest, listed = self.make(); vandal = listed['weapons']['Vandal']
+        self.assertEqual((listed['schema'], manifest['schema'], manifest['game_version'], manifest['made']), ('mvm-weapon-audio/1', 'mvm-sounds-1', VERSION, ['Operator', 'Vandal', 'Warden']))
+        self.assertEqual((vandal['weapon_class'], vandal['first'], vandal['third']), ('/Game/Equippables/Guns/Rifles/AK/AssaultRifle_AK.AssaultRifle_AK_C', [f'clips/vandal-first-{n}.wav' for n in range(3)], ['clips/vandal-third-0.wav']))
+        self.assertEqual(listed['movement']['footstep']['first'], vandal['first'])  # the usual steps are the same sound here, which is made once
+        self.assertNotIn('jump_land', listed['movement'])
+        self.assertNotIn('modes', listed['weapons']['Operator'])  # its zoomed shot has the same sound
+        for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((self.root / 'pack' / row['path']).stat().st_size, kit.sha256(self.root / 'pack' / row['path'])))
+        self.assertEqual({row['path'] for row in manifest['files']}, {'catalog.json', *(clip for gun in listed['weapons'].values() for part in (gun, gun.get('reload', {})) for side in ('first', 'third') for clip in part.get(side, [])), *(clip for kind in listed['movement'].values() for part in (kind, *kind.get('agents', {}).values()) for side in ('first', 'third') for clip in part[side])})
+
+    def test_each_agent_has_its_own_steps_and_the_same_sound_is_made_once(self):
+        manifest, listed = self.make(); own = listed['movement']['footstep']['agents']['Made']; clips = {clip['name']: [layer['sound'] for layer in clip['layers']] for clip in self.job['clips']}
+        self.assertEqual(own['events'], ['Play_Mvt_Cloth_Run', 'Play_Shoe_Run']); self.assertEqual((own['first'], own['third']), (['clips/footstep-made-first-0.wav', 'clips/footstep-made-first-1.wav'],) * 2)
+        self.assertEqual(clips['footstep-made-first-1'], ['304', '302']); self.assertNotIn('footstep-made-third-1', clips); self.assertNotIn('Wrong', str(self.job))
+        self.assertEqual({row['part']: row['reason'] for row in manifest['left_out'] if row['gun'] is None}, {'footstep Second': kit.CLOTHES, 'jump_land': 'The game names no sound for it.'})
+        self.assertEqual(clips['footstep-second-first-1'], ['302'])  # the shoe without the clothes
+
+    def test_loose_sounds_are_asked_for_by_their_group_and_exact_size(self):
+        self.make(); self.assertEqual(self.sizes, {'Play-Mvt-Cloth': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}, 'Play-Shoe': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}})
+
+    def test_a_variant_that_lacks_a_sound_is_passed_over(self):
+        self.unfound = ('301',); manifest, _ = self.make(); clips = {clip['name']: [layer['sound'] for layer in clip['layers']] for clip in self.job['clips']}
+        self.assertEqual(clips['footstep-made-first-0'], ['304', '302']); self.assertNotIn('footstep-made-first-1', clips); self.assertNotIn('footstep Made', [row['part'] for row in manifest['left_out']])
+
+    def test_clothes_without_their_shoe_are_not_a_step(self):
+        self.unfound = ('301', '302', '303'); manifest, listed = self.make()
+        self.assertNotIn('agents', listed['movement']['footstep']); self.assertNotIn('jump_launch', listed['movement']); self.assertIn('footstep Made', [row['part'] for row in manifest['left_out']])
+
+    def test_sounds_of_an_animation_keep_their_times(self):
+        self.make(); reload = next(clip for clip in self.job['clips'] if clip['name'] == 'vandal-reload-first-1')['layers']
+        self.assertEqual([(layer['sound'], round(layer['delay'], 3)) for layer in reload], [('102', .25), ('105', .27), ('102', 1.5), ('105', 1.52)])
+
+    def test_what_is_missing_is_named_with_its_reason(self):
+        manifest, _ = self.make(); missing = {(row['gun'], row['part']): row['reason'] for row in manifest['left_out']}
+        self.assertEqual(missing[('Bulldog', 'shots')], 'Play_Nowhere is in no readable sound bank.'); self.assertIn(('Vandal', 'equip'), missing); self.assertIn((None, 'jump_land'), missing); self.assertIn(('Ghost', 'shots'), missing); self.assertNotIn(('Vandal', 'reload'), missing)
+
+    def test_a_streamed_sound_is_used_only_when_all_of_it_was_found(self):
+        self.rest = False; manifest, listed = self.make()
+        self.assertNotIn('Warden', listed['weapons']); self.assertIn({'gun': 'Warden', 'part': 'shots', 'reason': 'The rest of its recorded sound is not readable without a key.'}, manifest['left_out'])
+
+    def test_a_clip_that_cannot_be_decoded_costs_only_itself(self):
+        self.broken = ('vandal-first-1', 'warden-first-0', 'warden-third-0'); manifest, listed = self.make()
+        self.assertEqual(listed['weapons']['Vandal']['first'], ['clips/vandal-first-0.wav', 'clips/vandal-first-2.wav']); self.assertNotIn('Warden', listed['weapons']); self.assertIn({'gun': 'Warden', 'part': 'shots', 'reason': 'The sound is damaged.'}, manifest['left_out'])
+
+    def test_a_stopped_run_goes_on(self):
+        self.stop_at = 'render'
+        with self.assertRaises(kit.Stopped): self.make()
+        self.assertFalse((self.root / 'pack').exists()); self.stop_at = None; before = list(self.calls); self.make(); self.assertEqual(self.calls[len(before):], ['render'])
+
+    def test_a_bank_of_another_format_ends_in_one_sentence(self):
+        self.banks = {'7.bnk': bank(shots(), version=150)}
+        with self.assertRaises(SystemExit) as end: self.make()
+        self.assertTrue(str(end.exception).startswith('No gun sound could be read from the installed game: '))
+
+    def test_a_key_opens_what_is_missing_and_is_written_nowhere(self):
+        self.rest = False; asked = []
+        def opener(tool, arguments, key):
+            job, folder, out = map(Path, arguments); files = json.loads(job.read_text(encoding='utf-8'))['files']; asked.append((files, key)); (folder / 'files').mkdir(parents=True)
+            for name in files: (folder / 'files' / name).write_bytes(b'partwhole' if name.endswith('.wem') else bank({31: sound(311), 32: action(31), wwise.name_id('Play_Nowhere'): event(32)}, {311: b"mine"}))
+            return 0, ['made']
+        manifest, listed = self.make(KEY, opener)
+        self.assertEqual([files for files, _ in asked], [['Play_Nowhere.bnk'], [f"{n}.wem" for n in (201, 301, 302, 303, 304)]]); self.assertEqual({key for _, key in asked}, {KEY})
+        self.assertIn('Bulldog', listed['weapons']); self.assertIn('Warden', listed['weapons']); self.assertTrue(listed['provenance']['with_key'])
+        for path in self.root.rglob('*'):
+            if path.is_file(): self.assertNotIn(b'ababab', path.read_bytes().lower())
+        self.assertNotIn('ababab', str(self.said).lower())
+
+    def test_a_wrong_key_leaves_the_rest_and_says_so(self):
+        manifest, listed = self.make(KEY, lambda *_: (2, ["REFUSED: This archive key does not open the installed game's sound archives."]))
+        self.assertIn('Vandal', listed['weapons']); self.assertIn("does not open", manifest['notes'][-1]); self.assertFalse(listed['provenance']['with_key'])
+
+    def test_what_is_not_a_key_is_refused_without_repeating_it(self):
+        with mock.patch('sys.stdin', io.StringIO('my-secret\n')), self.assertRaises(SystemExit) as end: kit.main(['--out', str(self.root / 'x'), '--pack', str(self.root / 'y'), '--build-scan', 'z', '--archive-key-from-input'])
+        self.assertNotIn('my-secret', str(end.exception)); self.assertFalse((self.root / 'x').exists())
+
+    def test_the_key_goes_through_standard_input_only(self):
+        tool = self.root / 'tool.py'; tool.write_text('import sys; key = sys.stdin.readline().strip(); print("got", key); print(*sys.argv[1:])', encoding='utf-8'); seen = []
+        real = kit.subprocess.run
+        def spy(command, **more): seen.append(command); return real([kit.sys.executable, *command], **more)
+        with mock.patch.object(kit.mk_common, 'valorant_running', lambda: False), mock.patch.object(kit.subprocess, 'run', spy): code, lines = kit.with_key(tool, ['a', 'b'], KEY)
+        self.assertEqual((code, lines[0]), (0, 'got (key)')); self.assertNotIn(KEY, ' '.join(seen[0]))
+
+
+if __name__ == '__main__': unittest.main()

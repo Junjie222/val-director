@@ -10,7 +10,7 @@ Set `MVM_PAKS` to the installed game's Paks directory, `MVM_USMAP` to matching m
 
 Build the tools with `tools/Build-Exporters.ps1`. The single `build.ps1` files next to each tool still work for a quick rebuild; those that read game files take `-Bundle <dependency folder>`.
 
-Run `python mapkit.py run --map /Game/Maps/Rook/Rook --out <new-directory> --display-name Corrode`. Stages are resumable and retain completed products. They cover census, plan, export, assemble, geometry verification, lighting, environment, backdrop and materials. Wrap the products using `../replaykit/make_map_pack.py` with all layer receipts, sky products and explicit compatibility evidence. Map-only output does not prove replay support or native visual fidelity.
+Run `python mapkit.py run --map /Game/Maps/Rook/Rook --out <new-directory> --display-name Corrode`. Stages are resumable and retain completed products. They cover census, plan, export, assemble, geometry verification, lighting, environment, backdrop, materials and the objects that change during a match (walls that break, doors that move). Wrap the products using `../replaykit/make_map_pack.py` with all layer receipts, sky products and explicit compatibility evidence. Map-only output does not prove replay support or native visual fidelity.
 
 ## Limits
 

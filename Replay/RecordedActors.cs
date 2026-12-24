@@ -26,12 +26,10 @@ sealed partial class RecordedPlayers
  // aim-down-sights hold, eased in over 150 ms and out over 120 ms (the blend times are a presentation estimate, not recorded).
  // MVM_TP_ADS_OFF=1 keeps recorded players at the hip as before.
  internal static bool ThirdPersonAdsOff=>Environment.GetEnvironmentVariable("MVM_TP_ADS_OFF")=="1";
- static bool Scoped(RecordedWeaponState.State? zoom)=>zoom?.Name?.StartsWith("ZoomStateLevel",StringComparison.Ordinal)==true;
  float RecordedAds(AnimationState state)
  {
-  if(ThirdPersonAdsOff||state.IsDead||state.Player<0||weaponStates?.At(state.Player,state.TimeMs) is not {ZoomState:{ } zoom} now||!ActorHasAds(state.Weapon))return 0;
-  var before=zoom.StartMs>0?weaponStates.At(state.Player,zoom.StartMs-1):null;var was=before?.WeaponGuid==now.WeaponGuid&&Scoped(before.ZoomState);
-  return Scoped(zoom)?was?1:(float)BodyMotion.Smooth(0,150,state.TimeMs-zoom.StartMs):was?1-(float)BodyMotion.Smooth(0,120,state.TimeMs-zoom.StartMs):0;
+  if(ThirdPersonAdsOff||state.IsDead||state.Player<0||weaponStates is null||!ActorHasAds(state.Weapon))return 0;
+  return (float)(RecordedAim.Fraction(weaponStates,state.Player,state.TimeMs)??0);
  }
  internal double ThirdPersonAdsForChecks(int player,long time)=>AnimationAt(player,time) is {IsDead:false} state?RecordedAds(state):0;
  static ShotEvents.Shot AuthoredShot(long time,string weapon)=>new(time,-1,-1,-1,weapon,0,"authored",0,null,null,default,0,0,default,[],[]);

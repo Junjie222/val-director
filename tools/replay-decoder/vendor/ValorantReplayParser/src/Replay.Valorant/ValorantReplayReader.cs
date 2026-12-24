@@ -314,7 +314,13 @@ public sealed class ValorantReplayReader
             Array.AsReadOnly(context.ReadDiagnostics.ToArray()),
             context.TotalDiagnosticCount,
             context.SuppressedDiagnosticCount,
-            Array.AsReadOnly(groups));
+            Array.AsReadOnly(groups))
+        {
+            DroppedFields = Array.AsReadOnly(context.DroppedFields
+                .OrderBy(field => field.ExportGroupPath, StringComparer.Ordinal)
+                .ThenBy(field => field.FieldName, StringComparer.Ordinal)
+                .ToArray()),
+        };
     }
 
     private static ReplayPacketStatistics Snapshot(Unreal.Packets.RawPacketStats stats) => new(

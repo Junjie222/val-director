@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -111,12 +112,13 @@ class AbilityLayerTests(unittest.TestCase):
     def test_recorded_lifetimes_equipment_and_owner_links_are_reduced(self):
         report = self.run_case()
         self.assertEqual(report['status'], 'reduced')
-        self.assertEqual(report['counts'], {'objects': 2, 'equipment': 1, 'realms': 0, 'kinds': {'equipment': 1, 'projectile': 1}})
+        self.assertEqual(report['counts'], {'objects': 4, 'equipment': 1, 'realms': 0,
+                                            'kinds': {'equipment': 1, 'projectile': 1, 'world_object': 2}})
         self.assertEqual(report['producer_sha256'], digest(producer.__file__))
         self.assertTrue(report['inputs']['events']['completed'])
         data = self.load('ability-data.json')
         self.assertEqual((data['schema'], data['source_match_data_sha256']), ('mvm-ability-data-1', self.match_sha))
-        gear, projectile = data['objects']
+        gear, projectile, smoke, pool = data['objects']
         self.assertEqual((gear['actor_guid'], gear['kind'], gear['end_ms_exclusive'], gear['end_recorded'], gear['end_basis']),
                          (600, 'equipment', 1001, False, 'replay_end_bound_not_a_destruction'))
         self.assertEqual((projectile['actor_guid'], projectile['kind'], projectile['start_ms'], projectile['end_ms_exclusive'],
@@ -124,6 +126,10 @@ class AbilityLayerTests(unittest.TestCase):
                          (500, 'projectile', 10, 40, True, [10, 20, 30], TURN))
         self.assertEqual((projectile['effect_context_character_guid'], projectile['association_basis']),
                          (100, 'recorded_effect_context_on_character'))
+        self.assertEqual([row['rotation_basis'] for row in data['objects']], ['recorded_spawn_rotation'] * 2 + ['omitted_by_the_network_means_zero'] * 2)
+        self.assertEqual([(row['actor_guid'], row['start_ms'], row['end_ms_exclusive'], row['end_recorded'], row['location_source_cm'],
+                           row['rotation_source_deg']) for row in (smoke, pool)],
+                         [(501, 20, 60, True, [10, 20, 30], producer.ZERO), (502, 350, 1001, False, [10, 20, 30], producer.ZERO)])
         self.assertEqual((gear['effect_context_character_guid'], gear['association_basis']), (0, 'unresolved'))
         self.assertEqual(data['equipment'], [dict(player_index=0, character_guid=100, actor_guid=600,
                                                   class_name='Ability_Fixture_E', start_ms=30, end_ms_exclusive=50)])
@@ -133,18 +139,16 @@ class AbilityLayerTests(unittest.TestCase):
         self.assertEqual(audit['generator_sha256'], report['producer_sha256'])
         self.assertEqual(audit['source_reduction_sha256'], digest(self.out / 'ability-reduction-evidence.json'))
         self.assertEqual(data['source_audit_sha256'], digest(self.out / 'ability-port-audit.json'))
-        self.assertEqual([row['actor_guid'] for row in audit['skipped_objects']], [501, 502])
+        self.assertEqual([(row['actor_guid'], row['reason'], row['source_spawn']['rotation']) for row in audit['skipped_objects']],
+                         [(501, producer.OMITTED, None), (502, producer.OMITTED, None)])
 
-    def test_reviewed_rotationless_classes_return_in_the_presentation_only(self):
+    def test_owner_links_cover_actors_without_a_recorded_rotation(self):
         report = self.run_case()
         self.assertEqual({key: report['presentation'][key] for key in ('status', 'counts')},
-                         {'status': 'reduced', 'counts': {'actors': 2, 'owners': 2}})
+                         {'status': 'reduced', 'counts': {'actors': 0, 'owners': 2}})
         presentation = self.load(producer.PRESENTATION)
         self.assertEqual(presentation['source_ability_data_sha256'], digest(self.out / 'ability-data.json'))
-        self.assertEqual([(row['actor_guid'], row['start_ms'], row['end_ms_exclusive'], row['end_recorded'],
-                           row['orientation_evidence'], row['anchor_only']) for row in presentation['actors']],
-                         [(501, 20, 60, True, 'inferred neutral radial local frame', False),
-                          (502, 350, 1001, False, 'inferred neutral billboard local frame', False)])
+        self.assertEqual(presentation['actors'], [])
         self.assertEqual([(row['actor_guid'], row['instigator_pawn_guid'], row['context_character_guid'], row['basis'])
                           for row in presentation['owners']],
                          [(501, 101, 101, 'recorded Instigator primary character GUID'),
@@ -153,17 +157,18 @@ class AbilityLayerTests(unittest.TestCase):
         folder = self.out / 'ability_presentation'
         self.assertEqual((folder / 'witnesses/match-data.json').read_bytes(), (self.root / 'match.json').read_bytes())
         self.assertEqual((folder / 'witnesses/original-ability-data.json').read_bytes(), (self.out / 'ability-data.json').read_bytes())
-        self.assertNotIn(501, [row['actor_guid'] for row in self.load('ability-data.json')['objects']])
         self.assertEqual(producer.validate_presentation(self.out / producer.PRESENTATION, self.out / 'ability-data.json',
-                                                        self.match, self.match_sha), {'actors': 2, 'owners': 2})
+                                                        self.match, self.match_sha), {'actors': 0, 'owners': 2})
 
-    def test_unreviewed_rotationless_class_and_unlinked_instigator_stay_unclaimed(self):
+    def test_any_class_without_a_rotation_is_kept_and_an_unlinked_instigator_stays_unclaimed(self):
         self.events += [spawn(400, 503, '/Game/Characters/Fixture/S0/Ability_C/GameObject_Fixture_Unreviewed'),
                         self.group(600, 502, {'Instigator': self.ref(100)}, is_actor=True),
                         spawn(700, 504, SMOKE), self.group(700, 504, {'Instigator': self.ref(190)}, is_actor=True)]
         self.run_case()
         presentation = self.load(producer.PRESENTATION)
-        self.assertEqual([row['actor_guid'] for row in presentation['actors']], [501, 502, 504])
+        self.assertEqual([row['actor_guid'] for row in self.load('ability-data.json')['objects'] if row['rotation_source_deg'] == producer.ZERO],
+                         [501, 502, 503, 504])
+        self.assertNotIn(503, [row['actor_guid'] for row in presentation['owners']])
         links = {row['actor_guid']: row for row in presentation['owners']}
         # The first recorded Instigator stays; outside the possession interval no primary character is claimed.
         self.assertEqual(links[502]['instigator_pawn_guid'], 190)
@@ -195,16 +200,79 @@ class AbilityLayerTests(unittest.TestCase):
         self.assertEqual((rows[500]['start_ms'], rows[500]['end_ms_exclusive'], rows[500]['end_recorded']), (10, 40, True))
         self.assertEqual((rows[800]['kind'], rows[800]['end_ms_exclusive'], rows[800]['end_recorded']), ('iso_cover', 1001, False))
 
+    def arena(self, tracks):
+        header, body = bytearray(b'MVMTRK1\0' + struct.pack('<II', 1, 10)), bytearray()
+        for index in range(10):
+            rows = tracks.get(index, [(0, 0, 0, 0)])
+            header += struct.pack('<iiq', 100 + index, len(rows), 176 + len(body))
+            times, xs, ys, zs = zip(*rows)
+            for column in (times, times, [v * 100 for v in xs], [v * 100 for v in ys], [v * 100 for v in zs]):
+                body += struct.pack(f'<{len(rows)}i', *column)
+            body += bytes(5 * len(rows))
+        (self.root / 'player-tracks.bin').write_bytes(header + body)
+        path = '/Game/Characters/Sequoia/S0/Ability_X/Actor_Sequoia_X_StandardArena'
+        play = lambda time, pawn: dict(type='rpc_received', time_ms=time, packet_id=time, actor_net_guid=pawn,
+            function_name='MulticastPlayContinuousEffect', payload=dict(EffectContainerPackagePath='/Game/Characters/Sequoia/S0/Ability_X/FXC_Sequoia_X_WhileInArena'))
+        self.events += [spawn(200, 801, path, location=(-50000, 0, -50000)), spawn(200, 802, path, location=(50000, 0, -50000)),
+                        play(300, 103), play(300, 104), play(300, 105), close(700, 801), close(700, 802)]
+
+    def test_realm_membership_needs_the_arena_effect_and_positions_in_the_nearest_live_arena(self):
+        far = lambda time: (time, 0, 0, 0)
+        self.arena({3: [far(100), far(299), (340, -50500, 0, -49900), (400, -50400, 10, -49900), (600, -50000, 0, -49900), far(640)],
+                    4: [far(100), (301, 50010, 0, -49900), (690, 50010, 0, -49900), (710, 50010, 0, -49900)],
+                    5: [far(100), far(1000)], 6: [(400, -50000, 0, -49900)]})
+        report = self.run_case()
+        data = self.load('ability-data.json')
+        self.assertEqual([tuple(row.values()) for row in data['realm_intervals']],
+                         [(4, 104, 802, 301, 690, 2), (3, 103, 801, 340, 600, 3)])
+        self.assertEqual((report['counts']['realms'], data['coverage']['realm_membership'], data['coverage']['iso_arena_actors_without_membership']),
+                         (2, producer.REALMS, 0))
+        self.assertEqual([(row['player_index'], row['time_ms']) for row in self.load('ability-port-audit.json')['unplaced_realm_effects']], [(5, 300)])
+        self.assertEqual(report['presentation']['status'], 'reduced')
+        path, pristine = self.out / 'ability-data.json', data
+        for change in (dict(arena_guid=501), dict(character_guid=104), dict(start_ms=100), dict(end_ms_inclusive=700), dict(sample_count=0)):
+            with self.subTest(change=change):
+                broken = json.loads(json.dumps(pristine))
+                broken['realm_intervals'][1].update(change)
+                path.write_text(json.dumps(broken), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'realm membership'):
+                    producer.validate_layer(path, self.match, self.match_sha)
+
+    def test_a_seventy_minute_track_is_read_one_player_at_a_time(self):
+        samples, path = 70 * 60 * 128, self.root / 'long-tracks.bin'
+        with path.open('wb') as stream:
+            stream.write(b'MVMTRK1\0' + struct.pack('<II', 1, 10) + b''.join(
+                struct.pack('<iiq', 100 + index, samples, 176 + index * samples * 25) for index in range(10)))
+            stream.seek(176 + 9 * samples * 25 + (samples - 1) * 4)
+            stream.write(struct.pack('<i', 4_199_992))
+            stream.truncate(176 + 10 * samples * 25)
+        self.assertGreater(path.stat().st_size, 128 << 20)
+        tracks = producer.read_tracks(path, 10, {9})
+        self.assertEqual((list(tracks), len(tracks[9][0]), tracks[9][0][-1], tracks[9][3][-1]), ([9], samples, 4_199_992, 0))
+        with self.assertRaisesRegex(ValueError, 'track header'):
+            producer.read_tracks(path, 9, {1})
+
+    def test_a_players_own_character_is_not_an_ability_object(self):
+        self.match['players'][2]['actor_generations'] = [dict(character_guid=102, start_ms=0, end_ms=400), dict(character_guid=152, start_ms=500, end_ms=1000)]
+        body = '/Game/Characters/Fixture/Fixture_NewBody'
+        self.events += [spawn(3, 102, body), spawn(500, 152, body), spawn(300, 190, '/Game/Characters/Fixture/S0/Ability_E/Pawn_Fixture_Drone')]
+        self.run_case()
+        guids = {row['actor_guid'] for row in self.load('ability-data.json')['objects']}
+        self.assertEqual(guids & {102, 152, 190}, {190})
+
     def test_kinds_follow_class_prefixes(self):
         expected = {'Projectile_A': 'projectile', 'Pawn_A': 'ability_pawn', 'GameObject_A': 'world_object', 'Patch_A': 'world_object',
                     'GameObject_Sequoia_E_Orb': 'iso_orb', 'GameObject_Sequoia_E_Shield': 'iso_shield',
-                    'Actor_Sequoia_X_StandardArena': 'iso_arena', 'Ability_A': 'equipment', 'Zone_A': 'equipment'}
+                    'Actor_Sequoia_X_StandardArena': 'iso_arena', 'Ability_A': 'equipment', 'Zone_A': 'world_object',
+                    'AIPawn_A': 'ability_pawn', 'Actor_A': 'world_object', 'Intention_A': 'world_object', 'Path_A': 'world_object',
+                    'Equippable_A': 'equipment', 'Gun_A': 'equipment', 'Comp_A': 'equipment', 'NewPrefix_A': 'equipment'}
         self.events += [spawn(100 + i, 900 + i, '/Game/Characters/Fixture/S0/' + leaf, TURN) for i, leaf in enumerate(expected)]
         report = self.run_case()
         rows = self.load('ability-data.json')['objects']
         self.assertEqual({row['class_path'].rsplit('/', 1)[-1]: row['kind'] for row in rows if row['actor_guid'] >= 900}, expected)
         self.assertEqual(report['counts']['kinds'], dict(collections.Counter(row['kind'] for row in rows)))
         self.assertEqual(self.load('ability-data.json')['coverage']['iso_arena_actors_without_membership'], 1)
+        self.assertEqual(self.load('ability-port-audit.json')['unlisted_kind_classes'], ['/Game/Characters/Fixture/S0/NewPrefix_A'])
 
     def test_equipment_uses_recorded_shot_names_generations_and_drops_melee_and_guns(self):
         self.match['players'][2]['actor_generations'] = [dict(character_guid=102, start_ms=0, end_ms=400),
@@ -235,14 +303,14 @@ class AbilityLayerTests(unittest.TestCase):
         self.assertEqual((rows[500]['effect_context_character_guid'], rows[500]['association_basis']), (0, 'unresolved'))
         self.assertNotIn('600', self.load('ability-reduction-evidence.json')['instigators'])
 
-    def test_actor_guid_reuse_withholds_the_layer_after_a_complete_traversal(self):
-        self.events.append(spawn(800, 500, PROJECTILE, TURN))
+    def test_a_repeated_actor_id_keeps_the_first_lifetime_and_notes_the_other(self):
+        self.events += [spawn(800, 500, PROJECTILE, TURN), close(900, 500), spawn(810, 2, '/Game/Characters/_Core/BaseReplayController')]
         report = self.run_case()
-        self.assertEqual(report['status'], 'withheld')
-        self.assertIn('GUID reuse', report['reason'])
-        self.assertTrue(report['inputs']['events']['completed'])
-        self.assertEqual(sorted(self.files()), ['manifest.json'])
-        self.assertFalse(any(key in report for key in ('output', 'counts', 'presentation', 'evidence')))
+        self.assertEqual(report['status'], 'reduced')
+        self.assertEqual([(row['start_ms'], row['end_ms_exclusive']) for row in self.load('ability-data.json')['objects'] if row['actor_guid'] == 500],
+                         [(10, 40)])
+        self.assertEqual(self.load('ability-port-audit.json')['repeated_spawns'],
+                         [dict(actor_guid=500, start_ms=800, reason='actor id spawned again; only its first lifetime is kept')])
 
     def test_replay_without_ability_rows_withholds_the_layer(self):
         self.events = self.events[:3]
@@ -259,13 +327,17 @@ class AbilityLayerTests(unittest.TestCase):
         self.assertFalse((self.out / 'ability_presentation').exists())
         self.assertEqual(producer.validate_layer(self.out / 'ability-data.json', self.match, self.match_sha), report['counts'])
 
-    def test_omission_without_spawn_witness_withholds_only_the_presentation(self):
-        self.events.append(spawn(450, 505, '/Game/Characters/Fixture/S0/Ability_C/GameObject_Fixture_NoLocation', TURN, location=None))
+    def test_a_dropped_actor_is_listed_with_its_spawn_and_costs_no_owner_link(self):
+        self.events += [spawn(450, 505, '/Game/Characters/Fixture/S0/Ability_C/GameObject_Fixture_NoLocation', TURN, location=None),
+                        spawn(460, 506, POOL), close(460, 506), spawn(470, 507, POOL, dict(pitch=0, yaw=None, roll=0))]
         report = self.run_case()
-        self.assertEqual((report['status'], report['presentation']['status']), ('reduced', 'withheld'))
-        self.assertIn('spawn witness', report['presentation']['reason'])
-        self.assertEqual(self.load('ability-port-audit.json')['skipped_objects'][-1],
-                         {'actor_guid': 505, 'reason': 'no finite recorded spawn location'})
+        self.assertEqual((report['status'], report['presentation']['counts']), ('reduced', {'actors': 0, 'owners': 2}))
+        dropped = [row for row in self.load('ability-port-audit.json')['skipped_objects'] if row['reason'] != producer.OMITTED]
+        self.assertEqual([(row['actor_guid'], row['reason']) for row in dropped],
+                         [(505, 'no finite recorded spawn location'), (506, 'empty recorded lifecycle interval'),
+                          (507, 'decoded spawn rotation is not finite')])
+        self.assertTrue(all(set(producer.SPAWN_FIELDS) == set(row['source_spawn']) for row in dropped))
+        self.assertFalse({505, 506, 507} & {row['actor_guid'] for row in self.load('ability-data.json')['objects']})
 
     def test_incomplete_traversal_or_foreign_match_is_refused_without_output(self):
         with self.assertRaisesRegex(ValueError, 'event count differs'):
@@ -292,7 +364,8 @@ class AbilityLayerTests(unittest.TestCase):
             'kind': first('kind', 'world_object'), 'class': first('class_path', '/Game/Maps/Fixture/Unrelated'),
             'lifetime': first('end_ms_exclusive', 5), 'bound': first('end_ms_exclusive', 2000),
             'unrecorded end': first('end_ms_exclusive', 900), 'transform': first('location_source_cm', [0, 0, float('inf')]),
-            'rotation': first('rotation_source_deg', None), 'association': first('effect_context_character_guid', 4242),
+            'rotation': first('rotation_source_deg', None), 'rotation basis': first('rotation_basis', producer.OMITTED_ROTATION),
+            'association': first('effect_context_character_guid', 4242),
             'duplicate': lambda data: data['objects'].append(dict(data['objects'][0])),
             'order': lambda data: data['objects'].reverse(),
             'equipment': lambda data: data['equipment'][0].update(character_guid=101),
@@ -323,11 +396,7 @@ class AbilityLayerTests(unittest.TestCase):
             'owner instigator': lambda value: value['owners'][0].update(instigator_pawn_guid=105),
             'owner actor': lambda value: value['owners'][0].update(owner_actor_guid=7),
             'unknown owner': lambda value: value['owners'][0].update(actor_guid=4242),
-            'policy': lambda value: value['actors'][0].update(orientation_evidence='recorded rotation'),
-            'anchor': lambda value: value['actors'][0].update(anchor_only=True),
-            'position': lambda value: value['actors'][0].update(location_source_cm=[0, 0, 0]),
-            'lifetime': lambda value: value['actors'][0].update(end_ms_exclusive=61),
-            'promoted object': lambda value: value['actors'][0].update(actor_guid=500),
+            'actor row': lambda value: value['actors'].append(dict(actor_guid=500)),
             'witness list': lambda value: value['sources'].pop(),
             'layer pin': lambda value: value.update(source_ability_data_sha256='0' * 64),
         }
@@ -339,7 +408,7 @@ class AbilityLayerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check()
         path.write_bytes(pristine[producer.PRESENTATION])
-        self.assertEqual(check(), {'actors': 2, 'owners': 2})
+        self.assertEqual(check(), {'actors': 0, 'owners': 2})
         for relative in producer.WITNESSES:
             with self.subTest(witness=relative):
                 witness = path.parent / relative

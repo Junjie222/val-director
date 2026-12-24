@@ -1,8 +1,9 @@
 """Tests for the skin kit: what a recorded skin is made of, its folder, and the run that goes on where it was stopped. Made-up data only (no game files).
 
 Run: python -B -m unittest tools/skinkit/test_skinkit.py"""
-import contextlib, hashlib, io, json, struct, sys, tempfile, unittest, zlib
+import contextlib, hashlib, io, json, re, struct, sys, tempfile, unittest, zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prepare_cosmetics, skinkit, stage_skin, stage_sight
@@ -260,7 +261,7 @@ class RunTests(unittest.TestCase):
     def test_a_skin_becomes_a_folder(self):
         document = layer(2, 1); report = self.prepare(document); skin, plain = (self.folder_of(row) for row in document['asset_tuples'])
         self.assertEqual((len(report['made']), len(report['default']), report['left_out']), (2, 1, [])); record_ = json.loads((skin / 'skin.json').read_text(encoding='utf-8'))
-        self.assertEqual((record_['kind'], record_['name'], record_['weapon_code'], record_['third_person'], record_['left_out'], record_['kit']), ('skin', 'Gold Rifle', 'AK', True, [], 1)); self.assertEqual(json.loads((plain / 'skin.json').read_text(encoding='utf-8'))['kind'], 'default')
+        self.assertEqual((record_['kind'], record_['name'], record_['weapon_code'], record_['third_person'], record_['left_out'], record_['kit']), ('skin', 'Gold Rifle', 'AK', True, [], stage_skin.KIT)); self.assertEqual(json.loads((plain / 'skin.json').read_text(encoding='utf-8'))['kind'], 'default')
         self.assertEqual({row['path'] for row in record_['files']} | {'skin.json'}, {path.relative_to(skin).as_posix() for path in skin.rglob('*') if path.is_file()})
         for row in record_['files']: self.assertEqual(hashlib.sha256((skin / row['path']).read_bytes()).hexdigest(), row['sha256'])
         entry, = json.loads((skin / 'cosmetic-manifest.json').read_text(encoding='utf-8'))['variants']; document_, _ = stage_skin.glb_parts(skin / entry['rig']['file'])
@@ -344,16 +345,33 @@ class RunTests(unittest.TestCase):
         self.assertEqual([part['part'] for part in row['left_out']], ['material GoldBlue']); self.assertIn('the exporter stopped', row['left_out'][0]['reason'])
 
     def test_a_list_from_the_app_ends_in_one_manifest(self):
-        document = layer(2, 1); _, (buddy,) = skinkit.wanted([document]); rows = [{key: row[key] for key in ('key', 'skin', 'level', 'chroma')} for row in document['asset_tuples']]
-        gone = {'key': '0' * 20, 'skin': '/Game/Gone/Gone_PrimaryAsset', 'level': '/Game/Gone/Level', 'chroma': '/Game/Gone/Chroma'}; wanted = {'schema': 'mvm-cosmetic-tuples-1', 'tuples': [*rows, gone, {'key': buddy['key'], 'skin': buddy['charm'], 'level': buddy['level'], 'chroma': ''}]}
+        document = layer(2, 1); _, (buddy,) = skinkit.wanted([document]); rows = [{key: row[key] for key in ('key', 'skin', 'level', 'chroma', 'class_path', 'primary')} for row in document['asset_tuples']]
+        gone = {'key': '0' * 20, 'skin': '/Game/Gone/Gone_PrimaryAsset', 'level': '/Game/Gone/Level', 'chroma': '/Game/Gone/Chroma', 'class_path': None, 'primary': None}; wanted = {'schema': 'mvm-cosmetic-tuples-1', 'tuples': [*rows, gone, {'key': buddy['key'], 'skin': buddy['charm'], 'level': buddy['level'], 'chroma': ''}]}
         skins, buddies = skinkit.wanted([wanted]); self.assertEqual(buddies, [buddy]); self.assertEqual(len(skins), 3); pack = self.root / 'pack'
         with contextlib.redirect_stdout(io.StringIO()): report = prepare_cosmetics.prepare(prepare_cosmetics.SkinRun(self.root / 'work', self.game.native), pack, 'release-1', skins, buddies, 'character', 'animation')
         (pack / 'half').mkdir(); prepare_cosmetics.close(pack, 'release-1', skins + buddies, report); manifest = json.loads((pack / 'cosmetics-manifest.json').read_text(encoding='utf-8'))
-        self.assertEqual((manifest['schema'], manifest['game_version'], manifest['made']), ('mvm-cosmetics-1', 'release-1', sorted([row['key'] for row in rows] + [buddy['key']]))); row, = manifest['left_out']; self.assertEqual(row['part'], gone['key']); self.assertTrue(row['reason'])
+        self.assertEqual((manifest['schema'], manifest['game_version'], manifest['kit'], manifest['made']), ('mvm-cosmetics-1', 'release-1', stage_skin.KIT, sorted([row['key'] for row in rows] + [buddy['key']]))); row, = manifest['left_out']; self.assertEqual(row['part'], gone['key']); self.assertTrue(row['reason'])
         self.assertEqual({row['path'] for row in manifest['files']} | {'cosmetics-manifest.json'}, {path.relative_to(pack).as_posix() for path in pack.rglob('*') if path.is_file()})
         for row in manifest['files']: self.assertEqual(hashlib.sha256((pack / row['path']).read_bytes()).hexdigest(), row['sha256'])
         for key in manifest['made']: self.assertTrue((pack / key / 'cosmetic-manifest.json').is_file())
         self.assertEqual({path.name for path in pack.iterdir()}, {*manifest['made'], 'cosmetics-manifest.json'})
+        # The weapon comes with the list, so the skin has all it has when it is made from the replay itself.
+        skin = pack / rows[0]['key']; entry, = json.loads((skin / 'cosmetic-manifest.json').read_text(encoding='utf-8'))['variants']; clips = json.loads((skin / 'skin-clips.json').read_text(encoding='utf-8'))
+        self.assertEqual([row['component'] for row in entry['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer', 'Effect']); self.assertEqual([row['component'] for row in entry['third_person']['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer'])
+        self.assertTrue((skin / 'sight-manifest.json').is_file()); self.assertEqual(clips['states']['idle'], {'arms': 'FP_IdlePose'}); self.assertEqual(set(clips['states']['reload']), {'arms', 'gun_core', 'gun'})
+
+    def test_a_list_of_which_nothing_can_be_made_still_ends_in_its_reasons(self):
+        gone = {'key': '0' * 20, 'skin': '/Game/Gone/Gone_PrimaryAsset', 'level': '/Game/Gone/Level', 'chroma': '/Game/Gone/Chroma'}; write(self.root / 'list.json', {'schema': 'mvm-cosmetic-tuples-1', 'tuples': [gone]}); run = prepare_cosmetics.SkinRun(self.root / 'work', self.game.native)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(prepare_cosmetics, 'SkinRun', lambda *_, **__: run), mock.patch.object(prepare_cosmetics.base, 'game_version', lambda _: 'release-1'), mock.patch.object(prepare_cosmetics.base, 'tool', lambda name: 'character' if 'CHARACTER' in name else 'animation'):
+            self.assertEqual(prepare_cosmetics.main(['--out', str(self.root / 'work'), '--pack', str(self.root / 'pack'), '--build-scan', 'x', '--tuples', str(self.root / 'list.json')]), 0)
+        manifest = json.loads((self.root / 'pack/cosmetics-manifest.json').read_text(encoding='utf-8')); self.assertEqual((manifest['made'], [row['part'] for row in manifest['left_out']]), ([], [gone['key']])); self.assertTrue(manifest['left_out'][0]['reason'])
+
+    def test_the_app_reads_the_skins_of_this_kit(self):
+        text = (Path(__file__).resolve().parents[2] / 'Characters/PreparedCosmetics.cs').read_text(encoding='utf-8-sig'); self.assertEqual(int(re.search(r'const int Kit = (\d+);', text)[1]), stage_skin.KIT)
+
+    def test_a_knife_that_cannot_be_held_says_so(self):
+        knife = stage_skin.Skin.__new__(stage_skin.Skin); knife.plan, knife.left_out = {'weapon_code': 'Melee', 'states': {}}, []; self.assertEqual(knife.clips(), ([], {})); self.assertEqual([row['part'] for row in knife.left_out], ['animation: idle (arms)'])
+        knife.left_out = [{'part': 'animation: idle (arms)', 'reason': 'x'}]; knife.clips(); self.assertEqual(len(knife.left_out), 1); knife.plan['weapon_code'], knife.left_out = 'AK', []; knife.clips(); self.assertEqual(knife.left_out, [])
 
     def test_a_folder_is_only_ready_when_its_files_are(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); self.assertTrue(stage_skin.ready(skin, 'release-1')); self.assertFalse(stage_skin.ready(skin, 'release-2'))

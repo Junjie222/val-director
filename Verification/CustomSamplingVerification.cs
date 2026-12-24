@@ -79,6 +79,12 @@ static class CustomSamplingVerification
     samples.Text="0";Control<Button>(presets,"CompositionRenderPreview").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(Control<TextBlock>(presets,"CompositionPreviewStatus").Text.Contains("whole number",StringComparison.Ordinal),"The preview button rejects invalid sample text.");
     quality.SelectedIndex=RenderSettings.QualityDisplayRow(0);Check(!samples.IsEnabled&&presets.CreatePreviewRequest().Samples==0,"Fast disables the Samples control and previews raster.");
    }finally{presets.Close();}
+   using(var match=new ReplayRosterVerification.Sample("AB",[]))
+   {
+    var before=ReplayPacks.Active;RenderSettings.Quality=4;ReplayPacks.Activate(match.ReadFlat());var flat=Dialog();
+    try{Check(Control<ComboBox>(flat,"RenderQuality").Items.Count==1&&flat.CreatePreviewRequest().Quality==0&&Descendants(flat).OfType<TextBlock>().Any(t=>t.Text.Contains(RenderSettings.TracingProblem!,StringComparison.Ordinal)),"On a flat map the Render window offers Fast only and says why.");}
+    finally{flat.Close();ReplayPacks.Activate(before);}
+   }
    File.WriteAllText(Path.Combine(root,"verification.json"),JsonSerializer.Serialize(new{Complete=true,AssetFree=true,GpuRendered=false,Checks=checks},new JsonSerializerOptions{WriteIndented=true}));
   }
   finally

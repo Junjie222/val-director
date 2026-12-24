@@ -26,6 +26,7 @@ _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, collections, hashlib, json, math, pathlib, shutil, struct
 from build_stream_recorded_effects import validate_layer as validate_recorded_effects
+from build_stream_layers import LAYERS as EXTRA_LAYERS, validate_layer as validate_extra
 from build_stream_abilities_layer import (WITNESSES as ABILITY_WITNESSES, validate_layer as validate_abilities,
                                           validate_presentation as validate_ability_presentation)
 def sha(p):
@@ -179,8 +180,10 @@ def audio_dependencies(session_path, session, replay_sha, build, duration):
     require(all(session.get('counts', {}).get(key) == value for key, value in counts.items()), 'audio declared counts mismatch')
     return counts, dependencies
 
+# Written and checked by build_stream_layers.py alone.
+RECORDED_EXTRAS = ('ability_motion', 'spike', 'blinds', 'world_effects', 'map_objects', 'movement_sounds')
 SUPPLEMENTAL_LAYERS = ('abilities', 'cosmetics', 'weapon_state', 'inspections',
-    'movement_state', 'muzzle', 'deaths', 'dropped_weapons', 'recorded_effects')
+    'movement_state', 'muzzle', 'deaths', 'dropped_weapons', 'recorded_effects', *RECORDED_EXTRAS)
 
 
 def supplemental_layers(path, replay_sha, match_sha):
@@ -221,7 +224,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--replay', required=True); ap.add_argument('--match', required=True)
     ap.add_argument('--map-codename', required=True); ap.add_argument('--map-name', required=True); ap.add_argument('--map-package')
-    for n in ('abilities', 'ability-presentation', 'cosmetics', 'weapon-state', 'inspections', 'movement-state', 'muzzle', 'deaths', 'dropped-weapons', 'recorded-effects', 'audio'): ap.add_argument('--'+n)
+    for n in ('abilities', 'ability-presentation', 'cosmetics', 'weapon-state', 'inspections', 'movement-state', 'muzzle', 'deaths', 'dropped-weapons', 'recorded-effects', 'audio', *(name.replace('_', '-') for name in RECORDED_EXTRAS)): ap.add_argument('--'+n)
     ap.add_argument('--eye-offset-cm', type=float); ap.add_argument('--pov-fov', type=float); ap.add_argument('--convention-basis', default='')
     ap.add_argument('--absent', action='append', default=[]); ap.add_argument('--title'); ap.add_argument('--mode', default='')
     ap.add_argument('--recording-basis', default='')
@@ -281,6 +284,10 @@ def main():
     layer('muzzle', a.muzzle, 'source-effects/native-muzzle-profiles.json', 'mvm-native-muzzle-profiles-1', lambda d: {'shots': len(d['shots'])})
     layer('deaths', a.deaths, 'source-deaths/death-data.json', 'mvm-death-data-1', lambda d: death_counts(d, md, match_sha))
     layer('dropped_weapons', a.dropped_weapons, 'source-dropped-weapons/dropped-weapons.json', 'mvm-dropped-weapons-1', lambda d: drop_counts(d, md, match_sha))
+    for extra in EXTRA_LAYERS:
+        if extra.name in RECORDED_EXTRAS:
+            path = getattr(a, extra.name)
+            layer(extra.name, path, extra.pack, extra.schema, lambda d: validate_extra(extra.name, path, md, match_sha))
     if recorded_counts is None:
         absent.setdefault('recorded_effects', 'not staged')
     else:

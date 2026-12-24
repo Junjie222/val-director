@@ -48,6 +48,13 @@ class JobTests(unittest.TestCase):
         self.assertEqual(arms['items'], gun['items']); self.assertEqual(arms['skeleton'], povkit.ARMS_SKELETON); self.assertEqual(gun['skeleton'], povkit.GUN_SKELETON)
         self.assertEqual({item['tag'] for item in arms['items']}, {'weapon:Test', 'weapon:Melee'})
 
+    def test_the_picture_of_a_scope_is_exported_with_its_weapon(self):
+        own, skin = GUN + '/S0/1P/Models/GN_Test_Scope_Overlay_Mesh.uasset', GUN + '/Gold/1P/Models/GN_Test_Gold_Scope_Overlay_Mesh.uasset'; listing = LISTING + [C + own, C + skin]
+        self.assertEqual((povkit.weapons(listing)['Test']['scope_pictures'], povkit.weapons(LISTING)['Test']['scope_pictures']), ([own], []))
+        before, after = ({item['path'] for item in povkit.job_documents(paths)['meshes-Test.job.json']['items']} for paths in (LISTING, listing)); self.assertEqual(after - before, {C + own})
+        material = GUN + '/S0/1P/Materials/Test_S0_Scope_Overlay_MI.uasset'; self.assertEqual([povkit.weapons(paths + [C + material, C + GUN + '/S0/1P/Materials/Test_S0_Scope_MI.uasset'])['Test']['scope_materials'] for paths in (listing, LISTING)], [[material], []])
+        self.assertIn({'path': C + material, 'kind': 'export'}, povkit.job_documents(listing + [C + material])['meshes-Test.job.json']['items'])
+
     def test_class_jobs_are_split(self):
         listing = LISTING + [C + GUN + f'/Extra{i}.uasset' for i in range(300)]
         documents = povkit.job_documents(listing)
@@ -307,6 +314,43 @@ class StageTests(unittest.TestCase):
             for pin in [weapon['rig'], weapon['mesh_info'], weapon['materials'][0]['base_color'], magazine['rig'], manifest['bindings']]:
                 self.assertEqual(sha((out / pin['file']).read_bytes()), pin['sha256'])
             self.assertTrue(json.loads((out / 'pov-validation.json').read_text(encoding='utf-8'))['passed'])
+
+    def zoomed(self, levels, scoped, settings=None):
+        """The weapon row of a made-up run whose class zooms in these steps; scoped puts the shared scoped class between it and the shared weapon class."""
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run); meta = run / 'classes-1/metadata' / C
+            write(meta / (GUN + '/TestGun--0003--ZoomMultiplier_GEN_VARIABLE.json'), {'Type': 'ZoomMultiplierComponent', 'Name': 'ZoomMultiplier_GEN_VARIABLE', 'Properties': {'ZoomLevelInfo': levels, 'ZoomTransitionSettings': settings or {'ZoomInInitialTimeDuration': .1}}})
+            if scoped:
+                path = meta / (GUN + '/TestGun--0000--Default__TestGun_C.json'); path.write_text(path.read_text().replace('_Core/Gun.3', '_Core/Gun_Sniper.0'))
+                write(meta / 'Equippables/Guns/_Core/Gun_Sniper--0000--Default__Gun_Sniper_C.json', {'Type': 'Gun_Sniper_C', 'Name': 'Default__Gun_Sniper_C', 'Flags': 'RF_ClassDefaultObject', 'Template': {'ObjectPath': '/Game/Equippables/Guns/_Core/Gun.0'}, 'Properties': {}})
+                write(meta / 'Equippables/Guns/_Core/Gun_Sniper--0001--ZoomMultiplier_GEN_VARIABLE.json', {'Type': 'ZoomMultiplierComponent', 'Name': 'ZoomMultiplier_GEN_VARIABLE', 'Properties': {'ZoomTransitionSettings': {'CosmeticZoomInTriggerPercent': .85}}})
+            failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, [])
+            weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']; return weapon.get('zoom_levels'), weapon.get('scope_from')
+
+    def test_zoom_steps_come_from_the_class(self):
+        step = lambda zoom, hands, usual=False: {'Multiplier': zoom, 'bUseDefaultFov1P': usual, 'Fov1P': hands}
+        self.assertEqual(self.zoomed([step(1.25, 55)], False), ([{'world_fov': 82.4, 'first_person_fov': 55.0}], None))
+        self.assertEqual(self.zoomed([step(2, 5), step(4, 7, True)], True), ([{'world_fov': 51.5, 'first_person_fov': 5.0}, {'world_fov': 25.75}], .85))
+        self.assertEqual(self.zoomed([step(2, 5)], True, {'CosmeticZoomInTriggerPercent': .75})[1], .75)  # the weapon's own setting comes first
+        for unknown in ([], [step(0, 5)], [step('2', 5)], [None]): self.assertEqual(self.zoomed(unknown, True), (None, None))
+
+    def test_the_picture_of_a_scope_is_staged(self):
+        def made(definition, pictures=('Card_DF', 'Card_AEM'), slot='Card_MI'):
+            with tempfile.TemporaryDirectory() as folder:
+                run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run); card = GUN + '/S0/1P/Models/GN_Test_Scope_Overlay_Mesh'; at = run / f'meshes-Test/export/{C}{GUN}/S0/1P/Materials'
+                jobs = run / 'jobs/weapons.json'; document = json.loads(jobs.read_text()); document['weapons']['Test'].update(scope_pictures=[card + '.uasset'], scope_materials=[GUN + '/S0/1P/Materials/Card_MI.uasset']); jobs.write_text(json.dumps(document))
+                text = json.dumps({'materials': [{'name': slot}, {'name': 'Bend_MI'}]}).encode(); text += b' ' * (-len(text) % 4)
+                write(run / f'meshes-Test/export/{C}{card}.glb', b'glTF' + struct.pack('<II', 2, 20 + len(text)) + struct.pack('<II', len(text), 0x4e4f534a) + text)
+                write(at / 'Bend_MI.json', {'Textures': {}, 'Parameters': {'BlendMode': 2}}); write(at / 'Card_MI.json', definition)
+                for name in pictures: write(at / (name + '.png'), name.encode())
+                failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, []); weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']; found = weapon.get('scope_picture')
+                if found: self.assertEqual([(out / found[key]['file']).read_bytes() for key in ('picture', 'mask')], [b'Card_DF', b'Card_AEM'])
+                return found and found['clip']
+        textures = {role: f'/Game/{GUN}/S0/1P/Materials/{name}.{name}' for role, name in (('Albedo', 'Card_DF'), ('AEM', 'Card_AEM'))}; cut = {'BlendMode': 1, 'Properties': {'BasePropertyOverrides': {'OpacityMaskClipValue': .4}}}
+        self.assertEqual(made({'Textures': textures, 'Parameters': cut}), .4); self.assertAlmostEqual(made({'Textures': textures, 'Parameters': {'BlendMode': 1}}), 1 / 3)
+        self.assertEqual(made({'Textures': textures, 'Parameters': cut}, slot='None'), .4)  # the mesh names no material, the weapon has one for it
+        self.assertIsNone(made({'Textures': textures, 'Parameters': {'BlendMode': 0}}))  # a card that is not cut out would hide everything
+        self.assertIsNone(made({'Textures': textures, 'Parameters': cut}, ('Card_DF',))); self.assertIsNone(made({'Textures': {'Albedo': textures['Albedo']}, 'Parameters': cut}))
 
     def test_changed_frame_file_fails_the_library(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -46,6 +46,9 @@ internal sealed class ReplayExportBinder
             var binding = FieldBindingCompiler.Compile(
                 fieldDesc, descriptor.Categories, _releaseVersion, replayGroup.NetFieldExports[h]?.Name);
             binding.AssignerState = fieldDesc.BindingStateResolver?.Invoke(replayGroup);
+            binding.Optional = fieldDesc.Optional ?? descriptor.Optional;
+            if (binding.Decoder is IExportGroupAwareFieldDecoder groupAware)
+                binding.Decoder = groupAware.ResolveForGroup(replayGroup, h);
             ApplySelection(ref binding, descriptor.Path, groupEnabled);
             fields[h] = binding;
         }
@@ -108,6 +111,7 @@ internal sealed class ReplayExportBinder
                 CaptureDiagnosticFields = _parseProfile.CaptureDiagnosticFields,
                 FunctionGroup = functionGroup,
                 Decoder = enabled ? decoder : null,
+                Optional = descriptor.Optional,
             };
 
             functions[handle.Value] = function;

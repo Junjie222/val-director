@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace ValorantMvm;
 
-// Without a mappings file the bundled tool makes one from the installed program.
-sealed record MapPreparationSelection(string InstallRoot, string? MappingsFile, string NativePackage, string DisplayName) { internal bool IsCharacters => NativePackage == MapPreparationPlan.Characters; }
+// Without a mappings file the bundled tool makes one from the installed program. List: what is wanted, for the kinds made from a list (PreparationSkin.List).
+sealed record MapPreparationSelection(string InstallRoot, string? MappingsFile, string NativePackage, string DisplayName, string? List = null) { internal MapPreparationAssets? Assets => MapPreparationAssets.All.FirstOrDefault(a => a.Package == NativePackage); }
 
 // Only the package installed beside Studio is executable. The chooser selects data, never tools.
 // Keep every reviewed file open read-only until the run ends, including native probing dependencies.
@@ -14,6 +14,8 @@ sealed record MapPreparationSelection(string InstallRoot, string? MappingsFile, 
 sealed class MapPreparationBundle : IDisposable
 {
  internal static readonly string[] RequiredTools = ["mappings", "mapkit", "package_map", "build_scan", "archive_sample", "compatibility", "export", "guard", "census", "builtdata", "environment", "scene_check", "texture", "atlas_check", "characters", "character_export", "animation_export"];
+ // Scripts a copy may lack; what they make is then not offered.
+ internal static readonly string[] OptionalTools = ["effects", "effect_export", "cosmetics", "sounds", "sound_export"];
  readonly List<FileStream> leases = [];
  readonly HashSet<string> pinned = new(StringComparer.OrdinalIgnoreCase);
  JsonElement supported;
@@ -70,13 +72,14 @@ sealed class MapPreparationBundle : IDisposable
    bundle.Python = bundle.Pinned(manifest.GetProperty("python").GetString() ?? "");
    if (!Path.GetFileName(bundle.Python).Equals("python.exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Map-tools requires its bundled Python runtime.");
    foreach (var role in RequiredTools) bundle.Tools[role] = bundle.Pinned(manifest.GetProperty("tools").GetProperty(role).GetString() ?? "");
+   foreach (var role in OptionalTools) if (manifest.GetProperty("tools").TryGetProperty(role, out var script)) bundle.Tools[role] = bundle.Pinned(script.GetString() ?? "");
    foreach (var (name, key) in new[] { ("MVM_BUNDLE", "dependency_root"), ("MVM_APP_BIN", "renderer_root") })
    {
     var directory = MapPreparationFiles.Relative(bundle.Root, manifest.GetProperty(key).GetString() ?? "");
     if (!Directory.Exists(directory) || !bundle.pinned.Any(p => p.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Missing pinned map-tools " + key + ".");
     bundle.Environment[name] = directory;
    }
-   foreach (var pair in new[] { ("MVM_AGENT_EXPORT", "export"), ("MVM_RUN_LOCKED", "guard"), ("MVM_MAP_CENSUS", "census"), ("MVM_MAP_BUILTDATA", "builtdata"), ("MVM_MAP_ENV", "environment"), ("MVM_SCENECHECK", "scene_check"), ("MVM_TEXTOOL", "texture"), ("MVM_ATLAS_CHECK", "atlas_check"), ("MVM_CHARACTER_EXPORT", "character_export"), ("MVM_ANIMATION_EXPORT", "animation_export") }) bundle.Environment[pair.Item1] = bundle.Tools[pair.Item2];
+   foreach (var pair in new[] { ("MVM_AGENT_EXPORT", "export"), ("MVM_RUN_LOCKED", "guard"), ("MVM_MAP_CENSUS", "census"), ("MVM_MAP_BUILTDATA", "builtdata"), ("MVM_MAP_ENV", "environment"), ("MVM_SCENECHECK", "scene_check"), ("MVM_TEXTOOL", "texture"), ("MVM_ATLAS_CHECK", "atlas_check"), ("MVM_CHARACTER_EXPORT", "character_export"), ("MVM_ANIMATION_EXPORT", "animation_export"), ("MVM_EFFECT_EXPORT", "effect_export"), ("MVM_SOUND_EXPORT", "sound_export") }) if (bundle.Tools.TryGetValue(pair.Item2, out var program)) bundle.Environment[pair.Item1] = program;
    bundle.supported = manifest.GetProperty("supported_inputs").Clone();
    if (bundle.supported.ValueKind != JsonValueKind.Array || bundle.supported.GetArrayLength() > 128) throw new InvalidDataException("Map-tools has an invalid list of tested game versions.");
    return bundle;
@@ -87,11 +90,12 @@ sealed class MapPreparationBundle : IDisposable
  {
   MapPreparationFiles.LocalPath(selection.InstallRoot);
   if (!string.IsNullOrWhiteSpace(selection.MappingsFile)) MapPreparationFiles.LocalPath(selection.MappingsFile);
-  if (!selection.IsCharacters && !Regex.IsMatch(selection.NativePackage, @"\A/Game/Maps/([A-Za-z0-9_]{1,64})/\1\z") || string.IsNullOrWhiteSpace(selection.DisplayName) || selection.DisplayName.Length > 128)
+  if (selection.Assets is null && !Regex.IsMatch(selection.NativePackage, @"\A/Game/Maps/([A-Za-z0-9_]{1,64})/\1\z") || string.IsNullOrWhiteSpace(selection.DisplayName) || selection.DisplayName.Length > 128)
    throw new InvalidDataException("Choose a map (its package looks like /Game/Maps/Rook/Rook) and a name of at most 128 characters.");
   var bundle = await OpenToolsAsync(appRoot, token).ConfigureAwait(false);
   try
   {
+   if (selection.Assets is { } assets && !bundle.Tools.ContainsKey(assets.Role)) throw new InvalidDataException(assets.Missing);
    MapPreparationFiles.Disjoint(appRoot, selection.InstallRoot);
    MapPreparationFiles.Disjoint(bundle.Root, selection.InstallRoot);
    bundle.Executable = MapPreparationFiles.Inside(selection.InstallRoot, "ShooterGame/Binaries/Win64/VALORANT-Win64-Shipping.exe");
@@ -116,7 +120,7 @@ sealed class MapPreparationBundle : IDisposable
   var matches = version.Where(row => MapPreparationFiles.SameSha(sha, row.GetProperty("mappings_sha256").GetString()) && row.GetProperty("native_packages").EnumerateArray().Any(p => p.GetString() == selection.NativePackage)).ToArray();
   if (matches.Length > 1) throw new InvalidDataException("Map-tools lists the same game version and map more than once.");
   if (matches.Length == 1) await CheckTestedAsync(matches[0], sha, token).ConfigureAwait(false);
-  Support = Tested ? "Tested with this game version." : version.Length > 0 && !selection.IsCharacters ? "This map was not tested with this game version." : "Not tested with this game version.";
+  Support = Tested ? "Tested with this game version." : version.Length > 0 && selection.Assets is null ? "This map was not tested with this game version." : "Not tested with this game version.";
   MappingsSha256 = sha; Environment["MVM_USMAP"] = Path.GetFullPath(file);
  }
  async Task CheckTestedAsync(JsonElement row, string mappingsSha, CancellationToken token)
