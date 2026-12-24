@@ -24,6 +24,8 @@ internal static partial class NativeCosmeticMaterials
    "@even"=>Even(Pixels(parts[1]),Numbers(parts[2])),
    "@clear"=>Clear(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3])),
    "@dull"=>Each(Pixels(parts[1]),(b,g,_)=>(b,g,(byte)0)),
+   "@cut"=>CutBy(Pixels(parts[1]),Pixels(parts[2])),
+   "@mark"=>Mark(Pixels(parts[1]),Pixels(parts[2]),Numbers(parts[3]),Numbers(parts[4])),
    "@shape"=>Shaped(Pixels(parts[1]),Numbers(parts[2]),parts[3],Numbers(parts[4])),
    _=>throw new InvalidDataException("Unknown picture recipe: "+parts[0])
   };
@@ -64,6 +66,29 @@ internal static partial class NativeCosmeticMaterials
   int width=Math.Max(picture.Width,mask.Width),height=Math.Max(picture.Height,mask.Height);var pixels=Fit(picture,width,height);var covers=Fit(mask,width,height);
   for(var i=0;i<pixels.Length;i+=4)pixels[i+3]=Byte(covers[i+2]/255f*cover.X+cover.Y);return(pixels,width,height);
  }
+ // A card cut out by the blue of AEM. A blue that is dark everywhere is not a cut: the picture stays as it is.
+ static (byte[],int,int) CutBy((byte[] Bgra,int Width,int Height) picture,(byte[] Bgra,int Width,int Height) aem)
+ {
+  var used=false;for(var i=0;i<aem.Bgra.Length&&!used;i+=4)used=aem.Bgra[i]>127;if(!used)return picture;
+  int width=Math.Max(picture.Width,aem.Width),height=Math.Max(picture.Height,aem.Height);var pixels=Fit(picture,width,height);var cut=Fit(aem,width,height);
+  for(var i=0;i<pixels.Length;i+=4)pixels[i+3]=Math.Min(pixels[i+3],cut[i]);return(pixels,width,height);
+ }
+ // Lettering drawn in white on black, in the first colour where its colour picture is white and in the second where that is grey.
+ static (byte[],int,int) Mark((byte[] Bgra,int Width,int Height) drawing,(byte[] Bgra,int Width,int Height) areas,Vector3 first,Vector3 second)
+ {
+  var (pixels,width,height)=drawing;var where=Fit(areas,width,height);var cut=false;for(var i=3;i<pixels.Length&&!cut;i+=4)cut=pixels[i]<128;
+  for(var i=0;i<pixels.Length;i+=4)
+  {
+   if(!cut)pixels[i+3]=Math.Max(pixels[i],Math.Max(pixels[i+1],pixels[i+2]));
+   var c=where[i+2] is >=64 and <160?second:first;(pixels[i],pixels[i+1],pixels[i+2])=(Byte(Srgb(c.Z)),Byte(Srgb(c.Y)),Byte(Srgb(c.X)));
+  }
+  return(pixels,width,height);
+ }
+ // Decals, logos, feathers and fur are flat cards whose outline is in AEM; other cut-out parts use its blue for something else. A see-through light with a
+ // picture but no opacity of its own (the logo in a buddy) takes its outline from there too.
+ static bool CardCutByAem(Binding b,JsonElement m,JsonElement scalars)=>b.BlendMode==1?new[]{"Decal","Logo","Feather","Fur_"}.Any(x=>b.Name.Contains(x,StringComparison.Ordinal)):
+  b.BlendMode>=2&&b.Unlit&&Child(m,"textures")is{ValueKind:JsonValueKind.Object}pictures&&Has(pictures,"Albedo",out _)&&!pictures.EnumerateObject().Any(x=>x.Name.Contains("HDRI",StringComparison.OrdinalIgnoreCase))&&
+  (scalars.ValueKind!=JsonValueKind.Object||!scalars.EnumerateObject().Any(x=>x.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase)));
  // One even colour whose shape is the product of the named channels: raised to a power (X) and times a strength (Y).
  static (byte[],int,int) Shaped((byte[] Bgra,int Width,int Height) mask,Vector3 rgb,string channels,Vector3 curve)
  {
@@ -112,6 +137,10 @@ internal static partial class NativeCosmeticMaterials
    return b with{BaseColourFile=$"@clear|{shell}|{covers}|{Numbers(new Vector3(Math.Max(0,Number(scalars,"Opacity Mask Scale",1)),rim,0))}",SpecularMasksFile="@dull|"+covers,Opacity=Math.Clamp(Number(scalars,"Opacity",1),0,1),
     Evidence=b.Evidence+" Clear plastic: covers as much as its own mask says, plus the average of its rim; best guess. Refraction and the mirrored room are left out."};
   }
+  if(b.BlendMode==1&&Colour(colours,"Color 01")is{} ink&&Pin(m,directory,"Decal Color Mask")is{} areas&&Pin(m,directory,"Decal Texture")is{} drawing)
+   return b with{BaseColourFile=$"@mark|{drawing}|{areas}|{Numbers(ink)}|{Numbers(Colour(colours,"Color 02")??ink)}",TintLinear=Vector3.One,Evidence=b.Evidence+" Lettering in its own colours, cut out along its drawing; its wear is left out."};
+  if(b.BaseColourFile is{} card&&b.AemFile is{} outline&&CardCutByAem(b,m,scalars))
+   return b with{BaseColourFile=$"@cut|{card}|{outline}",Evidence=b.Evidence+" Cut out by the blue of AEM."};
   return ShapedGlow(b,m,directory,colours,scalars)??b;
  }
 }

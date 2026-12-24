@@ -133,6 +133,18 @@ public static class PreparedCosmeticsVerification
    check(shellPixels[3] is >40 and <45&&shellPixels[4*3+3]==255&&shellPixels[2]==100&&shellMasks[4*3+2]==0&&shellMasks[4*3+1]==60,"Clear plastic covers as much as its mask says and is not metal");
    check(Shell(new{Albedo=albedo,MRS=covering},new Dictionary<string,object>{["Opacity Min"]=.5,["Opacity Max"]=.9}) is{Opacity:>.69f and <.71f}&&Shell(new{Albedo=albedo,MRS=covering},new Dictionary<string,object>{["Opacity Fresnel Exponent"]=1,["Opacity Fresnel Intensity"]=2}) is{Opacity:>.66f and <.67f}&&
     Shell(new{Albedo=albedo,MRS=covering},new{}) is{Opacity:1},"A see-through shell takes the mean of its limits or of its rim");
+   // Flat cards: lettering and logos show their drawing, not the card.
+   var stencil=Picture("stencil.png",4,(x,_)=>(200,0,(byte)(x<2?0:255)));var letters=Picture("letters.png",4,(_,y)=>y<2?((byte)0,(byte)0,(byte)0):((byte)255,(byte)255,(byte)255));var inks=Picture("inks.png",4,(x,_)=>x<2?((byte)255,(byte)255,(byte)255):((byte)128,(byte)128,(byte)128));
+   byte[]? Card(string name,int blend,object textures,object? colours=null,string? shading=null,object? scalars=null)
+   {
+    var row=JsonSerializer.SerializeToElement(new{name,textures,native_parameters=new{BlendMode=blend,Scalars=scalars??new{},Colors=colours??new{},Properties=new{BasePropertyOverrides=new{ShadingModel=shading??"EMaterialShadingModel::MSM_DefaultLit"}}}});
+    return NativeCosmeticMaterials.Create(row,root) is { } made&&NativeCosmeticMaterials.TryGet(made,out var b)&&b!.BaseColourFile is { } file?NativeCosmeticMaterials.Pixels(file).Bgra:null;
+   }
+   check(Card("made-up Decals",1,new{Albedo=albedo,AEM=stencil}) is { } decal&&decal[3]==0&&decal[4*3+3]==255&&decal[2]==100,"A decal is cut out along its outline");
+   check(Card("made-up Body",1,new{Albedo=albedo,AEM=stencil}) is { } body&&body[3]==255&&Card("made-up Logo",1,new{Albedo=albedo,AEM=marks}) is { } whole&&whole[3]==255,"Other cut-out parts, and cards without an outline, keep their picture");
+   check(Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit") is { } badge&&badge[3]==0&&badge[4*3+3]==255&&Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit",new Dictionary<string,object>{["Opacity"]=1}) is { } stated&&stated[3]==255,"A glowing logo without an opacity is cut out along its outline");
+   var ink=new Dictionary<string,object>{["Color 01"]=new{R=1,G=0,B=0},["Color 02"]=new{R=0,G=1,B=0}};var lettering=new Dictionary<string,object>{["Albedo"]=albedo,["Decal Texture"]=letters,["Decal Color Mask"]=inks};
+   check(Card("made-up lettering",1,lettering,ink) is { } text&&text[3]==0&&text[4*12+3]==255&&text[4*12+2]==255&&text[4*12+1]==0&&text[4*15+2]==0&&text[4*15+1]==255,"Lettering takes its two colours and leaves its black ground out");
    // Smoke and outline layers: see-through, in the colour of their glow, shaped by their own picture.
    NativeCosmeticMaterials.Binding? Layer(object textures,object scalars,string colour)
    {
