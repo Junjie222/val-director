@@ -10,6 +10,21 @@ internal sealed class WorldRays
  {
   internal readonly Rect3D Bounds=bounds;internal readonly string? Material=material;internal readonly bool Solid=solid;readonly MeshGeometry3D source=mesh;Point3D[]? positions;int[]? indices;
   internal Point3D[] Positions=>positions??=source.Positions.ToArray();internal int[] Indices=>indices??=source.TriangleIndices.ToArray();
+  // The box of every run of triangles, a little larger than they are: a ray that passes a large wall or floor piece skips most of it. The order in
+  // which triangles are tried does not change, so neither does the answer.
+  Rect3D[]? runs;internal Rect3D[] Runs=>runs??=RunBoxes(Positions,Indices);
+ }
+ const int RunIndices=96;// 32 triangles
+ static Rect3D[] RunBoxes(Point3D[] positions,int[] indices)
+ {
+  var boxes=new Rect3D[(indices.Length+RunIndices-1)/RunIndices];
+  for(var r=0;r<boxes.Length;r++)
+  {
+   double x0=double.MaxValue,y0=x0,z0=x0,x1=double.MinValue,y1=x1,z1=x1;
+   for(var k=r*RunIndices;k<Math.Min(indices.Length,(r+1)*RunIndices);k++){var p=positions[indices[k]];x0=Math.Min(x0,p.X);y0=Math.Min(y0,p.Y);z0=Math.Min(z0,p.Z);x1=Math.Max(x1,p.X);y1=Math.Max(y1,p.Y);z1=Math.Max(z1,p.Z);}
+   boxes[r]=new(x0-.01,y0-.01,z0-.01,x1-x0+.02,y1-y0+.02,z1-z0+.02);
+  }
+  return boxes;
  }
  readonly Leaf[] leaves;readonly object gate=new();
  internal string Identity {get;}
@@ -28,7 +43,7 @@ internal sealed class WorldRays
  internal WorldRays Region(Point3D centre,double radius)
  {
   var box=new Rect3D(centre.X-radius,centre.Y-radius,centre.Z-radius,radius*2,radius*2,radius*2);Leaf[] subset;
-  lock(gate){subset=leaves.Where(l=>l.Bounds.IntersectsWith(box)).ToArray();foreach(var l in subset){_=l.Positions;_=l.Indices;}}
+  lock(gate){subset=leaves.Where(l=>l.Bounds.IntersectsWith(box)).ToArray();foreach(var l in subset)_=l.Runs;}
   return new(Identity,subset);
  }
  // First surface along a unit direction with its normal turned to face the ray, or null.
@@ -42,7 +57,11 @@ internal sealed class WorldRays
   lock(gate)foreach(var leaf in leaves)
   {
    if(solid&&!leaf.Solid||!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
-   for(var k=0;k+2<i.Length;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=leaf;normal=Vector3D.CrossProduct(p[i[k+1]]-p[i[k]],p[i[k+2]]-p[i[k]]);}
+   var runs=leaf.Runs;for(var r=0;r<runs.Length;r++)
+   {
+    if(!Box(runs[r],origin,direction,best))continue;var end=Math.Min(i.Length,(r+1)*RunIndices);
+    for(var k=r*RunIndices;k+2<end;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=leaf;normal=Vector3D.CrossProduct(p[i[k+1]]-p[i[k]],p[i[k+2]]-p[i[k]]);}
+   }
   }
   if(hit is null||normal.LengthSquared<1e-12)return null;normal.Normalize();if(Vector3D.DotProduct(normal,direction)>0)normal=-normal;return (best,normal,hit.Material);
  }
@@ -53,7 +72,11 @@ internal sealed class WorldRays
   lock(gate)foreach(var leaf in leaves)
   {
    if(!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
-   for(var k=0;k+2<i.Length;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=true;}
+   var runs=leaf.Runs;for(var r=0;r<runs.Length;r++)
+   {
+    if(!Box(runs[r],origin,direction,best))continue;var end=Math.Min(i.Length,(r+1)*RunIndices);
+    for(var k=r*RunIndices;k+2<end;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=true;}
+   }
   }
   return hit?best:null;
  }

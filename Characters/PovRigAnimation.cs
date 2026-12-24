@@ -15,14 +15,19 @@ namespace ValorantMvm;
 internal sealed partial class PovRigAnimation
 {
  internal const string ManifestSha256="a93b92cfb222801b99e176f086772ed6b9762a2f355a12b45e2e09a687549f18";
- internal const int PoseCacheLimit=64;
+ internal const int PoseCacheLimit=16;// a playing match never asks for a past moment again; a pose of arms and gun holds several MB
  internal sealed record PoseInfo(string Agent,string Weapon,string State,string ArmClip,string? GunClip,int ArmFrame,int GunFrame,int ArmParts,int GunParts,Point3D Muzzle,string Evidence)
  {internal double ArmSubframe{get;init;}internal double GunSubframe{get;init;}internal double SpeedCmPerSecond{get;init;}internal double GaitCycle{get;init;}internal int ActiveFireImpulses{get;init;}internal string? CosmeticKey{get;init;}internal bool NativeClipRoute{get;init;}internal bool NativeGunClipRoute{get;init;}internal bool HasNativeRouteLibrary{get;init;}internal string? GunCoreClip{get;init;}internal double GunCoreSubframe{get;init;}internal bool NativeGunCoreClipRoute{get;init;}internal bool NativeHandheldExpected{get;init;}internal int GunMainParts{get;init;}internal int GunCoreParts{get;init;}internal int GunMainVertices{get;init;}internal int GunCoreVertices{get;init;}internal int[] NativeHandheldPartIndices{get;init;}=[];internal int NativeHandheldVertices{get;init;}internal int OmittedMaterialSlots{get;init;}internal string[] ParkedAttachmentSockets{get;init;}=[];internal long? InspectionEffectId{get;init;}internal string? InspectionPackage{get;init;}internal bool InspectionManualPhaseInferred{get;init;}internal long? InspectionPhaseStartMs{get;init;}internal long[] InspectionOutgoingEffectIds{get;init;}=[];internal string? CosmeticPostActionClip{get;init;}internal bool SightCompatibilityApplied{get;init;}internal int SightCompatibilityOmittedTriangles{get;init;}internal int SightAccessoryParts{get;init;}internal int SightCompatibilityRigidTriangles{get;init;}
   internal AimView.Line? Aim{get;init;}}// while aiming: where the sight is, and whether a scope picture stands in for the gun
  internal sealed record AbilityRequest(string LibraryWeapon,string State,long StartMs,bool Loop,string Evidence){internal AbilityViewmodels.Pose? Layered{get;init;}}
  internal sealed record WeaponStateRequest(string Name,long StartMs,long EndMsExclusive,string Evidence);
  readonly record struct Trs(NQuaternion Q,NVector3 T,NVector3 S){internal Matrix4x4 Matrix=>Matrix4x4.CreateScale(S)*Matrix4x4.CreateFromQuaternion(Q)*Matrix4x4.CreateTranslation(T);}
- sealed record Primitive(NVector3[] P,NVector3[] N,Point[] Uv,int[] J,float[] W,int[] Indices,Material Material,bool DoubleSided);
+ sealed record Primitive(NVector3[] P,NVector3[] N,Point[] Uv,int[] J,float[] W,int[] Indices,Material Material,bool DoubleSided)
+ {
+  PointCollection? uv;Int32Collection? indices;
+  internal PointCollection SharedUv{get{if(uv is null){var made=new PointCollection(Uv);made.Freeze();uv=made;}return uv;}}
+  internal Int32Collection SharedIndices{get{if(indices is null){var made=new Int32Collection(Indices);made.Freeze();indices=made;}return indices;}}
+ }
  sealed class Rig
  {
   internal required string Name;internal required string[] Names;internal required int[] Parents,Joints;internal required Trs[] Bind;
@@ -879,11 +884,46 @@ internal sealed partial class PovRigAnimation
   var standard=At("MuzzlePoint","Muzzle","MuzzlePoint_Silencer");var silencer=At("MuzzlePoint_Silencer");var named=rig.Names.Select((name,index)=>(name,index)).Where(x=>x.name.Contains("Muzzle",StringComparison.OrdinalIgnoreCase)).GroupBy(x=>x.name,StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>Basis(g.First().index),StringComparer.OrdinalIgnoreCase);if(standard is not null||silencer is not null||named.Count>0)muzzleSockets.Add(model,new(standard,silencer,named));
  }
  static Vector3D Normal(NVector3 p)=>new(p.X,-p.Z,p.Y);
+ // Every first-person frame passes here, so a part is posed into plain arrays (large ones in parallel vertex ranges, each vertex written only to its own
+ // place) and handed to WPF whole; texture coordinates and whole triangle lists never change and are shared by all poses of the part.
  static int Skin(Model3DGroup output,Rig rig,Matrix4x4[] world,Matrix4x4 outer,string[]? hiddenSubtrees=null,IReadOnlySet<int>? hiddenFirstPartTriangles=null)
  {
-  var hidden=new bool[rig.Names.Length];if(hiddenSubtrees is not null)for(var n=0;n<hidden.Length;n++){var at=n;while(at>=0){if(hiddenSubtrees.Contains(rig.Names[at],StringComparer.Ordinal)){hidden[n]=true;break;}at=rig.Parents[at];}}var omitted=0;
+  bool[]? hidden=null;if(hiddenSubtrees is not null){hidden=new bool[rig.Names.Length];for(var n=0;n<hidden.Length;n++){var at=n;while(at>=0){if(hiddenSubtrees.Contains(rig.Names[at],StringComparer.Ordinal)){hidden[n]=true;break;}at=rig.Parents[at];}}}var omitted=0;
   var transforms=new Matrix4x4[rig.Joints.Length];for(var i=0;i<transforms.Length;i++)transforms[i]=rig.InverseBind[i]*world[rig.Joints[i]]*outer;
-  var partIndex=0;foreach(var p in rig.Parts){var mesh=new MeshGeometry3D();var suppressed=new bool[p.P.Length];for(var i=0;i<p.P.Length;i++){var point=NVector3.Zero;var normal=NVector3.Zero;var hiddenWeight=0f;for(var j=0;j<4;j++){var k=i*4+j;var w=p.W[k];if(w<=0)continue;var m=transforms[p.J[k]];point+=NVector3.Transform(p.P[i],m)*w;normal+=NVector3.TransformNormal(p.N[i],m)*w;if(hidden[rig.Joints[p.J[k]]])hiddenWeight+=w;}suppressed[i]=hiddenWeight>=.999f;if(!float.IsFinite(point.X)||!float.IsFinite(point.Y)||!float.IsFinite(point.Z)||point.Length()>10)throw new InvalidDataException($"POV skinned position exceeds bounds: rig={rig.Name}, vertex={i}, source={p.P[i]}, skinned={point}, outer={outer}.");mesh.Positions.Add(Native(point));mesh.Normals.Add(Normal(normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY));mesh.TextureCoordinates.Add(p.Uv[i]);}for(var k=0;k<p.Indices.Length;k+=3){if(partIndex==0&&hiddenFirstPartTriangles?.Contains(k/3)==true||suppressed[p.Indices[k]]&&suppressed[p.Indices[k+1]]&&suppressed[p.Indices[k+2]]){omitted++;continue;}mesh.TriangleIndices.Add(p.Indices[k]);mesh.TriangleIndices.Add(p.Indices[k+1]);mesh.TriangleIndices.Add(p.Indices[k+2]);}mesh.Freeze();var part=new GeometryModel3D(mesh,p.Material){BackMaterial=p.DoubleSided?p.Material:null};part.Freeze();output.Children.Add(part);partIndex++;}return omitted;
+  var partIndex=0;foreach(var p in rig.Parts)
+  {
+   var points=new Point3D[p.P.Length];var normals=new Vector3D[p.P.Length];var suppressed=hidden is null?null:new bool[p.P.Length];
+   if(SkinVertices(p,rig.Joints,transforms,hidden,points,normals,suppressed) is>=0 and var bad)throw new InvalidDataException($"POV skinned position exceeds bounds: rig={rig.Name}, vertex={bad}, source={p.P[bad]}, outer={outer}.");
+   var indices=p.SharedIndices;var cut=partIndex==0?hiddenFirstPartTriangles:null;
+   if(suppressed is not null||cut is {Count:>0})
+   {
+    var kept=new List<int>(p.Indices.Length);
+    for(var k=0;k<p.Indices.Length;k+=3){int a=p.Indices[k],b=p.Indices[k+1],c=p.Indices[k+2];if(cut?.Contains(k/3)==true||suppressed is not null&&suppressed[a]&&suppressed[b]&&suppressed[c]){omitted++;continue;}kept.Add(a);kept.Add(b);kept.Add(c);}
+    indices=new(kept);
+   }
+   var mesh=new MeshGeometry3D{Positions=new(points),Normals=new(normals),TextureCoordinates=p.SharedUv,TriangleIndices=indices};mesh.Freeze();
+   var part=new GeometryModel3D(mesh,p.Material){BackMaterial=p.DoubleSided?p.Material:null};part.Freeze();output.Children.Add(part);partIndex++;
+  }
+  return omitted;
+ }
+ // The index of a vertex that left the allowed space, or -1.
+ static int SkinVertices(Primitive p,int[] joints,Matrix4x4[] transforms,bool[]? hidden,Point3D[] points,Vector3D[] normals,bool[]? suppressed)
+ {
+  var failed=-1;
+  void Range(int start,int end)
+  {
+   for(var i=start;i<end;i++)
+   {
+    var point=NVector3.Zero;var normal=NVector3.Zero;var hiddenWeight=0f;
+    for(var j=0;j<4;j++){var k=i*4+j;var w=p.W[k];if(w<=0)continue;var m=transforms[p.J[k]];point+=NVector3.Transform(p.P[i],m)*w;normal+=NVector3.TransformNormal(p.N[i],m)*w;if(hidden is not null&&hidden[joints[p.J[k]]])hiddenWeight+=w;}
+    if(suppressed is not null)suppressed[i]=hiddenWeight>=.999f;
+    if(!float.IsFinite(point.X)||!float.IsFinite(point.Y)||!float.IsFinite(point.Z)||point.Length()>10){Interlocked.CompareExchange(ref failed,i,-1);return;}
+    points[i]=Native(point);normals[i]=Normal(normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY);
+   }
+  }
+  const int Chunk=2048;var count=p.P.Length;
+  if(count<Chunk*2)Range(0,count);else Parallel.For(0,(count+Chunk-1)/Chunk,c=>Range(c*Chunk,Math.Min(count,(c+1)*Chunk)));
+  return failed;
  }
  long EquipStart(int player,long time,string weapon)
  {
