@@ -82,7 +82,7 @@ static class MatchGaps
    foreach(var (kind,name,one,many) in new[]{(MapObjectKind.Orb,Orbs,"ultimate orb","ultimate orbs"),(MapObjectKind.Wall,Walls,"breakable wall","breakable walls"),(MapObjectKind.Door,Doors,"moving door","moving doors")})
    {
     var hidden=kind==MapObjectKind.Door?unread:0;var all=objects.Rows.Count(o=>o.Kind==kind&&!o.OfTheMap)+hidden;var gone=without.GetValueOrDefault(kind)+hidden;
-    if(gone>0)yield return new(name,Count(gone,one,many),missing,hidden>0?"Open or closed is not read from the replay yet, so they are left out.":"The times are recorded, but the look is not prepared.");
+    if(gone>0)yield return new(name,Count(gone,one,many),missing,hidden>0?"Open or closed is not read from the replay yet, so they are left out.":objects.Rows.Any(o=>o.Kind==kind&&assets.NotRead.Contains(o.Name))?"When one breaks is recorded, but not when one is closed, so it is left out.":"The times are recorded, but the look is not prepared.");
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }
@@ -184,6 +184,12 @@ static class MatchGaps
  {
   var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
  }
+ // Effects the game shows on the screen of the player who has them (a rewind, a boost, being caught), by container and how often they were recorded.
+ internal static IEnumerable<MatchGap> ForScreens(IReadOnlyDictionary<string,int> left)
+ {
+  if(left.Count==0)yield break;var names=left.Keys.GroupBy(c=>EffectSets.CodeOf(c)??"").Select(g=>g.Key.Length==0||g.Key.StartsWith('_')?"shared":AgentDisplayNames.Name(g.Key)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+  yield return new(Abilities,"effects on the player's own screen",GapMark.Missing,string.Join(", ",names)+": what these abilities put around the view in first person cannot be redrawn by this app, so at most small sparks are shown.");
+ }
  // The replay also records when each effect on a thrown or placed thing began and ended; so far those follow the thing itself.
  internal static IEnumerable<MatchGap> ForEffectTimes(PackLayer? recorded)
  {
@@ -200,7 +206,7 @@ static class MatchGaps
  {
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
-  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
+  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForScreens(NativeVfxScene.ScreenEffectsLeftOut(NativeVfx.LoadBundled(),NativeVfx.LoadBundled().RecordedEffects)));Try(()=>ForEffectTimes(pack.WorldEffects));}
   Try(SpikeHands);Try(()=>Chamber(match));
   string? aim=null;var pictures=false;try{aim=PresentationBindings.AimNote();pictures=PovRigAnimation.LoadBundled().HasScopePictures;}catch(Exception e)when(LayerRows.Unreadable(e)){}
   return [..WithAim(all,aim,pictures)];
@@ -235,11 +241,11 @@ static class MatchGaps
   if(Names(true) is {Length:>0} gone)yield return new(Iso,"Iso's "+gone,GapMark.Missing,"Not among the prepared effects.");
  }
  // What recorded shots do to the walls. prepared: the game's own hit effects are there; map: the real map is.
- internal static IEnumerable<MatchGap> ForWallHits(bool prepared,bool map)
+ internal static IEnumerable<MatchGap> ForWallHits(bool prepared,bool map,bool marks=false)
  {
   if(!prepared||!map){yield return new(WallHits,"hits and bullet holes on walls",GapMark.Missing,prepared?"The real map is needed for them.":"Not among the prepared effects.");yield break;}
   yield return new(WallHits,"hits on walls",GapMark.BestGuess,"The game's own dust and sparks where a recorded shot meets the map. The kind of wall is guessed.");
-  yield return new(WallHits,"bullet holes",GapMark.Missing,"This app cannot draw them.");
+  yield return marks?new(WallHits,"bullet holes",GapMark.BestGuess,"The game's own marks where a recorded shot meets the map; scratched bright paint is left out."):new(WallHits,"bullet holes",GapMark.Missing,"Not among the prepared effects.");
  }
  // The rows about things abilities and shots leave in the world. The prepared effects are read for them, so they come a moment later.
  static void AddWorldEffects(long opened)
@@ -251,7 +257,7 @@ static class MatchGaps
     found.AddRange(ForIso(iso,EffectCoverage.Current() is { } report?report.Left.Select(m=>m.Kind).Where(iso.Contains).ToHashSet():AbilityPresentation.IsoAssets?new HashSet<string>():iso));
   }
   catch(Exception e)when(LayerRows.Unreadable(e)){}
-  try{if(ShotEvents.Available&&ShotEvents.LoadBundled().All.Count>0)found.AddRange(ForWallHits(WallImpacts.Current is not null,ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:false}));}
+  try{if(ShotEvents.Available&&ShotEvents.LoadBundled().All.Count>0)found.AddRange(ForWallHits(WallImpacts.Current is not null,ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:false},WallImpacts.Current?.MarksMs>0));}
   catch(Exception e)when(LayerRows.Unreadable(e)){}
   lock(gate){Own();if(version!=opened)return;rows.RemoveAll(r=>r.Kind is Iso or WallHits);rows.AddRange(found);}
   Changed?.Invoke();

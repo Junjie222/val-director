@@ -192,7 +192,8 @@ internal static partial class NativeVfxScene
   foreach(var s in sockets)
   {
    var e=s.Effect;if(AbilityViewmodels.OmittedSystems.ContainsKey(e.Spec.System[(e.Spec.System.LastIndexOf('/')+1)..])||vfx.System(e.Spec.System) is not { } system)continue;var m=Ue(s.Camera);if(PovFeelModels.TryUnwrap(viewmodel,out _,out var feel))m=PovFeelModels.MapUe(m,feel);var age=(frame.TimeMs-e.PlayMs)/1000d;var stop=e.StopMs is { } st?(st-e.PlayMs)/1000d:double.PositiveInfinity;
-   AddSystem(parts,vfx,system,new(_=>m,age,stop,(int)(e.PlayMs%1000003)*31+e.Spec.Component.Length,e.Spec.Fxc+" / "+e.Spec.Component),new Point3D(),true);
+   var first=parts.Count;AddSystem(parts,vfx,system,new(_=>m,age,stop,(int)(e.PlayMs%1000003)*31+e.Spec.Component.Length,e.Spec.Fxc+" / "+e.Spec.Component),new Point3D(),true);
+   if(e.Spec.Target=="camera"){var flat=parts.Skip(first).Where(p=>!FlatScreenCard(vfx,e.Spec.Fxc,p)).ToArray();parts.RemoveRange(first,parts.Count-first);parts.AddRange(flat);}
   }
   // A 1P part whose material texture did not resolve (1x1 placeholder, not the procedural glow) would draw as a flat card a hand's width
   // from the lens; such parts and the reviewed omissions are left out of the viewmodel effects (LastHandOmitted counts them for the checks).

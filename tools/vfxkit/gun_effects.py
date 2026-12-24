@@ -16,7 +16,7 @@ comes from (`alpha_basis` names the rule used)."""
 import hashlib, re
 import png_pixels
 from effect_bundle import Bundle, Files, finish, number
-from effect_source import leaf, package_of, reference
+from effect_source import leaf, package_file, package_of, reference
 from mk_common import long_path, sha256, write_json
 
 GUNS = 'ShooterGame/Content/Equippables/Guns/'
@@ -27,6 +27,7 @@ OTHER = re.compile(r'Reload|Equip|Inspect|ModelViewer|Purchas|DmgType|Anim|Skele
 SURFACE = re.compile(r'ShooterGame/Content/Environment/PhysicalMaterials/M_[^/]+\.uasset$')
 SHARED = re.compile(r'ShooterGame/Content/Characters/_Core/(?:FXC|Comp_FXC)_(?!CharacterSelect)[^/]+\.uasset$')
 MATCH = re.compile(r'ShooterGame/Content/(?:Equippables/Bomb|GameModes/Bomb|GameObjects/CollectibleOrbs|Blueprints/Environment|Gear)/FXC_[^/]+\.uasset$')
+ORB = '/Game/GameObjects/CollectibleOrbs/UltPointOrb'  # the ultimate orb that lies on the map
 # Followed references stay with firing and impacts: not the guns' own models, sounds, menus or handling effects.
 EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/Equippables/Guns/(?!_Core/)[^/]+/[^/]+/FXC_(?!\w*(Fire|Burst))', r'/Equippables/Guns/(?!_Core/)[^/]+/[^/]+/(?!.*VFX/)[^/]+/', r'/UI(Assets)?/', r'/ModelViewer/']
 FIRING, GUN, CHARACTER_HIT, NEGATED_HIT = 'Comp_FXC_Gun_Firing_VFX', '/Game/Equippables/Guns/_Core/', '/Game/Characters/_Core/FXC_CharacterImpact_Base', '/Game/Characters/_Core/FXC_CharacterNegatedImpact_Base'
@@ -35,7 +36,7 @@ BULLET = ('entry', 'stop', 'reentry', 'reentry_stop', 'exit')  # the five impact
 SUFFIX = re.compile(r'_\d+_[0-9A-F]{32}$')
 
 
-def roots(paths): return [p for p in paths if (m := BASE.match(p)) and not OTHER.search(m[2]) or SURFACE.match(p) or SHARED.match(p) or MATCH.match(p)]
+def roots(paths): return [p for p in paths if (m := BASE.match(p)) and not OTHER.search(m[2]) or SURFACE.match(p) or SHARED.match(p) or MATCH.match(p) or p == package_file(ORB)]
 
 
 def plain(value):
@@ -239,7 +240,7 @@ def surface_names(numbers, named, enum):
 def stage(source, classes, out, version, held=None):
     """Writes everything under `out` and returns (Bundle, Files, counts, left out). The caller writes the shared manifest."""
     everything = [p for p in source.rows if source.kind(p) == 'particle' and source.has(p)]; bundle = Bundle(source); guns = variants(source, classes); left = []
-    bundle.build([c for c in classes if leaf(c).startswith('FXC_') or c.startswith('/Game/Characters/Global/')], sorted(everything)); impacts = impact_tables(source, bundle, classes); files = Files(out, held)
+    bundle.build([c for c in classes if leaf(c).startswith('FXC_') or c == ORB or c.startswith('/Game/Characters/Global/')], sorted(everything)); impacts = impact_tables(source, bundle, classes); files = Files(out, held)
     # muzzle
     containers = sorted({f for v in guns for s in v['states'] for f in [s['fire_fxc'], *s['other_fire_fxc']]} | {c for c in classes if re.match(r'/Game/Equippables/Guns/[^/_]+/[^/]+/FXC_[^/]*(Fire|Burst)', c)})
     components = [row for row in (bindings(source, c) for c in containers) if row['bindings']]; systems = sorted({b['particle'] for c in components for b in c['bindings']})

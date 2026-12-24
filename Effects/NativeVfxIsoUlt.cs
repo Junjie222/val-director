@@ -218,6 +218,35 @@ static partial class NativeVfxScene
   "/Game/Characters/Sequoia/S0/Ability_E/WreckingBall/FXC_Sequoia_E_AbsorberActive"=>"Native shield HUD packed masks, dissolve and camera graph are not translated; the generic surface forms faceted strips.",
   _=>null
  };
+ // The game puts these effects on the player's own screen, and their masks, colours and wipes are worked out inside the material. Without
+ // them a card that takes up a good part of the view is a flat picture hanging in the air (the bars of a rewind, a boost or a teleport,
+ // the rings of a second life). Drawn are the reviewed screens, materials with a look of their own, and small sparks; the rest is named.
+ internal const double ScreenCardShare=.25;// of its distance: about a tenth of the width of the view
+ internal static bool FlatScreenCard(NativeVfx vfx,string container,Part p)=>!UntranslatedParticlesOn&&!DrawsOwnerCameraEffects(container)&&!p.Surface.Fades&&vfx.ScreenBuff(p.Surface.Material) is null&&vfx.Trail(p.Surface.Material) is null&&LargeOnScreen(p.Vertices);
+ // Vertices in the camera's own space: x forward, y and z across, twelve numbers each.
+ internal static bool LargeOnScreen(float[] v)
+ {
+  if(v.Length<12)return false;double far=0,y0=double.MaxValue,y1=double.MinValue,z0=double.MaxValue,z1=double.MinValue;
+  for(var i=0;i+11<v.Length;i+=12){far+=v[i];y0=Math.Min(y0,v[i+1]);y1=Math.Max(y1,v[i+1]);z0=Math.Min(z0,v[i+2]);z1=Math.Max(z1,v[i+2]);}
+  return Math.Max(y1-y0,z1-z0)>ScreenCardShare*Math.Max(far/(v.Length/12),1e-3);
+ }
+ // The recorded effects of this kind that are left out, for the match's list: how many times, by container.
+ internal static IReadOnlyDictionary<string,int> ScreenEffectsLeftOut(NativeVfx vfx,IEnumerable<NativeVfx.RecordedEffect> effects)
+ {
+  var known=new Dictionary<string,bool>(StringComparer.Ordinal);var left=new Dictionary<string,int>(StringComparer.Ordinal);
+  bool Left(string path)
+  {
+   if(RecordedHudUnsupported(path) is not null)return true;if(DrawsOwnerCameraEffects(path)||vfx.ActorFor(path) is not { } actor)return false;
+   return actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).Select(h=>vfx.System(h.Particle)).OfType<NativeVfx.ParticleSystemData>().SelectMany(s=>s.Emitters)
+    .Any(e=>vfx.HasSurface(e.Material,false));
+  }
+  foreach(var fx in effects)
+  {
+   if(fx.Path is not { } path||fx.Kind is not("play" or "oneshot"))continue;if(!known.TryGetValue(path,out var gone))known[path]=gone=Left(path);
+   if(gone)left[path]=left.GetValueOrDefault(path)+1;
+  }
+  return left;
+ }
  static void IsoUltPov(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,int player)
  {
   var t=frame.TimeMs;
@@ -233,7 +262,7 @@ static partial class NativeVfxScene
    {
     if(vfx.System(hud.Particle) is not { } system)continue;var stop=(end-r.TimeMs)/1000d;if(hud.Duration is > 0 and var d)stop=Math.Min(stop,d);if(age>=stop+tail&&!double.IsNaN(stop))continue;
     var m=Trs(hud.Offset,default,new(1,1,1));var list=new List<Part>();AddSystem(list,vfx,system,new(_=>m,age,stop,(r.EffectId??(int)(r.TimeMs%100000))*31+hud.Component.Length,r.Path+" / "+hud.Component),new Point3D(0,0,0),true);
-    parts.AddRange((fade<1?list.Select(p=>p.Surface.Fades?p with{Alpha=(float)(p.Alpha*fade)}:p):list).Where(p=>p.Alpha>.001f));
+    parts.AddRange((fade<1?list.Select(p=>p.Surface.Fades?p with{Alpha=(float)(p.Alpha*fade)}:p):list).Where(p=>p.Alpha>.001f&&!FlatScreenCard(vfx,r.Path!,p)));
    }
   }
  }
