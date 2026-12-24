@@ -871,7 +871,8 @@ sealed partial class GpuWorldRenderer
  static readonly TraceProgramApi traceProgramApi=new();
  static int Program(string compute)=>TraceProgramCompiler.Build(traceProgramApi,compute);
  readonly TraceInitialization traceInitialization=new();
- public void InitializeTracer()=>traceInitialization.Run(InitializeTracerCore);
+ // What a failed start had already put on the graphics card is given back: the viewport goes on without the tracer.
+ public void InitializeTracer()=>traceInitialization.Run(()=>{try{InitializeTracerCore();}catch{DeleteTraceScene();throw;}});
  void InitializeTracerCore()
  {
   if(traceProgram!=0)return;
@@ -891,7 +892,7 @@ sealed partial class GpuWorldRenderer
   var clock=Stopwatch.StartNew();
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();
   var vertexArray=new float[checked(models.Sum(m=>((MeshGeometry3D)m.Geometry).Positions.Count)*12)];
-  var triArray=new uint[checked(models.Sum(m=>((MeshGeometry3D)m.Geometry).TriangleIndices.Count/3)*4)];int vertexOffset=0,triangleOffset=0;var matIndex=new Dictionary<GpuMaterial,int>(ReferenceEqualityComparer.Instance);var matList=new List<GpuMaterial>();var matDouble=new List<bool>();var matName=new List<string?>();var emissive=LoadEmissive();
+  var triArray=new uint[checked(models.Sum(m=>((MeshGeometry3D)m.Geometry).TriangleIndices.Count/3)*4)];int vertexOffset=0,triangleOffset=0;var matIndex=new Dictionary<GpuMaterial,int>(ReferenceEqualityComparer.Instance);var matList=new List<GpuMaterial>();var matDouble=new List<bool>();var matName=new List<string?>();var emissive=traceEmissive??LoadEmissive();
   var texturesOn=sourceTexturesLoaded&&Environment.GetEnvironmentVariable("MVM_SOURCE_TEXTURES_OFF")!="1";
   foreach(var model in models)
   {
@@ -926,10 +927,14 @@ sealed partial class GpuWorldRenderer
   else tracePackedTriangleBytes=0;
   traceMatIndex=matIndex;traceMatList=matList;traceEmissive=emissive;traceTextures=texturesOn;traceWorldMatRecords=mats.ToArray();traceWorldMaterialKinds=0;for(var k=12;k<traceWorldMatRecords.Length;k+=20)traceWorldMaterialKinds|=TraceKindBit(traceWorldMatRecords[k]);traceMaterialKinds=traceWorldMaterialKinds;
   BuildLampGrid();
+  traceProgram=-1;
+  if(resolveProgram==0)
+  {
   // Raw string literals drop their common indentation, so the markers have none.
   var i0=FragmentShader.IndexOf("const mat3 ACES_INPUT",StringComparison.Ordinal);var i1=FragmentShader.IndexOf("// HQ lightmap decode",StringComparison.Ordinal);
   if(i0<0||i1<=i0||!ResolveShader.Contains("TONEMAP"))throw new InvalidOperationException("Tonemap source markers not found.");
-  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader.Replace("NEARSIGHT",NearShareGlsl));atrousProgram=Program(AtrousShader);traceProgram=-1;resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]).Replace("NEARSIGHT",NearShareGlsl));traceTonemapSource=FragmentShader[i0..i1];
+  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader.Replace("NEARSIGHT",NearShareGlsl));atrousProgram=Program(AtrousShader);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]).Replace("NEARSIGHT",NearShareGlsl));traceTonemapSource=FragmentShader[i0..i1];
+  }
   TraceTriangles=sorted.Length/4;TraceBvhNodes=nodes.Length/8;TraceBuildMs=clock.Elapsed.TotalMilliseconds;
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Path tracer upload failed: "+error);
  }
@@ -1234,9 +1239,7 @@ sealed partial class GpuWorldRenderer
   if(accumTex==0||traceW!=width||traceH!=height)
   {
    oneTimeClock.Start();
-   foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
-   out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=0;traceW=traceH=0;
-   traceTextureStorage.Clear();var created=new List<int>();
+   DeleteTraceTargets();var created=new List<int>();
    int Make(SizedInternalFormat f,string name,int levels=1){var id=GL.GenTexture();created.Add(id);GL.BindTexture(TextureTarget.Texture2D,id);GL.TexStorage2D(TextureTarget2d.Texture2D,levels,f,width,height);RequireTraceTextureStorage(id,width,height,name);return id;}
    try
    {

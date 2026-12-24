@@ -34,6 +34,6 @@ sealed partial class StudioWindow
    EndRender($"Thumbnail saved in {Format(watch.Elapsed)}: {folder}{note}"+RenderLogWarning(renderLog),true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(folder);return folder;
   }
   catch(OperationCanceledException){gpu.CancelTrace();gpu.CancelTracePasses();renderLog?.Finish("cancelled");EndRender("Thumbnail render cancelled."+RenderLogWarning(renderLog),false,false);return null;}
-  catch(Exception error){renderLog?.Finish("failed",error:error);EndRender("Thumbnail render stopped: "+error.Message+RenderLogWarning(renderLog),false,false);return null;}
+  catch(Exception error){renderLog?.Finish("failed",error:error);EndRender("Thumbnail render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog),false,false);return null;}
  }
 }

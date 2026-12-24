@@ -481,6 +481,9 @@ public partial class App : Application
   {try{BsiteScopeVerification.Run(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){if(!File.Exists(e.Args[2]))File.WriteAllText(e.Args[2],error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-mesh")
   {if(File.Exists(e.Args[1])||Directory.Exists(e.Args[1])){Shutdown(2);return;}try{var checks=new List<string>();MeshReuseVerification.Run((value,name)=>{if(!value)throw new Exception(name);checks.Add(name);});File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(new{Passed=true,Checks=checks}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1],error.ToString());Shutdown(1);}return;}
+  // Made-up data only: pictures decoded ahead, rays against a map, memory.
+  if(e.Args.Length==2&&e.Args[0]=="--verify-memory-use")
+  {if(File.Exists(e.Args[1])||Directory.Exists(e.Args[1])){Shutdown(2);return;}try{string[] checks=[..FirstPlayVerification.Run(),..MemoryUseVerification.Run()];File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(new{Passed=true,Checks=checks}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1],error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--profile-render")
   {try{await RenderProfiling.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){try{File.WriteAllText(e.Args[2]+".error.txt",error.ToString());}catch{}Shutdown(1);}return;}
   if(e.Args.Length>=3&&e.Args[0]=="--benchmark-scene")

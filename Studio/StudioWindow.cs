@@ -165,9 +165,9 @@ sealed partial class StudioWindow : Window
   Place(new Expander{Name="MomentsSection",Header="Moments",IsExpanded=false,Content=momentsPanel,Focusable=false},6);
   viewportHost=new Grid{Background=new SolidColorBrush(Color.FromRgb(8,8,8)),ClipToBounds=true};Grid.SetColumn(viewportHost,2);main.Children.Add(viewportHost);
   viewport=new Grid{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,ClipToBounds=true};viewportHost.Children.Add(viewport);
-  gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+error.Message;status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+error.Message;};
+  gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+LowMemory.Plain(error);status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+LowMemory.Plain(error);};
   meterTimer.Tick+=(s,e)=>composition.ShowMeteredExposure(RenderSettings.Composition.AutoExposure?gpu.LiveAutoExposureEv:null);meterTimer.Start();
-  memoryTimer.Tick+=(s,e)=>CheckMemory(false);if(MemoryWatchdog.Enabled(NativePlacement.Offscreen,MemoryWatchdog.ReaderForChecks is not null))memoryTimer.Start();
+  memoryTimer.Tick+=(s,e)=>{CheckMemory(false);if(!rendering)gpu.GiveBackTracer(MemoryWatchdog.Read());};if(MemoryWatchdog.Enabled(NativePlacement.Offscreen,MemoryWatchdog.ReaderForChecks is not null))memoryTimer.Start();
   CrashReporter.SetProject(this,CrashState);
   lookPreview=new LookPreviewController(gpu,()=>!playing&&!rendering&&!looking&&!flyMode&&!flying,(m,b)=>{});composition.SettingsChanged+=OnCompositionChanged;sceneEnvironment.SettingsChanged+=OnSceneEnvironmentChanged;
   string? PresetName(string title,string value)=>Prompt(title,"Preset name",value,title.StartsWith("Rename",StringComparison.Ordinal)?"Rename":"Save");bool PresetSure(string message)=>NativePlacement.Offscreen||MessageBox.Show(this,message,"Valorant Director",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;
@@ -1246,6 +1246,11 @@ sealed partial class StudioWindow : Window
   var text=MemoryWatchdog.Message(free,renderStarting,dirty,Keybinds.Describe(KeyAction.Save));LastMemoryWarning=text;status.Text=text;
   if(renderStarting)progressOverlay.Note=text;else Toast(text,6000);
  }
+ void NoteTracingMemory()
+ {
+  if(progressOverlay.Note is not null||!MemoryWatchdog.Enabled(NativePlacement.Offscreen,MemoryWatchdog.ReaderForChecks is not null))return;
+  if(LowMemory.TracingNote(RenderSettings.PathTraced,gpu.TracerHeld,MemoryWatchdog.Read()) is { } note)progressOverlay.Note=note;
+ }
  internal bool ViewportTracing=>gpu.ViewportTraceActive;
  void StopViewportTrace(){viewportTraceTimer.Stop();gpu.StopViewportTrace();traceBadge.Visibility=Visibility.Collapsed;}
  void UpdateViewportTrace(bool restart=false)
@@ -1715,7 +1720,7 @@ sealed partial class StudioWindow : Window
  readonly RenderEta renderEta=new();
  bool BeginRender(string title,string subtitle,string unit)
  {
-  if(rendering||!CommitEnvironmentEdits())return false;if(LookShaderProblem is { } shaderProblem){status.Text=shaderProblem;return false;}renderEta.Reset();StopPlayback();StopFly();if(flyMode)ToggleUi();EndLook();objectPanel?.PaintCancel();paintCursor?.Clear();rendering=true;animations?.Suspend();LookShaders.Held=true;AutomaticReplayImport.SetRendering(true);if(objectGizmo is not null)objectGizmo.IsEnabled=false;lookPreview?.Cancel();StopViewportTrace();renderCts=new();foreach(var c in lockable)c.IsEnabled=false;SyncNativeAudioMenu();progressOverlay.Begin(title,subtitle,unit);CheckMemory(true);return true;
+  if(rendering||!CommitEnvironmentEdits())return false;if(LookShaderProblem is { } shaderProblem){status.Text=shaderProblem;return false;}renderEta.Reset();StopPlayback();StopFly();if(flyMode)ToggleUi();EndLook();objectPanel?.PaintCancel();paintCursor?.Clear();rendering=true;animations?.Suspend();LookShaders.Held=true;AutomaticReplayImport.SetRendering(true);if(objectGizmo is not null)objectGizmo.IsEnabled=false;lookPreview?.Cancel();StopViewportTrace();renderCts=new();foreach(var c in lockable)c.IsEnabled=false;SyncNativeAudioMenu();progressOverlay.Begin(title,subtitle,unit);if(MemoryRelease.BeforeRender(RenderSettings.PathTraced,HostMemory.Read()?.Available))MemoryRelease.Collect(false);CheckMemory(true);NoteTracingMemory();return true;
  }
  bool CommitEnvironmentEdits()
  {var worldReady=sceneEnvironment.CommitPendingEdits();if(worldReady&&(objectPanel?.Commit()??true))return true;properties.Select(worldReady?"objects":"scene");status.Text="Check the highlighted value on the "+(worldReady?"Objects":"World")+" page before saving or rendering.";return false;}
@@ -1790,7 +1795,7 @@ sealed partial class StudioWindow : Window
    progressOverlay.Report(1,1,"Frame",watch.Elapsed,TimeSpan.Zero,pixels,w,h);EndRender($"Still saved in {Format(watch.Elapsed)}: {file}"+RenderLogWarning(renderLog),true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(file);
   }
   catch(OperationCanceledException){gpu.CancelTrace();renderLog?.Finish("cancelled");EndRender("Still render cancelled."+RenderLogWarning(renderLog),false,false);}
-  catch(Exception error){renderLog?.Finish("failed",result:RenderSettings.PathTraced?new{TraceTextures=gpu.TraceTextureAllocations,TraceReadbacks=gpu.TraceOutputReadbacks}:null,error:error);EndRender("Still render stopped: "+error.Message+RenderLogWarning(renderLog),false,false);}
+  catch(Exception error){renderLog?.Finish("failed",result:RenderSettings.PathTraced?new{TraceTextures=gpu.TraceTextureAllocations,TraceReadbacks=gpu.TraceOutputReadbacks}:null,error:error);EndRender("Still render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog),false,false);}
  }
  // Exports use the same recovered player presentation as the viewport. Tags remain an editor overlay.
  CampathRenderInfo CampathInfo(long start,long end)
@@ -1988,7 +1993,7 @@ sealed partial class StudioWindow : Window
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}"+RenderLogWarning(renderLog),true,true);if(clipJob is null&&RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;
   }
   catch(OperationCanceledException){clipCancelled=true;gpu.CancelTrace();renderLog?.Finish("cancelled",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds});LastRenderPath=!video?output:null;EndRender((video?$"Render cancelled. No incomplete {(format==ExportFormat.H264?"MP4":"movie")} was published.":$"Render cancelled. Finished {(format==ExportFormat.Exr?"EXR":"PNG")} frames are kept.")+RenderLogWarning(renderLog),false,!video&&output is not null);return null;}
-  catch(Exception error){renderLog?.Finish("failed",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds,Trace=RenderSettings.PathTraced?new{Textures=gpu.TraceTextureAllocations,Readbacks=gpu.TraceOutputReadbacks}:null},error);LastRenderPath=output is not null&&(File.Exists(output)||Directory.Exists(output))?output:null;EndRender("Render stopped: "+error.Message+RenderLogWarning(renderLog),false,LastRenderPath is not null);return null;}
+  catch(Exception error){renderLog?.Finish("failed",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds,Trace=RenderSettings.PathTraced?new{Textures=gpu.TraceTextureAllocations,Readbacks=gpu.TraceOutputReadbacks}:null},error);LastRenderPath=output is not null&&(File.Exists(output)||Directory.Exists(output))?output:null;EndRender("Render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog),false,LastRenderPath is not null);return null;}
   finally{if(pendingWrite is not null)try{await pendingWrite;}catch(Exception){}if(encoder is not null)await encoder.DisposeAsync();if(!keepNativeMaster&&audioPath is not null&&File.Exists(audioPath))File.Delete(audioPath);foreach(var extra in new[]{screenAudioPath,slowAudioPath,warpAudioPath,finalAudioPath})if(extra is not null&&File.Exists(extra))File.Delete(extra);}
  }
  internal async Task<string?> RenderCampathAsync()
@@ -2006,7 +2011,7 @@ sealed partial class StudioWindow : Window
    LastRenderPath=folder;EndRender($"Campath rendered in {Format(watch.Elapsed)}: {folder}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(folder);return folder;
   }
   catch(OperationCanceledException){gpu.CancelTrace();LastRenderPath=shotEditor.LastExportFolder;EndRender("Render cancelled. Finished frames are kept.",false,shotEditor.LastExportFolder is not null);return null;}
-  catch(Exception error){EndRender("Render stopped: "+error.Message,false,false);return null;}
+  catch(Exception error){EndRender("Render stopped: "+LowMemory.Plain(error),false,false);return null;}
  }
  internal async Task<string?> RenderPovAsync(long start,long end,bool? withCrosshair=null)
  {
@@ -2040,7 +2045,7 @@ sealed partial class StudioWindow : Window
    LastRenderPath=folder;EndRender($"Player POV rendered in {Format(watch.Elapsed)}: {folder}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(folder);return folder;
   }
   catch(OperationCanceledException){if(pending is not null)try{await pending;}catch(Exception){}gpu.CancelTrace();LastRenderPath=folder;EndRender("Render cancelled. Finished frames are kept; no proof was written.",false,folder is not null);return null;}
-  catch(Exception error){if(pending is not null)try{await pending;}catch(Exception){}EndRender("Render stopped: "+error.Message,false,false);return null;}
+  catch(Exception error){if(pending is not null)try{await pending;}catch(Exception){}EndRender("Render stopped: "+LowMemory.Plain(error),false,false);return null;}
  }
  // Proof additions only when Smooth View shaped the frames, so renders without it keep their exact proof bytes.
  // Proof addition only when POV feel shaped the frames: the settings that differ from native and what is authored.
@@ -2273,14 +2278,14 @@ static class StudioStartup
     ReplayPack pack;
     if(saved?.Demo.SourceTake is { } binding)
     {
-     pack=await Task.Run(()=>SourceTakeSession.Open(saved,choice.ProjectPath!));
+     pack=await Task.Run(()=>SourceTakeSession.Open(saved,choice.ProjectPath!));LowMemory.RequireRoom(pack,choice.DemoPath);
      session=store.Open(choice.ProjectPath!,pack.DurationMs);
      if(session.Project.Demo.SourceTake!=binding||session.Project.Demo.Sha256!=pack.ReplaySha256)throw new InvalidDataException("The project changed while its Source take was opening.");
     }
     else
     {
      var demo=StudioLauncher.Inspect(choice.DemoPath);if(!demo.Supported)throw new InvalidDataException(demo.UnsupportedReason??"This demo is not supported.");
-     pack=StudioLauncher.ResolvePack(choice.DemoPath);
+     pack=StudioLauncher.ResolvePack(choice.DemoPath);LowMemory.RequireRoom(pack,choice.DemoPath);
      if(choice.ProjectPath is not null)
      {
       session=store.Open(choice.ProjectPath,pack.DurationMs);
@@ -2299,6 +2304,7 @@ static class StudioStartup
     for(var i=0;i<1200&&window.Gpu.RenderCallbacks<2&&window.GpuFailure is null;i++)await Task.Delay(50);
     if(window.GpuFailure is { } gpuError)throw new InvalidOperationException(StartupChecks.RendererFailure(gpuError),gpuError);
     if(window.Gpu.RenderCallbacks<2)throw new TimeoutException("The renderer did not draw a first frame in 60 s.");
+    await MemoryRelease.AfterOpeningAsync();
     InitProfile.Mark("first frame");if(session is not null){store.TryTouch(session.PathName,session.Project);window.EnsureProjectThumbnail();}
     await LoaderLaunch.FinishAsync();if(opened is not null)await opened(window);
     await closed.Task;studioOpen=false;
@@ -2312,7 +2318,7 @@ static class StudioStartup
    {
     if(window is not null){studioOpen=false;window.AbortOpen();}
     if(fallback&&!LoaderLaunch.IsOpen){if(!NativePlacement.Offscreen)ErrorDialog.Show(null,"Could not open Valorant Director",error.Message,error);exit(1);return;}
-    if(LoaderLaunch.IsOpen){LoaderLaunch.Fail("Could not open: "+error.Message,error.ToString());}else pendingError="Could not open: "+error.Message;
+    var problem="Could not open: "+LowMemory.Plain(error);if(LoaderLaunch.IsOpen)LoaderLaunch.Fail(problem,error.ToString());else pendingError=problem;
    }
   }
   }
