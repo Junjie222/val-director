@@ -126,7 +126,7 @@ SCENE = [linked(kit.SPIKE[0], parent=kit.SPIKE[1] + '.PlantedBomb_C'), linked(ki
 def said():
     """One bank with an event for everything the scene and two voice lines name. Each plays a sound of its own."""
     names = ['Play_Beep_Made', 'Play_Made_Stage_1', 'Play_Made_Stage_5', 'Play_Kill_Made', 'Play_Kill_Shiny_1', 'Play_Kill_Shiny_2', 'Play_VO_Made_Hello', 'Play_VO_Made_AbilityQ']; items = {}
-    for n, name in enumerate(names): items |= {500 + n: sound(600 + n), 520 + n: action(500 + n), wwise.name_id(name): event(520 + n)}
+    for n, name in enumerate(names): items |= {500 + n: sound(600 + n), 520 + n: action(500 + n, {'Play_Made_Stage_1': 500, 'Play_Made_Stage_5': 42200}.get(name, 0)), wwise.name_id(name): event(520 + n)}
     return bank(items, {600 + n: b'said' for n in range(len(names))})
 
 
@@ -193,6 +193,13 @@ class PrepareTests(unittest.TestCase):
         heard = lambda event, name='FXC_X', kind=BASIC: kit.Effects([part(name + '.uasset', ('Sound', kind, START, event))]).heard(name + '.uasset'); both = lambda *sides: ({'start': dict(zip(('first', 'third'), sides))}, [])
         self.assertEqual(heard('Play_X_Cast'), both(['Play_X_Cast'], ['Play_X_Cast'])); self.assertEqual(heard('Play_X_StartCaster'), both(['Play_X_StartCaster'], [])); self.assertEqual(heard('Play_X', 'FXC_X_Audio_3P'), both([], ['Play_X']))
         self.assertEqual(heard('Play_X_Enemy'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_FXC_AudioBasic_Alliance_C'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_New_C'), ({}, [kit.UNKNOWN_PART]))
+
+    def test_sounds_of_the_native_part_and_of_the_effect_itself(self):
+        def heard(*rows): return kit.Effects([part('FXC_X.uasset', *rows)]).heard('FXC_X.uasset')
+        native = lambda field, event: ('Sound', 'EffectAudioComponent', f'Properties.{field}[0].AudioEvent.ObjectName', event); own = lambda which, event: ('Default__FXC_X_C', 'FXC_X_C', f"Properties['{which} Made Audio Event'].ObjectName", event)
+        self.assertEqual(heard(native('AudioEvents', 'Play_X'), native('StopAudioEvents', 'Stop_X')), ({'start': {'first': ['Play_X'], 'third': ['Play_X']}}, []))
+        self.assertEqual(heard(native('StopAudioEvents', 'Play_X_Tail')), ({'end': {'first': ['Play_X_Tail'], 'third': ['Play_X_Tail']}}, []))
+        self.assertEqual(heard(own('Default', 'Play_Y'), own('Fast', 'Play_Y_F')), ({'start': {'first': ['Play_Y'], 'third': ['Play_Y']}}, []))
 
     def test_loose_sounds_are_asked_for_by_their_group_and_exact_size(self):
         self.make(); self.assertEqual(self.sizes.pop('hits')['take'], ['301', '302', '303', '304']); self.assertEqual(self.sizes, {'Play-Mvt-Cloth': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}, 'Play-Shoe': {'all': {'301': 5001, '302': 5002, '303': 5003, '304': 5004}, 'take': ['301', '302', '303', '304']}})
@@ -309,7 +316,13 @@ class PrepareTests(unittest.TestCase):
         self.assertIn('no readable sound bank', listed['lacking']['Play_VO_Made_Gone']); self.assertTrue(next(row['reason'] for row in manifest['left_out'] if row['part'] == 'voice lines').startswith('1 of 3. ')); self.assertNotIn('Play_VO_Made_Gone', [row['part'] for row in manifest['left_out']])
 
     def test_the_spike_beats_and_charges_with_what_its_own_packages_name(self):
-        _, listed = self.scenic(); self.assertEqual(listed['spike']['beep']['events'], ['Play_Beep_Made']); self.assertEqual({step: (row['events'], row['after_ms']) for step, row in listed['spike']['charge'].items()}, {'1': (['Play_Made_Stage_1'], 25_000), '5': (['Play_Made_Stage_5'], 43_600)}); self.assertNotIn('unfound', listed)
+        _, listed = self.scenic(); self.assertEqual(listed['spike']['beep']['events'], ['Play_Beep_Made']); self.assertEqual({step: (row['events'], row['after_ms']) for step, row in listed['spike']['charge'].items()}, {'1': (['Play_Made_Stage_1'], 500), '5': (['Play_Made_Stage_5'], 42_200)}); self.assertNotIn('unfound', listed)
+
+    def test_a_long_wait_is_a_time_and_not_silence(self):
+        layer = lambda delay: {'sound': '1', 'gain': 1.0, 'delay': delay, 'cents': 0.0}
+        media = mock.Mock(); media.layers.return_value = ([[layer(32.2), layer(34.7)]], set()); clips = {'step': {'place': ('spike', 'charge', '3'), 'first': [('Play_X', 0.0)], 'third': [], 'most': 1, 'late': True}}
+        ready, problems, _ = kit.plan(clips, media)
+        self.assertEqual((clips['step']['after_ms'], [row['delay'] for row in ready['step-first'][0]], problems), (32_200, [0.0, 2.5], {}))
 
     def test_a_kill_sounds_like_the_skin_at_its_level_and_its_number_in_the_round(self):
         _, listed = self.scenic(); kills = listed['kills']; low, high = (WISHES['skins'][n]['level'] for n in (0, 1))

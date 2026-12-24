@@ -79,8 +79,8 @@ LEVEL = 0.6
 WANTED, MAX_EFFECTS, MAX_SKINS, MAX_LINES, MAX_PARENTS, MAX_EXTRA_BYTES = 'mvm-sounds-wanted-1', 4000, 1000, 8000, 8, 2 << 30
 SKIN_VARIANTS, EFFECT_VARIANTS, MAX_LOOPS, ENDLESS = 3, 2, 4, 0
 GAME_PATH, EVENT_NAME = re.compile(r'/Game(?:/[A-Za-z0-9_\-]+)+'), re.compile(r'[A-Za-z0-9_\-]{1,128}')
-# The planted spike's class plays its beat, and this effect the five steps of its charge; the effect holds their times too (seconds after the plant).
-SPIKE, CHARGE, CHARGE_AT = ('/Game/GameModes/Bomb/TimedBomb', '/Game/GameModes/Bomb/PlantedBomb'), '/Game/GameModes/Bomb/FXC_Bomb_Ticking_Effects', {1: 25.0, 2: 35.0, 3: 38.0, 4: 41.0, 5: 43.6}
+# The planted spike's class plays its beat, and this effect the steps of its charge: all of them start with the plant, and each event says itself how long it waits.
+SPIKE, CHARGE = ('/Game/GameModes/Bomb/TimedBomb', '/Game/GameModes/Bomb/PlantedBomb'), '/Game/GameModes/Bomb/FXC_Bomb_Ticking_Effects'
 # A skin's class names the data of its kill banner. The plain one has a usual name, looked for below this folder.
 KILLS = {None: 1, 'Double': 2, 'Triple': 3, 'Quadra': 4, 'Penta': 5, 'Over': 6}  # which kill of a round a banner's sound belongs to
 BANNER_FOLDER, BANNER_NAME = 'ShooterGame/Content/UI/InGame/', r'/KillBanner/(?:[^/]*/)*KillBannerData(?:_?(?:Base|Default|Standard|Core|Generic|Classic))?\.uasset$'
@@ -154,7 +154,10 @@ class Effects:
                 own.add(key)
                 if not said.lower().startswith('play') or said.lower() == 'play_silence' or 'Gun_Firing_Audio' in kind: continue
                 if SOME_HEAR.search(kind) or SOME_NAMES.search(name) or SOME_NAMES.search(said): reasons.append(SOME); continue
-                if not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio')) or re.search('Switch|SurfaceType|Sequence', kind): reasons.append(UNKNOWN_PART); continue
+                # A sound the effect's own class names as the usual one; the "Fast" one beside it belongs to other game modes.
+                own_word = re.search(r"\['(Default|Fast) [^']*Audio Event'\]", field)
+                if own_word and own_word[1] == 'Fast': continue
+                if not own_word and not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio', 'EffectAudioComponent')) or re.search('Switch|SurfaceType|Sequence', kind): reasons.append(UNKNOWN_PART); continue
                 # Which moment and which view a field stands for is in its name: PlayOnStart, PlayOnStop, FirstPersonEvent.
                 last = field.split('.')[1] if field.count('.') else field; moment = 'end' if re.search('Stop|End|Finish|Exit', last) else 'start'
                 first = bool(re.search('First|1P|Self|Owner|Local', last)) or bool(OWN_NAMES.search(name) or OWN_NAMES.search(said)); third = bool(re.search('Third|3P|Other', last)) or bool(OTHER_NAMES.search(name) or OTHER_NAMES.search(said))
@@ -332,8 +335,8 @@ def scene_clips(wanted, effects):
     beat = [(field, event) for field, event in effects.plays(SPIKE) if re.search('Beep|Tick', event, re.I)]; made = beat_of(beat)
     if isinstance(made, str) or 0 not in made: unfound['spike beep'] = made if isinstance(made, str) else SEVERAL + ', '.join(made.values())
     else: clips['spike-beep'] = {'place': ('spike', 'beep'), 'first': [(made[0], 0.0)], 'third': [(made[0], 0.0)], 'most': 1}
-    charge = one_of([(field, event) for field, event in effects.plays([CHARGE]) if re.search('Stage', event, re.I)]); charge = {} if isinstance(charge, str) else {step: event for step, event in charge.items() if step in CHARGE_AT}
-    for step, event in charge.items(): clips[f'spike-charge-{step}'] = {'place': ('spike', 'charge', str(step)), 'first': [(event, 0.0)], 'third': [(event, 0.0)], 'most': 1, 'after_ms': round(CHARGE_AT[step] * 1000)}
+    charge = one_of([(field, event) for field, event in effects.plays([CHARGE]) if re.search('Stage', event, re.I)]); charge = {} if isinstance(charge, str) else charge
+    for step, event in charge.items(): clips[f'spike-charge-{step}'] = {'place': ('spike', 'charge', str(step)), 'first': [(event, 0.0)], 'third': [(event, 0.0)], 'most': 1, 'late': True}
     if not charge: unfound['spike charge'] = NOT_FOUND
     usual = kills_of(effects, sorted((game_path(path) for path in effects.packages if re.search(BANNER_NAME, path, re.I)), key=lambda name: (len(name), name)))
     def kill(label, slug, made):
@@ -462,6 +465,10 @@ def plan(clips, media):
             # Sounds that go on are not one clip: each has its own length, so each repeats by itself.
             # Its silent end is part of its length: without it every round would begin too early.
             if clip.get('looped') and isinstance(made, list): made = [[{**layer, 'delay': 0.0, 'loop': True}] for layer in made[0][:MAX_LOOPS]]
+            # What waits long before it plays is a short clip and the time it begins at, not a clip that is silent for most of a minute.
+            if clip.get('late') and isinstance(made, list):
+                wait = min(layer['delay'] for row in made for layer in row); clip['after_ms'] = round(wait * 1000)
+                made = [[{**layer, 'delay': round(layer['delay'] - wait, 6)} for layer in row] for row in made]
             if isinstance(made, str) and clip['place'][0] == 'movement':
                 # A step is a shoe and the clothes. The shoe alone is still that agent's step; clothes alone are not.
                 kept = [part for part in clip[side] if isinstance(media.layers([part], state)[0], list)]
