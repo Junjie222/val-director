@@ -135,9 +135,9 @@ class MapObjectTests(unittest.TestCase):
                 path = Path(folder) / (name + '.json')
                 path.write_text(json.dumps(dict(Textures={}, Parameters=dict(BlendMode=blend, Colors=dict(DiffuseColor=dict(R=0, G=0, B=1)), Scalars=scalars))))
                 return (GAME + name).lower(), dict(path=str(path))
-            json_files = dict([material('Pane', 2, Opacity_Near=.1, Opacity_Near_Max=.5, Opacity_Far=.8), material('Thin', 2, Opacity_Near=.25), material('Own', 2, Opacity=.7, Opacity_Near=.1), material('Solid', 0, Opacity_Near=.1)])
+            json_files = dict([material('Pane', 2, Opacity_Near=.1, Opacity_Near_Max=22, Opacity_Far=.8), material('Thin', 2, Opacity_Near=.25), material('Own', 2, Opacity=.7, Opacity_Near=.1), material('Solid', 0, Opacity_Near=.1)])
             read = mk_assemble.Materials(dict(json=json_files, props={}, png={}))
-            self.assertEqual([read.resolve(GAME + n + '.uasset')['opacity'] for n in ('Pane', 'Thin', 'Own', 'Solid')], [.5, .25, .7, 1.0])
+            self.assertEqual([read.resolve(GAME + n + '.uasset')['opacity'] for n in ('Pane', 'Thin', 'Own', 'Solid')], [.45, .25, .7, 1.0])
 
     def test_missing_mesh_leaves_only_that_object_out(self):
         _, report, _ = self.run_stage(missing=(DOOR,))

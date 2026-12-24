@@ -1,5 +1,6 @@
 import json
 import math
+import struct
 import tempfile
 import unittest
 from array import array
@@ -10,6 +11,8 @@ from mk_assemble import MeshSource, build_scene
 from mk_common import logical
 from mk_glb import Glb, GlbWriter, apply, gltf_node_to_ue
 from mk_verify import verify
+
+PNG = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + struct.pack('>IIBBBBBI', 4, 4, 8, 2, 0, 0, 0, 0)
 
 
 class MeshOriginTests(unittest.TestCase):
@@ -128,6 +131,34 @@ class MeshOriginTests(unittest.TestCase):
             self.assertEqual(result.accessor(prims[1]['attributes']['TEXCOORD_1'])[2].tobytes(), uv_bytes)
             self.assertEqual((folder / 'scene/test-world.lightmap-uv.bin').read_bytes(), uv_bytes)
             self.assertEqual(result.doc['nodes'][1]['extras']['mvmMeshOriginUECm'], self.origin)
+
+    def test_see_through_surfaces_with_a_solid_picture(self):
+        """A window whose picture has no see-through part takes the halfway value of its material; a hologram whose picture is only a pattern is left out."""
+        def shrink(jobs, _):
+            for _, dst, _ in jobs:
+                Path(dst).parent.mkdir(parents=True, exist_ok=True)
+                Path(dst).write_bytes(PNG)
+            return {dst: dict(dst=dst, sha256='a' * 64, src_w=4, src_h=4, w=4, h=4, alpha_min=255) for _, dst, _ in jobs}
+        with tempfile.TemporaryDirectory() as temp, patch('mk_assemble.resize_images', shrink):
+            folder = Path(temp)
+            source = folder / 'source.glb'
+            self.source(source, translation=[1000000, 0, 0])
+            picture = folder / 'Pattern_DF.png'
+            picture.write_bytes(PNG)
+            index = {'glb': {logical(self.mesh).lower(): {'path': str(source), 'sha256': 'f' * 64}}, 'json': {}, 'props': {},
+                     'png': {'shootergame/content/maps/test/pattern_df': {'path': str(picture), 'sha256': 'b' * 64, 'width': 4, 'height': 4}}}
+            variants, placements = {}, []
+            for name, blend, scalars in (('Window', 2, dict(Opacity_Near=.2, Opacity_Far=.6, Opacity_Near_Max=100)), ('Hologram', 5, {})):
+                package = 'ShooterGame/Content/Maps/Test/' + name + '.uasset'
+                path = folder / (name + '.json')
+                path.write_text(json.dumps(dict(Textures=dict(PM_Diffuse='/Game/Maps/Test/Pattern_DF.Pattern_DF'), Parameters=dict(BlendMode=blend, Scalars=scalars))))
+                index['json'][logical(package).lower()] = {'path': str(path)}
+                variants[name] = dict(mesh=self.mesh, materials=[package])
+                placements.append(dict(level='Test', owner=name, component='Mesh', instance_index=0, variant_id=name, include=True, cls='art', mesh=self.mesh,
+                                       materials=[package], rotation=[0, 0, 0, 1], translation=[-self.origin[0], 0, 0], scale=[1, 1, 1]))
+            built = build_scene(folder, 'Test', self.map, 'world', placements, {'Meshes': {self.mesh: self.census_mesh}}, variants, index, 128, None, 'a', 'b')
+            made = Glb.read(built['glb']).doc['materials']
+            self.assertEqual([(m['name'], m['alphaMode'], round(m['pbrMetallicRoughness']['baseColorFactor'][3], 6)) for m in made], [('Window', 'BLEND', .4)])
 
     def test_plain_mesh_works_and_unmarked_or_mismatched_translation_refuses(self):
         with tempfile.TemporaryDirectory() as temp:

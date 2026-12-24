@@ -217,9 +217,11 @@ class Materials:
         scalars = params.get('Scalars') or {}
         if 'Opacity' in scalars:
             row['opacity'] = max(0.0, min(1.0, float(scalars['Opacity'])))
-        elif not row['texture'] and row['blend'].startswith('BLEND_Translucent') and 'Opacity_Near' in scalars:
-            # Map glass gets denser with distance; one value stands for all of it (best guess: the most it reaches close by).
-            row['opacity'] = max(0.0, min(1.0, float(scalars.get('Opacity_Near_Max', scalars['Opacity_Near']))))
+        elif row['blend'].startswith('BLEND_Translucent') and 'Opacity_Near' in scalars:
+            # Map glass goes from the near to the far value over a distance of its own; one value, halfway, stands for all of it (best guess).
+            row['pane'] = max(0.0, min(1.0, (float(scalars['Opacity_Near']) + float(scalars.get('Opacity_Far', scalars['Opacity_Near']))) / 2))
+            if not row['texture']:
+                row['opacity'] = row['pane']
         self.cache[package] = row
         return row
 
@@ -602,6 +604,8 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             return None, 'hologram or water look that only its shader makes'  # a solid grey plate would be plainly wrong
         tex, alpha_mode, cutoff, alpha = None, 'OPAQUE', None, 1.0
         rep = report.get(r.get('embedded')) if r.get('embedded') else None
+        if r['blend'] == 'BLEND_AlphaComposite' and r['opacity'] == 1 and rep is not None and rep.get('alpha_min') == 255:
+            return None, 'hologram or water look that only its shader makes'  # its picture is only a pattern the shader reads
         if rep is not None and 'error' in rep:
             rep = None
             r['notes'].append('texture resize failed; untextured')
@@ -617,7 +621,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             if r['blend'] == 'BLEND_Masked' and rep['alpha_min'] < 255:
                 alpha_mode, cutoff = 'MASK', r['clip']
             elif r['blend'].startswith('BLEND_Translucent') or r['blend'] == 'BLEND_AlphaComposite':
-                alpha_mode, alpha = 'BLEND', r['opacity']
+                alpha_mode, alpha = 'BLEND', r.get('pane', r['opacity']) if rep['alpha_min'] == 255 else r['opacity']  # a picture with no see-through part of its own
         elif (r['blend'].startswith('BLEND_Translucent') or r['blend'] == 'BLEND_AlphaComposite') and r['opacity'] < 1:
             alpha_mode, alpha = 'BLEND', r['opacity']
         unlit = r['shading'] == 'MSM_Unlit'
