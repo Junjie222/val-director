@@ -73,6 +73,7 @@ class Exporter:
             if item['kind'] == 'static_mesh':
                 write(f'export/{package}.glb', triangle('Stone_MI'))
             if item['kind'] == 'material_instance':
+                assert item['inherited'] is True, 'a picture a material takes from another one would be lost'
                 write(f'export/{package}.json', dict(Parameters=dict(Colors=dict(DiffuseColor=dict(R=1, G=0, B=0))), Textures={}))
                 write(f'materials/{package}.properties.json', dict(Type='Material', Name='Stone_MI', Properties={}))
         write('provenance.json', dict(Items=rows, Outputs=list(outputs)))

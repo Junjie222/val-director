@@ -17,7 +17,7 @@ from pathlib import Path
 
 from mk_assemble import build_scene
 from mk_backdrop import index_folder, run_job
-from mk_common import log, map_identity, progress, read_json, sha256, write_json
+from mk_common import log, map_identity, material_item, progress, read_json, sha256, write_json
 from mk_glb import Glb, matmul, quat_matrix, transpose
 from mk_plan import EXPORTABLE, NON_ART_OWNER, classify_component, classify_levels, effective_materials, left_out, variant_id
 
@@ -73,7 +73,7 @@ def part_row(component, number, mesh, materials, matrix):
 
 
 def material_items(materials, done):
-    return [dict(kind='material_instance', path=m, textures=True) for m in sorted({m for m in materials if m and m.startswith(EXPORTABLE)} - done)]
+    return [material_item(m) for m in sorted({m for m in materials if m and m.startswith(EXPORTABLE)} - done)]
 
 
 def objects(out, map_path):

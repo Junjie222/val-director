@@ -161,6 +161,11 @@ def run_native(exe, arguments, timeout_minutes=60):
     return run_locked(exe, [BUNDLE, PAKS, USMAP, *arguments], timeout_minutes)
 
 
+def material_item(path):
+    """One material for the exporter: its parameters with what it takes from the instances it is made from, and their pictures."""
+    return dict(kind='material_instance', path=path, textures=True, inherited=True)
+
+
 def object_name(package_path):
     """'ShooterGame/Content/A/B/Foo.uasset' -> 'Foo'."""
     return package_path.rsplit('/', 1)[-1].rsplit('.', 1)[0]

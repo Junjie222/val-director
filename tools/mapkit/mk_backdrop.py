@@ -25,7 +25,7 @@ import re
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, game_ref_to_logical, log, map_identity, object_name, read_json, run_native, sha256, \
+from mk_common import AGENT_EXPORT, game_ref_to_logical, log, map_identity, material_item, object_name, read_json, run_native, sha256, \
     valorant_named_processes, valorant_running, write_json
 
 VISTA_MESH = re.compile(r'(?i)/VFX/(.*/)?Vista/')
@@ -212,7 +212,7 @@ def backdrop(out, map_path):
     meshes = sorted({r['mesh'] for r in rows})
     materials = sorted({m for r in rows for m in r['materials'] if m})
     items = [dict(kind='static_mesh', path=m, materials=False, materialProperties=False) for m in meshes if m not in index['passed']] + \
-            [dict(kind='material_instance', path=m, textures=True) for m in materials if m not in index['passed']]
+            [material_item(m) for m in materials if m not in index['passed']]
     job_folder = None
     if items:
         job_folder = run_job(out, code, items)

@@ -59,7 +59,7 @@ internal static class JsonTools
     public static bool Under(string path, string root) => Path.GetFullPath(path).StartsWith(Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 }
 
-internal sealed record JobItem(string Kind, string Path, bool Materials, bool MaterialProperties, bool Textures, bool Metadata, bool RebaseGeometry);
+internal sealed record JobItem(string Kind, string Path, bool Materials, bool MaterialProperties, bool Textures, bool Metadata, bool RebaseGeometry, bool Inherited = false);
 internal static class JobSpec
 {
     public static string? EngineTextureObject(string package) => package switch
@@ -87,7 +87,7 @@ internal static class JobSpec
                 return value.GetBoolean();
             }
             var spec = new JobItem(kind, path, Flag("materials", true), Flag("materialProperties", true), Flag("textures", true),
-                Flag("metadata", kind == "metadata"), Flag("rebaseGeometry", false));
+                Flag("metadata", kind == "metadata"), Flag("rebaseGeometry", false), Flag("inherited", false));
             if (spec.RebaseGeometry && (spec.Kind != "static_mesh" || !path.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) ||
                 spec.Materials || spec.MaterialProperties || spec.Metadata))
                 throw new InvalidDataException("Geometry rebasing requires a geometry-only game static mesh.");
@@ -125,6 +125,8 @@ internal static class JobSpec
         var explicitMesh = Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"static_mesh\",\"path\":\"" + mesh + "\",\"materials\":false,\"materialProperties\":false}]}")[0];
         if (explicitMesh.Materials || explicitMesh.MaterialProperties || !explicitMesh.Textures || explicitMesh.RebaseGeometry) throw new Exception("Geometry-only option parse failed.");
         var rebasedMesh = Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"static_mesh\",\"path\":\"" + mesh + "\",\"materials\":false,\"materialProperties\":false,\"rebaseGeometry\":true}]}")[0];
+        var instance = Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"material_instance\",\"path\":\"" + mesh + "\",\"inherited\":true}]}")[0];
+        if (!instance.Inherited || rebasedMesh.Inherited) throw new Exception("Inherited values option parse failed.");
         if (!rebasedMesh.RebaseGeometry) throw new Exception("Geometry rebase option parse failed.");
         foreach (var kind in new[] { "metadata", "export", "static_mesh", "material_instance", "material", "texture" })
             if (Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"" + kind + "\",\"path\":\"" + mesh + "\"}]}")[0].Kind != kind) throw new Exception("Kind parse failed.");
@@ -320,11 +322,27 @@ internal static class Adapter
 
     private static readonly ENaniteMeshFormat DefaultNaniteFormat = new ExportOptions().NaniteMeshFormat;
 
+    /// <summary>What a material instance leaves unset comes from the instances it is made from, the nearest one first. The base material's own values are read with the instance on it.</summary>
+    private static void AddInherited(CMaterialParams2 parameters, UMaterialInterface material)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { material.GetPathName() };
+        for (var parent = (material as UMaterialInstance)?.Parent as UMaterialInstance; parent is not null && seen.Add(parent.GetPathName()); parent = parent.Parent as UMaterialInstance)
+        {
+            var above = new CMaterialParams2();
+            parent.GetParams(above, EMaterialDepth.TopLayerOnly);
+            foreach (var (name, value) in above.Textures) parameters.Textures.TryAdd(name, value);
+            foreach (var (name, value) in above.Colors) parameters.Colors.TryAdd(name, value);
+            foreach (var (name, value) in above.Scalars) parameters.Scalars.TryAdd(name, value);
+            foreach (var (name, value) in above.Switches) parameters.Switches.TryAdd(name, value);
+        }
+    }
+
     private static async Task ExportMaterial(DefaultFileProvider provider, UMaterialInterface material, JobItem item, string output, ItemRow row)
     {
         if (item.MaterialProperties) WriteParentChain(provider, output, item.Path, material, row);
         var parameters = new CMaterialParams2();
         material.GetParams(parameters, EMaterialDepth.TopLayerOnly);
+        if (item.Inherited) AddInherited(parameters, material);
         var textures = parameters.Textures.ToDictionary(pair => pair.Key, pair => pair.Value.GetPathName());
         // Same payload shape as the bundle's JsonMaterialFormat, without its automatic texture fan-out.
         File.WriteAllText(Destination(output, "export/" + item.Path[..^7] + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new { Textures = textures, Parameters = parameters }, Newtonsoft.Json.Formatting.Indented));

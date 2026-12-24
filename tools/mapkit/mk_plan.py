@@ -13,7 +13,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from mk_common import log, map_identity, read_json, short_level, write_json
+from mk_common import log, map_identity, material_item, read_json, short_level, write_json
 
 # Ordered level rules on the level name without the map prefix ('' = persistent level). First match wins.
 LEVEL_RULES = [
@@ -286,7 +286,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
     for kind, items, size in (('mesh', mesh_list, mesh_batch), ('mat', material_list, material_batch), ('mat-engine', shape_materials, material_batch)):
         for start in range(0, len(items), size):
             rows = [dict(kind='static_mesh', path=p, materials=False, materialProperties=False) if kind == 'mesh'
-                    else dict(kind='material_instance', path=p, textures=True) for p in items[start:start + size]]
+                    else material_item(p) for p in items[start:start + size]]
             # the name carries a content hash: a recomposed batch gets a new name; finished outputs stay valid exports
             digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:8]
             name = f'map-{code.lower()}-{kind}-{start // size:03d}-{digest}'

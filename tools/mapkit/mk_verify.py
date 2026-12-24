@@ -17,7 +17,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from mk_common import SCENECHECK, log, map_identity, object_name, plain_path, read_json, sha256, short_level, write_json
+from mk_common import SCENECHECK, log, map_identity, material_item, object_name, plain_path, read_json, sha256, short_level, write_json
 from mk_glb import Glb, apply, det3, gltf_node_to_ue, png_info, ue_to_gltf_node
 from mk_assemble import (APP_GLB_BYTES, APP_JSON_BYTES, APP_PIXELS, app_pixels, baked_affine_values, mesh_origin,
                          mesh_placement_matrix, placement_matrix, shear_linear, translation_only)
@@ -499,7 +499,7 @@ def make_sample(out, map_path, reference, count=32):
     jobs = []
     for kind, items in (('mesh', mesh_items), ('mat', mat_items)):
         rows = [dict(kind='static_mesh', path=x, materials=False, materialProperties=False) if kind == 'mesh'
-                else dict(kind='material_instance', path=x, textures=True) for x in items]
+                else material_item(x) for x in items]
         digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:8]
         name = f'map-{code.lower()}-sample-{kind}-000-{digest}'
         path = out / 'plan' / 'jobs' / f'{name}.json'
