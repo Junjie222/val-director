@@ -127,6 +127,10 @@ static class EffectSets
     sources.Add(new(set.Root,agent.File,agent.Sha256,agent.Code,made));held.Add(agent.Code);refused.Remove(agent.Code);
    }
   }
+  // The common effects of an older kit lack what later kits added (the orbs): those of the nearest set of this kit fill the gaps, and what is
+  // there stays.
+  if(sources.Find(s=>s.Agent==Common) is { } common&&usable.Find(u=>u.Set.Root==common.Folder) is { } from&&from.Set.Kit<Kit)
+   foreach(var u in usable)if(u.Set.Kit>=Kit&&u.Set.Agents?.FirstOrDefault(a=>a.Code==Common) is { } fuller&&Check(u.Set.Root,fuller) is null){sources.Add(new(u.Set.Root,fuller.File,fuller.Sha256,fuller.Code,u.Build));break;}
   return new(){Sets=usable,Sources=sources,Refused=refused,Roster=roster,Key=string.Join('|',sources.Select(s=>Path.Combine(s.Folder,s.File)+":"+s.Sha256))};
  }
  // The agents of a match that have effects neither from its own game version nor from the installed one (null = not known: then from the
