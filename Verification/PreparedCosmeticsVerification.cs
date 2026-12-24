@@ -99,6 +99,7 @@ public static class PreparedCosmeticsVerification
    check(Held("made-up large")==1024,"A picture the app brings is held whole");File.WriteAllText(Path.Combine(root,PreparedCosmetics.Record),"{}");check(Held("made-up large prepared")==-512,"A prepared skin's brush holds a small picture; the renderers read the file");
    var table=Picture("table.png",4,(_,y)=>y==1?((byte)255,(byte)0,(byte)0):((byte)0,(byte)0,(byte)255));
    check(Of("made-up table",new{LUTs=table},new Dictionary<string,object>{["Emissive Intensity Light"]=3,["LUT_Variant"]=1,["Number of Luts"]=4},null,new{}) is{UniformGlow:true} lit&&(lit.EmissionLinear-new System.Numerics.Vector3(3,0,0)).Length()<1e-3,"A glow from a colour table takes the look's own row");
+   check(Of("made-up table with an alias",new{LUTs=table,PM_Diffuse=albedo},new Dictionary<string,object>{["Emissive Intensity Light"]=3,["LUT_Variant"]=1},null,new{}) is{UniformGlow:true,BaseColourFile:null},"The running order of a colour table is not a surface picture");
 
    var units=GpuWorldRenderer.SurfaceSamplers;check(units.Any(x=>x is{Sampler:"uMraTexture",Unit:3})&&units.Any(x=>x is{Sampler:"uNormalTexture",Unit:1})&&units.Select(x=>x.Unit).Distinct().Count()==units.Length,"Glow, metal and normals have a texture place of their own on every map");
    var held=NativeCosmeticMaterials.HeldGlow(new(40,20,0));bool Same(System.Numerics.Vector3 a,float x,float y,float z)=>(a-new System.Numerics.Vector3(x,y,z)).Length()<1e-3;check(Same(held,4,2,0)&&NativeCosmeticMaterials.HeldGlow(new(1,3,2))==new System.Numerics.Vector3(1,3,2),"A very strong glow keeps its colour and stays below white");
@@ -117,7 +118,7 @@ public static class PreparedCosmeticsVerification
    check(mirror.GlowLinear==System.Numerics.Vector3.Zero&&metal[2]<metal[4*3+2]&&metal[4*3+2]>metal[4*3+1]&&metal[4*3+1]>metal[4*3]&&flat[2]==255&&flat[1]==64,"Mirror metal without a picture has its own colour in the open and its shade colour in the corners");
    var strip=Of("made-up strip",new{Albedo=albedo},new Dictionary<string,object>{["LED Emissive Base Intensity"]=2},null,new Dictionary<string,object>{["LED Emissive Color"]=new{R=0,G=1,B=.5}});
    check(strip is{UniformGlow:true,BaseColourFile:null}&&strip.EmissionLinear==new System.Numerics.Vector3(0,2,1),"A light strip shows its light, not the picture beside it");
-   foreach(var role in new[]{"HDRI","Smokyness Texture","Flipbook","Glass UVdist","LightGlow"})check(Of("made-up "+role,new Dictionary<string,object>{["PM_Diffuse"]=albedo,[role]=albedo},new{},null,new{}) is null,"No surface colour is taken from: "+role);
+   foreach(var role in new[]{"HDRI","Smokyness Texture","Flipbook","Glass UVdist","LightGlow","Alpha_Texture","Fade-In Mask","Noise","Dissolve","MainTexCaustics","AEM"})check(Of("made-up "+role,new Dictionary<string,object>{["PM_Diffuse"]=albedo,[role]=albedo},new{},null,new{}) is null,"No surface colour is taken from: "+role);
   }
   finally{Directory.Delete(root,true);}
  }

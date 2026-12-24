@@ -166,7 +166,7 @@ internal static partial class NativeCosmeticMaterials
  static bool ProceduralRole(string role)=>role.Equals("Water_Custom_Tex",StringComparison.OrdinalIgnoreCase)||
   role.Contains("ramp",StringComparison.OrdinalIgnoreCase)||role.Contains("gradient",StringComparison.OrdinalIgnoreCase)||
   role.Contains("lut",StringComparison.OrdinalIgnoreCase)||role.Contains("rayplane",StringComparison.OrdinalIgnoreCase)||
-  new[]{"HDRI","Smokyness","Flipbook","UVdist","LightGlow"}.Any(x=>role.Contains(x,StringComparison.OrdinalIgnoreCase));
+  new[]{"HDRI","Smokyness","Flipbook","UVdist","LightGlow","Alpha","Mask","Noise","Dissolve","Caustic","Distortion","Foam","Wave","AEM","MRS"}.Any(x=>role.Contains(x,StringComparison.OrdinalIgnoreCase));
  // PM_Diffuse is an exporter convenience alias, not a native graph output. In particular,
  // Ninja's liquid MI aliases its 128x4 Wave_Ramp_Color LUT to PM_Diffuse/base_color.
  // Explicit native colour roles win; otherwise never promote a procedural role to albedo.
@@ -205,6 +205,8 @@ internal static partial class NativeCosmeticMaterials
   var textures=Child(m,"textures");
   foreach(var role in new[]{"Albedo","Diffuse","BaseColor","Base Color"})
    if(Has(textures,role,out var explicitColour)&&TextureDescriptor(explicitColour))return explicitColour;
+  // A glow that runs through a colour table has no surface picture: the alias is the table's own running order.
+  if(Has(textures,"LUTs",out _)&&Has(Child(Child(m,"native_parameters"),"Scalars"),"LUT_Variant",out _))return null;
   foreach(var role in new[]{"base_color","PM_Diffuse"})
   {
    if(!Has(m,role,out var candidate)&&!Has(textures,role,out candidate))continue;
@@ -317,10 +319,14 @@ internal static partial class NativeCosmeticMaterials
   var material=new DiffuseMaterial(brush);material.Freeze();lock(bindings)bindings.Add(material,new(name,null,null,null,null,1,Math.Clamp(clip,.0001f,.9999f),false,Vector3.One,Vector3.Zero,1,"none","Cut out by its own mask.",default));return material;
  }
  // Smoke, flames and outlines around a gun: see-through light whose shape is only in its mask and noise pictures. One colour over the whole sheet would
- // cover the gun with a solid blot, so such a part is left out and named as missing.
- static bool ShapedByPictures(JsonElement m,Binding b)=>b.BlendMode>=2&&b.Unlit&&b.BaseColourFile is null&&
-  Child(m,"textures")is{ValueKind:JsonValueKind.Object}pictures&&pictures.EnumerateObject().Any()&&
-  Child(Child(m,"native_parameters"),"Scalars")is var s&&!Has(s,"Opacity",out _)&&!Has(s,"Glass Opacity Solo",out _);
+ // cover the gun with a solid blot, so such a part is left out and named as missing. An opacity of its own only scales that shape; it is enough where the
+ // pictures are reflections, relief or colour tables.
+ static bool ShapedByPictures(JsonElement m,Binding b)
+ {
+  if(b.BlendMode<2||!b.Unlit||b.BaseColourFile is not null||Child(m,"textures")is not{ValueKind:JsonValueKind.Object}pictures)return false;
+  var s=Child(Child(m,"native_parameters"),"Scalars");var stated=Has(s,"Opacity",out _)||Has(s,"Glass Opacity Solo",out _);
+  return pictures.EnumerateObject().Any(x=>!stated||!new[]{"HDRI","Normal","LUT"}.Any(y=>x.Name.Contains(y,StringComparison.OrdinalIgnoreCase)));
+ }
  internal static Material? Create(JsonElement descriptor,string directory)
  {
   if(!Has(descriptor,"native_parameters",out _))return null;
@@ -375,7 +381,8 @@ internal static partial class NativeCosmeticMaterials
   string Smoke(string textures,string scalars)=>"{\"name\":\"verification smoke\",\"native_parameters\":{\"BlendMode\":2,\"Colors\":{\"BaseColor\":{\"R\":0.1,\"G\":2,\"B\":0.4}},\"Scalars\":{"+scalars+"},\"Properties\":{\"BasePropertyOverrides\":{\"ShadingModel\":\"EMaterialShadingModel::MSM_Unlit\"}}},\"textures\":{"+textures+"}}";
   const string shape="\"Alpha\":{\"file\":\"must-not-be-read.png\",\"sha256\":\"invalid\"}";
   Check("See-through light shaped by a mask is left out, not drawn as a solid blot",Make(Smoke(shape,""))is null);
-  Check("See-through light with an opacity of its own, or without pictures, stays",Make(Smoke(shape,"\"Opacity\":0.5"))is not null&&Make(Smoke("",""))is not null);
+  Check("An opacity of its own does not make up for the shape",Make(Smoke(shape,"\"Opacity\":0.5"))is null);
+  Check("See-through light with an opacity and only a reflection, or without pictures, stays",Make(Smoke("\"HDRI\":{\"file\":\"must-not-be-read.png\",\"sha256\":\"invalid\"}","\"Opacity\":0.5"))is not null&&Make(Smoke("",""))is not null);
   var hdr=Make("""{"name":"verification unlit HDR","native_parameters":{"BlendMode":0,"Colors":{"Emissive Color":{"R":3,"G":2,"B":1}},"Scalars":{"Emissive Intensity":10},"Properties":{"BasePropertyOverrides":{"ShadingModel":"EMaterialShadingModel::MSM_Unlit"}}},"textures":{}}""");
   Check("HDR emission preserved as linear source values",hdr is EmissiveMaterial&&TryGet(hdr,out var h)&&h!.EmissionLinear==new Vector3(30,20,10));
   bool Near(Vector3 a,Vector3 b)=>(a-b).Length()<1e-3f*(1+b.Length());
