@@ -4,7 +4,7 @@
 
 One listing of the installed packages; then for each agent two exports through the map kit's guard (its classes with everything they
 draw, then the animations of its abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last _Common/, the
-flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. Classes come from the installed game's own
+flashes, hits and wall impacts of the default guns, the effects of the spike and the ultimate orbs. Classes come from the installed game's own
 package list, never from a replay, so no bundle holds recorded data. effects-manifest.json (mvm-effects-set-1) names the game version,
 every bundle with its hash, every file, and what was left out and why.
 
@@ -29,7 +29,7 @@ from mk_common import Stopped, log, long_path, plain_path, progress, read_json, 
 from prepare_characters import AGENT, Run, game_version, link, move_aside, tool  # noqa: E402
 
 SCHEMA, JOB, CHARACTERS = 'mvm-effects-set-1', 'effect-export-job/1', 'ShooterGame/Content/Characters/'
-KIT = 1  # the same number as EffectSets.Kit in the app; raise both when older sets have to be made again
+KIT = 2  # the same number as EffectSets.Kit in the app; raise both when older sets have to be made again
 # Not part of an ability in a match: other platforms, menus, the agent's own body class and its body and arms (made with the characters).
 # What an effect, a material or a mesh draws with is read all the same.
 EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/Characters/\w+/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
@@ -145,7 +145,7 @@ def prepare(run, pack, version, animation, effect, wanted=None):
         left += [{'agent': code, 'class': row['class'], 'reason': row['reason'] + (f" ({row['particle'].rsplit('/', 1)[-1]})" if row.get('particle') else '')} for row in report['left_out']]
     files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': path.stem if len(path.stem) == 64 else sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
     write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'kit': KIT, 'game_version': version, 'replay_builds': [version], 'made': [row['code'] for row in rows], 'agents': rows, 'ability_supplements': [{'agent': row['code'], 'file': f"{row['code']}/{SUPPLEMENT}", 'sha256': sha256(pack / row['code'] / SUPPLEMENT)} for row in rows if (pack / row['code'] / SUPPLEMENT).is_file()], 'left_out': [{**row, 'part': f"{row['agent']} {row['class'] or ''}".strip()} for row in left], 'files': files,
-               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, ability animations and held models in first and third person, creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
+               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, ability animations and held models in first and third person, creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs, with the ultimate orbs themselves. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
     log(json.dumps({'agents': len(done), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows)}))
 
 

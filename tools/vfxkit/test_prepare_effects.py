@@ -134,6 +134,8 @@ def guns():
         gun + 'S0/VFX/MI_Flash': flash_material, gun + 'S0/VFX/T_Flash': simple('texture', 'Texture2D', 'T_Flash', facts={'Name': 'T_Flash', 'SRGB': True, 'Compression': 'TC_Default'}, file=('.png', png(colour=90))),
         gun + 'S0/VFX/M_Flash': simple('material', 'Material', 'M_Flash', ReferencedTextures=[ref('Texture2D', '/Engine/EngineMaterials/DefaultDiffuse')], CachedExpressionData={'RuntimeEntries' + (f'[{i}]' if i else ''): {'ParameterInfoSet': [{'Name': 'Use Alpha Channel'}] if i == 7 else []} for i in range(8)} | {'StaticSwitchValues': [True]}),
         '/Game/Equippables/Bomb/FXC_Toy_Plant': blueprint('FXC_Toy_Plant', objects=[('Fx_GEN_VARIABLE', 'ParticleSystemComponent', {'Template': ref('ParticleSystem', A + 'VFX/PS_Glow')})]),
+        '/Game/GameObjects/CollectibleOrbs/BaseToyOrb': blueprint('BaseToyOrb', objects=[('Orb_GEN_VARIABLE', 'StaticMeshComponent', {'StaticMesh': ref('StaticMesh', A + 'VFX/SM_Orb')})]),
+        '/Game/GameObjects/CollectibleOrbs/UltPointOrb': blueprint('UltPointOrb', '/Game/GameObjects/CollectibleOrbs/BaseToyOrb', objects=[('Glow_GEN_VARIABLE', 'ParticleSystemComponent', {'Template': ref('ParticleSystem', A + 'VFX/PS_Glow')})]),
     }
 
 
@@ -367,7 +369,11 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('_Common', '_Common/native-vfx.json', 1, '_Common/muzzle/native-muzzle-profiles.json', '_Common/hits/native-vfx.json', '_Common/impacts/world-impacts.json'))
         self.assertIn('/Game/Equippables/Bomb/FXC_Toy_Plant', self.common('native-vfx.json')['actors']); pinned = self.common('manifest.json')
         self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / '_Common').as_posix() for p in (folder / '_Common').rglob('*') if p.is_file() and p.relative_to(folder / '_Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
-        self.assertEqual(kit.common_job([file_name(p) for p in self.game])['roots'], sorted({*kit.SKELETONS, *(file_name(p) for p in self.game if p.startswith(('/Game/Equippables/Guns/Rifles/Toy/')) and '/S0/' not in p or p.startswith(('/Game/Environment/', '/Game/Equippables/Bomb/')) or p.rsplit('/', 1)[-1] == 'FXC_CharacterImpact_Base')}))
+        self.assertEqual(kit.common_job([file_name(p) for p in self.game])['roots'], sorted({*kit.SKELETONS, *(file_name(p) for p in self.game if p.startswith(('/Game/Equippables/Guns/Rifles/Toy/')) and '/S0/' not in p or p.startswith(('/Game/Environment/', '/Game/Equippables/Bomb/')) or p.rsplit('/', 1)[-1] in ('FXC_CharacterImpact_Base', 'UltPointOrb'))}))
+
+    def test_the_ultimate_orb_is_made_with_its_parents_parts(self):
+        self.run_kit(); orb = self.common('native-vfx.json')['actors']['/Game/GameObjects/CollectibleOrbs/UltPointOrb']
+        self.assertEqual([(c['name'], c.get('mesh') or c.get('particle')) for c in orb['components']], [('Orb_GEN_VARIABLE', A + 'VFX/SM_Orb'), ('Glow_GEN_VARIABLE', A + 'VFX/PS_Glow')])
 
     def test_a_gun_fires_its_own_effect_with_the_parents_other_values(self):
         self.run_kit(); document = self.common('muzzle/native-muzzle-profiles.json'); gun, = document['variants']; state, = gun['states']; toy = '/Game/Equippables/Guns/Rifles/Toy/'
