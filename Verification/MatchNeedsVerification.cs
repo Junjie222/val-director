@@ -36,6 +36,14 @@ public static class MatchNeedsVerification
    Require(partly.Skins is[{Key:"bb2"}]&&partly.Unmade is[{Skin.Key:"aa1",Reason:"no mesh"}],"Skins still to make are apart from those the game could not give");
    var unread=Match(Installed,[],null,"Alpha");File.WriteAllText(Path.Combine(unread.MatchDirectory,"match-data.json"),"{");Require(Needs(unread).Obstacles.Count==0,"A list of players that cannot be read stops nothing");
 
+   // While the app checks its prepared replays again a match cannot be looked up; nothing it lacks may be forgotten meanwhile.
+   ReplayPack? found=both;var reading=new MatchReading(()=>found);MatchFacts before=reading.Facts("",Installed,true);found=null;var meanwhile=reading.Facts("",Installed,true);
+   Require(!meanwhile.Unread&&meanwhile.Skins is[{Key:"bb2"}]&&meanwhile is{MapReady:false,AgentsReady:false,EffectsReady:false}&&before.Skins!.Count==1,"What a match lacks stays known while its replay is checked again");
+   found=Match(Installed,[],null,"Alpha");Require(reading.Facts("",Installed,true).EffectsReady&&new MatchReading(()=>null,known:both).Facts("",Installed,true).Skins is[{Key:"bb2"}],"A newer answer takes its place, and an open match needs none");
+   MatchFacts Refused(string why)=>new MatchReading(()=>null,new DemoInfo("a.vrf","a","",[],false,why){PreparationState=ReplayPreparationState.NeedsAgentAssets}).Facts("",Installed,true);
+   var steps=MapPreparationMatch.Steps(Refused("No agents and guns are prepared."));Require(steps[0] is{State:MatchStepState.Unavailable,Text:"The map is known once the match is read."}&&steps[2].Text=="The skins are known once the match is read.","A match nobody read says that its map is not known, not that it is ready");
+   Require(MapPreparationMatch.Steps(Refused("Real agent assets are required: Beta"))[0].State==MatchStepState.Ready,"A match that was read and lacks agents only has its map");
+
    ReplayPack planted=Match(Installed,[],spike,"Alpha"),quiet=Match(Installed,[],none,"Alpha");
    Require(Needs(planted) is{AgentsReady:false,Obstacles.Count:0}&&Needs(quiet).AgentsReady,"A set from before the spike is made again for a match with a spike, not for one without");
    Guns(new{part="spike",reason="no mesh"});Require(Needs(planted) is{AgentsReady:false} spent&&Why(spent,bodies)=="Without the spike. No mesh."&&Needs(quiet) is{AgentsReady:true,Obstacles.Count:0},"A spike the game could not give is said with its reason");

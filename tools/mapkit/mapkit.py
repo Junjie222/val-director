@@ -39,22 +39,27 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mk_common import MAP_CENSUS, Stopped, log, long_path, map_identity, progress, read_json, run_native, write_json  # noqa: E402
+UNREADABLE_SHARE = .02  # more unreadable parts than this leave holes in the map; the maps read so far have none
 
 
 def census(out, map_path):
     out = Path(out)
     target = out / 'census'
-    if (target / 'census.json').exists():
-        data = read_json(target / 'census.json')
-        if data.get('Map') != map_path:
-            raise SystemExit(f'{target} belongs to {data.get("Map")}, not {map_path}')
-        log('census exists:', data['Counts'])
-        return data['Counts']
-    if target.exists():
+
+    def set_aside():
         n = 1
         while (out / f'census.incomplete-{n}').exists():
             n += 1
         target.rename(out / f'census.incomplete-{n}')
+    if (target / 'census.json').exists():
+        data = read_json(target / 'census.json')
+        if data.get('Map') != map_path:
+            raise SystemExit(f'{target} belongs to {data.get("Map")}, not {map_path}')
+        if not census_problem(data):
+            log('census exists:', data['Counts'])
+            return data['Counts']
+    if target.exists():
+        set_aside()
     if not MAP_CENSUS.exists():
         raise SystemExit(f'MapCensus.exe missing: build it with {Path(__file__).parent / "MapCensus" / "build.ps1"}')
     out.mkdir(parents=True, exist_ok=True)
@@ -64,7 +69,39 @@ def census(out, map_path):
         raise SystemExit(f'census failed (exit {code}); see {out / "census-run.log"}')
     data = read_json(target / 'census.json')
     log(f'census exit {code}:', data['Counts'])
+    if problem := census_problem(data):
+        set_aside()  # the next run reads the map again instead of building one with holes
+        raise SystemExit(problem)
     return data['Counts']
+
+
+def census_problem(data):
+    """Why a list of the map's parts has holes a player would see, or None. A run that ends early or lacks the memory for a level writes its
+    list all the same, and a map made from it would pass every later check."""
+    from mk_plan import classify_level
+    archives = data.get('Archives') or {}
+    if data.get('ExitCode') not in (None, 0, 1):
+        return f'The parts of the map could not be listed: {archives.get("Fatal") or archives.get("Refused") or "exit " + str(data["ExitCode"])}'
+    code, _ = map_identity(data['Map'])
+    wanted = {}
+    for level in data.get('Levels') or []:
+        name, cls, include, _ = classify_level(level, code)
+        wanted[level['Package']] = include
+        always = level.get('StreamingClass') in (None, 'LevelStreamingAlwaysLoaded')
+        if level.get('Error') and always and (include or cls == 'unclassified'):
+            return f'The part {name or code} of the map could not be read: {level["Error"]}'
+    meshes, total, lost = data.get('Meshes') or {}, 0, {}
+    for c in data.get('Components') or []:
+        if not wanted.get(c['Level']) or not (c.get('Mesh') or c.get('Error')):
+            continue
+        n = c['InstanceCount'] if c.get('InstanceCount') is not None else 1
+        total += n
+        error = c.get('Error') or (meshes.get(c['Mesh']) or {}).get('Error')
+        if error:
+            lost[error] = lost.get(error, 0) + n
+    if sum(lost.values()) > UNREADABLE_SHARE * total:
+        return f'{sum(lost.values())} of {total} parts of the map could not be read: {max(lost, key=lost.get)}'
+    return None
 
 
 def require_verified(report, stage):

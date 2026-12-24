@@ -1,6 +1,6 @@
 import unittest
 
-from mk_plan import classify_component, classify_level, classify_levels, is_stray_scenery
+from mk_plan import classify_component, classify_level, classify_levels, is_stray_scenery, left_out
 
 MESH = 'ShooterGame/Content/Meshes/Crate.uasset'
 
@@ -85,6 +85,41 @@ class LevelPlanTests(unittest.TestCase):
         self.assertFalse(found(light='0' * 32))
         self.assertFalse(found(level_cls='reference'))
         self.assertFalse(found(Overrides=['ShooterGame/Content/VFX/Glow.uasset']))
+        self.assertTrue(found(level_cls='unclassified', owner_class='Actor', InstanceCount=4))
+        meshes[mural]['Slots'].append(dict(Index=1, Material='ShooterGame/Content/Environment/Canyon/VFX/Core.uasset'))
+        self.assertTrue(found())  # a cable with a lit core
+        self.assertFalse(found(Overrides=['ShooterGame/Content/VFX/Glow.uasset']))
+        rope = 'ShooterGame/Content/Environment/Asset/Ascender_0_Rope.uasset'
+        meshes[rope] = dict(meshes[mural], Slots=[])
+        self.assertTrue(found(mesh=rope, light='0' * 32))
+
+    def test_wall_with_a_freely_chosen_name_and_bent_meshes(self):
+        wall = 'ShooterGame/Content/Environment/Canyon/Asset/Wall.uasset'
+        meshes = {m: dict(Triangles=100, Sections=[dict(MaterialIndex=0)]) for m in (wall, wall.replace('Wall', 'NavMesh_Target'))}
+
+        def cls(mesh=wall, light='1' * 32, **more):
+            return classify_component(dict(dict(Owner='Site_TriggerEdge', OwnerClass='StaticMeshActor', Mesh=mesh, Flags={}, OwnerFlags={}, MapBuildDataIds=[light]), **more), 'art', meshes)[0]
+        self.assertEqual(cls(), 'art')
+        self.assertEqual(cls(light='0' * 32), 'gameplay-actor')
+        self.assertEqual(cls(OwnerClass='TriggerVolume'), 'gameplay-actor')
+        self.assertEqual(cls(mesh=wall.replace('Wall', 'NavMesh_Target')), 'gameplay-actor')
+        self.assertEqual(cls(ComponentType='USplineMeshComponent'), 'bent-mesh')
+
+    def test_what_the_map_is_built_without_is_counted(self):
+        effect, water = (f'ShooterGame/Content/Environment/Canyon/VFX/{n}.uasset' for n in ('Card', 'Canal_Water'))
+        levels = [level('Art_Mid', DecalComponent=7, ParticleSystemComponent=2), level('VFX', ParticleSystemComponent=3), level('Audio', DecalComponent=9),
+                  level('Art_Old', 'LevelStreamingDynamic', DecalComponent=50)]
+        data = census(levels, {'Art_Mid': (90, 0, True)})
+        for name, mesh, more in (('VFX', effect, dict(InstanceCount=3)), ('VFX', water, {}), ('VFX', water, dict(Flags=dict(bVisible=False))), ('Art_Old', water, {}),
+                                 ('Art_Mid', MESH, dict(ComponentType='USplineMeshComponent')), ('Art_Mid', 'Gone.uasset', {}), ('Art_Mid', None, {})):
+            data['Components'].append(dict(dict(Level=level(name)['Package'], Owner='X', OwnerClass='StaticMeshActor', Mesh=mesh, Flags={}, OwnerFlags={}, MapBuildDataIds=['1' * 32]), **more))
+        data['Meshes'] |= {m: dict(Triangles=2, Sections=[dict(MaterialIndex=0)]) for m in (effect, water)}
+        self.assertEqual(left_out(data, 'Canyon'), {'decals': 7, 'glows': 3, 'particles': 5, 'unreadable': 2, 'water': 1})
+
+    def test_level_the_game_puts_elsewhere_is_not_built_at_the_wrong_place(self):
+        moved = dict(level('Art_Far'), Streaming=dict(ExplicitLevelTransform=True, TranslationUECm=[0, 0, 500], RotationUEQuat=[0, 0, 0, 1], Scale3D=[1, 1, 1]))
+        still = dict(level('Art_Mid'), Streaming=dict(TranslationUECm=[0, 0, 0], RotationUEQuat=[0, 0, 0, 1], Scale3D=[1, 1, 1]))
+        self.assertEqual(self.included([still, moved], {'Art_Mid': (90, 0, True), 'Art_Far': (5, 0, True)}), {'Art_Mid': 'art'})
 
     def test_map_of_which_much_would_be_left_out_is_refused(self):
         levels = [level('Art_Mid'), level('Gameplay')]

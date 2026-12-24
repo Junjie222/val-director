@@ -103,6 +103,8 @@ public static class PreparedCosmeticsVerification
 
    var units=GpuWorldRenderer.SurfaceSamplers;check(units.Any(x=>x is{Sampler:"uMraTexture",Unit:3})&&units.Any(x=>x is{Sampler:"uNormalTexture",Unit:1})&&units.Select(x=>x.Unit).Distinct().Count()==units.Length,"Glow, metal and normals have a texture place of their own on every map");
    var held=NativeCosmeticMaterials.HeldGlow(new(40,20,0));bool Same(System.Numerics.Vector3 a,float x,float y,float z)=>(a-new System.Numerics.Vector3(x,y,z)).Length()<1e-3;check(Same(held,4,2,0)&&NativeCosmeticMaterials.HeldGlow(new(1,3,2))==new System.Numerics.Vector3(1,3,2),"A very strong glow keeps its colour and stays below white");
+   check(GpuWorldRenderer.TraceSides(false,false)==0&&GpuWorldRenderer.TraceSides(true,false)==1&&GpuWorldRenderer.TraceSides(false,true)<.5f&&GpuWorldRenderer.TraceSides(true,true)>=.5f&&new[]{false,true}.All(s=>Math.Abs(GpuWorldRenderer.TraceSides(s,true)-.5f)>1&&Math.Abs(GpuWorldRenderer.TraceSides(s,false)-.5f)<1)&&
+    GpuWorldRenderer.TraceSourceForChecks.Contains("abs(m.info.z-0.5)>1.0",StringComparison.Ordinal),"A traced picture holds a skin's masked glow as the viewport does, and leaves a map's glows alone");
    // One place of each kind: body, light, window, mark, small part.
    (byte R,byte G,byte B)[] kinds=[(0,0,255),(255,255,0),(0,255,255),(255,255,255),(255,0,255)];check(kinds.Select(k=>NativeCosmeticMaterials.TablePart(k.R,k.G,k.B)).SequenceEqual([0,2,3,4,5])&&NativeCosmeticMaterials.TablePart(20,230,10)==1&&NativeCosmeticMaterials.TablePart(0,0,0)==0,"A team gun's places are told apart by their colour in its place picture");
    var relief=Picture("relief.png",8,(x,_)=>(0,0,(byte)(x*36+3)));var places=Picture("places.png",8,(_,y)=>kinds[y%5]);var colours=Picture("colours.png",8,(x,y)=>((byte)(y*30),(byte)(x*30),0));
@@ -145,6 +147,11 @@ public static class PreparedCosmeticsVerification
    check(Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit") is { } badge&&badge[3]==0&&badge[4*3+3]==255&&Card("made-up badge",2,new{Albedo=albedo,AEM=stencil},null,"EMaterialShadingModel::MSM_Unlit",new Dictionary<string,object>{["Opacity"]=1}) is { } stated&&stated[3]==255,"A glowing logo without an opacity is cut out along its outline");
    var ink=new Dictionary<string,object>{["Color 01"]=new{R=1,G=0,B=0},["Color 02"]=new{R=0,G=1,B=0}};var lettering=new Dictionary<string,object>{["Albedo"]=albedo,["Decal Texture"]=letters,["Decal Color Mask"]=inks};
    check(Card("made-up lettering",1,lettering,ink) is { } text&&text[3]==0&&text[4*12+3]==255&&text[4*12+2]==255&&text[4*12+1]==0&&text[4*15+2]==0&&text[4*15+1]==255,"Lettering takes its two colours and leaves its black ground out");
+   // A buddy's eyes: the first face of the sheet that shows, cut out by the mask that has a shape.
+   var faces=Picture("faces.png",4,(x,y)=>((byte)(x*50),(byte)(y*50),7));var faceMask=Picture("face-mask.png",4,(x,_)=>((byte)(x==0?255:0),0,255));var gladMask=Picture("glad-mask.png",4,(x,_)=>(255,0,(byte)(x==0?0:255)));var grid=new Dictionary<string,object>{["Columns"]=2,["Rows"]=2};
+   check(Card("made-up eyes",1,new Dictionary<string,object>{["Eye DF"]=faces,["Eye AEM"]=faceMask},null,null,grid) is{Length:16} look&&look[3]==255&&look[7]==0&&look[4+2]==50&&look[8+1]==50,"A buddy's eyes show one face of their sheet, without the card around it");
+   var moods=new Dictionary<string,object>{["Happy DF"]=albedo,["Happy AEM"]=gladMask,["Sad DF"]=faces,["Sad AEM"]=faceMask};
+   check(Card("made-up moods",2,moods,null,null,new Dictionary<string,object>(grid){["IsHappy"]=0}) is{Length:16} sad&&sad[0]==7&&Card("made-up moods",2,moods,null,null,new Dictionary<string,object>(grid){["IsHappy"]=1}) is{Length:16} glad&&glad[2]==100&&glad[3]==0&&glad[7]==255&&Card("made-up moods",2,moods,null,null,grid) is null,"The mood that is set chooses the sheet, and eyes without one stay out");
    // Smoke and outline layers: see-through, in the colour of their glow, shaped by their own picture.
    NativeCosmeticMaterials.Binding? Layer(object textures,object scalars,string colour)
    {

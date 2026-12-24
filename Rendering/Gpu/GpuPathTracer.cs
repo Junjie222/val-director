@@ -597,6 +597,8 @@ sealed partial class GpuWorldRenderer
     if(m.info.x==4.0||m.info.x==5.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Recovered emissive parameters: 1 alpha mask x Emissive Mult, 2 unlit x HDR DiffuseColor, 3 constant colour.
     vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:(m.emit.w==3.0||m.emit.w==4.0)?m.emit.rgb:m.emit.w==5.0?srgbLin(textureLod(sampler2D(m.emask),uv,0.0).rgb)*m.emit.rgb:vec3(0.0);
+    // A skin's masked glow keeps its colour, as in the viewport; the sides field marks it (see TraceSides).
+    if(abs(m.info.z-0.5)>1.0){float most=max(emission.r,max(emission.g,emission.b));if(most>4.0)emission*=4.0/most;}
     if(whiteHere&&m.emit.w==2.0)emission=mix(emission,vec3(1.0),uWhiteWorldAmount);
     if(m.info.x==2.0&&(m.emit.w==4.0||m.emit.w==5.0))emission*=clamp(tex.a*m.color.a,0.0,1.0);
     radiance+=through*emission*uEmissiveScale;
@@ -985,6 +987,9 @@ sealed partial class GpuWorldRenderer
  internal int TraceSharedWorldMaterialParts {get;private set;}float[] traceWorldMatRecords=[];
  internal int TraceMaterialCount=>(traceMatIndex?.Count??0)+traceDynamicMaterials;
  internal int TracePlayerBodiesDrawn {get;private set;}
+ // The sides field of a record: below .5 one side, else both. A weapon's masked glow, held per pixel as the viewport does, is one step further out on
+ // either end; a map's own glows share its modes and stay as bright as they are.
+ internal static float TraceSides(bool doubleSided,bool heldGlow)=>heldGlow?doubleSided?2:-1:doubleSided?1:0;
  float[] MatRecord(GpuMaterial m,bool doubleSided,string? name,Dictionary<string,(float R,float G,float B,float Mode,int Mask)> emissive,bool texturesOn,bool alphaOn)
  {
   var useAlpha=alphaOn&&m.AlphaTexture!=0;var albedo=useAlpha?(texturesOn&&m.HiAlphaTexture!=0?m.HiAlphaTexture:m.AlphaTexture):(texturesOn&&m.HiTexture!=0?m.HiTexture:m.Texture);
@@ -1018,7 +1023,7 @@ sealed partial class GpuWorldRenderer
   if(m.NativeOpaqueTextureEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,2,0);kind=0;}
   H(Handle(albedo==0?whiteTexture:albedo));H(Handle(m.NormalMapped?m.NormalTexture:0));H(Handle(m.MraTexture));H(Handle(emit.Mask));
   if(fx is not null){r.AddRange([fx.Base.X*fx.ColorMultiply,fx.Base.Y*fx.ColorMultiply,fx.Base.Z*fx.ColorMultiply,fx.AlphaMultiply,kind,clip,1,m.FlipV?1:0,emit.R,emit.G,emit.B,fx.AlphaPower]);return r.ToArray();}
-  r.AddRange([m.NativeUniformEmission?0:m.R,m.NativeUniformEmission?0:m.G,m.NativeUniformEmission?0:m.B,m.A,kind,clip,doubleSided?1:0,m.FlipV?1:0,emit.R,emit.G,emit.B,emit.Mode]);if(emit.Mode>0&&(!m.SourceMeleeSurface||m.NativeEmission.LengthSquared()>0))TraceEmissiveMaterials++;return r.ToArray();
+  r.AddRange([m.NativeUniformEmission?0:m.R,m.NativeUniformEmission?0:m.G,m.NativeUniformEmission?0:m.B,m.A,kind,clip,TraceSides(doubleSided,m.NativeGlowFile is not null),m.FlipV?1:0,emit.R,emit.G,emit.B,emit.Mode]);if(emit.Mode>0&&(!m.SourceMeleeSurface||m.NativeEmission.LengthSquared()>0))TraceEmissiveMaterials++;return r.ToArray();
  }
  static void Sub<T>(int buffer,int offsetBytes,T[] data) where T:struct{GL.BindBuffer(BufferTarget.ShaderStorageBuffer,buffer);GL.BufferSubData(BufferTarget.ShaderStorageBuffer,(IntPtr)offsetBytes,data.Length*System.Runtime.InteropServices.Marshal.SizeOf<T>(),data);}
  // Dynamic geometry for one traced frame: world-space vertices (12 floats, lightmap row -1) + local indices + material.

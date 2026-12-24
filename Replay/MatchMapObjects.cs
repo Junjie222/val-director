@@ -105,6 +105,8 @@ sealed class MapObjectAssets
  internal int Count=>placed.Count;internal IReadOnlyList<MapObjectAsset> Placed=>placed;internal string? Problem {get;private init;}
  // Doors and shields of this map whose state a replay does not tell: named, never drawn.
  internal IReadOnlyList<string> NotRead {get;private set;}=[];
+ // What else the map is built without, by kind: "water", "decals", "glows", "particles", "terrain", "unreadable".
+ internal IReadOnlyDictionary<string,int> LeftOut {get;private set;}=new Dictionary<string,int>();
  // A map prepared before this layer existed has no "objects" layer: its walls and doors stay missing until it is prepared again.
  internal static MapObjectAssets LoadFor(MapPack? map)
  {
@@ -117,6 +119,7 @@ sealed class MapObjectAssets
   using var doc=JsonDocument.Parse(json);var root=doc.RootElement;
   if(root.GetProperty("schema").GetString()!=Schema||!string.Equals(root.GetProperty("codename").GetString(),codename,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("the map objects belong to another map or version");
   var result=new MapObjectAssets();if(root.TryGetProperty("not_read",out var unread)&&unread.ValueKind==JsonValueKind.Array)result.NotRead=[..unread.EnumerateArray().Take(MaxAssets).Where(n=>n.ValueKind==JsonValueKind.String).Select(n=>n.GetString()!)];
+  if(root.TryGetProperty("left_out",out var without)&&without.ValueKind==JsonValueKind.Object)result.LeftOut=without.EnumerateObject().Take(32).Where(p=>p.Value.ValueKind==JsonValueKind.Number&&p.Value.TryGetInt32(out var n)&&n>0).ToDictionary(p=>p.Name,p=>p.Value.GetInt32());
   var list=root.GetProperty("objects");if(list.GetArrayLength()>MaxAssets)throw new InvalidDataException("too many map objects");
   static double[]? Three(JsonElement e,string name)=>e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.Array&&v.GetArrayLength()==3&&v.EnumerateArray().Select(LayerRows.Number).ToArray() is var n&&n.All(q=>q is not null)?[..n.Select(q=>q!.Value)]:null;
   static (double,double)[] Curve(JsonElement e)

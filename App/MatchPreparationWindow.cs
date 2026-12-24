@@ -9,10 +9,10 @@ namespace ValorantMvm;
 // What a match still needs on this PC, looked up in the installed packs.
 static class MatchNeeds
 {
- internal static MatchFacts Read(string? sha, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound) => Of(sha is null ? null : ReplayPacks.ForSha(sha), map, agentsMissing, install, build, gameFound);
- internal static MatchFacts Of(ReplayPack? pack, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound)
+ // agentsMissing: the match was read and lacks agents only, so its map is here. unread: it was not read, so nobody looked for its map.
+ internal static MatchFacts Of(ReplayPack? pack, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound, bool unread = false)
  {
-  var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
+  var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing && !unread, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
   bool? effectsReady = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
   if (pack is not null)
   {
@@ -33,7 +33,7 @@ static class MatchNeeds
   // A set that was never asked for the effects and skins of this match is made again, for them and for everything it already holds.
   var soundsReady = GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds); string? soundsList = null;
   if (pack is not null) { var used = SoundWishes.OfSet(GunSoundBank.Find(roots, app)); var wanted = SoundWishes.Of(pack); soundsReady &= used.Covers(wanted); if (!soundsReady) soundsList = wanted.With(used).Json(); }
-  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [] };
+  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [], Unread = unread && pack is null };
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
   {
@@ -84,22 +84,53 @@ static class MatchNeeds
  }
 }
 
+// One match while its parts are made. Every finished part makes the app check its prepared replays again, one after another, and a match cannot be
+// looked up until its turn has come. What was read before still holds, so the last answer stays until there is a new one.
+sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayPack? known = null)
+{
+ ReplayPack? pack = known;
+ internal ReplayPack? Pack => pack = find() ?? pack;
+ internal MatchFacts Facts(string install, string? build, bool gameFound)
+ {
+  var now = Pack; var agents = now is null && demo?.PreparationState == ReplayPreparationState.NeedsAgentAssets;
+  // Only a match that was read names the agents it lacks.
+  var read = now is not null || agents && demo?.UnsupportedReason?.Contains(':') == true; var map = now is null && !agents && demo is not null ? LoaderWindow.Needs(demo).Map : null;
+  return MatchNeeds.Of(now, map, agents, install, build, gameFound, !read && map is null);
+ }
+ // After a finished part: a match that was never read, because there were no agents to show it with, is read now. Returns why it was not, or null.
+ internal async Task<string?> SettleAsync(Action<string> say, CancellationToken token) => Pack is not null || demo?.Sha256 is not { } sha ? null : await UntilReadAsync(demo!.Path, sha, say, true, token).ConfigureAwait(false);
+ // again: a part was made since the replay was refused for the lack of it. The refusal can come once more from a look at the packs from before that.
+ internal static async Task<string?> UntilReadAsync(string replay, string sha, Action<string> say, bool again, CancellationToken token)
+ {
+  static bool Refused(ReplayPreparationItem? item) => item?.State is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;
+  if (again) { say("Reading the match"); if (Refused(AutomaticReplayImport.Find(replay))) AutomaticReplayImport.Retry(replay); }
+  var end = DateTime.UtcNow.AddHours(1); DateTime? refused = null;
+  for (var last = ""; DateTime.UtcNow < end; await Task.Delay(250, CancellationToken.None).ConfigureAwait(false))
+  {
+   if (token.IsCancellationRequested) return "Paused.";
+   var item = AutomaticReplayImport.Find(replay); var line = item is null ? "Reading the replay" : item.Message; if (line != last) say(last = line);
+   if (ReplayPacks.ForSha(sha) is not null && (item is null or { State: ReplayPreparationState.Ready })) return null;
+   if (item is null && !AutomaticReplayImport.Running) return AutomaticReplayImport.Details(replay);
+   if (item?.State is ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.Failed or ReplayPreparationState.Cancelled) return item.Message;
+   if (!Refused(item)) refused = null; else if (!again || DateTime.UtcNow - (refused ??= DateTime.UtcNow) > TimeSpan.FromSeconds(15)) return line;
+  }
+  return "Reading this replay took more than an hour.";
+ }
+}
+
 // "Prepare this match": the missing parts with their sizes, made one after another. Pause keeps everything that is finished; Resume goes on. A part
 // the installed game could not give whole says why and can be tried again.
 sealed class MatchPreparationWindow : Window
 {
  readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly Tracked runLabel;
- readonly Func<GameInstall?, string?, MatchFacts> read; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause;
+ readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause;
  readonly Dictionary<string, (TextBlock Name, TextBlock Text, System.Windows.Shapes.Rectangle Bar, Border Track)> shown = [];
 
- internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, (game, build) =>
+ internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, new MatchReading(() => demo.Sha256 is { } sha ? ReplayPacks.ForSha(sha) : null, demo)) { }
+ internal MatchPreparationWindow(Window? owner, string match, MatchReading reading) : this(owner, match, (game, build) => reading.Facts(game?.Folder ?? "", build, game is not null), reading.SettleAsync) { }
+ internal MatchPreparationWindow(Window? owner, string match, Func<GameInstall?, string?, MatchFacts> read, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
  {
-  var agents = demo.PreparationState == ReplayPreparationState.NeedsAgentAssets; var map = LoaderWindow.Needs(demo).Map;
-  return MatchNeeds.Read(demo.Sha256, agents ? null : map, agents, game?.Folder ?? "", build, game is not null);
- }) { }
- internal MatchPreparationWindow(Window? owner, string match, Func<GameInstall?, string?, MatchFacts> read)
- {
-  this.read = read; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+  this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
   Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   var page = new StackPanel { Margin = new Thickness(28) };
   page.Children.Add(new TextBlock { Text = "Prepare this match", FontFamily = Display, FontSize = 28, Foreground = TextB, Margin = new Thickness(0, 0, 0, 6) }); var name = MapPreparationWindow.Note(match); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
@@ -123,7 +154,7 @@ sealed class MatchPreparationWindow : Window
   try
   {
    var service = new MapPreparationService(MapPreparationWindow.Options());
-   var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)), (selection, progress, token) => service.RunAsync(selection, progress, token), steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true));
+   var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)), (selection, progress, token) => service.RunAsync(selection, progress, token), steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle));
    Show(steps); status.Text = result.Message; Offer(steps); if (result.Stopped) runLabel.Text = "Resume";
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception) { status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; }

@@ -42,6 +42,9 @@ static class MatchGaps
   {
    var same=ReplayPacks.MapSupports(map,pack.Build);yield return new(Map,map.Name,same?exact:guess,same?"The map's own meshes and textures.":"Prepared from another game version, so parts can differ.");
    yield return map.HasSourceLighting?new(Light,"map light",guess,"The map's own sun, sky and baked light in this app's renderer."):new(Light,"map light",missing,"The map is drawn in plain colours.");
+   (string Kind,string Name,string One,string Many)[] kinds=[("water","water","water surface","water surfaces"),("decals","wall marks","wall mark or sign","wall marks and signs"),("glows","light sheets","sheet of light, smoke or mist","sheets of light, smoke or mist"),("particles","particle effects","particle effect","particle effects"),("terrain","ground","piece of terrain","pieces of terrain"),("unreadable","unreadable parts","part that could not be read","parts that could not be read")];
+   var without=kinds.Where(k=>assets.LeftOut.GetValueOrDefault(k.Kind)>0).ToArray();
+   if(without.Length>0)yield return new(Map,"map details ("+string.Join(", ",without.Select(k=>k.Name))+")",missing,"The map is built without "+string.Join(", ",without.Select(k=>Count(assets.LeftOut[k.Kind],k.One,k.Many)))+".");
   }
   if(!pack.VersionTested)yield return new(Version,"not tested",guess,"This game version was not tested with this app.");
   foreach(var row in ForRecorded(match))yield return row;

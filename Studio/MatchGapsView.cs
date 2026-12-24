@@ -31,7 +31,7 @@ sealed class MatchGapsLine:Border
  // The same window as on the start page: everything this match still needs from the installed game.
  internal static void Prepare(Window owner)
  {
-  var pack=ReplayPacks.Active;new MatchPreparationWindow(owner,pack.Title,(game,build)=>MatchNeeds.Read(pack.ReplaySha256,null,false,game?.Folder??"",build,game is not null)).ShowDialog();
+  var pack=ReplayPacks.Active;new MatchPreparationWindow(owner,pack.Title,new MatchReading(()=>ReplayPacks.ForSha(pack.ReplaySha256),known:pack)).ShowDialog();
  }
 }
 // "What this match shows": every feature with its mark.
