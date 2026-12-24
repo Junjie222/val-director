@@ -42,7 +42,7 @@ static class FirstPlayVerification
   var pieces=corners.Chunk(3).Take(400).Select(Mesh).ToArray();
   var twice=WorldRays.Of("made-up",[..pieces.Select((m,i)=>(m,(string?)("first "+i),i%4!=0)),..pieces.Select((m,i)=>(m,(string?)("second "+i),true))]);
   var alone=pieces.Select((m,i)=>WorldRays.Of("made-up",[(m,(string?)((i%4!=0?"first ":"second ")+i),true)])).ToArray();var named=true;hits=0;
-  for(var i=0;i<300;i++)
+  for(var i=0;i<1500;i++)
   {
    var from=new Point3D(Any(2200),Any(2200),Any(400));var way=new Vector3D(Any(1),Any(1),Any(.3));way.Normalize();
    var nearest=alone.Select(r=>r.Wall(from,way,6000)).Where(h=>h is not null).OrderBy(h=>h!.Value.Distance).FirstOrDefault();
