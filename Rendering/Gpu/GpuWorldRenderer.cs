@@ -1248,21 +1248,25 @@ SourceLighting.Light? sourceLight;
  static (float[] Vertices,int[] Indices,GpuBounds Bounds) VerticesOf(GltfScene scene,LeafWriter? lm,GeometryModel3D model,IReadOnlyList<Transform3D>? transforms,ref double MaximumFloatPositionErrorCm)
  {
   if(model.Geometry is not MeshGeometry3D geometry)throw new InvalidDataException("GPU prototype requires triangle mesh geometry.");
+  // WPF's relative ImageBrush spans the Oni mesh's full 0..2 U range; GL Repeat wraps at 1.
   var oniAtlas= model.Material is not null&&scene.ReplayReconstruction?.IsOniDiffuse(model.Material)==true;
-  var vertices=new float[geometry.Positions.Count*Stride];
+  // Each of these is a dependency property: asked for once here, not several times for every vertex of a gun that is posed anew each frame.
+  var positions=geometry.Positions;var normals=geometry.Normals;var coordinates=geometry.TextureCoordinates;var count=positions.Count;var hasNormals=normals.Count==count;var hasCoordinates=coordinates.Count==count;
+  var matrices=transforms?.Select(t=>t.Value).Where(m=>!m.IsIdentity).ToArray();if(matrices is {Length:0})matrices=null;
+  var vertices=new float[count*Stride];
   var minX=double.PositiveInfinity;var minY=double.PositiveInfinity;var minZ=double.PositiveInfinity;
   var maxX=double.NegativeInfinity;var maxY=double.NegativeInfinity;var maxZ=double.NegativeInfinity;
-  for(var i=0;i<geometry.Positions.Count;i++)
+  for(var i=0;i<count;i++)
   {
-   var p=geometry.Positions[i];var n=geometry.Normals.Count==geometry.Positions.Count?geometry.Normals[i]:new System.Windows.Media.Media3D.Vector3D(0,0,1);var uv=geometry.TextureCoordinates.Count==geometry.Positions.Count?geometry.TextureCoordinates[i]:new System.Windows.Point(0,0);var k=i*Stride;
-   if(transforms is not null)foreach(var transform in transforms){p=transform.Transform(p);n=transform.Transform(n);}
+   var p=positions[i];var n=hasNormals?normals[i]:new System.Windows.Media.Media3D.Vector3D(0,0,1);var uv=hasCoordinates?coordinates[i]:new System.Windows.Point(0,0);var k=i*Stride;
+   if(matrices is not null)foreach(var matrix in matrices){p=matrix.Transform(p);n=matrix.Transform(n);}
    vertices[k]=(float)p.X;vertices[k+1]=(float)p.Y;vertices[k+2]=(float)p.Z;vertices[k+3]=(float)n.X;vertices[k+4]=(float)n.Y;vertices[k+5]=(float)n.Z;vertices[k+6]=(float)(oniAtlas?uv.X*.5:uv.X);vertices[k+7]=(float)uv.Y;
    if(lm is not null)lm(i,vertices.AsSpan(k+8,4));else vertices[k+11]=-1;
    minX=Math.Min(minX,vertices[k]);minY=Math.Min(minY,vertices[k+1]);minZ=Math.Min(minZ,vertices[k+2]);
    maxX=Math.Max(maxX,vertices[k]);maxY=Math.Max(maxY,vertices[k+1]);maxZ=Math.Max(maxZ,vertices[k+2]);
    MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,Math.Max(Math.Abs(p.X-vertices[k]),Math.Max(Math.Abs(p.Y-vertices[k+1]),Math.Abs(p.Z-vertices[k+2]))));
   }
-  var bounds=geometry.Positions.Count==0?new GpuBounds(0,0,0,0,0,0,true):new GpuBounds((minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5,(maxX-minX)*.5,(maxY-minY)*.5,(maxZ-minZ)*.5,false);
+  var bounds=count==0?new GpuBounds(0,0,0,0,0,0,true):new GpuBounds((minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5,(maxX-minX)*.5,(maxY-minY)*.5,(maxZ-minZ)*.5,false);
   return (vertices,geometry.TriangleIndices.ToArray(),bounds);
  }
  readonly record struct LeafData(float[] Vertices,int[] Indices,GpuBounds Bounds,bool Lightmapped,double MaxError);
@@ -1314,24 +1318,10 @@ SourceLighting.Light? sourceLight;
  }
  GpuMesh Upload(GeometryModel3D model,IReadOnlyList<Transform3D>? transforms=null,bool reverseWinding=false)
  {
-  if(model.Geometry is not MeshGeometry3D geometry)throw new InvalidDataException("GPU prototype requires triangle mesh geometry.");
-  // WPF's relative ImageBrush spans the Oni mesh's full 0..2 U range; GL Repeat wraps at 1.
-  var oniAtlas= model.Material is not null&&scene.ReplayReconstruction?.IsOniDiffuse(model.Material)==true;
-  var vertices=new float[geometry.Positions.Count*Stride];
-  var minX=double.PositiveInfinity;var minY=double.PositiveInfinity;var minZ=double.PositiveInfinity;
-  var maxX=double.NegativeInfinity;var maxY=double.NegativeInfinity;var maxZ=double.NegativeInfinity;
-  for(var i=0;i<geometry.Positions.Count;i++)
-  {
-   var p=geometry.Positions[i];var n=geometry.Normals.Count==geometry.Positions.Count?geometry.Normals[i]:new System.Windows.Media.Media3D.Vector3D(0,0,1);var uv=geometry.TextureCoordinates.Count==geometry.Positions.Count?geometry.TextureCoordinates[i]:new System.Windows.Point(0,0);var k=i*Stride;
-   if(transforms is not null)foreach(var transform in transforms){p=transform.Transform(p);n=transform.Transform(n);} 
-   vertices[k]=(float)p.X;vertices[k+1]=(float)p.Y;vertices[k+2]=(float)p.Z;vertices[k+3]=(float)n.X;vertices[k+4]=(float)n.Y;vertices[k+5]=(float)n.Z;vertices[k+6]=(float)(oniAtlas?uv.X*.5:uv.X);vertices[k+7]=(float)uv.Y;vertices[k+11]=-1;
-   minX=Math.Min(minX,vertices[k]);minY=Math.Min(minY,vertices[k+1]);minZ=Math.Min(minZ,vertices[k+2]);
-   maxX=Math.Max(maxX,vertices[k]);maxY=Math.Max(maxY,vertices[k+1]);maxZ=Math.Max(maxZ,vertices[k+2]);
-   MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,Math.Max(Math.Abs(p.X-vertices[k]),Math.Max(Math.Abs(p.Y-vertices[k+1]),Math.Abs(p.Z-vertices[k+2]))));
-  }
-  var indices=geometry.TriangleIndices.ToArray();if(reverseWinding)for(var i=0;i+2<indices.Length;i+=3)(indices[i+1],indices[i+2])=(indices[i+2],indices[i+1]);var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
+  var maxError=MaximumFloatPositionErrorCm;var (vertices,indices,bounds)=VerticesOf(scene,null,model,transforms,ref maxError);MaximumFloatPositionErrorCm=maxError;
+  if(reverseWinding)for(var i=0;i+2<indices.Length;i+=3)(indices[i+1],indices[i+2])=(indices[i+2],indices[i+1]);
+  var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
   Attributes();GL.BindVertexArray(0);
-  var bounds=geometry.Positions.Count==0?new GpuBounds(0,0,0,0,0,0,true):new GpuBounds((minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5,(maxX-minX)*.5,(maxY-minY)*.5,(maxZ-minZ)*.5,false);
   return new(vao,vbo,ebo,indices.Length,MaterialFor(model.Material),model.BackMaterial is not null,bounds);
  }
  // Reject only a mesh whose entire uploaded AABB is outside a GL clip plane.

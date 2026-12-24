@@ -52,6 +52,7 @@ sealed partial class RecordedPlayers
  static readonly ReplayCache<RecordedPlayers> bundled=new();
  static readonly ReplayCache<IReadOnlyList<RecordedAbilityEffects.Effect>> chamberBodyEffects=new();
  internal const int PoseCacheLimitPerAgent=12;
+ internal const int ActionGunCacheLimit=240;
  internal const int CosmeticCacheLimit=12;
  internal const double CrouchCapsuleReductionCm=20;
  internal const long DeathLifetimeMs=8000,DeathFadeMs=2000;
@@ -190,7 +191,7 @@ sealed partial class RecordedPlayers
   {
    if(actionGuns.TryGetValue(key,out var cached))return cached.Length>0?cached:null;
    var parts=PovRigAnimation.LoadBundled().ThirdPersonDefault(state.Weapon,name,seconds) is { } model?NativeWeaponParts(model):[];
-   actionGuns[key]=parts;actionGunOrder.Enqueue(key);while(actionGunOrder.Count>240)actionGuns.Remove(actionGunOrder.Dequeue());return parts.Length>0?parts:null;
+   actionGuns[key]=parts;actionGunOrder.Enqueue(key);while(actionGunOrder.Count>ActionGunCacheLimit)actionGuns.Remove(actionGunOrder.Dequeue());return parts.Length>0?parts:null;
   }
  }
  static float[] Floats(JsonElement a)=>a.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
@@ -722,20 +723,24 @@ sealed partial class RecordedPlayers
  sealed record MountedWeapon(string? PrimaryBone,Matrix4x4 PrimaryOffset,BodyWeaponPiece[] Pieces);
  static readonly ConditionalWeakTable<Part[],MountedWeapon> mountedWeapons=new();
  static bool HasGeometry(Part[] parts)=>parts.Length>0||mountedWeapons.TryGetValue(parts,out var mount)&&mount.Pieces.Length>0;
+ // A pose of a gun shares its triangle list with every other pose (PovRigAnimation.Skin), so the plain copy of it is shared too and the renderer uploads it once.
+ static readonly ConditionalWeakTable<System.Windows.Media.Int32Collection,int[]> sharedIndices=new();
+ static int[] IndicesOf(MeshGeometry3D geometry)=>geometry.TriangleIndices is { } list&&list.IsFrozen?sharedIndices.GetValue(list,l=>l.ToArray()):geometry.TriangleIndices.ToArray();
  static Part[] NativeWeaponParts(Model3D root)
  {
   var parts=new List<Part>();
   void Visit(Model3D node,IReadOnlyList<Transform3D> outer)
   {
    var transforms=new List<Transform3D>{node.Transform};transforms.AddRange(outer);if(node is Model3DGroup group){foreach(var child in group.Children)Visit(child,transforms);return;}if(node is not GeometryModel3D model||model.Geometry is not MeshGeometry3D geometry||model.Material is null)return;
-   var vertices=new float[geometry.Positions.Count*12];for(var i=0;i<geometry.Positions.Count;i++)
+   var positions=geometry.Positions;var normals=geometry.Normals;var coordinates=geometry.TextureCoordinates;var matrices=transforms.Select(t=>t.Value).Where(m=>!m.IsIdentity).ToArray();
+   var vertices=new float[positions.Count*12];var finite=true;for(var i=0;i<positions.Count;i++)
    {
-    var point=geometry.Positions[i];var normal=geometry.Normals.Count>i?geometry.Normals[i]:new Vector3D(0,0,1);foreach(var transform in transforms){point=transform.Transform(point);normal=transform.Transform(normal);}if(normal.LengthSquared>1e-12)normal.Normalize();var uv=geometry.TextureCoordinates.Count>i?geometry.TextureCoordinates[i]:default;var at=i*12;
+    var point=positions[i];var normal=normals.Count>i?normals[i]:new Vector3D(0,0,1);foreach(var matrix in matrices){point=matrix.Transform(point);normal=matrix.Transform(normal);}if(normal.LengthSquared>1e-12)normal.Normalize();var uv=coordinates.Count>i?coordinates[i]:default;var at=i*12;
     vertices[at]=(float)point.X;vertices[at+1]=(float)point.Y;vertices[at+2]=(float)point.Z;vertices[at+3]=(float)normal.X;vertices[at+4]=(float)normal.Y;vertices[at+5]=(float)normal.Z;vertices[at+6]=(float)uv.X;vertices[at+7]=(float)uv.Y;vertices[at+11]=-1;
    }
-   if(vertices.Any(v=>!float.IsFinite(v)))throw new InvalidDataException("Native third-person cosmetic has nonfinite vertices.");
+   foreach(var v in vertices)finite&=float.IsFinite(v);if(!finite)throw new InvalidDataException("Native third-person cosmetic has nonfinite vertices.");
    SourceMeleeMaterials.TryGet(model.Material,out var melee);
-   parts.Add(new(vertices,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,melee?.Blend==true,melee is {Blend:false,MaskClip:0}));
+   parts.Add(new(vertices,IndicesOf(geometry),model.Material,model.BackMaterial is not null,melee?.Blend==true,melee is {Blend:false,MaskClip:0}));
   }
   Visit(root,[]);
   var result=parts.ToArray();
