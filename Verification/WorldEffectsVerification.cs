@@ -36,7 +36,7 @@ static class WorldEffectsVerification
  public static IReadOnlyList<string> Run()
  {
   var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
-  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ShotsOnWalls(Require);
+  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ReadByTwoThreads(Require);ShotsOnWalls(Require);
   return lines;
  }
  // Reyna's orb has nothing to do with Iso's private files, which no downloaded copy holds.
@@ -128,6 +128,24 @@ static class WorldEffectsVerification
   }
   finally{Directory.Delete(folder,true);}
   require(MatchGaps.ForIso(["iso_arena","iso_shield","iso_orb"],["iso_orb"]).ToArray() is [{Kind:MatchGaps.Iso,Mark:GapMark.BestGuess,Text:"Iso's arena, shield"},{Mark:GapMark.Missing,Text:"Iso's orb"}]&&!MatchGaps.ForIso([],[]).Any(),"The match's list says what of Iso is shown and what is missing");
+ }
+ // The drawing thread and the worker that lists what a match has ask the same set for pictures and meshes at the same time.
+ static void ReadByTwoThreads(Action<bool,string> require)
+ {
+  var folder=Path.Combine(Path.GetTempPath(),"mvm-shared-effects-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try
+  {
+   Prepare(folder);var agent=Path.Combine(folder,"Sequoia");var file=Path.Combine(agent,"native-vfx.json");var set=JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();const int many=1500;
+   for(var i=0;i<many;i++)set["materials"]!["/Game/T/Many"+i]=Paint("Translucent","Color",1,1,i%7);var bytes=JsonSerializer.SerializeToUtf8Bytes(set);File.WriteAllBytes(file,bytes);
+   var vfx=new NativeVfx([new EffectSets.Source(agent,"native-vfx.json",Sha(bytes),"Sequoia",Build)]);const int threads=4;var seen=new NativeVfx.Surface?[threads,many*2];var smokes=0;using var start=new Barrier(threads);var failed=new Exception?[threads];
+   var all=Enumerable.Range(0,threads).Select(n=>new Thread(()=>
+   {
+    try{start.SignalAndWait();for(var i=0;i<many;i++){var name="/Game/T/Many"+i;seen[n,i*2]=vfx.SurfaceFor(name);seen[n,i*2+1]=vfx.SpriteSurfaceFor(name);if(vfx.SmokeLookFor(name) is not null||vfx.ScreenBuff(name) is not null||vfx.Trail(name) is not null)Interlocked.Increment(ref smokes);using(NativeVfx.EnterAudit(true))vfx.SurfaceFor(name);_=vfx.Mesh(Box);}}
+    catch(Exception error){failed[n]=error;}
+   })).ToArray();foreach(var t in all)t.Start();foreach(var t in all)t.Join();
+   require(failed.All(e=>e is null)&&smokes==0&&Enumerable.Range(0,many*2).All(i=>seen[0,i] is { } first&&Enumerable.Range(1,threads-1).All(n=>ReferenceEquals(seen[n,i],first))),"Effects read by several threads at once are read whole, and every thread gets the same picture");
+  }
+  finally{Directory.Delete(folder,true);}
  }
  const string IsoShield="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Shield";
  // Shots in a made-up room: a crate behind a window on one side, a thing whose name says nothing on the other.

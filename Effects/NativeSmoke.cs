@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 namespace ValorantMvm;
 
@@ -44,16 +45,16 @@ internal sealed partial class NativeVfx
   return null;
  }
  internal static readonly string[] SmokeFamilyNames=["","Clove cover layer","Clove stripes","Miks exterior shell","Miks interior","Miks sound lines","Miks wipe","Jett TextureA/B/C layer","fresnel rim outline","plain ball","Brimstone shell","Brimstone interior"];internal const int PlainSmokeFamily=9;
- readonly Dictionary<string,SmokeLook?> smokeLooks=new(StringComparer.Ordinal);bool? smokeLooksRim;
+ readonly ConcurrentDictionary<string,SmokeLook?> smokeLooks=new(StringComparer.Ordinal);
  internal SmokeLook? SmokeLookFor(string? material)
  {
-  if(material is null)return null;if(smokeLooksRim!=JettFresnelRim){smokeLooks.Clear();smokeLooksRim=JettFresnelRim;}if(smokeLooks.TryGetValue(material,out var cached))return cached;SmokeLook? look=null;
+  if(material is null)return null;var key=JettFresnelRim?"rim|"+material:material;if(smokeLooks.TryGetValue(key,out var cached))return cached;SmokeLook? look=null;
   if(materials.TryGetValue(material,out var m))
   {
    var parent=SmokeParent(m);var family=SmokeParents.FirstOrDefault(x=>x.Parent==parent).Family;
    if(family>0&&(family<PlainSmokeFamily||SolidSmoke(m)))look=BuildSmokeLook(material,m,family,parent);
   }
-  smokeLooks[material]=look;return look;
+  return smokeLooks.GetOrAdd(key,look);
  }
  SmokeLook BuildSmokeLook(string material,JsonElement m,int family,string parent)
  {

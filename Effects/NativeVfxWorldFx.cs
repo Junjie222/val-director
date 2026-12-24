@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Media.Media3D;
@@ -59,14 +60,14 @@ internal sealed partial class NativeVfx
 
  // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
  // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
- [ThreadStatic] static bool auditContext;readonly Dictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
+ [ThreadStatic] static bool auditContext;readonly ConcurrentDictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
  // audit materials whose only colour candidate is a graph-only alpha gradient (SurfaceFor, audit context), with the reason
- readonly Dictionary<string,string> auditGradient=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,string> auditGradient=new(StringComparer.Ordinal);
  internal string? AuditGradientOnly(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditGradient.TryGetValue(material,out var why)?why:null;}
  // the same masks' luminance profile across V (mean of the first and last texel rows and of the brightest row, 0..255): a ribbon's V runs
  // from one side of the trail to the other, so only a mask that falls off to both V edges is a cross-section (AuditCrossSection)
  internal sealed record RibbonMask(string Mask,double First,double Last,double Peak){internal bool CrossSection=>Peak>0&&First<=.25*Peak&&Last<=.25*Peak;}
- readonly Dictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
  internal RibbonMask? AuditRibbonMask(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditRibbonMasks.TryGetValue(material,out var r)?r:null;}
  // Not drawn on a ribbon (audit context): a graph-only alpha-gradient mask that stays bright across V gives the trail no cross-section
  // (Clove's decay trail: Wraith_hand_energy_mask varies only along U; drawn, the ribbon was a flat opaque band through its LUT).

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
@@ -69,7 +70,10 @@ internal sealed partial class NativeVfx
  internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,(string Name,double Value)[]? NamedDynamic=null,double[]? Dynamic=null,Vector4 Team=default,bool FlipU=false,bool FlipV=false)
  {internal double? Param(string name){if(NamedDynamic is null)return null;foreach(var (n,v) in NamedDynamic)if(n==name)return v;return null;}}
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
- readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
+ readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);
+ // What was read or worked out once is kept here. The drawing thread and the workers that name what a match has share one NativeVfx, so every
+ // such list takes writes from more than one thread, and the first result stays.
+ readonly ConcurrentDictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly ConcurrentDictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly List<JsonDocument> documents=[];
  // A prepared set has one native-vfx.json per agent, each with its own textures/ and meshes/ folder. Files are named by their content,
  // so the first folder that has a file has the right one. The earlier (better matching) source wins where two describe the same asset.
@@ -299,7 +303,7 @@ internal sealed partial class NativeVfx
  // Reyna's camera-attached screen materials (parents *_ScreenBuff): scrolling TextureA, flow-map TextureB distortion, gradient
  // masks and Color/ColorB, composited with grey transmittance. The parameters are native; the combination is a translation.
  internal sealed record ScreenBuffParameters(string TextureA,string? Flow,string? ColorGradient,string? AlphaGradient,Vector3D Color,Vector3D ColorB,double APower,double AMultiply,double DissolveAdd,double GradientColor,double GradientColorB,double[] ATile,double[] AScroll,double[] BTile,double BScrollV,double BMultiplyU);
- readonly Dictionary<string,ScreenBuffParameters?> screenBuffs=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,ScreenBuffParameters?> screenBuffs=new(StringComparer.Ordinal);
  internal ScreenBuffParameters? ScreenBuff(string? material)
  {
   if(material is null)return null;if(screenBuffs.TryGetValue(material,out var cached))return cached;ScreenBuffParameters? result=null;
@@ -313,7 +317,7 @@ internal sealed partial class NativeVfx
    result=new(a,tar?null:TexturePath(m,"TextureB"),TexturePath(m,"Gradient"),tar?TexturePath(m,"TextureB"):TexturePath(m,"AlphaGradient_Global")??TexturePath(m,"Gradient"),Color(m,"Color",out _)??new(.1,0,.1),Color(m,"ColorB",out _)??new(0,0,0),
     S("TextureAPwr",1),S("TextureAMultiply",1),S("AlphaDissolve_Add",0),S("GradientMultiplyColor",1),S("GradientMultiplyColor_B",1),[S("TextureAUtile",1),S("TextureAVtile",1)],[S("TextureAUScoll",0),S("TextureAVScoll",0)],[S("TextureBUtile",1),S("TextureBVtile",1)],S("TextureBVScoll",0),S("TextureBMultiplyU",0));
   }
-  screenBuffs[material]=result;return result;
+  return screenBuffs.GetOrAdd(material,result);
  }
  // Named texture parameters (instance values, then the parent graph's parameter defaults from its description); null when absent.
  internal string? TextureParam(JsonElement material,string name){var t=Field(Field(material,"texture_params"),name);return Text(t,"file") is { } f?TextureFile(f):null;}
@@ -335,7 +339,7 @@ internal sealed partial class NativeVfx
  // mesh it is drawn on (Vampire_EyeTopCylinder: U = angle, V = radius) the ramp is the tar's soft round edge. Before, the generic
  // surface took the white TextureA and drew these discs opaque. MVM_REYNA_TAR_OFF=1 restores the generic surface.
  internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB,bool ScrollU=false,bool Tar=false,double[]? CScroll=null);
- readonly Dictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
  internal static bool TarEnabled=>Environment.GetEnvironmentVariable("MVM_REYNA_TAR_OFF")!="1";
  internal TrailParameters? Trail(string? material)
  {
@@ -351,7 +355,7 @@ internal sealed partial class NativeVfx
    var tar=Parent(m,"/Vampire_C_Eye_TarGlide_Radial");
    result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl,tar,tar?[S("TextureCUScoll",0),S("TextureCVScoll",0)]:null);
   }
-  trails[key]=result;return result;
+  return trails.GetOrAdd(key,result);
  }
  internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?TextureFile(f):null;}
  static double Max(JsonElement p,string name)
@@ -991,7 +995,7 @@ internal sealed partial class NativeVfx
    if(sections.All(s=>s.Colors is null||s.Colors.All(c=>c==Vector4.Zero)))sections=sections.Select(s=>s with{Colors=null}).ToList();
    if(sections.Count>0)result=new(path,[..sections],entry.Slots,new(min,(Size3D)(max-min)));
   }
-  meshes[path]=result;return result;
+  return meshes.GetOrAdd(path,result);
  }
  // A material's sprite/mesh surface, translated from the instance parameters (the material graph is not exported):
  //  colour = the instance's emissive texture for unlit materials (diffuse/albedo for lit ones), sub-UV variants and parent-default
@@ -1001,24 +1005,24 @@ internal sealed partial class NativeVfx
  //  otherwise white; blend/shading from the parent; emissive/opacity/colour scalars and vectors by their native names.
  // Sprites/ribbons whose material sets no texture: the procedural sphere mask of the glow parents (Radius/Density, defaults .5/1),
  // never a solid square.
- readonly Dictionary<string,Surface?> spriteSurfaces=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,Surface?> spriteSurfaces=new(StringComparer.Ordinal);
  internal Surface? SpriteSurfaceFor(string? material)
  {
   if(SurfaceFor(material) is not { } surface||surface.Key!="white"||surface.Opaque)return SurfaceFor(material);var spriteKey=(InAuditContext?"audit|":"")+material;if(spriteSurfaces.TryGetValue(spriteKey,out var cached))return cached;
   var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??(InAuditContext?Scalar(m,"falloff"):null)??1;const int n=64;var px=new byte[n*n*4];
   for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var a=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
-  return spriteSurfaces[spriteKey]=surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"};
+  return spriteSurfaces.GetOrAdd(spriteKey,surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"});
  }
  // Masked particle materials whose particle carries an Erode dynamic parameter (Iso's SEQ_X_1P_transitionMasked_MAT): the opacity mask
  // is the colour texture's luminance against Erode (visible where luminance >= Erode). The erosion wiring is inferred from the names; the
  // graph is not exported. Quantised to 1/32 and decoded at <= 256 px so the variants stay small.
- readonly Dictionary<string,Surface> erodedSurfaces=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,Surface> erodedSurfaces=new(StringComparer.Ordinal);
  internal Surface ErodedSurface(Surface s,double erode)
  {
   var q=Math.Clamp(Math.Round(erode*32)/32,0,1);var key=s.Key+"|erode:"+q.ToString("0.#####",CultureInfo.InvariantCulture);if(erodedSurfaces.TryGetValue(key,out var cached))return cached;
   var step=Math.Max(1,Math.Max(s.Width,s.Height)/256);var w=Math.Max(1,s.Width/step);var h=Math.Max(1,s.Height/step);var px=new byte[w*h*4];
   for(var y=0;y<h;y++)for(var x=0;x<w;x++){var j=((y*step)*s.Width+x*step)*4;var lum=Math.Max(s.Bgra[j],Math.Max(s.Bgra[j+1],s.Bgra[j+2]))/255d;var i=(y*w+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)(lum>=q&&q<1?255:0);}
-  return erodedSurfaces[key]=s with{Key=key,Width=w,Height=h,Bgra=px,TextureParameter=s.TextureParameter+" (Erode mask)"};
+  return erodedSurfaces.GetOrAdd(key,s with{Key=key,Width=w,Height=h,Bgra=px,TextureParameter=s.TextureParameter+" (Erode mask)"});
  }
  // Sova's sonar dome (ReverseDepthTest_v2): the thin vertical bar mask on the grid cylinder's per-cell UVs gives the scan grid lines.
  // Iso's arena sky motifs (SEQ_X_SkyPattern_MAT, additive): its parent defaults are the hexaflower motif SEQ_X_Gear_TFX, a vertical fade
@@ -1228,7 +1232,7 @@ internal sealed partial class NativeVfx
    // of the camera; translated as an opacity fade over that range (a camera-offset bloom card no longer veils the screen up close).
    if(audit&&surface is not null&&Switch("WPO Shrink when near",false))surface=surface with{NearOffset=Scalar(m,"ShrinkOffset")??100,NearFade=Scalar(m,"ShrinkFadeLength")??100};
   }
-  cache[cacheKey]=surface;return surface;
+  return cache.GetOrAdd(cacheKey,surface);
  }
  // Bilinear resample of a BGRA image (texel centres, clamped at the edges).
  static byte[] Resample(byte[] px,int w,int h,int nw,int nh)
