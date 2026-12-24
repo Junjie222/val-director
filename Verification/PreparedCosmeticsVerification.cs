@@ -119,6 +119,18 @@ public static class PreparedCosmeticsVerification
    var strip=Of("made-up strip",new{Albedo=albedo},new Dictionary<string,object>{["LED Emissive Base Intensity"]=2},null,new Dictionary<string,object>{["LED Emissive Color"]=new{R=0,G=1,B=.5}});
    check(strip is{UniformGlow:true,BaseColourFile:null}&&strip.EmissionLinear==new System.Numerics.Vector3(0,2,1),"A light strip shows its light, not the picture beside it");
    foreach(var role in new[]{"HDRI","Smokyness Texture","Flipbook","Glass UVdist","LightGlow","Alpha_Texture","Fade-In Mask","Noise","Dissolve","MainTexCaustics","AEM"})check(Of("made-up "+role,new Dictionary<string,object>{["PM_Diffuse"]=albedo,[role]=albedo},new{},null,new{}) is null,"No surface colour is taken from: "+role);
+   // Smoke and outline layers: see-through, in the colour of their glow, shaped by their own picture.
+   NativeCosmeticMaterials.Binding? Layer(object textures,object scalars,string colour)
+   {
+    var row=JsonSerializer.SerializeToElement(new{name="made-up layer",textures,native_parameters=new{BlendMode=2,Scalars=scalars,Colors=new Dictionary<string,object>{[colour]=new{R=4,G=2,B=0}},Properties=new{BasePropertyOverrides=new{ShadingModel="EMaterialShadingModel::MSM_Unlit"}}}});
+    return NativeCosmeticMaterials.Create(row,root) is { } made&&NativeCosmeticMaterials.TryGet(made,out var b)?b:null;
+   }
+   var wisps=Picture("wisps.png",4,(x,y)=>((byte)(x<2?0:255),(byte)(y<2?0:255),0));int Shape(NativeCosmeticMaterials.Binding layer,int x,int y,int c)=>NativeCosmeticMaterials.Pixels(layer.BaseColourFile!).Bgra[(y*4+x)*4+c];
+   var smoke=Layer(new{Alpha=wisps},new Dictionary<string,object>{["Tendril End - Power"]=10},"BaseColor");
+   check(smoke is{BlendMode:2,Unlit:true,Opacity:1}&&smoke.TintLinear==System.Numerics.Vector3.One&&Shape(smoke,3,3,3)==255&&Shape(smoke,0,3,3)==0&&Shape(smoke,3,0,3)==0&&Shape(smoke,0,0,2)==255&&Shape(smoke,0,0,1)==188,"Smoke around a gun shows only its wisps, in its own colour");
+   var drawn2=Layer(new{Alpha=wisps,Dissolve=albedo,PM_Diffuse=albedo},new Dictionary<string,object>{["Emissive"]=8},"BaseColor");check(drawn2 is not null&&Shape(drawn2,3,0,3)==255&&Shape(drawn2,0,3,3)==0,"A drawn outline is see-through beside its lines");
+   var grey=Picture("veil.png",4,(_,_)=>(128,128,128));var veil=Layer(new{Alpha_Texture=grey,PM_Diffuse=grey},new Dictionary<string,object>{["Alpha_Power"]=2,["Alpha_Opacity"]=2},"Emissive_Color");check(veil is not null&&Shape(veil,1,1,3) is >125 and <131,"A veil takes its power and strength");
+   check(Layer(new{Alpha=wisps,Noise=albedo},new{},"BaseColor")is null&&Layer(new{Noise=albedo},new Dictionary<string,object>{["Emissive"]=8},"BaseColor")is null,"A layer whose shape is not known stays out");
   }
   finally{Directory.Delete(root,true);}
  }

@@ -21,6 +21,7 @@ internal static partial class NativeCosmeticMaterials
    "@lights"=>Each(Pixels(parts[1]),(b,g,r)=>TablePart(r,g,b)==2?((byte)0,(byte)255,(byte)255):((byte)0,(byte)0,(byte)255)),
    "@mirror"=>Mirror(Pixels(parts[1]),Numbers(parts[2]),Numbers(parts[3])),
    "@even"=>Even(Pixels(parts[1]),Numbers(parts[2])),
+   "@shape"=>Shaped(Pixels(parts[1]),Numbers(parts[2]),parts[3],Numbers(parts[4])),
    _=>throw new InvalidDataException("Unknown picture recipe: "+parts[0])
   };
  }
@@ -46,6 +47,33 @@ internal static partial class NativeCosmeticMaterials
  static (byte[],int,int) Mirror((byte[] Bgra,int Width,int Height) aem,Vector3 open,Vector3 shade)=>
   Each(aem,(_,_,r)=>{var c=Vector3.Lerp(shade*.35f,open,r/255f);return(Byte(Srgb(c.Z)),Byte(Srgb(c.Y)),Byte(Srgb(c.X)));});
  static (byte[],int,int) Even((byte[] Bgra,int Width,int Height) size,Vector3 rgb)=>Each(size,(_,_,_)=>(Byte(rgb.Z),Byte(rgb.Y),Byte(rgb.X)));
+ // One even colour whose shape is the product of the named channels: raised to a power (X) and times a strength (Y).
+ static (byte[],int,int) Shaped((byte[] Bgra,int Width,int Height) mask,Vector3 rgb,string channels,Vector3 curve)
+ {
+  var pixels=mask.Bgra;byte r=Byte(Srgb(rgb.X)),g=Byte(Srgb(rgb.Y)),b=Byte(Srgb(rgb.Z));
+  for(var i=0;i<pixels.Length;i+=4)
+  {
+   var shape=1f;foreach(var channel in channels)shape*=pixels[i+"BGRA".IndexOf(channel)]/255f;
+   (pixels[i],pixels[i+1],pixels[i+2],pixels[i+3])=(b,g,r,Byte(MathF.Pow(shape,curve.X)*curve.Y));
+  }
+  return(pixels,mask.Width,mask.Height);
+ }
+ // Glowing layers around a skin whose shape one picture holds: a drawn outline, a packed smoke picture (wisps in red, both ends fading in green, the
+ // outline in alpha) or a plain alpha picture. Anything else see-through stays out (ShapedByPictures).
+ static Binding? ShapedGlow(Binding b,JsonElement m,string directory,JsonElement colours,JsonElement scalars)
+ {
+  if(b.BlendMode<2||!b.Unlit||b.BaseColourFile is not null)return null;
+  Binding? With(string role,Vector3? colour,string channels,float power,float strength)
+  {
+   if(colour is not{} glow||Pin(m,directory,role)is not{} picture)return null;
+   var most=Math.Max(glow.X,Math.Max(glow.Y,glow.Z));if(most<=0)return null;
+   return b with{BaseColourFile=$"@shape|{picture}|{Numbers(glow/Math.Max(1,most))}|{channels}|{Numbers(new Vector3(power,strength,0))}",TintLinear=Vector3.One,Opacity=1,
+    Evidence=b.Evidence+" Glowing layer in its own colour, shaped by its mask picture; its movement and its fading with the view are left out. Best guess."};
+  }
+  if(Has(scalars,"Tendril End - Power",out _))return With("Alpha",Colour(colours,"BaseColor"),"RGA",1,1);
+  if(Has(scalars,"Emissive",out _))return With("Alpha",Colour(colours,"BaseColor"),"R",1,1);
+  return With("Alpha_Texture",Colour(colours,"Emissive_Color"),"R",Math.Max(.01f,Number(scalars,"Alpha_Power",1)),Math.Max(0,Number(scalars,"Alpha_Opacity",1)));
+ }
  // Materials whose surface has to be made first. Every other one comes back as it is.
  static Binding Made(Binding b,JsonElement m,string directory)
  {
@@ -56,6 +84,6 @@ internal static partial class NativeCosmeticMaterials
   if(b.BaseColourFile is null&&b.AemFile is{} aem&&Colour(colours,"Glass Tint 1")is{} open&&Colour(colours,"AO Color 1")is{} shade)
    return b with{BaseColourFile=$"@mirror|{aem}|{Numbers(open*.8f)}|{Numbers(shade)}",SpecularMasksFile=$"@even|{aem}|{Numbers(new Vector3(Number(scalars,"Metallic",1),Number(scalars,"Roughness",.2f),.5f))}",SpecularPacking="MRS: made from the material's own numbers",
     GlowLinear=Vector3.Zero,Evidence=b.Evidence+" Mirror metal in its own colours; the room it mirrors in the game is left out."};
-  return b;
+  return ShapedGlow(b,m,directory,colours,scalars)??b;
  }
 }
