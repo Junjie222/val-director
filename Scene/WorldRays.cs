@@ -26,6 +26,26 @@ internal sealed class WorldRays
   }
   return boxes;
  }
+ // Boxes around neighbouring pieces, and around those again: a ray that passes a group passes all of its pieces, so a short ray looks at a few
+ // instead of every piece of the map. The pieces it does meet are tried in their own order, so of two equal hits the same one wins as without.
+ sealed class Group(Rect3D box,int[]? pieces,Group? low,Group? high){internal readonly Rect3D Box=box;internal readonly int[]? Pieces=pieces;internal readonly Group? Low=low,High=high;}
+ const int GroupPieces=8;
+ static Group Grouped(Leaf[] leaves,int[] part)
+ {
+  double x0=double.MaxValue,y0=x0,z0=x0,x1=double.MinValue,y1=x1,z1=x1;
+  foreach(var n in part){var b=leaves[n].Bounds;x0=Math.Min(x0,b.X);y0=Math.Min(y0,b.Y);z0=Math.Min(z0,b.Z);x1=Math.Max(x1,b.X+b.SizeX);y1=Math.Max(y1,b.Y+b.SizeY);z1=Math.Max(z1,b.Z+b.SizeZ);}
+  var box=new Rect3D(x0-.01,y0-.01,z0-.01,x1-x0+.02,y1-y0+.02,z1-z0+.02);if(part.Length<=GroupPieces)return new(box,part,null,null);
+  var axis=x1-x0>=y1-y0&&x1-x0>=z1-z0?0:y1-y0>=z1-z0?1:2;
+  var sorted=part.OrderBy(n=>{var b=leaves[n].Bounds;return axis==0?b.X+b.SizeX/2:axis==1?b.Y+b.SizeY/2:b.Z+b.SizeZ/2;}).ToArray();var half=sorted.Length/2;
+  return new(box,null,Grouped(leaves,sorted[..half]),Grouped(leaves,sorted[half..]));
+ }
+ readonly Group? groups;readonly List<int> met=[];
+ // Under the gate: the pieces whose groups the ray meets, in their own order.
+ List<int> Met(Point3D origin,Vector3D direction,double range)
+ {
+  met.Clear();if(groups is not null)Meet(groups);met.Sort();return met;
+  void Meet(Group g){if(!Box(g.Box,origin,direction,range))return;if(g.Pieces is { } pieces){met.AddRange(pieces);return;}Meet(g.Low!);Meet(g.High!);}
+ }
  readonly Leaf[] leaves;readonly object gate=new();
  internal string Identity {get;}
  static WorldRays? current;
@@ -37,8 +57,9 @@ internal sealed class WorldRays
  }
  internal static WorldRays Of(string identity,IEnumerable<(MeshGeometry3D Mesh,string? Material,bool Solid)> walls)=>new(identity,walls.Where(w=>w.Mesh.Positions.Count>0&&w.Mesh.TriangleIndices.Count>=3).Select(w=>new Leaf(w.Mesh.Bounds,w.Mesh,w.Material,w.Solid)).ToArray());
  internal static void BindForChecks(WorldRays? rays)=>Volatile.Write(ref current,rays);
- internal WorldRays(string identity,IEnumerable<MeshGeometry3D> meshes){Identity=identity;leaves=meshes.Where(m=>m.Positions.Count>0&&m.TriangleIndices.Count>=3).Select(m=>new Leaf(m.Bounds,m)).ToArray();}
- WorldRays(string identity,Leaf[] subset){Identity=identity;leaves=subset;}
+ internal WorldRays(string identity,IEnumerable<MeshGeometry3D> meshes){Identity=identity;leaves=meshes.Where(m=>m.Positions.Count>0&&m.TriangleIndices.Count>=3).Select(m=>new Leaf(m.Bounds,m)).ToArray();groups=GroupsOf(leaves);}
+ WorldRays(string identity,Leaf[] subset){Identity=identity;leaves=subset;groups=GroupsOf(leaves);}
+ static Group? GroupsOf(Leaf[] leaves)=>leaves.Length==0?null:Grouped(leaves,Enumerable.Range(0,leaves.Length).ToArray());
  // The leaves whose bounds touch a box around centre: a small private view for many local queries (moment-effect crawl).
  internal WorldRays Region(Point3D centre,double radius)
  {
@@ -54,9 +75,9 @@ internal sealed class WorldRays
  (double Distance,Vector3D Normal,string? Material)? Nearest(Point3D origin,Vector3D direction,double range,bool solid)
  {
   var best=range;Vector3D normal=default;Leaf? hit=null;
-  lock(gate)foreach(var leaf in leaves)
+  lock(gate)foreach(var n in Met(origin,direction,range))
   {
-   if(solid&&!leaf.Solid||!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
+   var leaf=leaves[n];if(solid&&!leaf.Solid||!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
    var runs=leaf.Runs;for(var r=0;r<runs.Length;r++)
    {
     if(!Box(runs[r],origin,direction,best))continue;var end=Math.Min(i.Length,(r+1)*RunIndices);
@@ -69,9 +90,9 @@ internal sealed class WorldRays
  internal double? First(Point3D origin,Vector3D direction,double range)
  {
   var best=range;var hit=false;
-  lock(gate)foreach(var leaf in leaves)
+  lock(gate)foreach(var n in Met(origin,direction,range))
   {
-   if(!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
+   var leaf=leaves[n];if(!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
    var runs=leaf.Runs;for(var r=0;r<runs.Length;r++)
    {
     if(!Box(runs[r],origin,direction,best))continue;var end=Math.Min(i.Length,(r+1)*RunIndices);

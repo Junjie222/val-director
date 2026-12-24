@@ -37,6 +37,19 @@ static class FirstPlayVerification
    var a=whole.Hit(from,way,range);var b=single.Hit(from,way,range);same&=a==b&&whole.First(from,way,range)==single.First(from,way,range)&&a?.Distance==whole.First(from,way,range);if(a is not null)hits++;
   }
   require(same&&hits>50,"A ray finds the same surface in one large piece as in its triangles one by one");
+  // Every piece twice in the same place, the second time much later in the map's order: which of two equal hits is named must not depend on
+  // how the pieces are grouped. Every fourth first copy does not stop a bullet, so there the second one is the answer.
+  var pieces=corners.Chunk(3).Take(400).Select(Mesh).ToArray();
+  var twice=WorldRays.Of("made-up",[..pieces.Select((m,i)=>(m,(string?)("first "+i),i%4!=0)),..pieces.Select((m,i)=>(m,(string?)("second "+i),true))]);
+  var alone=pieces.Select((m,i)=>WorldRays.Of("made-up",[(m,(string?)((i%4!=0?"first ":"second ")+i),true)])).ToArray();var named=true;hits=0;
+  for(var i=0;i<300;i++)
+  {
+   var from=new Point3D(Any(2200),Any(2200),Any(400));var way=new Vector3D(Any(1),Any(1),Any(.3));way.Normalize();
+   var nearest=alone.Select(r=>r.Wall(from,way,6000)).Where(h=>h is not null).OrderBy(h=>h!.Value.Distance).FirstOrDefault();
+   named&=twice.Wall(from,way,6000)==nearest;if(nearest is not null)hits++;
+  }
+  require(named&&hits>50,"Of two surfaces in the same place a ray names the one that comes first in the map, and a bullet passes what does not stop it");
+  require(new WorldRays("made-up",Array.Empty<MeshGeometry3D>()).First(new(0,0,0),new(0,0,-1),1000) is null,"A map without surfaces answers nothing");
  }
  static void Pictures(string folder,Action<bool,string> require)
  {
