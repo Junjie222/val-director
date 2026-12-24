@@ -58,6 +58,12 @@ public static class MatchNeedsVerification
    Full([old_],cast);Require(Needs(loud) is{SoundsReady:false,SoundsList:{ } again}&&again.Contains(cast,StringComparison.Ordinal),"What had no room in the set of another match is asked for again");
    Full([old_],level);Require(Needs(loud) is{SoundsReady:false},"So is a skin");
    Full([cast,fire,level],cast,old_);Require(Needs(loud) is{SoundsReady:true},"What had no room in a set made for this match is not asked for again and again");
+   // Voice lines by the name of their event, and the sounds no list names: a set from before them is made again.
+   dressed=null;var talk=Match(Installed,[],null,"Alpha");Put(Path.GetRelativePath(root,Path.Combine(talk.MatchDirectory,"match-data.json")),new{players=new[]{new{agent_codename="Alpha"}},kills=new[]{new{time_ms=1}}});
+   var asks=SoundWishes.Of(talk);Require(asks is{Scene:true,Lines.Count:0}&&!wishes.Scene&&!wishes.Covers(asks)&&!SoundWishes.OfSet(Path.Combine(root,"packs/audio/generated-1")).Covers(asks),"A match with kills asks for the sounds of kills and the spike");
+   SoundWishes Said(params string[] names)=>new(new HashSet<string>(),new HashSet<(string Skin,string Level)>()){Lines=names.ToHashSet(),Scene=true};
+   var both2=Said("Play_VO_B").With(Said("Play_VO_A"));Require(both2.Lines.SetEquals(["Play_VO_A","Play_VO_B"])&&both2.Covers(asks)&&!Said("Play_VO_B").Covers(both2)&&both2.Json(Said("Play_VO_B")).Contains("\"lines\":[\"Play_VO_A\",\"Play_VO_B\"],\"scene\":true,\"first\":[\"Play_VO_B\"]",StringComparison.Ordinal),"The voice lines of every match are kept, those of the open one first");
+   Sounds(JsonSerializer.Deserialize<JsonElement>(both2.Json()));Require(SoundWishes.OfSet(Path.Combine(root,"packs/audio/generated-1")) is{Scene:true} kept&&kept.Lines.SetEquals(both2.Lines),"A finished set says which voice lines it was asked for");
    var many=new SoundWishes(Enumerable.Range(0,SoundWishes.MaxEffects).Select(i=>"/Game/A"+i).ToHashSet(),new HashSet<(string Skin,string Level)>());Require(ReferenceEquals(wishes.With(many),wishes)&&many.Covers(many),"A list never grows beyond what a set may hold");
   }
   finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",data);Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",workspace);ReplayPacks.RediscoverInventory();if(Directory.Exists(root))Directory.Delete(root,true);}

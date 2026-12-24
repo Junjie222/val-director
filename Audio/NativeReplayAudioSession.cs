@@ -22,7 +22,11 @@ static class NativeAudioAudibility
  {
   // Where the sound is when it does not move with its player: a recorded place, in the app's coordinates.
   internal (double X,double Y,double Z)? At {get;init;}
+  // A sound of the match itself, for one side of it: heard everywhere, by whoever watches that side.
+  internal Audience? For {get;init;}
  }
+ // Team '?' = the side is not known. Usual: the one that is heard when no player, or nobody of a known side, is watched.
+ internal readonly record struct Audience(char Team,bool Usual);
  internal readonly record struct Decision(bool Audible,string? Diagnostic=null);
  internal static Route Read(JsonElement raw,bool firstPersonOnly)
  {
@@ -64,6 +68,7 @@ static class NativeAudioAudibility
   if(route.UnsupportedSpecificAudience)return new(false,"specific_allies_audience_unavailable");
   var listener=context.ListenerAtMs(startMs);
   if(listener is not {} at)return new(false,"listener_identity_unavailable");
+  if(route.For is { } side)return(at.CharacterGuid is not null&&Known(at.Team)&&Known(side.Team)?at.Team==side.Team:side.Usual)?new(true):new(false,"announcer_of_the_other_side");
   // A sound with a place of its own needs no player there; its owner only decides which of the two views is heard.
   if(route.At is not null)
   {

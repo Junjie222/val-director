@@ -46,9 +46,10 @@ sealed partial class NativeReplayAudioSession
  {
   var plain=sounds.Find("weapons",gun,action);if(level is null)return(plain,false);
   if(sounds.FindSmall("weapons",gun,"skins",level,action) is { } own)return(new(own.First.Length>0?own.First:plain?.First??[],own.Third.Length>0?own.Third:plain?.Third??[],own.Gain,false),false);
-  var known=sounds.Catalog.GetProperty("weapons").GetProperty(gun).TryGetProperty("skins",out var skins)&&skins.TryGetProperty(level,out var row)&&row.TryGetProperty("plain",out var same)&&same.EnumerateArray().Any(a=>a.GetString()==action);
-  return(plain,!known);
+  return(plain,!Plain(sounds,gun,level,action));
  }
+ // Whether the list says that a skin sounds like the plain gun here.
+ static bool Plain(Bank sounds,string gun,string level,string action)=>sounds.Catalog.GetProperty("weapons").TryGetProperty(gun,out var own)&&own.TryGetProperty("skins",out var skins)&&skins.TryGetProperty(level,out var row)&&row.TryGetProperty("plain",out var same)&&same.EnumerateArray().Any(a=>a.GetString()==action);
  // The clip of a reload stops when the reload was broken off, and the one of a drawn gun when it was put away again.
  internal IReadOnlyList<ActionCoverage> AddGunActions(string bankFolder,IReadOnlyList<GunAction> actions)=>Guard(()=>
  {
