@@ -73,6 +73,11 @@ static class ImportedLayersVerification
   require(DemoInfo.Count([])==""&&DemoInfo.Count([Card(ready:true)])=="1 ready","Ready replays are counted");
   require(DemoInfo.Count([Card(ready:true),Card(ReplayPreparationState.NeedsMapAssets)])=="1 ready  ·  1 needs its map"&&DemoInfo.Count([Card(needs:true),Card(ReplayPreparationState.NeedsAgentAssets)])=="0 ready  ·  2 need their map","A replay that only needs its map is never counted as not supported");
   require(DemoInfo.Count([Card(checking:true),Card(ReplayPreparationState.Preparing),Card(ReplayPreparationState.Queued),Card(ReplayPreparationState.Failed),Card(ReplayPreparationState.Cancelled),Card(ReplayPreparationState.UnsupportedVersion),Card()])=="0 ready  ·  1 checking  ·  2 preparing  ·  1 failed  ·  1 cancelled  ·  2 not supported","Every other state is named by what it is");
+  DemoInfo Agents(string message)=>Card(ReplayPreparationState.NeedsAgentAssets) with{UnsupportedReason=message};
+  var (unread,offered)=LoaderWindow.Needs(Agents("Agents and guns are not prepared on this PC. Prepare them first."));
+  require(offered?.Name==MapPreparationPlan.CharactersName&&unread is not null&&unread.Contains("was not read",StringComparison.Ordinal)&&!unread.Contains("Prepare them first",StringComparison.Ordinal),"A match that was not read for want of agents and guns says so and offers to make them");
+  var (read,_)=LoaderWindow.Needs(Agents("Real agent assets are required: Alpha, Beta"));
+  require(read is not null&&read.StartsWith("The match is read.",StringComparison.Ordinal)&&read.Contains("Alpha",StringComparison.Ordinal)&&read.Contains("Beta",StringComparison.Ordinal),"A match that was read names its missing agents");
   require(AutomaticReplayImport.OlderNote(null,null) is {CanPrepare:true,Note:{} offer}&&offer.Contains("older Valorant Director",StringComparison.Ordinal),"Older data is offered to be prepared again");
   require(AutomaticReplayImport.OlderNote(ReplayPreparationState.Preparing,"x") is {CanPrepare:false,Note:not null}&&AutomaticReplayImport.OlderNote(ReplayPreparationState.Failed,"Because.") is {CanPrepare:true,Note:{} failed}&&failed.EndsWith("Because.",StringComparison.Ordinal),"Preparing again says so, and a failure keeps the older data and gives the reason");
  }

@@ -1581,7 +1581,7 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         self.assertNotIn('stand_ins', whole)
         self.assertIn('agent_inventory', self.worker.load(whole['published_manifest_path'])['preparation'])
 
-    def test_without_any_prepared_agent_the_match_names_them_instead_of_opening_empty(self):
+    def test_without_any_prepared_agent_the_match_is_not_read_and_says_what_to_prepare(self):
         inventory = self.stand_in_inventory(maps=[])
         codes = inventory['agents'][0]['codes']
         # As the app sends them: the bodies and the arms are separate entries.
@@ -1590,12 +1590,20 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
             with self.subTest(agents=len(left)):
                 self.request['inventory'] = inventory | {'agents': left}
                 result = self.prepare('-none-' + str(len(left)) + str(inventory['agents'].index(left[0]) if left else ''))
-                self.assertEqual((result['status'], len(result['missing_agents'])), ('needs_agent_assets', 10), result)
-                self.assertTrue(result['match_prepared'])
+                self.assertEqual((result['status'], result['missing_agents'], result['match_prepared']), ('needs_agent_assets', [], False), result)
+                self.assertEqual(result['message'], self.worker.NO_CHARACTERS)
+                self.assertNotIn(':', result['message'])
+                self.assertEqual([stage['stage'] for stage in result['stages']], ['metadata'])
+                self.assertFalse(Path(self.request['publish_root']).exists())
         self.request['inventory'] = inventory
         ready = self.prepare('-prepared')
         self.assertEqual((ready['status'], ready['stand_ins']['agents']), ('ready', []), ready)
-        self.assertNotIn('decode', [stage['stage'] for stage in ready['stages']])
+        self.assertIn('decode', [stage['stage'] for stage in ready['stages']])
+        # A match that was read already names its agents: nothing has to be read for that.
+        shutil.rmtree(self.request['publish_root'])
+        self.request['inventory'] = inventory | {'agents': []}
+        named = self.prepare('-read')
+        self.assertEqual((named['status'], len(named['missing_agents']), named['match_prepared']), ('needs_agent_assets', 10, True), named)
         self.assertFalse(self.worker.characters_available({'agents': [{'body_codes': 'Iso'}, {}, None]}))
 
     def test_stand_ins_replace_a_damaged_map_or_added_agent_but_not_a_damaged_app(self):

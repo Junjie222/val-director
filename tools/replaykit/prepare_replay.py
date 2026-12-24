@@ -263,6 +263,10 @@ def map_supports(entry, package, code, replay_build):
         replay_build is None or isinstance(supported_builds, list) and replay_build in supported_builds)
 
 
+class NoCharacters(Exception):
+    """This PC has no body or no arms at all, so the match is not read yet."""
+
+
 class AssetBlocked(ValueError):
     def __init__(self, kind, error, *, code=None, role=None):
         super().__init__(str(error))
@@ -501,6 +505,10 @@ def available_assets(inventory, package, code, codes, root, build):
         selected = None
     missing, agents = select_agent_assets(inventory, codes, root, build, report_asset_block=True, skip_damaged=True)
     return selected, missing, agents
+
+
+# No colon in it: the start screen takes what follows one for the codes of the missing agents.
+NO_CHARACTERS = 'Agents and guns are not prepared on this PC. Prepare them first. The match is read after that.'
 
 
 def characters_available(inventory):
@@ -1066,7 +1074,12 @@ def prepare(request, tools_path, status_path, result_path):
     def status(stage, message):
         result.update(stage=stage, message=message)
         atomic_json(status_path, dict(schema='mvm-replay-preparation-status-1', stage=stage, message=message))
-    runner = Runner(work, status)
+    refused = {}  # stage -> the exception raised instead of starting it
+    def starting(stage, message):
+        if stage in refused:
+            raise refused[stage]()
+        status(stage, message)
+    runner = Runner(work, starting)
     runner.app_root = root
     if type(request['source_bytes']) is int and request['source_bytes'] > 0:
         runner.follow(request['source_bytes'])
@@ -1205,6 +1218,10 @@ def prepare(request, tools_path, status_path, result_path):
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             receipt=None
         if receipt is None:
+            if stand_ins and not characters_available(request['inventory']):
+                # Without any body or arms no match can open, whoever played in it. The version and the map are looked at first
+                # (seconds); the minutes of reading wait until there is something to show the match with.
+                refused['decode'] = NoCharacters
             receipt = build_checkpoint(runner, prepared, root, bundle, decoder, python, request, recipe, result)
             if receipt is None:
                 return result
@@ -1396,6 +1413,9 @@ def prepare(request, tools_path, status_path, result_path):
         runner.stop()
         result['status'] = 'cancelled'
         status('cancelled', 'Replay preparation cancelled; no partial pack published')
+    except NoCharacters:
+        result.update(status='needs_agent_assets', missing_agents=[])
+        status('needs_agent_assets', NO_CHARACTERS)
     except AssetBlocked as error:
         state = 'needs_map_assets' if error.kind == 'map' else 'needs_agent_assets'
         code = ''.join(c if c.isprintable() else ' ' for c in error.code[:64])

@@ -688,6 +688,8 @@ sealed partial class LoaderWindow : Window
   if(demo.PreparationState is not (ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets))return(null,null);
   if(demo.PreparationState==ReplayPreparationState.NeedsAgentAssets)
   {
+   // A match is read only once there are agents and guns to show it with; then the message has no names yet.
+   if(demo.UnsupportedReason?.Contains(':')!=true)return("No agents and guns are prepared on this PC yet, so this match was not read. Prepare this match makes them in one run, and the match is read after that.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
    var codes=(demo.UnsupportedReason??"").Split(':')[^1].Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
    var names=codes.Select(AgentDisplayNames.Name);
    return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+". Prepare this match makes all agents and guns in one run.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
