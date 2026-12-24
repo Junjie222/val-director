@@ -121,7 +121,7 @@ internal sealed class WorldRays
   }
   return Axis(b.X,b.SizeX,o.X,d.X,ref near,ref far)&&Axis(b.Y,b.SizeY,o.Y,d.Y,ref near,ref far)&&Axis(b.Z,b.SizeZ,o.Z,d.Z,ref near,ref far);
  }
- static bool Triangle(Point3D o,Vector3D d,Point3D a,Point3D b,Point3D c,double range,out double t)
+ internal static bool Triangle(Point3D o,Vector3D d,Point3D a,Point3D b,Point3D c,double range,out double t)
  {
   t=0;var e1=b-a;var e2=c-a;var p=Vector3D.CrossProduct(d,e2);var det=Vector3D.DotProduct(e1,p);if(Math.Abs(det)<1e-9)return false;
   var inverse=1/det;var from=o-a;var u=Vector3D.DotProduct(from,p)*inverse;if(u<0||u>1)return false;var q=Vector3D.CrossProduct(from,e1);var v=Vector3D.DotProduct(d,q)*inverse;if(v<0||u+v>1)return false;

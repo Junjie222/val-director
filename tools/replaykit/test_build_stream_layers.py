@@ -99,6 +99,27 @@ class MotionTests(LayerCase):
         self.assertEqual(list(self.tracks()), [501])
         self.assertEqual(self.data['ability_motion']['left_out'], {'position_does_not_fit_the_spawn_in_either_unit': 1})
 
+    def path(self, time, actor, *points):
+        return self.x.rpc(time, actor, 'MulticastSetPath', {'NetworkedProjectilePath': [
+            {'ElapsedSeconds': seconds, 'Location': v(*at), 'Velocity': ZERO} for seconds, at in points]}, '/Script/ShooterGame.PrecalculatedProjectileMovementComponent')
+
+    def test_a_projectile_sent_with_its_whole_path_flies_it_until_it_stops(self):
+        for i in range(4): self.x.spawn(1000, 500 + i, SKILL + 'Projectile_Curve', v(1000, 0, 100))
+        for i in range(4): self.x.flies(1000, 500 + i, v(10, 0, 1))
+        curve = (0, (1000, 0, 100)), (.05, (1080, 5, 100)), (.1, (1140, 45, 104)), (.15, (1150, 120, 108))
+        for i in range(2): self.path(1000, 500 + i, *curve)
+        self.path(1000, 502, (0, (9000, 0, 100)), (.05, (9080, 5, 100)))
+        self.path(1000, 503, (0, (1000, 0, 100)), (.05, (1080, 5, 100)), (.05, (1090, 5, 100)))
+        self.x.rpc(1125, 501, 'MulticastStopProjectile', {})
+        tracks = self.tracks()
+        self.assertEqual(tracks[500]['source'], 'replicated_movement')
+        self.assertEqual(tracks[500]['rows'], [[1000, 1000, 0, 100, None, None], [1050, 1080, 5, 100, None, None], [1100, 1140, 45, 104, None, None], [1150, 1150, 120, 108, None, None]])
+        self.assertEqual(tracks[501]['rows'][-2:], [[1100, 1140, 45, 104, None, None], [1125, 1145, 82.5, 106, None, None]])
+        # A path that belongs elsewhere is no path; one that goes back in time leaves the movement updates.
+        self.assertNotIn(502, tracks)
+        self.assertEqual(tracks[503]['rows'], [[1000, 1000, 0, 100, 0, 0]])
+        self.assertEqual(self.data['ability_motion']['left_out'], {'path_does_not_start_at_the_spawn': 1, 'row_not_readable': 1})
+
     def test_creatures_come_from_movement_and_players_and_dropped_guns_stay_out(self):
         self.x.spawn(1, 100, '/Game/Characters/Fixture/Fixture_PC')
         self.x.spawn(1000, 500, SKILL + 'Pawn_Drone', v(10, 20, 30))

@@ -138,7 +138,7 @@ static class HealthRules
   var best=180d;for(var i=0;i<=8;i++)for(var j=0;j<=8;j++)for(var k=0;k<=8;k++){double x=box.X+box.SizeX*i/8,y=box.Y+box.SizeY*j/8,z=box.Z+box.SizeZ*k/8;if(x>1)best=Math.Min(best,Math.Atan2(Math.Sqrt(y*y+z*z),x)*180/Math.PI);}return best;
  }
  // Thrown things that pass walls in the game too.
- internal static bool PassesWalls(string ability)=>ability.Contains("Nearsight",StringComparison.Ordinal);
+ internal static bool PassesWalls(string ability)=>ability.Contains("Nearsight",StringComparison.Ordinal)||NativeVfxScene.PassesWalls(ability);
  // Which of these placed objects of one kind hang in the air although most of the kind stand on the floor. A kind that hangs by nature, or of
  // which too few were placed, says nothing. Heights above the floor; null = nothing below.
  internal static int[] Hanging(IReadOnlyList<double?> heights)

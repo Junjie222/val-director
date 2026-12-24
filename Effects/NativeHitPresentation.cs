@@ -97,17 +97,17 @@ internal sealed class NativeHitPresentation
  {if(!double.IsFinite(normalizedDamage))throw new ArgumentOutOfRangeException(nameof(normalizedDamage));return curves.TryGetValue(DamageCurve,out var curve)?NativeVfx.EvalCurve(curve,normalizedDamage,1):1;}
  internal double EvaluateDistanceScale(string regional,double distanceCm)
  {if(!double.IsFinite(distanceCm)||distanceCm<0)throw new ArgumentOutOfRangeException(nameof(distanceCm));return NativeVfx.EvalCurve(curves[Select(regional,false,true).DistanceCurve],distanceCm,1);}
- internal Frame Sample(ShotEvents.Shot shot,ShotEvents.Impact impact,long timeMs,Point3D eye,bool shooterView,double? normalizedDamage=null)
+ internal Frame Sample(ShotEvents.Shot shot,ShotEvents.Impact impact,long timeMs,Point3D eye,bool shooterView,double? normalizedDamage=null,Point3D? onBody=null)
  {
-  var selection=impact.VictimPlayer>=0?Select(impact.Regional,impact.Killed,shooterView):null;var distance=(eye-impact.PointCm).Length;
+  var point=onBody??impact.PointCm;var selection=impact.VictimPlayer>=0?Select(impact.Regional,impact.Killed,shooterView):null;var distance=(eye-point).Length;
   var direction=ShotEvents.GetPaths(shot).FirstOrDefault(p=>p.Impacts.Contains(impact))?.Direction??shot.Direction;
   var distanceScale=selection is null?1:NativeVfx.EvalCurve(curves[selection.DistanceCurve],distance,1);
   var damageScale=impact.Regional.Equals("headshot",StringComparison.OrdinalIgnoreCase)?EvaluateDamageScale(normalizedDamage??1):1;
   var scale=distanceScale*damageScale;
   var diagnostics=new List<string>{"viewer branch inferred: active shooter POV selects Non Blood; other/free views select Non-Blood 3P (Blueprint bytecode unavailable)","orientation Direction inferred from the linked recorded attack vector; native damage-direction payload unavailable","attachment fixed at the recorded damage point; native bone-relative attachment payload unavailable","distance curve sampled from current render-camera distance on each seek; native activation-time viewer/scale unavailable","source clock uses the exported delivery timestamp; native activation timestamp unavailable","native random state unavailable: deterministic source-bounded particle stream","source texture/unlit-color material translation; GreyTransmittance, dynamic graph inputs, depth fade, refraction and full graph/LUT behavior not reproduced"};
   if(normalizedDamage is null&&impact.Regional.Equals("headshot",StringComparison.OrdinalIgnoreCase))diagnostics.Add("normalized-damage input unavailable: native curve unity endpoint baseline (1), no guessed damage divisor");
-  if(selection is null||timeMs<shot.TimeMs||timeMs-shot.TimeMs>=MaximumLookbackMs)return new(selection,[],impact.PointCm,impact.Normal,direction,distance,distanceScale,damageScale,scale,shot.TimeMs,diagnostics.ToArray());
-  var system=vfx.System(selection.ParticlePath)!;var sourceFrame=SourceFrame(direction,impact.PointCm,scale);var simulation=WorldAcceleration(system,sourceFrame);var particles=new List<HitSprite>();
+  if(selection is null||timeMs<shot.TimeMs||timeMs-shot.TimeMs>=MaximumLookbackMs)return new(selection,[],point,impact.Normal,direction,distance,distanceScale,damageScale,scale,shot.TimeMs,diagnostics.ToArray());
+  var system=vfx.System(selection.ParticlePath)!;var sourceFrame=SourceFrame(direction,point,scale);var simulation=WorldAcceleration(system,sourceFrame);var particles=new List<HitSprite>();
   lock(sampleGate)using(NativeVfx.EnterAudit(false))
   {
    foreach(var p in vfx.Evaluate(simulation,(timeMs-shot.TimeMs)/1000d,shot.EffectId,frame:_=>sourceFrame))
@@ -125,7 +125,7 @@ internal sealed class NativeHitPresentation
   }
   if(system.Emitters.Any(e=>e.Modules.Any(m=>NativeVfx.ModuleType(m)=="ParticleModuleParameterDynamic")))diagnostics.Add("source ParticleModuleParameterDynamic values evaluated and retained; material-graph consumption unsupported");
   if(!ReferenceEquals(simulation,system))diagnostics.Add("source bAlwaysInWorldSpace acceleration tables transformed into the fixed impact birth frame");
-  return new(selection,particles,impact.PointCm,impact.Normal,direction,distance,distanceScale,damageScale,scale,shot.TimeMs,diagnostics.ToArray());
+  return new(selection,particles,point,impact.Normal,direction,distance,distanceScale,damageScale,scale,shot.TimeMs,diagnostics.ToArray());
  }
  // NativeVfx's generic module evaluator assumes emitter-frame acceleration. Preserve the
  // character hit modules' explicit world-space flag without changing the ability evaluator.

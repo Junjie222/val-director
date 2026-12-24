@@ -79,10 +79,29 @@ sealed class MatchMapObjects
    yield return new(Pose(i.ToString(System.Globalization.CultureInfo.InvariantCulture),asset,world),asset);
   }
   // Objects of the map that the replay never mentions stood as the level places them all match long.
-  if(named.Assets!=assets)named=(assets,new HashSet<MapObjectAsset>(Rows.Select(assets.For).OfType<MapObjectAsset>(),ReferenceEqualityComparer.Instance));
-  for(var i=0;i<assets.Placed.Count;i++)if(assets.Placed[i] is var asset&&!named.Used!.Contains(asset))yield return new(Pose("level/"+i.ToString(System.Globalization.CultureInfo.InvariantCulture),asset,RecordedDroppedWeapons.ActorTransform(asset.Location,asset.Rotation,asset.Scale)),asset);
+  if(named is not { } used||used.Item1!=assets)named=used=new(assets,new HashSet<MapObjectAsset>(Rows.Select(assets.For).OfType<MapObjectAsset>(),ReferenceEqualityComparer.Instance));
+  for(var i=0;i<assets.Placed.Count;i++)if(assets.Placed[i] is var asset&&!used.Item2.Contains(asset))yield return new(Pose("level/"+i.ToString(System.Globalization.CultureInfo.InvariantCulture),asset,RecordedDroppedWeapons.ActorTransform(asset.Location,asset.Rotation,asset.Scale)),asset);
  }
- (MapObjectAssets? Assets,HashSet<MapObjectAsset>? Used) named;
+ Tuple<MapObjectAssets,HashSet<MapObjectAsset>>? named;
+ // The first of these objects in the way of a line at a time, nearer than range, with its face turned to the line; null = none.
+ internal (double Distance,Vector3D Normal)? InTheWay(double time,MapObjectAssets assets,Point3D from,Vector3D way,double range)
+ {
+  var best=range;Vector3D? face=null;
+  foreach(var (pose,asset) in At(time,assets))
+  {
+   if(assets.Load(asset) is not { } parts)continue;var back=pose.Transform;if(!back.HasInverse)continue;back.Invert();var start=back.Transform(from);var along=back.Transform(way);
+   foreach(var part in parts)
+   {
+    Point3D Corner(int i){var k=part.Indices[i]*12;return new(part.Vertices[k],part.Vertices[k+1],part.Vertices[k+2]);}
+    for(var i=0;i+2<part.Indices.Length;i+=3)
+    {
+     Point3D a=Corner(i),b=Corner(i+1),c=Corner(i+2);if(!WorldRays.Triangle(start,along,a,b,c,best,out var t))continue;
+     a=pose.Transform.Transform(a);var normal=Vector3D.CrossProduct(pose.Transform.Transform(b)-a,pose.Transform.Transform(c)-a);if(normal.LengthSquared<1e-12)continue;normal.Normalize();best=t;face=Vector3D.DotProduct(normal,way)>0?-normal:normal;
+    }
+   }
+  }
+  return face is { } turned?(best,turned):null;
+ }
  static SceneObjectPose Pose(string id,MapObjectAsset asset,Matrix3D world)=>new(new SceneObject{Id=IdPrefix+id,Kind="prop",Name=asset.ActorName,Asset=asset.Sha256},world);
  // How many objects of each kind have no prepared mesh and no other way to be drawn (an orb is an effect).
  internal IReadOnlyDictionary<MapObjectKind,int> Unprepared(MapObjectAssets assets,Func<MatchMapObject,bool>? drawn=null)=>Rows.Where(o=>assets.For(o) is null&&!o.OfTheMap&&drawn?.Invoke(o)!=true).GroupBy(o=>o.Kind).ToDictionary(g=>g.Key,g=>g.Count());
@@ -108,6 +127,13 @@ sealed class MapObjectAssets
  // What else the map is built without, by kind: "water", "decals", "glows", "particles", "terrain", "unreadable".
  internal IReadOnlyDictionary<string,int> LeftOut {get;private set;}=new Dictionary<string,int>();
  // A map prepared before this layer existed has no "objects" layer: its walls and doors stay missing until it is prepared again.
+ static readonly object gate=new();static (MapPack Map,MapObjectAssets Assets)? shared;
+ // The same meshes for everyone who asks about the open map.
+ internal static MapObjectAssets Shared(MapPack? map)
+ {
+  if(map is null)return None;
+  lock(gate){if(shared is { } known&&ReferenceEquals(known.Map,map))return known.Assets;var made=LoadFor(map);shared=(map,made);return made;}
+ }
  internal static MapObjectAssets LoadFor(MapPack? map)
  {
   if(map is null)return None;
@@ -141,13 +167,16 @@ sealed class MapObjectAssets
  // A mesh that is gone or changed on disk is left out like one that was never prepared.
  internal RecordedPlayers.Part[]? Load(MapObjectAsset asset)
  {
-  if(parts.TryGetValue(asset.Sha256,out var known))return known;
+  lock(parts){if(!parts.TryGetValue(asset.Sha256,out var known))parts[asset.Sha256]=known=Read(asset);return known;}
+ }
+ static RecordedPlayers.Part[]? Read(MapObjectAsset asset)
+ {
   try
   {
    if(new FileInfo(asset.File).Length>64<<20)throw new InvalidDataException("the mesh is too large");
    var glb=GltfScene.Load(asset.File,100,null,null,(asset.Sha256,"The map object mesh changed."));var models=glb.Model.Children.OfType<GeometryModel3D>().ToArray();
-   return parts[asset.Sha256]=[..models.Select(m=>NativePropCatalog.Part((MeshGeometry3D)m.Geometry,m.Material,m.BackMaterial is not null,glb.GpuBlendMaterials.Contains(m.Material),glb.GpuOpaqueAlphaMaterials.Contains(m.Material)))];
+   return [..models.Select(m=>NativePropCatalog.Part((MeshGeometry3D)m.Geometry,m.Material,m.BackMaterial is not null,glb.GpuBlendMaterials.Contains(m.Material),glb.GpuOpaqueAlphaMaterials.Contains(m.Material)))];
   }
-  catch(Exception e)when(LayerRows.Unreadable(e)){return parts[asset.Sha256]=null;}
+  catch(Exception e)when(LayerRows.Unreadable(e)){return null;}
  }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Media.Media3D;
@@ -59,14 +60,14 @@ internal sealed partial class NativeVfx
 
  // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
  // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
- [ThreadStatic] static bool auditContext;readonly Dictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
+ [ThreadStatic] static bool auditContext;readonly ConcurrentDictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
  // audit materials whose only colour candidate is a graph-only alpha gradient (SurfaceFor, audit context), with the reason
- readonly Dictionary<string,string> auditGradient=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,string> auditGradient=new(StringComparer.Ordinal);
  internal string? AuditGradientOnly(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditGradient.TryGetValue(material,out var why)?why:null;}
  // the same masks' luminance profile across V (mean of the first and last texel rows and of the brightest row, 0..255): a ribbon's V runs
  // from one side of the trail to the other, so only a mask that falls off to both V edges is a cross-section (AuditCrossSection)
  internal sealed record RibbonMask(string Mask,double First,double Last,double Peak){internal bool CrossSection=>Peak>0&&First<=.25*Peak&&Last<=.25*Peak;}
- readonly Dictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
+ readonly ConcurrentDictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
  internal RibbonMask? AuditRibbonMask(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditRibbonMasks.TryGetValue(material,out var r)?r:null;}
  // Not drawn on a ribbon (audit context): a graph-only alpha-gradient mask that stays bright across V gives the trail no cross-section
  // (Clove's decay trail: Wraith_hand_energy_mask varies only along U; drawn, the ribbon was a flat opaque band through its LUT).
@@ -432,18 +433,24 @@ internal static partial class NativeVfxScene
  {
   if(NativeVfx.AuditOff||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||!FliesStraight(o.ClassPath,gravity))return null;return LaunchLine(o,speed,PassesWalls(o.ClassPath)?null:WallAhead);
  }
- // The two line missiles go through walls in the game; anything else that flies straight ends at the first solid wall of the map.
- internal static bool PassesWalls(string classPath)=>classPath.EndsWith("/Projectile_Wraith_Q_NearsightMissile",StringComparison.Ordinal)||classPath.EndsWith("/Projectile_Sequoia_Q_FragileMissile",StringComparison.Ordinal);
+ // The two line missiles, Harbor's wall and every class that says so in its name go through walls in the game; anything else that flies
+ // straight ends at the first solid wall of the map.
+ static bool LineMissile(string classPath)=>classPath.EndsWith("/Projectile_Wraith_Q_NearsightMissile",StringComparison.Ordinal)||classPath.EndsWith("/Projectile_Sequoia_Q_FragileMissile",StringComparison.Ordinal);
+ internal static bool PassesWalls(string classPath)=>LineMissile(classPath)||classPath.EndsWith("/Projectile_Mage_Q_Wall",StringComparison.Ordinal)||classPath[(classPath.LastIndexOf('/')+1)..].Contains("ThroughWall",StringComparison.Ordinal);
  // How far that wall is from the recorded launch, by the loaded map; asked once for each flight. Infinite without a wall in range or without a map.
  static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Map,Point3D From,Vector3D Way,double Range),double> wallsAhead=new();
- internal static double WallAhead(Point3D fromUe,Vector3D way,double range)
+ // The first metre leaves the hand: a launch recorded against or just inside a wall does not end there.
+ const double LeavesHandCm=100;
+ // Only the real map of the open match counts, as for bullets (WallImpacts.Map).
+ internal static double WallAhead(Point3D fromUe,Vector3D way,double range)=>WallAhead(WallImpacts.Map,fromUe,way,range);
+ internal static double WallAhead(WorldRays? map,Point3D fromUe,Vector3D way,double range)
  {
-  if(WorldRays.Current is not { } rays||range<=0)return double.PositiveInfinity;if(wallsAhead.Count>4096)wallsAhead.Clear();
-  return wallsAhead.GetOrAdd((rays.Identity,fromUe,way,range),k=>rays.Wall(new(k.From.X,-k.From.Y,k.From.Z),new(k.Way.X,-k.Way.Y,k.Way.Z),k.Range) is { } wall?wall.Distance:double.PositiveInfinity);
+  if(map is not { } rays||range<=LeavesHandCm)return double.PositiveInfinity;if(wallsAhead.Count>4096)wallsAhead.Clear();
+  return wallsAhead.GetOrAdd((rays.Identity,fromUe,way,range),k=>rays.Wall(new Point3D(k.From.X,-k.From.Y,k.From.Z)+new Vector3D(k.Way.X,-k.Way.Y,k.Way.Z)*LeavesHandCm,new(k.Way.X,-k.Way.Y,k.Way.Z),k.Range-LeavesHandCm) is { } wall?wall.Distance+LeavesHandCm:double.PositiveInfinity);
  }
  // A gravity of 0 in the class, or one of the two line missiles whose class leaves the gravity out: 13 recorded flights of them (13.11) keep
  // to the launch line (nine within 2 cm, four within 63 cm) at the class's own speed (2000 and 2250 cm/s).
- internal static bool FliesStraight(string classPath,double gravity)=>gravity==0||double.IsNaN(gravity)&&PassesWalls(classPath);
+ internal static bool FliesStraight(string classPath,double gravity)=>gravity==0||double.IsNaN(gravity)&&LineMissile(classPath);
  internal static Func<double,Matrix3D> LaunchLine(AbilityData.Object o,double speed,Func<Point3D,Vector3D,double,double>? wall=null)
  {
   var start=(Vector3D)Ue(o.LocationCm);var rotation=new Vector3D(o.PitchDeg,o.YawDeg,o.RollDeg);var p=o.PitchDeg*Math.PI/180;var y=o.YawDeg*Math.PI/180;var dir=new Vector3D(Math.Cos(p)*Math.Cos(y),Math.Cos(p)*Math.Sin(y),Math.Sin(p));var life=Math.Max(0,(o.EndMsExclusive-o.StartMs)/1000d);

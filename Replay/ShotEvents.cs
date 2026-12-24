@@ -74,6 +74,15 @@ public sealed class ShotEvents
   var end=UpperBound(shots,timeMs);var start=UpperBound(shots,timeMs-KillImpactDurationMs);var result=new List<Shot>(end-start);
   for(var i=start;i<end;i++){var s=shots[i];if(s.ShooterGuid==excludeShooterGuid)continue;var life=s.Impacts.Any(i=>i.Killed&&i.VictimPlayer>=0)?KillImpactDurationMs:s.Impacts.Count>0?ImpactDurationMs:TracerDurationMs;if(timeMs-s.TimeMs<life)result.Add(s);}return result;
  }
+ // The server judges a hit where the shooter still saw the body. A body that has been moved away since then (a teleport) takes the splash with
+ // it, to the same place on the body, as the game hangs it on the bone. The recorded point stays the end of the tracer.
+ internal const double BodyReachCm=150,JumpCm=300;internal const long RewindMs=400;
+ internal static Point3D OnBody(Impact impact,long timeMs,Func<int,long,Point3D?> rootAt)
+ {
+  if(impact.VictimPlayer<0||rootAt(impact.VictimPlayer,timeMs) is not { } now||(now-impact.PointCm).Length<=BodyReachCm)return impact.PointCm;
+  for(var back=8L;back<=RewindMs;back+=8)if(rootAt(impact.VictimPlayer,timeMs-back) is { } before&&(before-impact.PointCm).Length<=BodyReachCm&&(now-before).Length>JumpCm)return impact.PointCm+(now-before);
+  return impact.PointCm;
+ }
  public static double Phase(Shot shot,long timeMs,long durationMs)
  {if(durationMs<=0)throw new ArgumentOutOfRangeException(nameof(durationMs));var age=timeMs-shot.TimeMs;return age>=0&&age<durationMs?(double)age/durationMs:-1;}
  // A bounded presentation recoil envelope; the original camera angles stay authoritative.

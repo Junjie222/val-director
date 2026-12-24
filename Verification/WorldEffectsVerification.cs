@@ -36,8 +36,16 @@ static class WorldEffectsVerification
  public static IReadOnlyList<string> Run()
  {
   var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
-  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ShotsOnWalls(Require);
+  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ReadByTwoThreads(Require);ShotsOnWalls(Require);HitsAfterATeleport(Require);
   return lines;
+ }
+ // A player is hit at 1010 ms where he stood until his teleport at 1000 ms, 12 m away.
+ static void HitsAfterATeleport(Action<bool,string> require)
+ {
+  Point3D? Root(int player,long time)=>player!=1||time<0?null:time<1000?new(0,0,100):new(1200,0,300);
+  ShotEvents.Impact Hit(double x,double y,double z,int victim=1)=>new(new(x,y,z),new(1,0,0),101,victim,"Spine4","normal",40,false,false,500,0);
+  require(ShotEvents.OnBody(Hit(5,20,160),1010,Root)==new Point3D(1205,20,360),"A hit judged at the place a teleported player just left splashes on his body where he is");
+  require(ShotEvents.OnBody(Hit(5,20,160),900,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(1205,20,360),1010,Root)==new Point3D(1205,20,360)&&ShotEvents.OnBody(Hit(5,20,160),1500,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(5,20,160,-1),1010,Root)==new Point3D(5,20,160)&&ShotEvents.OnBody(Hit(5,20,160),1010,(_,_)=>null)==new Point3D(5,20,160),"Every other hit stays at its recorded point");
  }
  // Reyna's orb has nothing to do with Iso's private files, which no downloaded copy holds.
  static void WithoutIsoFiles(Action<bool,string> require)
@@ -129,6 +137,24 @@ static class WorldEffectsVerification
   finally{Directory.Delete(folder,true);}
   require(MatchGaps.ForIso(["iso_arena","iso_shield","iso_orb"],["iso_orb"]).ToArray() is [{Kind:MatchGaps.Iso,Mark:GapMark.BestGuess,Text:"Iso's arena, shield"},{Mark:GapMark.Missing,Text:"Iso's orb"}]&&!MatchGaps.ForIso([],[]).Any(),"The match's list says what of Iso is shown and what is missing");
  }
+ // The drawing thread and the worker that lists what a match has ask the same set for pictures and meshes at the same time.
+ static void ReadByTwoThreads(Action<bool,string> require)
+ {
+  var folder=Path.Combine(Path.GetTempPath(),"mvm-shared-effects-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try
+  {
+   Prepare(folder);var agent=Path.Combine(folder,"Sequoia");var file=Path.Combine(agent,"native-vfx.json");var set=JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();const int many=1500;
+   for(var i=0;i<many;i++)set["materials"]!["/Game/T/Many"+i]=Paint("Translucent","Color",1,1,i%7);var bytes=JsonSerializer.SerializeToUtf8Bytes(set);File.WriteAllBytes(file,bytes);
+   var vfx=new NativeVfx([new EffectSets.Source(agent,"native-vfx.json",Sha(bytes),"Sequoia",Build)]);const int threads=4;var seen=new NativeVfx.Surface?[threads,many*2];var smokes=0;using var start=new Barrier(threads);var failed=new Exception?[threads];
+   var all=Enumerable.Range(0,threads).Select(n=>new Thread(()=>
+   {
+    try{start.SignalAndWait();for(var i=0;i<many;i++){var name="/Game/T/Many"+i;seen[n,i*2]=vfx.SurfaceFor(name);seen[n,i*2+1]=vfx.SpriteSurfaceFor(name);if(vfx.SmokeLookFor(name) is not null||vfx.ScreenBuff(name) is not null||vfx.Trail(name) is not null)Interlocked.Increment(ref smokes);using(NativeVfx.EnterAudit(true))vfx.SurfaceFor(name);_=vfx.Mesh(Box);}}
+    catch(Exception error){failed[n]=error;}
+   })).ToArray();foreach(var t in all)t.Start();foreach(var t in all)t.Join();
+   require(failed.All(e=>e is null)&&smokes==0&&Enumerable.Range(0,many*2).All(i=>seen[0,i] is { } first&&Enumerable.Range(1,threads-1).All(n=>ReferenceEquals(seen[n,i],first))),"Effects read by several threads at once are read whole, and every thread gets the same picture");
+  }
+  finally{Directory.Delete(folder,true);}
+ }
  const string IsoShield="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Shield";
  // Shots in a made-up room: a crate behind a window on one side, a thing whose name says nothing on the other.
  static MeshGeometry3D Panel(double x){var m=new MeshGeometry3D{Positions=[new(x,-900,-900),new(x,900,-900),new(x,900,900),new(x,-900,900)],TriangleIndices=[0,1,2,0,2,3]};m.Freeze();return m;}
@@ -165,6 +191,8 @@ static class WorldEffectsVerification
    require(looks.Of(shot,room) is [{Projectile:0,Surface:"Wood",At.X:>999.9 and<1000.1,Normal.X:<-.99},{Projectile:1,Surface:"Concrete",At.X:<-999.9 and>-1000.1,Normal.X:>.99}],"Every bullet hits the first wall in its way, past the window; a wall that does not tell is stone, never the splash for the unknown");
    require(looks.Of(body,room).Count==0&&looks.Of(Shot(5000,3,"Classic",[new(1,0,0)]),room).Count==0,"A bullet that hit somebody makes no hole in the wall behind, and a gun without data none at all");
    require(looks.Of(shot,WorldRays.Of("tin",[(Panel(1000),"Metal_M0_MI",true)])) is [{Surface:"Concrete"}],"A surface whose effect cannot be drawn is shown as stone, and another map is looked at anew");
+   (double,Vector3D)? Door(double time,Point3D from,Vector3D way,double range)=>time<6000&&way.X>.5&&range>700?(700d,new Vector3D(-1,0,0)):null;
+   require(looks.Of(Shot(5000,6,"Vandal",[new(1,0,0),new(-1,0,0)]),room,Door) is [{Surface:"Concrete",At.X:>699.9 and<700.1,Mark:null},{At.X:<-999.9}]&&looks.Of(Shot(6000,7,"Vandal",[new(1,0,0)]),room,Door) is [{Surface:"Wood"}],"A door or a wall that breaks stops a bullet as long as it stands");
    IReadOnlyList<NativeVfxScene.Part> At_(long time)=>NativeVfxScene.WallHits(At(time,0,0,0),looks,room,[shot]);var seen=At_(5100);var wood=seen.Where(p=>p.Source.Contains("PS_Wood",StringComparison.Ordinal)).ToArray();var stone=seen.Where(p=>p.Source.Contains("PS_Stone",StringComparison.Ordinal)).ToArray();
    static double Tall(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==2).Max()-p.Vertices.Where((_,i)=>i%12==2).Min();
    require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Tall(chips)>.1&&Math.Abs(Tall(dust)/Tall(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
@@ -176,6 +204,11 @@ static class WorldEffectsVerification
    require(hole[0].Surface is {Width:8} picture&&picture.Bgra[(3*8+3)*4+3]==255&&picture.Bgra[(6*8+6)*4+3]==0&&picture.Bgra[3]==0&&hole[0].Emission==default,"A picture that multiplies the wall darkens it where it is dark and leaves it alone elsewhere");
    require(Holes(14500,shot) is [{Alpha:>.49f and<.51f}]&&Holes(15000,shot).Length==0&&Holes(4999,shot).Length==0,"The mark stays as long as in the game and fades at the end");
    var edge=Holes(5100,Shot(5000,4,"Vandal",[new Vector3D(1000,890,0)/Math.Sqrt(1000*1000+890*890)]));require(edge is [{Indices.Length:>0 and<96} cut]&&cut.Indices.All(i=>Math.Abs(cut.Vertices[i*12+1])<900.01),"A mark ends where its wall ends");
+   ReplayFrame away=At(5100,0,0,0) with{Camera=new(0,0,0,-90,0,0,90)};ShotEvents.Shot[] burst=[shot,Shot(5050,5,"Vandal",[new Vector3D(1000,100,0)/Math.Sqrt(1000*1000+100*100)])];int Marks(ReplayFrame frame,bool all)=>NativeVfxScene.WallHits(frame,holes,room,burst,all).Count(p=>p.Kind=="wall_mark");
+   require(NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,burst) is [{Kind:"wall_mark",Indices.Length:192} both,..]&&both.Vertices.Length==2*25*12&&both.Indices.Max()==49,"Marks with the same picture are drawn as one, before everything see-through");
+   require(Marks(away,false)==0&&Marks(away,true)==1&&NativeVfxScene.WallHits(away,holes,room,burst).Count==NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,burst).Count-1,"A mark behind the camera costs nothing, and a traced picture still has it");
+   MatchRound[] rounds=[new(1,1000,5040),new(2,5045,9000)];require(NativeVfxScene.RoundStart(rounds,5044)==1000&&NativeVfxScene.RoundStart(rounds,5045)==5045&&NativeVfxScene.RoundStart(rounds,500)==0&&NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,burst,false,NativeVfxScene.RoundStart(rounds,5100)) is [{Kind:"wall_mark",Indices.Length:96},..]&&NativeVfxScene.WallHits(At(5100,0,0,0),holes,room,[shot],false,5045).Count==0,"A round begins without the marks of the one before");
+   var ahead=NativeVfxScene.View.Of(new(0,0,0,0,0,0,90));require(NativeVfxScene.MarkSeen(ahead,new(0,-1000,0),3,90)&&!NativeVfxScene.MarkSeen(ahead,new(0,1000,0),3,90)&&NativeVfxScene.MarkSeen(ahead,new(0,2,0),3,90)&&!NativeVfxScene.MarkSeen(ahead,new(0,-30000,0),3,90)&&NativeVfxScene.MarkSeen(ahead,new(0,-30000,0),3,20),"Only marks behind the camera or below half a pixel are left out");
    require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
   }
   finally{Directory.Delete(folder,true);}

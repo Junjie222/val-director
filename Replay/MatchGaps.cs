@@ -45,6 +45,7 @@ static class MatchGaps
    (string Kind,string Name,string One,string Many)[] kinds=[("water","water","water surface","water surfaces"),("decals","wall marks","wall mark or sign","wall marks and signs"),("glows","light sheets","sheet of light, smoke or mist","sheets of light, smoke or mist"),("particles","particle effects","particle effect","particle effects"),("terrain","ground","piece of terrain","pieces of terrain"),("unreadable","unreadable parts","part that could not be read","parts that could not be read")];
    var without=kinds.Where(k=>assets.LeftOut.GetValueOrDefault(k.Kind)>0).ToArray();
    if(without.Length>0)yield return new(Map,"map details ("+string.Join(", ",without.Select(k=>k.Name))+")",missing,"The map is built without "+string.Join(", ",without.Select(k=>Count(assets.LeftOut[k.Kind],k.One,k.Many)))+".");
+   foreach(var row in ForBackdrop(map))yield return row;
   }
   if(!pack.VersionTested)yield return new(Version,"not tested",guess,"This game version was not tested with this app.");
   foreach(var row in ForRecorded(match))yield return row;
@@ -197,6 +198,22 @@ static class MatchGaps
  static IEnumerable<MatchGap> Creatures()
  {
   var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
+ }
+ // Moving scenery far outside a map, such as a storm. The map preparation lists it with its materials, but how a material mixes its noise
+ // pictures is not in the exported files, so it is left out of the map.
+ internal static IEnumerable<MatchGap> ForBackdrop(MapPack map)
+ {
+  if(BackdropPieces(map.Root) is >0 and var left)yield return new(Map,"distant moving scenery",GapMark.Missing,Count(left,"piece")+" far outside the map, such as storm clouds or fog, not shown: how their moving materials are put together is not in the exported files.");
+ }
+ static int BackdropPieces(string? root)
+ {
+  if(root is null)return 0;var file=System.IO.Path.Combine(root,"mapkit-evidence","backdrop","backdrop-evidence.json");
+  try
+  {
+   if(!System.IO.File.Exists(file))return 0;using var read=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(file));
+   return read.RootElement.GetProperty("elements").EnumerateObject().Where(e=>e.Value.GetProperty("kind").GetString()=="vista").Sum(e=>e.Value.GetProperty("placement_count").GetInt32());
+  }
+  catch(Exception e)when(LayerRows.Unreadable(e)){return 0;}
  }
  // Effects the game shows on the screen of the player who has them (a rewind, a boost, being caught), by container and how often they were recorded.
  internal static IEnumerable<MatchGap> ForScreens(IReadOnlyDictionary<string,int> left)
