@@ -240,6 +240,9 @@ def package(args):
          'geometry verification does not pin the current world')
     need(type(geometry.get('leaves')) is int and geometry['leaves'] > 0 and
          geometry['leaves'] == products['world'].get('leaves'), 'geometry leaf count differs from the world evidence')
+    recorded = source / 'scene' / 'far-vistas.json'
+    if geometry.get('far_vistas') and not args.far_vistas and recorded.is_file():
+        args.far_vistas = str(recorded)  # named by the assembler of this very pass
     need(not geometry.get('far_vistas') or args.far_vistas, 'verified far vistas require --far-vistas evidence')
     layers, copied = {}, set()
     stages = [('lighting', 'mapkit-lighting-layers/1', 'mapkit-lighting-verification/1'),

@@ -50,7 +50,7 @@ def fixture(root, translations=(0, 13_000), alpha='MASK', *, duplicate_owner=Fal
     (folder / 'uv.bin').write_bytes(b'')
     save(folder / 'test-world.lightmap-uv.json', {'SceneSha256': digest, 'Meshes': {},
                                                   'Uv': {'File': 'uv.bin', 'Floats': 0, 'Sha256': hashlib.sha256(b'').hexdigest()}})
-    sidecar = folder / 'far-vistas.json'
+    sidecar = root / 'given-far-vistas.json'  # one in the scene folder is found without being named
     declaration = dict(schema='mapkit-far-vistas/1', scene_sha256=digest,
                        far_vistas=[dict(node=1, level=LEVEL, owner='Owner1', component='Mesh', instance=0)])
     save(sidecar, declaration)
@@ -128,6 +128,37 @@ class FarVistaTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'no renderable triangle beyond the ordinary world bound'):
                     self.pack(root, scene, sidecar)
                 self.assertFalse((root / 'pack').exists())
+
+    def test_the_assembler_names_far_scenery_itself_and_leaves_out_what_is_beyond_it(self):
+        from mk_assemble import build_scene
+        from mk_common import logical
+        mesh = 'ShooterGame/Content/Maps/Test/SM_Mountain.uasset'
+        with tempfile.TemporaryDirectory() as temp, patch('mk_verify.run_scenecheck', return_value=None) as checked:
+            root = Path(temp)
+            source = GlbWriter({'version': '2.0'})
+            attributes = {'POSITION': source.floats(array('f', [0, 0, 0, 1000, 0, 0, 0, 0, 1000]), 'VEC3', bounds=True)}
+            source.doc['meshes'].append({'primitives': [{'attributes': attributes, 'indices': source.indices(array('I', [0, 1, 2]))}]})
+            source.doc['nodes'].append({'mesh': 0})
+            source.doc['scenes'][0]['nodes'].append(0)
+            (root / 'mountain.glb').write_bytes(source.encode()[0])
+            rows = [dict(level=LEVEL, owner=owner, component='Mesh', instance_index=0, variant_id='v', include=True, cls='art', mesh=mesh,
+                         materials=[None], rotation=turned, translation=[x, 0, 0], scale=[1, 1, 1])
+                    for owner, x, turned in (('Near', 0, [0, 0, 0, 1]), ('Far', 1_200_000, [0, 0, 0, 1]), ('Beyond', 1_600_000, [0, 0, 0, 1]),
+                                             # the box of this turned piece reaches past 10 km, the piece itself does not
+                                             ('Turned', 0, [0, 0, 0.3826834323650898, 0.9238795325112867]))]
+            rows[3]['translation'] = [-860_000, 0, 0]
+            (root / 'plan').mkdir()
+            save(root / 'plan' / 'placements.json', rows)
+            census = {'Meshes': {mesh: {'Sections': [{'NumTriangles': 1, 'MaterialIndex': 0}], 'LightMapCoordinateIndex': 1}}}
+            index = {'glb': {logical(mesh).lower(): {'path': str(root / 'mountain.glb'), 'sha256': 'f' * 64}}}
+            summary = build_scene(root, 'Test', MAP, 'world', rows, census, {'v': dict(mesh=mesh, materials=[None])}, index, 128, None, 'a', 'b')
+            self.assertEqual(summary['skipped_placements'], {'farther-than-the-app-draws': 1})
+            report = verify(root, MAP)
+            self.assertEqual(report['failed'], [])
+            self.assertEqual([row['owner'] for row in report['far_vistas']], ['Far'])
+            self.assertEqual(checked.call_args_list[0].args[2:], ('--far', '1'))
+            manifest = self.pack(root, Path(summary['glb']), root / 'scene' / 'far-vistas.json')
+            self.assertEqual(manifest['scene']['far_vistas'], report['far_vistas'])
 
 
 if __name__ == '__main__':

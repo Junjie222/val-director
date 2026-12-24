@@ -25,6 +25,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 
+import mk_far
 from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, plain_path, read_json, sha256, write_json
 from mk_engine import library_entries
 from mk_export import index_exports
@@ -697,7 +698,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             sp['lm'] = sp['uv1'] = None
     # ---- nodes
     placements_out, basis_errors, triangles, leaves = [], [], 0, 0
-    baked_meshes = {}
+    baked_meshes, far_rows = {}, []
     bounds_min, bounds_max = [math.inf] * 3, [-math.inf] * 3
     roots = w.doc['scenes'][0]['nodes']
     for p in usable:
@@ -725,6 +726,14 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                 mesh_rows.append(dict(mesh_rows[mi], mesh_index=baked, baked_from_mesh=mi))
             mi = baked_meshes[key]
             node_matrix = translation_only(node_matrix)
+        if product == 'world':
+            where = mk_far.place(w, w.doc['meshes'][mi]['primitives'], node_matrix, len(far_rows))
+            if where == 'beyond':
+                skipped[mk_far.TOO_FAR] += 1
+                skipped_rows.append(dict(owner=p['owner'], component=p['component'], instance=p['instance_index'], reason=mk_far.TOO_FAR))
+                continue
+            if where == 'far':
+                far_rows.append(dict(node=len(w.doc['nodes']), level=p['level'], owner=p['owner'], component=p['component'], instance=p['instance_index']))
         for sp in src.prims:
             mins, maxs = sp['bounds']
             for corner in [(x, y, z) for x in (mins[0], maxs[0]) for y in (mins[1], maxs[1]) for z in (mins[2], maxs[2])]:
@@ -765,6 +774,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     tmp = glb_path.with_suffix('.glb.partial')
     tmp.write_bytes(data)
     os.replace(tmp, glb_path)
+    mk_far.record(scene_dir, glb_path, far_rows)
     scene_sha = sha256(glb_path)
     uv_path = scene_dir / f'{code.lower()}-{product}.lightmap-uv.bin'
     uv_path.write_bytes(lm_floats.tobytes())

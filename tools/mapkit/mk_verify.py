@@ -21,6 +21,7 @@ from mk_common import SCENECHECK, log, map_identity, object_name, plain_path, re
 from mk_glb import Glb, apply, det3, gltf_node_to_ue, png_info, ue_to_gltf_node
 from mk_assemble import (APP_GLB_BYTES, APP_JSON_BYTES, APP_PIXELS, app_pixels, baked_affine_values, mesh_origin,
                          mesh_placement_matrix, placement_matrix, shear_linear, translation_only)
+import mk_far
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from replaykit.make_map_pack import (DEFAULT_SCENE_TRIANGLE_CAP, FAR_VISTA_COORDINATE_LIMIT_CM, MAX_SCENE_TRIANGLE_CAP,
@@ -86,6 +87,7 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
     out = Path(out)
     scene = out / 'scene'
     glb_path = scene / f'{code.lower()}-world.glb'
+    far_vistas = far_vistas or mk_far.recorded(out)
     authorization, authorized_digest = far_vista_authorizations(glb_path, far_vistas) if far_vistas else ([], None)
     results = []
     data = glb_path.read_bytes()
@@ -182,16 +184,13 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
             mesh_world = gltf_node_to_ue(translation_only(native_node))
         worst = max(worst, basis_diff_cm(mesh_world, actual))
         leaves += len(prims)
-        for q in prims:
-            acc = doc['accessors'][q['attributes']['POSITION']]
-            mn, mx = acc['min'], acc['max']
-            for corner in [(x, y, z) for x in (mn[0], mx[0]) for y in (mn[1], mx[1]) for z in (mn[2], mx[2])]:
-                ue = apply(actual, (corner[0] * 100, corner[2] * 100, corner[1] * 100))
-                maximum = max(abs(c) for c in ue)
-                if i in vista_nodes:
-                    vista_positions = max(vista_positions, maximum)
-                else:
-                    positions = max(positions, maximum)
+        maximum = mk_far.corner_reach(doc, prims, n['matrix'])
+        if maximum > WORLD_COORDINATE_LIMIT_CM:  # a turned piece's box reaches farther than the piece
+            maximum = mk_far.exact_reach(g, prims, n['matrix'])
+        if i in vista_nodes:
+            vista_positions = max(vista_positions, maximum)
+        else:
+            positions = max(positions, maximum)
     included = sum(1 for p in placements.values() if p['include'] and p['cls'] == 'art')
     skipped = sum(evidence['summary']['skipped_placements'].values())
     check(results, 'every node maps to an included plan placement with the same variant', missing == 0, missing)
@@ -246,7 +245,7 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
         check(results, 'census matches the earlier map-probe census (art+ground, excl VFX)', all(a == b for a, b in same.values()),
               dict(counts=same, binding_from=binding))
     # the app importer's own rules on the app's glTF library (SceneCheck: SharpGLTF 1.0.6 Strict + GltfScene acceptance rules)
-    scenecheck = run_scenecheck(glb_path, scene)
+    scenecheck = run_scenecheck(glb_path, scene, *(['--far', ','.join(str(i) for i in sorted(vista_nodes))] if vista_nodes else []))
     if scenecheck is not None:
         sc = scenecheck['report']
         check(results, 'SceneCheck (app importer rules, SharpGLTF Strict): no refusal', not sc.get('Refusals'), sc.get('Refusals'))
@@ -254,7 +253,7 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
               sc.get('WorldLeaves') == evidence['summary']['leaves'], dict(scenecheck=sc.get('WorldLeaves'), assembler=evidence['summary']['leaves']))
     sky_check = None
     for sky_path in sorted(scene.glob(f'{code.lower()}-sky*.glb'), key=lambda path: path.stem):  # the dome, then sky-part-001 ...
-        found = run_scenecheck(sky_path, scene)
+        found = run_scenecheck(sky_path, scene, '--sky')
         sky_check = sky_check or found
         if found is not None:
             check(results, f'{sky_path.stem[len(code) + 1:]} GLB: SceneCheck (app importer rules) no refusal', not found['report'].get('Refusals'), found['report'].get('Refusals'))
@@ -272,7 +271,7 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
     return summary
 
 
-def run_scenecheck(glb_path, folder):
+def run_scenecheck(glb_path, folder, *options):
     """Runs SceneCheck.exe (built by SceneCheck/build.ps1) on a GLB into a new report file; None when the tool is not built."""
     import subprocess
     exe = SCENECHECK
@@ -283,7 +282,7 @@ def run_scenecheck(glb_path, folder):
     while (folder / f'scenecheck-{glb_path.stem}-r{n}.json').exists():
         n += 1
     report = folder / f'scenecheck-{glb_path.stem}-r{n}.json'
-    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report)], capture_output=True, text=True, errors='replace', timeout=3600)
+    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report), *options], capture_output=True, text=True, errors='replace', timeout=3600)
     if not report.exists():
         raise SystemExit('SceneCheck wrote no report: ' + (result.stdout + result.stderr)[-1500:])
     info = exe.parent / 'BUILD-INFO.json'
