@@ -28,7 +28,9 @@ map kit's environment variables (see `../agentkit/README.md`) and `MVM_SOUND_EXP
   because a replay does not say who heard it.
 - `catalog.json` tells the app what has no sound: `silent` are effects without any in the game, `lacking` those with one that could not be used.
 - The sounds a player hears for a hit and for a headshot are the ones the game's base character names.
-- Not covered: voices, the announcer, music, spike beeps and the sounds of kills.
+- `"lines"` of the list are recorded voice lines of agents and announcers, by the name of their sound event. They are made in the language that is installed.
+- `"scene": true` looks up the beat and the charge of the planted spike and the sound of a kill in the packages that play them. A skin's own kill sound is found through the data of its kill banner. What names no sound, or several without saying which, is in `left_out` and in `unfound` of the catalog, with the names.
+- Not covered: music.
 
 The finished folder is game-derived data for the PC it was made on.
 
