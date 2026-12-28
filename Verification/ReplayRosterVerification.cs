@@ -100,23 +100,24 @@ static class ReplayRosterVerification
  {
   var checks=new List<string>();
   void Require(bool ok,string name){if(!ok)throw new InvalidOperationException(name);checks.Add(name);}
+  static void Lay(PlayersList list){list.Measure(new Size(228,2000));list.Arrange(new Rect(0,0,228,list.DesiredSize.Height));}
   void Refused(Action action,string name){try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or KeyNotFoundException){checks.Add(name);return;}throw new InvalidOperationException("Accepted: "+name);}
   using(var three=new Sample("AAB",[(0,2),(2,1)]))
   {
-   var match=three.Load();var strip=new PlayersStrip();var seq=new SequencerTimeline();
+   var match=three.Load();var strip=new PlayersList();var seq=new SequencerTimeline();
    Require(match.Players.Count==3&&match.TrackSamples==6&&match.SameTeam(0,1)==true&&match.SameTeam(0,2)==false&&match.RecordingPlayer==-1,"A 2 v 1 match loads with its recorded teams");
    Require(ViewerSide.Ally(match,0,1)&&!ViewerSide.Ally(match,0,2)&&ViewerSide.Ally(match,0,-1)&&ViewerSide.Ally(match,-1,2),"Effects are shown from the viewed player's side; an unknown owner or viewer has the ally look");
    Require(match.Sample(2,0)is{Alive:true}&&!match.IsAlive(2,5000)&&match.IsAlive(0,Duration),"Every player of a small match has their own track and life");
-   TimelineFeed.Show(match,seq,strip,1,true);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));seq.Measure(new Size(900,240));seq.Arrange(new Rect(0,0,900,240));
-   var chips=Enumerable.Range(0,4).Select(i=>strip.ChipRectForChecks(i)).ToArray();
-   Require(chips.Take(3).All(c=>c is{Width:>0})&&chips[3]is null&&strip.Selected==1,"The player strip draws one chip per player");
+   TimelineFeed.Show(match,seq,strip,1,true);Lay(strip);seq.Measure(new Size(900,240));seq.Arrange(new Rect(0,0,900,240));
+   var chips=Enumerable.Range(0,4).Select(i=>strip.RowRectForChecks(i)).ToArray();
+   Require(chips.Take(3).All(c=>c is{Width:>0})&&chips[3]is null&&strip.Selected==1,"The players list draws one row per player");
    var seen=new HashSet<int>();for(var i=0;i<3;i++){strip.Cycle(1);seen.Add(strip.Selected);}Require(seen.SetEquals([0,1,2]),"Next player visits every player of uneven teams once");
    Require(TimelineFeed.Markers(match).Length>=2&&TimelineFeed.Players(match).Select(p=>(p.Kills,p.Deaths)).SequenceEqual([(1,0),(0,1),(1,1)]),"The timeline carries both kills and each player's count");
    Require(match.EquipmentAt(0,10)=="NewRifle"&&GeneralPovWeapon.EquipmentCode("NewRifle")=="AK"&&GeneralPovWeapon.EquipmentCode("SomethingElse")is null,"An unknown rifle keeps its recorded name and is drawn as the default rifle");
    GeneralPovWeapon.RegisterGun("AbilityGun","/Game/Characters/Deadeye/S0/AbilityGun");GeneralPovWeapon.RegisterGun("Vandal","/Game/Equippables/Guns/Sidearms/X/X");
    Require(GeneralPovWeapon.EquipmentCode("AbilityGun")is null&&GeneralPovWeapon.EquipmentCode("Vandal")=="AK","Ability weapons and known guns are never replaced");
   }
-  using(var one=new Sample("?",[])){var match=one.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Cycle(1);Require(match.Players.Count==1&&strip.Selected==0&&!MatchTeams.Known(match.Players[0].Team),"A custom game with one player and no teams loads");}
+  using(var one=new Sample("?",[])){var match=one.Load();var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Cycle(1);Require(match.Players.Count==1&&strip.Selected==0&&!MatchTeams.Known(match.Players[0].Team),"A custom game with one player and no teams loads");}
   using(var nine=new Sample("AAAABBBBB",[(0,4)]))Require(nine.Load().Players.Count==9,"A match one player left loads as 4 v 5");
   foreach(var teams in new[]{"?","AB","AAB","AAAABBBBB","AAAAABBBBB"})using(var sample=new Sample(teams,[]))
   {
@@ -132,9 +133,9 @@ static class ReplayRosterVerification
   {
    Refused(()=>mixed.Load(),"Half-known teams without evidence are refused");mixed.Evidence("unavailable",[1]);Refused(()=>mixed.Load(),"Known teams next to an unavailable team source are refused");
    mixed.Evidence("inferred",[]);Refused(()=>mixed.Load(),"A player without a team who is not listed is refused");mixed.Evidence("inferred",[0]);Refused(()=>mixed.Load(),"A listed player who is not the unknown one is refused");
-   mixed.Evidence("inferred",[1]);var match=mixed.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));
-   double Left(int i)=>strip.ChipRectForChecks(i)!.Value.X;
-   Require(match.SameTeam(0,1)is null&&match.SameTeam(0,2)==false&&Left(0)<Left(2)&&Left(2)<Left(1)&&strip.DividersForChecks==2,"One player without a team stands apart, after both teams");
+   mixed.Evidence("inferred",[1]);var match=mixed.Load();var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);Lay(strip);
+   double Top(int i)=>strip.RowRectForChecks(i)!.Value.Y;
+   Require(match.SameTeam(0,1)is null&&match.SameTeam(0,2)==false&&Top(0)<Top(2)&&Top(2)<Top(1)&&strip.DividersForChecks==2,"One player without a team stands apart, after both teams");
    Require(TimelineInk.TeamNote(TimelineFeed.Players(match)[1])=="Team unknown"&&TimelineFeed.Players(match)[1].ColorArgb==TimelineInk.NoTeam,"A player without a team is grey and never shown as A or B");
   }
   Require(MatchTeams.LooksAllied(null)&&MatchTeams.LooksAllied(true)&&!MatchTeams.LooksAllied(false),"An unknown relation is drawn like the viewer's own team, known relations keep their look");
@@ -148,9 +149,8 @@ static class ReplayRosterVerification
    Require(TimelineFeed.RoundText(match,14999)=="Round 3 of 4 · Blue attacks"&&TimelineFeed.RoundText(match,19999)=="Round 4 of 4 · Blue attacks","No score is shown after a round whose winner is unknown");
    var rounds=TimelineFeed.Rounds(match);
    Require(rounds.Select(r=>r.WinnerArgb).SequenceEqual([TimelineInk.TeamB,TimelineInk.TeamA,0u,TimelineInk.TeamA])&&rounds.Select(r=>r.Score).SequenceEqual(["0–1","1–1","",""])&&rounds[0].Facts.SequenceEqual(["Red attacks","Blue won · defuse","Score Red 0–1 Blue"])&&rounds[2].Facts.SequenceEqual(["Blue attacks","Winner unknown"]),"The round bars carry the winner's colour, the score and the reason");
-   var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.SetTeams(("Red","attacks"),("Blue","defends"));strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));var shown=strip.CaptionsForChecks();
-   Require(shown.Count==2&&shown[0] is{Team:'A',Name:"Red",Side:"attacks"}&&shown[0].Rect.Right<=strip.ChipRectForChecks(0)!.Value.X&&shown[1] is{Team:'B',Side:"defends"}&&shown[1].Rect.X>=strip.ChipRectForChecks(2)!.Value.Right,"Each team's chips stand next to its name and side");
-   strip.Measure(new Size(300,60));strip.Arrange(new Rect(0,0,300,60));Require(strip.CaptionsForChecks().Count==0,"The names give way when the strip is narrow");
+   var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.SetTeams(("Red","attacks"),("Blue","defends"));Lay(strip);var shown=strip.CaptionsForChecks();
+   Require(shown.Count==2&&shown[0] is{Team:'A',Name:"Red",Side:"attacks"}&&shown[0].Rect.Bottom<=strip.RowRectForChecks(0)!.Value.Y&&shown[1] is{Team:'B',Side:"defends"}&&shown[1].Rect.Y>=strip.RowRectForChecks(1)!.Value.Bottom&&shown[1].Rect.Bottom<=strip.RowRectForChecks(2)!.Value.Y,"Each team's rows stand under its name and side");
    Require(TimelineInk.TeamNote(TimelineFeed.Players(match)[0])=="Team Red: recorded","The hover note names a recorded team");
    named.Match["rounds"]![1]!["score"]!["A"]=2;Refused(()=>named.Load(),"A score that does not follow from the winners is refused");
   }
@@ -161,7 +161,7 @@ static class ReplayRosterVerification
   }
   using(var unknown=new Sample("???",[]).Evidence("unavailable",reason:"No round start shows two separate groups of players."))
   {
-   var match=unknown.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));
+   var match=unknown.Load();var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);Lay(strip);
    Require(TimelineFeed.RoundText(match,100)=="Round 1 of 1 · Teams unknown"&&match.ScoreAt(19000)is null&&strip.DividersForChecks==0&&TimelineFeed.Rounds(match)[0] is{WinnerArgb:0,Score:""}&&TimelineFeed.Rounds(match)[0].Facts.Contains(match.TeamsUnknownReason),"Unknown teams show no side, score or split, and give the reason");
    unknown.SetRounds(Round(null,"A","inferred","elimination",(1,0)));Refused(()=>unknown.Load(),"A winner without teams is refused");
   }
@@ -177,7 +177,7 @@ static class ReplayRosterVerification
    Require(match.Kills.Count==1&&match.Events.Count==3&&match.Deaths.Select(k=>(k.TimeMs,k.Killer,k.Victim)).SequenceEqual([(5000L,0,2),(8000L,-1,1)]),"A death without a known killer is told after the kills and changes none of them");
    Require(match.LeftOut is{Kills:1,Shots:3,Hits:1,Deaths:0,Ultimates:0,Plants:0,Defuses:0}&&match.LeftOut.Agents.SequenceEqual(["Wushu"]),"What the preparation left out is read with its counts");
    Require(TimelineFeed.Players(match).Select(p=>(p.Kills,p.Deaths)).SequenceEqual([(1,0),(0,1),(0,1)]),"It counts as a death of its player and as nobody's kill");
-   var seq=new SequencerTimeline{AllKillsVisible=true};TimelineFeed.Show(match,seq,new PlayersStrip(),1);var shown=seq.SelectedEventsForChecks;
+   var seq=new SequencerTimeline{AllKillsVisible=true};TimelineFeed.Show(match,seq,new PlayersList(),1);var shown=seq.SelectedEventsForChecks;
    Require(shown.Count==1&&shown[0].TimeMs==8000&&shown[0].Killer==-1&&shown[0].Label=="Death: unknown"&&seq.MatchEventMarksForChecks==2,"The timeline marks it and names no killer");
    Require(MatchMoments.EventTimes(match).SequenceEqual([5000L,8000])&&MatchMoments.Find(match).All(m=>m.Player>=0)&&AgentKitStates.OwnerEndMs(match,1,1000,9000)==8000,"Next event stops at it, no highlight belongs to nobody, and its player's effects end with it");
    fall.Fall(1,9000,false);match=fall.Load();Require(match.Deaths.Count==2&&match.LeftOut.Deaths==1,"A second death of a dead player is not shown twice, only counted");

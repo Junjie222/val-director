@@ -37,7 +37,7 @@ static partial class StudioCapture
    {
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
-    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.Properties.Collapsed=true;await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.Properties.Collapsed=false;
+    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.Properties.Collapsed=true;await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.Properties.Collapsed=false;w.PlayersPart.Folded=true;await Shot("players-minimized");w.PlayersPart.Folded=false;w.PlayerRows.Fold('B',true);await Shot("team-minimized");w.PlayerRows.Fold('B',false);
    }
    IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var deeper in Find<T>(c))yield return deeper;}}
    if(mode=="open")
@@ -181,7 +181,7 @@ static partial class StudioCapture
   {
    var alive=match.AliveIntervals(player.Index).Where(a=>a.End-a.Start>2000).OrderBy(a=>Math.Abs((a.Start+a.End)/2-at)).FirstOrDefault();if(alive.End==0){report.Add(new{Kind="roster",player.Index,player.AgentCodename,Seen=false});continue;}
    w.SelectTab(1);w.SelectPlayer(player.Index);w.SeekTo((alive.Start+alive.End)/2);await shot($"player-{player.Index}");
-   report.Add(new{Kind="roster",player.Index,player.AgentCodename,player.Team,Seen=true,w.TimeMs,Equipment=match.EquipmentAt(player.Index,w.TimeMs),Strip=w.Strip.ChipRectForChecks(player.Index) is not null,Frame=w.Current is not null,Memory=MemoryMb()});
+   report.Add(new{Kind="roster",player.Index,player.AgentCodename,player.Team,Seen=true,w.TimeMs,Equipment=match.EquipmentAt(player.Index,w.TimeMs),Strip=w.PlayerRows.RowRectForChecks(player.Index) is not null,Frame=w.Current is not null,Memory=MemoryMb()});
   }
   var kill=match.Kills.OrderBy(k=>Math.Abs(k.TimeMs-at)).FirstOrDefault();if(kill is null)return;
   w.SelectTab(1);w.SelectPlayer(kill.Victim);w.SeekTo(kill.TimeMs-1500);w.SetPlayerView(PlayerView.Follow);await shot("follow-victim");w.SelectPlayer(kill.Killer);w.SeekTo(kill.TimeMs-300);await shot("follow-killer");

@@ -102,21 +102,21 @@ static class PlayerToggleVerification
    foreach(var actor in drops.All){if(actor.Spawn is null)continue;var t=Math.Min(actor.CoverageEndMs,actor.SpawnMs+500);if(!actor.AliveAt(t))continue;known++;if(drops.DroppedByAt(actor,t) is int g&&guids.Contains(g))owned++;}
    stats["DroppedActorsSampled"]=known;stats["DroppedActorsWithRecordedOwner"]=owned;Check(owned>0,"dropped weapons resolve to the player who dropped them");
   }
-  // player strip menu and dimming
-  var players=TimelineFeed.Players(match);var strip=new PlayersStrip();strip.SetPlayers(players,0);strip.Measure(new Size(1600,PlayersStrip.StripHeight));strip.Arrange(new Rect(0,0,1600,PlayersStrip.StripHeight));strip.UpdateLayout();
+  // players list: menu and dimming
+  var players=TimelineFeed.Players(match);var strip=new PlayersList();strip.SetPlayers(players,0);const int width=228;strip.Measure(new Size(width,2000));var tall=(int)Math.Ceiling(strip.DesiredSize.Height);strip.Arrange(new Rect(0,0,width,tall));strip.UpdateLayout();
   var requests=new List<(int,PlayerVisibility.Command)>();strip.VisibilityRequested+=(i,c)=>requests.Add((i,c));
   string[] Headers(ContextMenu m)=>[..m.Items.OfType<MenuItem>().Select(i=>(string)i.Header)];
   var menu=strip.OpenMenuForChecks(2)!;var items=menu.Items.OfType<MenuItem>().ToArray();
   Check(Headers(menu) is ["Show only this player","Hide this player","Show all players"]&&menu.Items.OfType<Separator>().Count()==1,"right-click menu offers Show only / Hide / Show all");
   Check(items[0].IsEnabled&&items[1].IsEnabled&&!items[2].IsEnabled,"Show all players is disabled while everyone is visible");
   items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Check(requests.SequenceEqual([(2,PlayerVisibility.Command.Hide),(2,PlayerVisibility.Command.ShowOnly)]),"menu items raise the chosen command for that card");
-  byte[] Pixels(){strip.InvalidateVisual();strip.UpdateLayout();var bmp=new RenderTargetBitmap(1600,(int)PlayersStrip.StripHeight,96,96,PixelFormats.Pbgra32);bmp.Render(strip);var px=new byte[1600*(int)PlayersStrip.StripHeight*4];bmp.CopyPixels(px,1600*4,0);return px;}
-  double Mean(byte[] px,Rect r){double sum=0;var n=0;for(var y=(int)r.Top+2;y<(int)r.Bottom-2;y++)for(var x=(int)r.Left+6;x<(int)r.Right-2;x++){var i=(y*1600+x)*4;sum+=px[i]+px[i+1]+px[i+2];n++;}return sum/Math.Max(1,n);}
-  var shown=Pixels();strip.SetHidden([2]);var dimmed=Pixels();var chip2=strip.ChipRectForChecks(2)!.Value;var chip3=strip.ChipRectForChecks(3)!.Value;
+  byte[] Pixels(){strip.InvalidateVisual();strip.UpdateLayout();var bmp=new RenderTargetBitmap(width,tall,96,96,PixelFormats.Pbgra32);bmp.Render(strip);var px=new byte[width*tall*4];bmp.CopyPixels(px,width*4,0);return px;}
+  double Mean(byte[] px,Rect r){double sum=0;var n=0;for(var y=(int)r.Top+2;y<(int)r.Bottom-2;y++)for(var x=(int)r.Left+6;x<(int)r.Right-PlayersList.EyeWidth;x++){var i=(y*width+x)*4;sum+=px[i]+px[i+1]+px[i+2];n++;}return sum/Math.Max(1,n);}
+  var shown=Pixels();strip.SetHidden([2]);var dimmed=Pixels();var chip2=strip.RowRectForChecks(2)!.Value;var chip3=strip.RowRectForChecks(3)!.Value;
   stats["ChipBrightnessVisible"]=Mean(shown,chip2);stats["ChipBrightnessHidden"]=Mean(dimmed,chip2);
   Check(Mean(dimmed,chip2)<Mean(shown,chip2)*.85&&Math.Abs(Mean(dimmed,chip3)-Mean(shown,chip3))<.01,"a hidden player's card is dimmed and the others are unchanged");
   menu=strip.OpenMenuForChecks(2)!;Check(Headers(menu) is ["Show only this player","Show this player","Show all players"]&&menu.Items.OfType<MenuItem>().Last().IsEnabled,"a hidden card offers Show this player and Show all players");
-  strip.SetHidden(null);Check(Pixels().SequenceEqual(shown),"showing everyone restores the strip pixels");
+  strip.SetHidden(null);Check(Pixels().SequenceEqual(shown),"showing everyone restores the list pixels");
   File.WriteAllText(output,JsonSerializer.Serialize(new{Passed=true,Checks=passed,Stats=stats},new JsonSerializerOptions{WriteIndented=true}));
  }
 }

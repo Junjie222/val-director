@@ -166,7 +166,7 @@ static class ThumbnailStillVerification
    Check(ordinary.Bgra.SequenceEqual(all.Plate),"raster: plate.png is byte-for-byte the ordinary PNG still of the same frame");
    File.WriteAllBytes(Path.Combine(root,"raster-all-plate.png"),File.ReadAllBytes(Path.Combine(all.Folder,ThumbnailStill.PlateFile)));SaveMask(all.Matte16,W,H,Path.Combine(root,"raster-all-matte.png"));SaveOverChecker(all.Cut,W,H,Path.Combine(root,"raster-all-cutout-on-checker.png"));
    // ---- Show only this player: the cut-out isolates them
-   var menu=w.Strip.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
+   var menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    Check(w.HiddenPlayersForChecks.Count==match.Players.Count-1,"Show only this player leaves one visible player");
    var oneFolder=await w.RenderThumbnailAsync();var one=Read(oneFolder);var subjectJson=one.Manifest.GetProperty("Subject");
    Check(subjectJson.ValueKind==JsonValueKind.Object&&subjectJson.GetProperty("Player").GetInt32()==subject&&subjectJson.GetProperty("Label").GetString()==match.Players[subject].Label&&Path.GetFileName(one.Folder).Contains(TimelineInk.Agent(match.Players[subject].Label),StringComparison.Ordinal),"the only visible player is the thumbnail's subject, named in thumbnail.json and the folder");
@@ -209,7 +209,7 @@ static class ThumbnailStillVerification
    File.WriteAllBytes(Path.Combine(root,"traced-subject-plate.png"),File.ReadAllBytes(Path.Combine(traced.Folder,ThumbnailStill.PlateFile)));SaveMask(traced.Matte16,W,H,Path.Combine(root,"traced-subject-matte.png"));SaveOverChecker(traced.Cut,W,H,Path.Combine(root,"traced-subject-cutout-on-checker.png"));
    RenderSettings.Quality=0;RenderSettings.CustomSampleBudget=null;RenderSettings.RestoreComposition(composition);
    // ---- a first-person frame: the gun is not a player, so it never enters the matte
-   menu=w.Strip.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
+   menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    var pov=match.Players.Select(q=>q.Index).First(i=>match.Sample(i,time) is {Alive:true});w.SelectPlayer(pov);w.SelectTab(1);w.SeekTo(time);await Settle();
    var povFolder=await w.RenderThumbnailAsync();var povThumb=Read(povFolder);var povFrame=w.Current!;
    var fp=(await w.Gpu.CapturePassesAsync(povFrame,W,H,new RenderPassSettings().With(RenderLayer.FirstPerson,RenderPass.Matte,true),CancellationToken.None,true,null,none)).Layers[RenderLayer.FirstPerson].Matte!;

@@ -28,6 +28,11 @@ static class Props
  {
   var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified,toggle,key);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
  }
+ // A category that is always open: its few settings are the ones used on every shot, so there is nothing to unfold.
+ internal static StackPanel OpenSection(Panel parent,string title,string name,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null)
+ {
+  var body=new StackPanel();var header=new SectionHeader(title,name,summary,reset,modified);var e=new OpenCategory{Header=header,Content=body,Name=name,Style=Application.Current?.TryFindResource("OpenCategory") as Style};header.Attach(e);parent.Children.Add(e);return body;
+ }
  // Every section header under `root` re-reads its readout and reset state.
  internal static void RefreshHeaders(DependencyObject root){foreach(var h in Logical(root).OfType<Expander>().Select(e=>e.Header).OfType<SectionHeader>())h.Update();}
  internal static IEnumerable<DependencyObject> Logical(DependencyObject root){yield return root;foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())foreach(var nested in Logical(child))yield return nested;}
@@ -137,6 +142,22 @@ sealed class ButtonStrip:Panel
 // Section header: title, a muted one-line readout while collapsed, a reset while the section differs from its defaults, its on/off switch
 // and, in the same line as every row's diamond, the switch's key.
 // ToString() is the title, so code that reads Expander.Header as text keeps working.
+sealed class OpenCategory : Expander
+{
+ static OpenCategory()=>IsExpandedProperty.OverrideMetadata(typeof(OpenCategory),new FrameworkPropertyMetadata(true,FrameworkPropertyMetadataOptions.None,null,(d,v)=>true));
+}
+// The first line of a page: a colour bar, what is selected and one line about it.
+sealed class SelectionTitle : Border
+{
+ readonly TextBlock title=new(){FontSize=13,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},line=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};readonly Border bar=new(){Width=4,CornerRadius=new(1.5),Margin=new(0,1,9,1)};
+ internal string Title=>title.Text;internal string Line=>line.Text;
+ internal SelectionTitle(string name)
+ {
+  Name=name;Padding=new(12,9,12,9);BorderBrush=TimelineInk.B(0xFF111111);BorderThickness=new(0,0,0,1);title.Foreground=TimelineInk.B(0xFFE6E6E6);line.Foreground=Props.Muted;
+  var dock=new DockPanel();DockPanel.SetDock(bar,Dock.Left);dock.Children.Add(bar);dock.Children.Add(new StackPanel{Children={title,line}});Child=dock;
+ }
+ internal void Show(string text,string detail,uint argb){if(title.Text!=text)title.Text=text;if(line.Text!=detail)line.Text=detail;bar.Background=TimelineInk.B(argb);}
+}
 sealed class SectionHeader : Grid
 {
  readonly Func<string>? summary;readonly Func<bool>? modified;readonly TextBlock readout;readonly Button? reset;Expander? owner;
@@ -159,7 +180,7 @@ sealed class SectionHeader : Grid
  internal void Attach(Expander e){owner=e;e.Expanded+=(s,a)=>{if(a.OriginalSource==e)Update();};e.Collapsed+=(s,a)=>{if(a.OriginalSource==e)Update();};Update();}
  internal void Update()
  {
-  var collapsed=owner is {IsExpanded:false};var text=collapsed&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;readout.Visibility=text.Length>0?Visibility.Visible:Visibility.Collapsed;
+  var collapsed=owner is {IsExpanded:false} or OpenCategory;var text=collapsed&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;readout.Visibility=text.Length>0?Visibility.Visible:Visibility.Collapsed;
   if(reset is not null)reset.Visibility=modified?.Invoke()==true?Visibility.Visible:Visibility.Collapsed;
  }
  public override string ToString()=>Title;

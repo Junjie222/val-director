@@ -157,12 +157,12 @@ static class CapturedActorPovVerification
    window.ChooseSkin(equipped.Weapon,null);
    if(window.Current?.AuthoredCosmeticKey!=equipped.Skin)throw new InvalidDataException("Restoring the recorded skin missed the selected actor.");
   }
-  var actorChip=window.Strip.Selected;
-  window.Strip.Cycle(1);
-  if(window.Strip.Selected!=actorChip&&window.Current?.ActorView?.Id==actorId)
+  var actorChip=window.PlayerRows.Selected;
+  window.PlayerRows.Cycle(1);
+  if(window.PlayerRows.Selected!=actorChip&&window.Current?.ActorView?.Id==actorId)
    throw new InvalidDataException("Changing the selected player left the previous actor in view.");
-  window.Strip.Cycle(-1);
-  if(window.Strip.Selected!=actorChip||window.Current?.ActorView?.Id!=actorId||window.Gpu.ViewmodelContent is null)
+  window.PlayerRows.Cycle(-1);
+  if(window.PlayerRows.Selected!=actorChip||window.Current?.ActorView?.Id!=actorId||window.Gpu.ViewmodelContent is null)
    throw new InvalidDataException("Reselecting the runner did not restore its viewmodel.");
   window.Close();
  }

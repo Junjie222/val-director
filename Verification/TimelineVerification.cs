@@ -7,7 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --verify-timeline <new-dir> [players-kills-folder]: renders SequencerTimeline + PlayersStrip headless at 1600 px (and 1100 px) with the
+// --verify-timeline <new-dir> [players-kills-folder]: renders SequencerTimeline + PlayersList headless at 1600 px (and 1100 px) with the
 // real research marker data (timeline_markers.json, kills.csv, rounds.csv, alive_intervals.csv; read only here, the app feeds MatchData).
 // The four files ship beside the exe in timeline-fixture\ (csproj Content link to research\players-kills) and are SHA-256 pinned.
 // It also drives both controls with synthesized WPF routed mouse events. No window is shown and the real mouse is never captured: the
@@ -279,37 +279,40 @@ static class TimelineVerification
    bare.SetRange(0,50,true);Wheel(bare,new Point(800,20),120);Pixels(bare,1600);bare.Fit(10,20);Down(bare,MouseButton.Left,new Point(800,40),2);Up(bare,MouseButton.Left,new Point(800,40));
    var thin=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true,PointerForChecks=()=>cursor};thin.SetRange(0,1016006,true);thin.SetMatch(f.Rounds,f.Players,f.Markers,rec);thin.SetCoverage(f.Coverage,"POV · Gekko #1510");
    thin.SetTracks([],keys,"Shot camera",1,(460000,466000));thin.SetCoverage(f.Coverage,"POV · Gekko #1510");Pixels(thin,120);Wheel(thin,new Point(60,40),120);Pixels(thin,60);
-   var tinyStrip=new PlayersStrip();tinyStrip.SetPlayers(f.Players,rec);Pixels(tinyStrip,200);
+   var tinyStrip=new PlayersList();tinyStrip.SetPlayers(f.Players,rec);Pixels(tinyStrip,200);
   }
   catch(Exception error){threw=error.GetType().Name+": "+error.Message;}
   Check(threw.Length==0,"No exception before SetRange, with a range under 100 ms, or narrower than the 168 px header (wheel, fit, double-click, render)",threw);
   var narrow=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};narrow.SetRange(0,1016006,true);narrow.SetMatch(f.Rounds,f.Players,f.Markers,rec);narrow.SetCoverage(f.Coverage,"POV · Gekko #1510");narrow.SetKeys(keys,"Shot camera",-1);narrow.Playhead=462000;
   Render(narrow,1100,"timeline-match-expanded-1100.png","Minimum window width (1100 px)");
-  // ---- players strip
-  var strip=new PlayersStrip{PointerForChecks=()=>cursor};var picked=new List<int>();strip.PlayerSelected+=i=>picked.Add(i);strip.SetPlayers(f.Players,rec);Lay(strip,1600);
-  Check(Math.Abs(strip.DesiredSize.Height-PlayersStrip.StripHeight)<.01,"PlayersStrip measures to its strip height");
-  var rects=Enumerable.Range(0,10).Select(i=>(i,r:strip.ChipRectForChecks(i)!.Value)).ToList();var aRight=rects.Where(c=>f.Players[c.i].Team=='A').Max(c=>c.r.Right);var bLeft=rects.Where(c=>f.Players[c.i].Team=='B').Min(c=>c.r.Left);
-  Check(aRight<bLeft&&rects.All(c=>c.r.Width>=PlayersStrip.MinChip),"Team A chips sit left of team B chips",$"A right {aRight:0.#}, B left {bLeft:0.#}, chip {rects[0].r.Width:0.#} px");
-  Render(strip,1600,"strip-1600-recording-selected.png","Players strip, recording player #1510 selected (POV badge)");var sp0=Pixels(strip,1600);
-  var reynaRect=strip.ChipRectForChecks(reyna)!.Value;Move(strip,new Point(reynaRect.X+40,reynaRect.Y+12));var tipText=strip.HoverText??"";
-  Check(tipText.Contains("Reyna · B · #760")&&tipText.Contains("K/D 13/6")&&tipText.Contains("inferred"),"Chip hover text: label, K/D, inferred note",tipText.Replace("\n"," / "));
-  Check(tipText.Contains("Reyna: display name inferred from agent codename Vampire")&&tipText.Contains("Team B: inferred, not recorded")&&tipText.Contains("Person names are not decoded"),"Chip hover says the display name comes from the codename and the team is inferred",tipText.Replace("\n"," / "));
-  var irisRect=strip.ChipRectForChecks(iris)!.Value;Move(strip,new Point(irisRect.X+30,irisRect.Y+12));var irisTip=strip.HoverText??"";
-  Check(irisTip.Contains("Iris · B · #1646")&&irisTip.Contains("Iris: recorded agent codename; display name unknown offline")&&!irisTip.Contains("display name inferred"),"Iris's chip hover: recorded codename, display name unknown",irisTip.Replace("\n"," / "));
-  var recRect=strip.ChipRectForChecks(rec)!.Value;Move(strip,new Point(recRect.X+30,recRect.Y+12));Check((strip.HoverText??"").Contains("recording player (POV)"),"Recording player's chip says POV",strip.HoverText?.Replace("\n"," / ")??"");
-  Click(strip,new Point(reynaRect.X+40,reynaRect.Y+12));var sp1=Pixels(strip,1600);
-  Check(picked.SequenceEqual([reyna])&&strip.Selected==reyna&&At(sp0,1600,reynaRect.X+reynaRect.Width/2,reynaRect.Bottom-3)!=At(sp1,1600,reynaRect.X+reynaRect.Width/2,reynaRect.Bottom-3),"Click on a chip raises PlayerSelected(index) and highlights it",string.Join(",",picked));
-  Render(strip,1600,"strip-1600-reyna760-selected.png","Reyna #760 selected");
-  picked.Clear();var (prev,next)=strip.ArrowRectsForChecks();strip.SetPlayers(f.Players,order[^1]);Click(strip,new Point(next.X+next.Width/2,next.Y+next.Height/2));Click(strip,new Point(next.X+next.Width/2,next.Y+next.Height/2));
-  Check(picked.SequenceEqual([order[0],order[1]]),"▶ cycles in team order and wraps from the last team B chip to the first team A chip",string.Join(",",picked));
-  picked.Clear();strip.SetPlayers(f.Players,order[0]);Click(strip,new Point(prev.X+prev.Width/2,prev.Y+prev.Height/2));Check(picked.SequenceEqual([order[^1]]),"◀ wraps from the first team A chip to the last team B chip",string.Join(",",picked));
-  picked.Clear();Down(strip,MouseButton.Left,new Point(reynaRect.X+40,reynaRect.Y+12));Up(strip,MouseButton.Left,new Point(prev.X+4,prev.Y+4));Check(picked.Count==0,"Press on a chip and release elsewhere selects nothing");
-  picked.Clear();var hm=Down(strip,MouseButton.Middle,new Point(reynaRect.X+40,reynaRect.Y+12));Up(strip,MouseButton.Middle,new Point(reynaRect.X+40,reynaRect.Y+12));Check(picked.Count==0&&!hm,"Middle click on the strip does nothing and stays unhandled");
-  strip.SetPlayers(f.Players,rec);Render(strip,1100,"strip-1100.png","Players strip at 1100 px");var nr=Enumerable.Range(0,10).Select(i=>strip.ChipRectForChecks(i)!.Value).ToList();var ar=strip.ArrowRectsForChecks();
-  Check(nr.All(r=>r.Left>=ar.Prev.Right&&r.Right<=ar.Next.Left)&&nr.Zip(nr.Skip(1)).All(z=>z.First.Right<=z.Second.Left||z.Second.Right<=z.First.Left),"At 1100 px the chips shrink without overlapping each other or the arrows",$"chip {nr[0].Width:0.#} px");
-  // composite as it sits in the timeline panel
-  var composite=new StackPanel{Background=TimelineInk.B(0xFF1C1C1C)};var seq2=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};seq2.SetRange(0,1016006,false);seq2.Fit(427238,547537);seq2.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq2.SetCoverage(f.Coverage,"POV · Gekko #1510");seq2.SetKeys(keys,"Shot camera",1);seq2.Playhead=462000;
-  var strip2=new PlayersStrip();strip2.SetPlayers(f.Players,rec);composite.Children.Add(strip2);composite.Children.Add(seq2);Render(composite,1600,"composite-strip-timeline-round4.png","Strip above the timeline, round 4, expanded");
+  // ---- players list
+  const int listWidth=228;var strip=new PlayersList{PointerForChecks=()=>cursor};var picked=new List<int>();strip.PlayerSelected+=i=>picked.Add(i);strip.SetPlayers(f.Players,rec);strip.SetTeams(("Team A","attacks"),("Team B","defends"));Lay(strip,listWidth);
+  var rects=Enumerable.Range(0,10).Select(i=>(i,r:strip.RowRectForChecks(i)!.Value)).ToList();var aEnd=rects.Where(c=>f.Players[c.i].Team=='A').Max(c=>c.r.Bottom);var bStart=rects.Where(c=>f.Players[c.i].Team=='B').Min(c=>c.r.Top);
+  var inOrder=rects.OrderBy(c=>c.r.Top).ToList();
+  Check(aEnd<bStart&&strip.DesiredSize.Height>=inOrder[^1].r.Bottom&&inOrder.Zip(inOrder.Skip(1)).All(z=>z.First.r.Bottom<=z.Second.r.Top)&&rects.All(c=>c.r.Width==listWidth&&c.r.Height==PlayersList.RowHeight),"Team A's rows stand above team B's, full width and without overlap",$"A ends {aEnd:0.#}, B starts {bStart:0.#}, list {strip.DesiredSize.Height:0.#} px");
+  Render(strip,listWidth,"players-recording-selected.png","Players list, recording player #1510 selected (POV badge)");var sp0=Pixels(strip,listWidth);
+  var reynaRect=strip.RowRectForChecks(reyna)!.Value;Move(strip,new Point(reynaRect.X+40,reynaRect.Y+12));var tipText=strip.HoverText??"";
+  Check(tipText.Contains("Reyna · B · #760")&&tipText.Contains("K/D 13/6")&&tipText.Contains("inferred"),"Row hover text: label, K/D, inferred note",tipText.Replace("\n"," / "));
+  Check(tipText.Contains("Reyna: display name inferred from agent codename Vampire")&&tipText.Contains("Team B: inferred, not recorded")&&tipText.Contains("Person names are not decoded"),"Row hover says the display name comes from the codename and the team is inferred",tipText.Replace("\n"," / "));
+  var irisRect=strip.RowRectForChecks(iris)!.Value;Move(strip,new Point(irisRect.X+30,irisRect.Y+12));var irisTip=strip.HoverText??"";
+  Check(irisTip.Contains("Iris · B · #1646")&&irisTip.Contains("Iris: recorded agent codename; display name unknown offline")&&!irisTip.Contains("display name inferred"),"Iris's row hover: recorded codename, display name unknown",irisTip.Replace("\n"," / "));
+  var recRect=strip.RowRectForChecks(rec)!.Value;Move(strip,new Point(recRect.X+30,recRect.Y+12));Check((strip.HoverText??"").Contains("recording player (POV)"),"Recording player's row says POV",strip.HoverText?.Replace("\n"," / ")??"");
+  Click(strip,new Point(reynaRect.X+40,reynaRect.Y+12));var sp1=Pixels(strip,listWidth);
+  Check(picked.SequenceEqual([reyna])&&strip.Selected==reyna&&At(sp0,listWidth,reynaRect.X+4,reynaRect.Bottom-3)!=At(sp1,listWidth,reynaRect.X+4,reynaRect.Bottom-3),"Click on a row raises PlayerSelected(index) and highlights it",string.Join(",",picked));
+  Render(strip,listWidth,"players-reyna760-selected.png","Reyna #760 selected");
+  picked.Clear();strip.SetPlayers(f.Players,order[^1]);strip.Cycle(1);strip.Cycle(1);Check(picked.SequenceEqual([order[0],order[1]]),"Next player goes in list order and wraps from the last row to the first",string.Join(",",picked));
+  picked.Clear();strip.SetPlayers(f.Players,order[0]);strip.Cycle(-1);Check(picked.SequenceEqual([order[^1]]),"Previous player wraps from the first row to the last",string.Join(",",picked));
+  picked.Clear();Down(strip,MouseButton.Left,new Point(reynaRect.X+40,reynaRect.Y+12));Up(strip,MouseButton.Left,new Point(irisRect.X+40,irisRect.Y+12));Check(picked.Count==0,"Press on one row and release on another selects nothing");
+  picked.Clear();var hm=Down(strip,MouseButton.Middle,new Point(reynaRect.X+40,reynaRect.Y+12));Up(strip,MouseButton.Middle,new Point(reynaRect.X+40,reynaRect.Y+12));Check(picked.Count==0&&!hm,"Middle click on the list does nothing and stays unhandled");
+  var asked=new List<(int,PlayerVisibility.Command)>();strip.VisibilityRequested+=(i,c)=>asked.Add((i,c));var eye=new Point(listWidth-PlayersList.EyeWidth/2,reynaRect.Y+12);
+  Move(strip,eye);var eyeTip=strip.HoverText;Click(strip,eye);strip.SetHidden([reyna]);Click(strip,eye);Check(asked.SequenceEqual([(reyna,PlayerVisibility.Command.Hide),(reyna,PlayerVisibility.Command.Show)])&&picked.Count==0&&eyeTip=="Hide this player in the picture","The eye at the end of a row hides and shows that player and does not select it",string.Join(",",asked));
+  Render(strip,listWidth,"players-one-hidden.png","Reyna #760 hidden: dimmed row, struck-through eye");strip.SetHidden(null);
+  // ---- folding a team
+  picked.Clear();strip.SetPlayers(f.Players,rec);Lay(strip,listWidth);var openHeight=strip.DesiredSize.Height;var teamB=strip.CaptionsForChecks().Single(c=>c.Team=='B').Rect;var foldAt=new Point(60,teamB.Y+8);Click(strip,foldAt);Lay(strip,listWidth);
+  Check(strip.IsFolded('B')&&!strip.IsFolded('A')&&strip.RowRectForChecks(reyna) is null&&strip.RowRectForChecks(order[0]) is not null&&Math.Abs(openHeight-strip.DesiredSize.Height-5*PlayersList.RowHeight)<.01&&picked.Count==0&&strip.Selected==rec,"A click on a team's heading folds its five rows away and selects nobody",$"{openHeight:0.#} to {strip.DesiredSize.Height:0.#} px");
+  Render(strip,listWidth,"players-team-folded.png","Team B folded; its heading names the selected player");SideFolds.ReadAgainForChecks();var again=new PlayersList();again.SetPlayers(f.Players,rec);again.SetTeams(("Team A","attacks"),("Team B","defends"));Check(again.IsFolded('B'),"A folded team stays folded in a new list");
+  picked.Clear();strip.SetPlayers(f.Players,order[4]);strip.Cycle(1);Check(picked.SequenceEqual([order[5]])&&strip.IsFolded('B'),"Next player also reaches players of a folded team");
+  Click(strip,foldAt);Lay(strip,listWidth);Check(!strip.IsFolded('B')&&Math.Abs(openHeight-strip.DesiredSize.Height)<.01,"A second click opens the team again");strip.SetTeams(null,null);SideFolds.Set("TeamB",true);Lay(strip,listWidth);Check(strip.RowRectForChecks(reyna) is not null,"A team without a heading never folds");SideFolds.Set("TeamB",false);
   var report=new Dictionary<string,object>{["mode"]="--verify-timeline",["data_folder"]=folder,["fixture_sha256_pinned"]=true,["facts"]=f.Facts,["checks"]=checks,["passed"]=checks.Count-failed,["failed"]=failed,["renders"]=renders,
    ["input_method"]="Synthesized WPF routed events (Mouse.MouseDown/MouseUp/MouseMove/MouseWheel) raised on the controls with no PresentationSource; positions injected through PointerForChecks; ClickCount set through the internal setter for double-clicks.",
    ["not_tested"]=new[]{"Physical mouse input and mouse capture in a real window","Hover card/tooltip timing in a live window","Integration with NativeStageWindow (MatchData feed, KeyMoved -> CinematicShotEditor.MoveKey, KeyContext menu, timeline row height)","Coverage bands here are approximated from alive intervals minus the 16 windows; the app's bands come from MatchData.PovBands"}};

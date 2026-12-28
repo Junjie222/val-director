@@ -52,10 +52,10 @@ static class PlayerToggleGpuVerification
    w.SelectTab(0);w.SetFreePoseForChecks(pose);w.SeekTo(time);await Settle();var frameAll=w.Current! with{Camera=pose};Check(frameAll.Hidden is null,"a new project starts with everyone visible");
    var rasterAll=await Raster(frameAll);var bodiesAll=w.Gpu.LastPlayerBodiesDrawn;var guidsAll=w.Gpu.LastPlayerGuids.ToArray();
    // the strip's context menu: Show only this player
-   var menu=w.Strip.OpenMenuForChecks(subject)!;var items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[0].Header=="Show only this player","the subject card's menu starts with Show only this player");
+   var menu=w.PlayerRows.OpenMenuForChecks(subject)!;var items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[0].Header=="Show only this player","the subject card's menu starts with Show only this player");
    items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    Check(w.HiddenPlayersForChecks.SequenceEqual(Enumerable.Range(0,match.Players.Count).Where(i=>i!=subject)),"Show only hides every other player in the project");
-   Check(w.Strip.IsHidden(group[0])&&!w.Strip.IsHidden(subject)&&w.Dirty,"hidden cards are dimmed; the project is marked changed");
+   Check(w.PlayerRows.IsHidden(group[0])&&!w.PlayerRows.IsHidden(subject)&&w.Dirty,"hidden cards are dimmed; the project is marked changed");
    var frameOne=w.Current! with{Camera=pose};Check(frameOne.Hidden is not null&&frameOne.HidesPlayer(group[0])&&!frameOne.HidesPlayer(subject),"Studio frames carry the hidden players");
    var rasterOne=await Raster(frameOne);var bodiesOne=w.Gpu.LastPlayerBodiesDrawn;var guidsOne=w.Gpu.LastPlayerGuids.ToArray();
    stats["BodiesDrawnAll"]=bodiesAll;stats["BodiesDrawnOne"]=bodiesOne;
@@ -83,16 +83,16 @@ static class PlayerToggleGpuVerification
    Check((await Raster(frameUndone)).SequenceEqual(rasterAll),"after undo the frame is byte-identical to the all-visible frame");
    w.RedoAny();await Settle();Check(w.HiddenPlayersForChecks.Count==match.Players.Count-1&&(await Raster(w.Current! with{Camera=pose})).SequenceEqual(rasterOne),"Redo hides them again with the same pixels");
    // independent toggles: Show this player on one hidden card, then Hide on the subject
-   var other=group[0];menu=w.Strip.OpenMenuForChecks(other)!;items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[1].Header=="Show this player","a hidden card offers Show this player");items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-   menu=w.Strip.OpenMenuForChecks(subject)!;items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[1].Header=="Hide this player","a visible card offers Hide this player");items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
+   var other=group[0];menu=w.PlayerRows.OpenMenuForChecks(other)!;items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[1].Header=="Show this player","a hidden card offers Show this player");items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+   menu=w.PlayerRows.OpenMenuForChecks(subject)!;items=menu.Items.OfType<MenuItem>().ToArray();Check((string)items[1].Header=="Hide this player","a visible card offers Hide this player");items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    var expected=Enumerable.Range(0,match.Players.Count).Where(i=>i!=other).ToArray();Check(w.HiddenPlayersForChecks.SequenceEqual(expected),"players hide and show independently");
    await Raster(w.Current! with{Camera=pose});stats["BodiesDrawnOther"]=w.Gpu.LastPlayerBodiesDrawn;Check(w.Gpu.LastPlayerGuids.SequenceEqual([match.Players[other].CharacterGuid]),"only the re-shown player is drawn");
    // save and reopen
    Check(w.SaveProject(),"the project saves");var path=w.Session!.PathName;var saved=CineProjectStore.Parse(File.ReadAllBytes(path));Check(saved.HiddenPlayers is { } list&&list.SequenceEqual(expected),"the .mvmcine file holds the hidden players");
-   menu=w.Strip.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Check(w.HiddenPlayersForChecks.Count==0,"Show all players clears the list");
-   w.SwitchTo(store.Open(path));await Settle();Check(w.HiddenPlayersForChecks.SequenceEqual(expected)&&w.Strip.IsHidden(subject)&&!w.Strip.IsHidden(other),"reopening the project restores visibility and dimming");
+   menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Check(w.HiddenPlayersForChecks.Count==0,"Show all players clears the list");
+   w.SwitchTo(store.Open(path));await Settle();Check(w.HiddenPlayersForChecks.SequenceEqual(expected)&&w.PlayerRows.IsHidden(subject)&&!w.PlayerRows.IsHidden(other),"reopening the project restores visibility and dimming");
    // owned effects through the export path: a shooter's shots, a smoke's native effect, a victim's corpse and dropped weapon
-   menu=w.Strip.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();Check(w.HiddenPlayersForChecks.Count==0,"everyone visible before the effect checks");
+   menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();Check(w.HiddenPlayersForChecks.Count==0,"everyone visible before the effect checks");
    var r=w.Gpu.Renderer!;HiddenPlayers? Only(int p)=>PlayerVisibility.For([p],match);
    async Task<ReplayFrame> At(long t,CameraPose camera){w.SelectTab(0);w.SetFreePoseForChecks(camera);w.SeekTo(t);await Settle();return w.Current! with{Camera=camera};}
    var shot=ShotEvents.LoadBundled().All.First(s=>s.TimeMs>time&&s.Impacts.Count>0&&match.Sample(s.Shooter,s.TimeMs) is {Alive:true});
@@ -120,9 +120,9 @@ static class PlayerToggleGpuVerification
    stats["DropKillsTried"]=dropTried;Check(dropFound,"a hidden victim's dropped weapon leaves the frame");
    // the hidden player's own POV keeps their first-person view: hiding only them changes nothing in their Player camera
    var pov=match.Players.Select(p=>p.Index).FirstOrDefault(i=>match.Sample(i,time) is {Alive:true},-1);Check(pov>=0,"a living player for the POV check");
-   menu=w.Strip.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
+   menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    w.SelectPlayer(pov);w.SelectTab(1);w.SeekTo(time);await Settle();var povVisible=w.Current!;var povAll=await w.Gpu.CaptureExportFrameAsync(povVisible,width,height,CancellationToken.None,true,null,none);var viewmodelAll=w.Gpu.ViewmodelContent is not null;
-   menu=w.Strip.OpenMenuForChecks(pov)!;menu.Items.OfType<MenuItem>().ElementAt(1).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();var povHidden=w.Current!;
+   menu=w.PlayerRows.OpenMenuForChecks(pov)!;menu.Items.OfType<MenuItem>().ElementAt(1).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();var povHidden=w.Current!;
    Check(povHidden.Hidden is not null&&!povHidden.HidesPlayer(pov)&&povHidden.Pov!=PovKind.None,"a POV frame of a hidden player keeps that player");
    var povOwn=await w.Gpu.CaptureExportFrameAsync(povHidden,width,height,CancellationToken.None,true,null,none);
    Save(povAll,width,height,Path.Combine(root,"pov-visible.png"));Save(povOwn,width,height,Path.Combine(root,"pov-own-player-hidden.png"));

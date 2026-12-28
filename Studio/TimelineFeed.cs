@@ -1,5 +1,5 @@
 namespace ValorantMvm;
-// MatchData -> SequencerTimeline / PlayersStrip feed. Add together with MatchData.cs (and drop the timeline copy's MatchTypesStub.cs).
+// MatchData -> SequencerTimeline / PlayersList feed. Add together with MatchData.cs (and drop the timeline copy's MatchTypesStub.cs).
 // Index i of every list is MatchData player index i, so PlayerSelected(i) / MarkerClicked(m).Player are MatchData indexes as they are.
 // ColorArgb is the team colour (kill ticks are coloured by the killer's team); MatchPlayer.ColorArgb stays the per-player 3D tag colour.
 // AgentNameInferred / TeamInferred / AgentCodename travel with every player, so hover text can say what is recorded vs inferred (Iris is
@@ -56,7 +56,7 @@ static class TimelineFeed
  public static TimelineBand[] Coverage(MatchData m,int player)=>[..m.PovBands(player).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))];
  public static string CoverageLabel(MatchData m,int player){var l=m.Players[player].Label;var tag=TimelineInk.Tag(l);return $"POV · {TimelineInk.Agent(l)}{(tag.Length>0?" "+tag:"")}";}
  // Load once and on every player switch (both controls show the same selection; neither raises PlayerSelected from these calls).
- public static void Show(MatchData m,SequencerTimeline seq,PlayersStrip strip,int player,bool fit=false)
+ public static void Show(MatchData m,SequencerTimeline seq,PlayersList strip,int player,bool fit=false)
  {
   var players=Players(m);seq.SetRange(0,m.DurationMs,fit);seq.SetMatch(Rounds(m),players,Markers(m),player);
   var valid=player>=0&&player<players.Length;seq.SetCoverage(valid?Coverage(m,player):[],valid?CoverageLabel(m,player):"");strip.SetPlayers(players,player);

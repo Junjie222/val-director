@@ -1,4 +1,7 @@
+using System.IO;
+using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
@@ -139,5 +142,47 @@ static class StudioChrome
  {
   var b=new Button{Content=new TextBlock{Text=glyph,FontFamily=new("Segoe MDL2 Assets"),FontSize=12},ToolTip=tip,Focusable=false,MinHeight=24,Padding=new(6,2,6,2),Margin=new(0,0,2,0)};if(name is not null)b.Name=name;
   b.Style=Application.Current?.TryFindResource("Tool") as Style;b.Click+=(s,e)=>action();return b;
+ }
+}
+
+// A part of the left panel: its header folds what is under it, and stays folded the next time the app opens. While folded the header can
+// say in a few words what is inside. Whether the part applies at all (Shot or Player camera) is the window's own matter.
+sealed class SidePart
+{
+ readonly TextBlock chevron,readout;readonly Func<string>? summary;readonly string id;bool folded;
+ public Border Header {get;}public Grid Body {get;}public event Action? Changed;
+ public SidePart(string id,string title,UIElement content,Func<string>? summary=null,params UIElement[] tools)
+ {
+  this.id=id;this.summary=summary;Header=StudioChrome.Header(title,tools);Body=new Grid{Children={content}};var dock=(DockPanel)Header.Child;var heading=(TextBlock)dock.Children[^1];dock.Children.Remove(heading);
+  chevron=new TextBlock{FontFamily=new("Segoe MDL2 Assets"),FontSize=8,Width=14,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(9,0,0,0)};heading.Margin=new(0);
+  readout=new TextBlock{FontSize=11,Foreground=Props.Muted,Margin=new(8,0,4,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
+  var line=new DockPanel{Background=Brushes.Transparent,Cursor=Cursors.Hand,Name=id+"Fold",Children={chevron,heading,readout}};AutomationProperties.SetName(line,title);line.MouseLeftButtonDown+=(s,e)=>{e.Handled=true;Folded=!folded;};dock.Children.Add(line);
+  folded=SideFolds.Is(id);Show();
+ }
+ public bool Folded{get=>folded;set{if(folded==value)return;folded=value;SideFolds.Set(id,value);Show();Changed?.Invoke();}}
+ internal string Readout=>readout.Text;
+ void Show(){chevron.Text=folded?"\uE76C":"\uE70D";Body.Visibility=folded?Visibility.Collapsed:Visibility.Visible;Update();}
+ // Cheap; runs with the readouts.
+ internal void Update(){var text=folded&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;}
+}
+
+// Which parts of the left panel are folded, kept beside the key bindings (so checks never touch the user's own file). A file that cannot be
+// read or written only means that everything starts open.
+static class SideFolds
+{
+ static HashSet<string>? parts;static string? from;
+ static string FilePath=>Path.Combine(Keybinds.StorageFolder,"side-panel.json");
+ static HashSet<string> Parts()
+ {
+  if(parts is not null&&from==FilePath)return parts;from=FilePath;parts=new(StringComparer.Ordinal);
+  try{if(File.Exists(from))foreach(var id in JsonSerializer.Deserialize<string[]>(File.ReadAllText(from))??[])if(id is not null)parts.Add(id);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException){}
+  return parts;
+ }
+ internal static void ReadAgainForChecks()=>parts=null;
+ internal static bool Is(string id)=>Parts().Contains(id);
+ internal static void Set(string id,bool folded)
+ {
+  if(!(folded?Parts().Add(id):Parts().Remove(id)))return;
+  try{Directory.CreateDirectory(Path.GetDirectoryName(from!)!);File.WriteAllText(from!,JsonSerializer.Serialize(Parts().Order(StringComparer.Ordinal)));}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
  }
 }
