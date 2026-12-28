@@ -292,12 +292,20 @@ internal static partial class NativeCosmeticMaterials
  {
   var (pixels,width,height)=mrs is not null?Pixels(mrs):(null!,0,0);var (marks,w,h)=aem is not null?Pixels(aem):(null!,0,0);
   if(mrs is null){(width,height)=(Math.Max(1,w),Math.Max(1,h));pixels=new byte[width*height*4];for(var i=0;i<pixels.Length;i+=4)pixels[i+1]=153;}// no metal, fairly rough
+  var open=aem is null?null:OcclusionLane(marks);
   for(var y=0;y<height;y++)for(var x=0;x<width;x++)
   {
    var i=(y*width+x)*4;if(aem is null){pixels[i]=255;pixels[i+3]=0;continue;}
-   pixels[i]=Sample(marks,w,h,x,y,width,height,2);pixels[i+3]=Sample(marks,w,h,x,y,width,height,1);
+   pixels[i]=open is { } lane?Sample(marks,w,h,x,y,width,height,lane):(byte)255;pixels[i+3]=Sample(marks,w,h,x,y,width,height,1);
   }
   return(pixels,width,height);
+ }
+ // Where AEM (BGRA) holds the ambient occlusion: in red, but some skins keep a mask of their own there and the occlusion in blue. No surface lies in
+ // full shade over much of its picture, so a red that is mostly black is such a mask (best guess, told from the picture). Null = in neither.
+ internal static int? OcclusionLane(byte[] aem)
+ {
+  long dark=0,blue=0,count=aem.Length/4;for(var i=0;i<aem.Length;i+=4){if(aem[i+2]<26)dark++;blue+=aem[i];}
+  return dark<count*.4?2:blue>=count*150?0:null;
  }
  static byte Sample(byte[] source,int w,int h,int x,int y,int width,int height,int lane)
  {
