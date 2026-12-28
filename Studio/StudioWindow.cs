@@ -166,7 +166,7 @@ sealed partial class StudioWindow : Window
   interp.ItemsSource=new[]{"Spline (legacy)","Linear","Ease in / out","Cinematic (smooth)"};interp.Focusable=false;interp.Margin=new(0);interp.SelectionChanged+=(s,e)=>{if(!updating&&interp.SelectedIndex>=0)Act(()=>editor.SetInterpolation(interp.SelectedIndex switch{1=>CameraInterpolation.Linear,2=>CameraInterpolation.EaseInOut,3=>CameraInterpolation.Cinematic,_=>CameraInterpolation.Spline}));};
   interpRow=new DockPanel{Margin=new(0,0,0,6),ToolTip="How the camera moves between keys"};var interpLabel=new TextBlock{Text="Motion",Foreground=muted,Width=52,VerticalAlignment=VerticalAlignment.Center};interpRow.Children.Add(interpLabel);interpRow.Children.Add(interp);keyPanel.Children.Add(interpRow);
   keyHeader.FontSize=11;keyHeader.TextWrapping=TextWrapping.Wrap;keyHeader.Foreground=muted;keyHeader.Margin=new(0,2,0,2);keyPanel.Children.Add(keyHeader);keyPanel.Children.Add(keyRows);
-  var keysScroller=new ScrollViewer{Content=keyPanel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};keysPart=new("KeysPart","Camera keys",keysScroller,()=>Plural(editor.Active.Keys.Count,"key"),keyTools);Place(keysPart.Header,5);Place(keysPart.Body,6);shotOnly=[campathsPart.Header,campaths,keysPart.Header,keysScroller];
+  var keysScroller=new ScrollViewer{Content=keyPanel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};keysPart=new("KeysPart","Camera keys",keysScroller,()=>Plural(editor.Active.Keys.Count,"key"),keyTools);Place(keysPart.Header,5);Place(keysPart.Body,6);
   momentsPanel.Height=220;
   Place(new Expander{Name="MomentsSection",Header="Moments",IsExpanded=false,Content=momentsPanel,Focusable=false},7);
   viewportHost=new Grid{Background=new SolidColorBrush(Color.FromRgb(8,8,8)),ClipToBounds=true};Grid.SetColumn(viewportHost,2);main.Children.Add(viewportHost);
@@ -988,7 +988,7 @@ sealed partial class StudioWindow : Window
  }
  void RebuildKeys()
  {
-  var keys=editor.Active.Keys;var selected=SelectedKeyIndex;seq.SetScopedKeys(keys,editor.Active.Name,selected,editor.Active.Id);if(graphOn){graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;}keyRows.Children.Clear();keyHeader.Text=keys.Count==0?$"No keys yet. Fly to a view and press {Keybinds.Describe(KeyAction.AddKey)}, or use the + above.":$"{Plural(keys.Count,"key")}  ·  {(keys.Count>=2?Clock(keys[0].TimeMs)+" – "+Clock(keys[^1].TimeMs):Clock(keys[0].TimeMs))}";
+  var keys=editor.Active.Keys;var selected=SelectedKeyIndex;seq.SetScopedKeys(keys,editor.Active.Name,selected,editor.Active.Id);if(graphOn){graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;}keyRows.Children.Clear();keyHeader.Text=keys.Count==0?$"No keys yet. {(tab==0?"Fly to a view and press":"To start a campath from this player's view, press")} {Keybinds.Describe(KeyAction.AddKey)}, or use the + above.":$"{Plural(keys.Count,"key")}  ·  {(keys.Count>=2?Clock(keys[0].TimeMs)+" – "+Clock(keys[^1].TimeMs):Clock(keys[0].TimeMs))}";
   for(var i=0;i<keys.Count;i++)
   {
    var k=keys[i];var index=i;var row=new Grid{Background=seq.KeySelection.Contains(k.Id)?Res("Selection",28,74,130):Brushes.Transparent,Cursor=Cursors.Hand,Margin=new(0,1,0,1)};
@@ -1287,7 +1287,7 @@ sealed partial class StudioWindow : Window
  }
  void SyncPanelSizes()
  {
-  // The players stand in the left panel for both cameras; the campaths and keys below them belong to the Shot camera.
+  // The left panel is the same for both cameras. A key added in the Player camera starts from that player's view and goes on in the Shot camera.
   var showLeft=!uiHidden&&(tab==0?outlinerShown:outlinerInPlayer);var showRight=!uiHidden&&propertiesShown;var page=showRight&&!properties.Collapsed;
   if(leftColumn.ActualWidth>=180)leftWidth=leftColumn.ActualWidth;if(rightColumn.ActualWidth>=330)rightWidth=rightColumn.ActualWidth;foreach(var p in outlinerParts)p.Visibility=showLeft?Visibility.Visible:Visibility.Collapsed;foreach(var p in propertyParts)p.Visibility=showRight?Visibility.Visible:Visibility.Collapsed;
   if(propertyParts[1] is { } splitter&&showRight&&!page)splitter.Visibility=Visibility.Collapsed;

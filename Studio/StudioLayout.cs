@@ -4,7 +4,7 @@ namespace ValorantMvm;
 // What the main window shows and when. The rule: only what applies to the camera in use; everything else stays in the menus and the search.
 sealed partial class StudioWindow
 {
- internal const double LeftWidth=228,RightWidth=400;double leftWidth=LeftWidth,rightWidth=RightWidth;bool outlinerInPlayer=true,hintClean;Button undoButton=null!,redoButton=null!,leftPanelButton=null!,rightPanelButton=null!;UIElement[] shotOnly=[];SidePart playersPart=null!,campathsPart=null!,objectsPart=null!,keysPart=null!;internal SidePart PlayersPart=>playersPart;readonly SelectionTitle cameraOwner=new("CameraOwner");
+ internal const double LeftWidth=228,RightWidth=400;double leftWidth=LeftWidth,rightWidth=RightWidth;bool outlinerInPlayer=true,hintClean;Button undoButton=null!,redoButton=null!,leftPanelButton=null!,rightPanelButton=null!;SidePart playersPart=null!,campathsPart=null!,objectsPart=null!,keysPart=null!;internal SidePart PlayersPart=>playersPart;internal SidePart KeysPart=>keysPart;readonly SelectionTitle cameraOwner=new("CameraOwner");
  void ToggleOutliner(){if(tab==0)outlinerShown=!outlinerShown;else outlinerInPlayer=!outlinerInPlayer;SyncPanelSizes();}
  void ToggleSettings(){if(propertiesShown&&properties.Collapsed){properties.Collapsed=false;return;}propertiesShown=!propertiesShown;SyncPanelSizes();}
  // Whose settings the Camera page shows: the active campath, or the player (or added actor) the Player camera is on.
@@ -40,7 +40,7 @@ sealed partial class StudioWindow
  void SyncWhatShows()
  {
   static Visibility If(bool shown)=>shown?Visibility.Visible:Visibility.Collapsed;var keys=editor.Active.Keys.Count;
-  objectsOutliner.Visibility=If(tab==0&&objectList.Items.Count>0);foreach(var part in shotOnly)part.Visibility=If(tab==0);interpRow.Visibility=If(keys>=2);if(cinematicButton is not null)cinematicButton.Visibility=If(tab==0&&keys>=2);if(graphButton is not null)graphButton.Visibility=If(tab==0&&(keys>=2||graphOn));
+  objectsOutliner.Visibility=If(objectList.Items.Count>0);interpRow.Visibility=If(keys>=2);if(cinematicButton is not null)cinematicButton.Visibility=If(tab==0&&keys>=2);if(graphButton is not null)graphButton.Visibility=If(tab==0&&(keys>=2||graphOn));
   foreach(var part in new[]{playersPart,campathsPart,objectsPart,keysPart})part.Update();
   modeChip.Visibility=Visibility.Collapsed;viewportTip.Margin=new(0);
   var tip=tab!=0?"":flyMode||followPath?viewportTip.Text:keys==0&&!playing?$"Hold right mouse and press W A S D to fly · {Keybinds.Describe(KeyAction.AddKey)} adds a camera key":"";
