@@ -116,15 +116,15 @@ public static class CameraMath
  {
   BoneCamera.Validate(shot?.BoneAttachment);shot?.LookAt?.Validate();
   if(shot?.BoneFallback is {} fallback)ValidatePose(fallback);
-  if(maxMs<0||maxMs>86_400_000)throw new InvalidDataException("Campath range must be within 0-24 hours.");
+  if(maxMs<0||maxMs>86_400_000)throw new InvalidDataException("Camera range must be within 0-24 hours.");
   if(shot is null||!Guid.TryParse(shot.Id,out _)||string.IsNullOrWhiteSpace(shot.Name)||shot.Name.Length>128||shot.Keys is null||shot.Keys.Count>1000||!Enum.IsDefined(shot.Interpolation))
-   throw new InvalidDataException("A campath needs an ID, a name of at most 128 characters, a supported interpolation and at most 1,000 keys.");
+   throw new InvalidDataException("A camera needs an ID, a name of at most 128 characters, a supported interpolation and at most 1,000 keys.");
   var ids=new HashSet<string>();long previous=-1;
   foreach(var key in shot.Keys)
   {
-   if(key is null||!Guid.TryParse(key.Id,out _)||!ids.Add(key.Id))throw new InvalidDataException("Each campath key needs its own unique ID.");
-   if(key.TimeMs<0||key.TimeMs>maxMs||key.TimeMs<=previous)throw new InvalidDataException($"Campath key times must be strictly increasing and within 0-{maxMs} ms.");
-   if(key.Cut&&(previous<0||shot.Interpolation is CameraInterpolation.Spline or CameraInterpolation.Cinematic))throw new InvalidDataException("Hard cuts are kept only on keys loaded from older Linear/Ease takes, never on a first key or a spline/cinematic campath.");
+   if(key is null||!Guid.TryParse(key.Id,out _)||!ids.Add(key.Id))throw new InvalidDataException("Each camera key needs its own unique ID.");
+   if(key.TimeMs<0||key.TimeMs>maxMs||key.TimeMs<=previous)throw new InvalidDataException($"Camera key times must be strictly increasing and within 0-{maxMs} ms.");
+   if(key.Cut&&(previous<0||shot.Interpolation is CameraInterpolation.Spline or CameraInterpolation.Cinematic))throw new InvalidDataException("Hard cuts are kept only on keys loaded from older Linear/Ease takes, never on a first key or a spline/cinematic camera.");
    ValidatePose(Pose(key));previous=key.TimeMs;
   }
  }

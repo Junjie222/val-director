@@ -336,7 +336,7 @@ static class TakeImport
  // Camera keys set while the take was made become the first campath. Lenses are vertical there and horizontal here.
  static CameraShot Campath(SourceTakeFile take,SourceTakeBinding binding,string demo)
  {
-  var shot=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Campath 1",DemoId=demo,Interpolation=CameraInterpolation.Cinematic};
+  var shot=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Camera 1",DemoId=demo,Interpolation=CameraInterpolation.Cinematic};
   if(take.Edit is not {Keys.Count:>=2} edit)return shot;var keys=new List<CameraKey>();
   foreach(var k in edit.Keys.Where(k=>k.Seconds>=binding.InSeconds-1e-6&&k.Seconds<=binding.OutSeconds+1e-6))
   {

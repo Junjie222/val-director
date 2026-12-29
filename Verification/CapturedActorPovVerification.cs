@@ -12,7 +12,7 @@ static class CapturedActorPovVerification
  internal static void Run(string projectPath,string output)
  {
   var project=CineProjectStore.Read(projectPath);
-  if(project.Shots.Any(s=>s.Keys.Count>0))throw new InvalidDataException("Expected clean 0-keyframe campaths.");
+  if(project.Shots.Any(s=>s.Keys.Count>0))throw new InvalidDataException("Expected clean 0-keyframe cameras.");
   if(project.SceneKeys is {Count:>0})throw new InvalidDataException("Expected no cluttered SceneKeys.");
   var actor=project.SceneObjects!.Single(o=>o.Id==project.SelectedActorId);
   var track=actor.Actor?.Track??throw new InvalidDataException("Missing captured ActorTrack.");

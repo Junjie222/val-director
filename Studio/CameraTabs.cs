@@ -17,7 +17,7 @@ public sealed class CameraTabs : Control
 {
  public const int ShotCamera=0,PlayerCamera=1;
  static readonly string[] Names=["Shot camera","Player camera"],Glyphs=["",""];
- static readonly string[] Tips=["Shot camera: fly your own camera and keyframe a campath while the replay keeps playing.","Player camera: the selected player's recorded view (first person)."];
+ static readonly string[] Tips=["Shot camera: fly your own camera and key its path while the replay keeps playing.","Player camera: the selected player's recorded view (first person)."];
  static SolidColorBrush Solid(uint argb){var b=new SolidColorBrush(Color.FromArgb((byte)(argb>>24),(byte)(argb>>16),(byte)(argb>>8),(byte)argb));b.Freeze();return b;}
  static readonly Brush FrameBack=Solid(0xFF141414),FrameEdge=Solid(0xFF333333),FocusEdge=Solid(0xFF0E70E0),PillBack=Solid(0xFF28568A),PillEdge=Solid(0xFF28568A),HoverBack=Solid(0xFF262626),PressBack=Solid(0xFF1A1A1A),
   SelText=Solid(0xFFFFFFFF),SelectedIcon=Solid(0xFFFFFFFF),Idle=Solid(0xFFB4B4B4),Hovered=Solid(0xFFD4D4D4),Line=Solid(0x00000000),PillHover=Solid(0xFF2F659F),

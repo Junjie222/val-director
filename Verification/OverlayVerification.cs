@@ -73,7 +73,7 @@ static class OverlayVerification
  }
  // Not async, so no state machine keeps the overlay alive; callers hold only the weak reference.
  static WeakReference AddOverlay(Grid host){var o=new RenderProgressOverlay();host.Children.Add(o);host.UpdateLayout();return new WeakReference(o);}
- static void BeginAndRemove(Grid host,WeakReference weak){var o=(RenderProgressOverlay)weak.Target!;o.Begin("Rendering shot camera","Campath 3");host.Children.Remove(o);}
+ static void BeginAndRemove(Grid host,WeakReference weak){var o=(RenderProgressOverlay)weak.Target!;o.Begin("Rendering shot camera","Camera 3");host.Children.Remove(o);}
  static TextBlock Caption(string text,double size=13,bool muted=false)=>new(){Text=text,FontFamily=new("Segoe UI"),FontSize=size,Foreground=new SolidColorBrush(muted?Color.FromRgb(140,140,140):Color.FromRgb(230,230,230)),Margin=new(0,0,0,6),TextWrapping=TextWrapping.Wrap};
  static void SaveElement(string path,FrameworkElement element,double scale=1)
  {
@@ -195,7 +195,7 @@ static class OverlayVerification
    Require(contractBegin.Method.GetParameters().Length==2&&contractEnd.Method.GetParameters().Length==2,"RenderProgressOverlay keeps the contract's Begin(string,string) and End(string,bool) (overloads add the unit and the Open folder flag)");
    var accentResource=Application.Current?.TryFindResource("Accent") as SolidColorBrush;
    Require(accentResource is not null&&progress.AccentForChecks==accentResource.Color,$"Accent colour comes from the Application resource 'Accent' ({accentResource?.Color})");
-   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps  ·  Standard renderer");
+   progress.Begin("Rendering shot camera","Camera 1  ·  1280 × 720  ·  30 fps  ·  Standard renderer");
    var startOpacity=progress.CardOpacityForChecks;var fadeAnimated=progress.CardForChecks.HasAnimatedProperties&&progress.BackdropForChecks.HasAnimatedProperties;
    Require(progress.IsShown&&progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.PercentForChecks=="0%"&&progress.CountForChecks=="Preparing the first frame\u2026"&&progress.PlaceholderForChecks=="The first frame will appear here","Begin shows RENDERING, 0% and 'Preparing the first frame…'");
    var fadeSamples=new List<double>();var fadedIn=await Until(()=>{fadeSamples.Add(Math.Round(progress.CardOpacityForChecks,3));return progress.CardSettledForChecks;});stats["ProgressCardOpacitySamples"]=fadeSamples;
@@ -239,24 +239,24 @@ static class OverlayVerification
    Require(marshalled&&progress.PercentForChecks=="78%","Report from a worker thread is marshalled to the UI thread");
    // stale cross-thread calls: queued for a job that the UI thread then ends and replaces before they run
    Task.Run(()=>progress.Report(250,256,"Sample",TimeSpan.FromSeconds(18),TimeSpan.FromSeconds(.4),frameBytes,fw,fh)).Wait();// queued behind this method
-   progress.End("Render cancelled.",false);progress.Begin("Rendering shot camera","Campath 3  ·  1280 × 720  ·  30 fps");
+   progress.End("Render cancelled.",false);progress.Begin("Rendering shot camera","Camera 3  ·  1280 × 720  ·  30 fps");
    await progress.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ContextIdle);await Task.Delay(50);// everything queued before has run
    Require(progress.IsRunning&&progress.PercentForChecks=="0%"&&progress.CountForChecks=="Preparing the first frame\u2026"&&!progress.ThumbnailShownForChecks&&progress.LeftForChecks=="Calibrating time left…"&&progress.SpeedForChecks=="Calibrating frame speed…","A worker Report queued for the previous job is dropped after End + Begin (new count, thumbnail and ETA stay reset)");
-   Task.Run(()=>progress.End("The previous job failed.",false)).Wait();progress.Begin("Rendering shot camera","Campath 3  ·  1280 × 720  ·  30 fps");
+   Task.Run(()=>progress.End("The previous job failed.",false)).Wait();progress.Begin("Rendering shot camera","Camera 3  ·  1280 × 720  ·  30 fps");
    await progress.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ContextIdle);await Task.Delay(50);
    Require(progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.CancelForChecks.Visibility==Visibility.Visible,"A worker End queued for the previous job does not end the new one");
    Task.Run(()=>progress.Report(6,48,"Frame",TimeSpan.FromSeconds(20),TimeSpan.FromSeconds(140),null,0,0)).Wait();
    var currentApplied=await Until(()=>progress.CountForChecks=="Frame 6 of 48");Require(currentApplied,"A worker Report for the current job still applies (control)");
-   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps  ·  Standard renderer");progress.Report(47,48,"Frame",TimeSpan.FromSeconds(166),TimeSpan.FromSeconds(3.5),frameBytes,fw,fh);
-   progress.Report(48,48,"Frame",TimeSpan.FromSeconds(169),TimeSpan.Zero,frameBytes,fw,fh);progress.End(@"Saved 48 frames (PNG) to Documents\VALORANT Movie Maker\Renders\Campath 1 0001",true);var filledAll=await Until(()=>Math.Abs(progress.FillFractionForChecks-1)<1e-9);
+   progress.Begin("Rendering shot camera","Camera 1  ·  1280 × 720  ·  30 fps  ·  Standard renderer");progress.Report(47,48,"Frame",TimeSpan.FromSeconds(166),TimeSpan.FromSeconds(3.5),frameBytes,fw,fh);
+   progress.Report(48,48,"Frame",TimeSpan.FromSeconds(169),TimeSpan.Zero,frameBytes,fw,fh);progress.End(@"Saved 48 frames (PNG) to Documents\VALORANT Movie Maker\Renders\Camera 1 0001",true);var filledAll=await Until(()=>Math.Abs(progress.FillFractionForChecks-1)<1e-9);
    Require(filledAll&&progress.HeaderForChecks=="FINISHED"&&progress.PercentForChecks=="100%"&&progress.OpenFolderForChecks.Visibility==Visibility.Visible&&progress.CancelForChecks.Visibility==Visibility.Collapsed,"End(success) shows FINISHED, 100%, a full bar, Open folder and Close");
    Click(progress.OpenFolderForChecks);Require(opens==1,"Open folder raises OpenFolderRequested");
    await Capture(Path.Combine(root,"progress-done.png"),stage);
-   progress.Begin("Rendering shot camera","Campath 2  ·  3840 × 2160 (4K)  ·  24 fps  ·  Cinematic (path traced, 1024 samples)");progress.Report(12,48,"Frame",TimeSpan.FromMinutes(31),TimeSpan.FromMinutes(93),frameBytes,fw,fh);
+   progress.Begin("Rendering shot camera","Camera 2  ·  3840 × 2160 (4K)  ·  24 fps  ·  Cinematic (path traced, 1024 samples)");progress.Report(12,48,"Frame",TimeSpan.FromMinutes(31),TimeSpan.FromMinutes(93),frameBytes,fw,fh);
    progress.End("Render failed: the GPU stopped responding while drawing frame 13. Frames 1–12 were saved.",false);await Until(()=>progress.CardSettledForChecks);
    Require(progress.HeaderForChecks=="FAILED"&&progress.ResultForChecks.StartsWith("Render failed",StringComparison.Ordinal)&&progress.CloseForChecks.Visibility==Visibility.Visible,"End(failure) shows FAILED with the message and Close");
    await Capture(Path.Combine(root,"progress-failed.png"),stage);
-   progress.Begin("Rendering shot camera","Campath 4  ·  1280 × 720  ·  30 fps");progress.End("Render failed before any frame was written: the output folder could not be created.",false,false);
+   progress.Begin("Rendering shot camera","Camera 4  ·  1280 × 720  ·  30 fps");progress.End("Render failed before any frame was written: the output folder could not be created.",false,false);
    Require(progress.HeaderForChecks=="FAILED"&&progress.OpenFolderForChecks.Visibility==Visibility.Collapsed&&progress.CloseForChecks.Visibility==Visibility.Visible,"End(message, false, showOpenFolder: false) hides Open folder when nothing was written");
    Click(progress.CloseForChecks);var fadingOut=!progress.IsShown&&progress.Visibility==Visibility.Visible&&progress.CardForChecks.HasAnimatedProperties;
    var hideSamples=new List<double>();var collapsed=await Until(()=>{hideSamples.Add(Math.Round(progress.CardOpacityForChecks,3));return progress.Visibility==Visibility.Collapsed;});stats["ProgressHideOpacitySamples"]=hideSamples;
@@ -267,7 +267,7 @@ static class OverlayVerification
    // units are singular; a missing total is indeterminate, never 100%
    Require(RenderProgressOverlay.Unit("frames")=="Frame"&&RenderProgressOverlay.Unit("Frame")=="Frame"&&RenderProgressOverlay.Unit("samples")=="Sample"&&RenderProgressOverlay.Unit("SPP")=="Sample"&&RenderProgressOverlay.Unit("")=="Frame"
     &&RenderProgressOverlay.Unit(" tiles ")=="Tile"&&RenderProgressOverlay.Unit("pass")=="Pass","Units become singular and capitalised: frames -> Frame, samples/spp -> Sample, tiles -> Tile, 'pass' stays Pass, empty -> Frame");
-   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps");progress.Report(4,10,"frames",TimeSpan.FromSeconds(4),null,null,0,0);progress.Report(5,10,"frames",TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(5),null,0,0);
+   progress.Begin("Rendering shot camera","Camera 1  ·  1280 × 720  ·  30 fps");progress.Report(4,10,"frames",TimeSpan.FromSeconds(4),null,null,0,0);progress.Report(5,10,"frames",TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(5),null,0,0);
    Require(progress.CountForChecks=="Frame 5 of 10"&&progress.SpeedForChecks=="1.0 s per frame"&&progress.PercentForChecks=="50%"&&progress.PlaceholderForChecks=="The first frame will appear here","Report with unit 'frames' reads 'Frame 5 of 10' and '1.0 s per frame' (not 'Frames 5 of 10' / 'per frames')");
    progress.Report(5,0,"Frame",TimeSpan.FromSeconds(6),null,null,0,0);var emptied=await Until(()=>progress.FillFractionForChecks==0&&progress.CardSettledForChecks);
    Require(emptied&&progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.PercentForChecks=="–"&&progress.CountForChecks=="Frame 5 · total not known yet"&&progress.LeftForChecks=="Calibrating time left…",
@@ -281,14 +281,14 @@ static class OverlayVerification
    Click(progress.CloseForChecks);await Until(()=>progress.Visibility==Visibility.Collapsed);
    var fresh=new RenderProgressOverlay{LiveClock=false};fresh.End("Nothing was running.",false);
    Require(fresh.Visibility==Visibility.Collapsed&&!fresh.IsShown&&!fresh.IsRunning&&fresh.HeaderForChecks=="RENDERING"&&fresh.ResultForChecks.Length==0,"End() before any Begin() is ignored: the overlay stays hidden, no FAILED card");
-   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps");progress.Report(10,40,"Frame",TimeSpan.FromSeconds(30),TimeSpan.FromSeconds(90),null,0,0);await Until(()=>progress.CardSettledForChecks);
+   progress.Begin("Rendering shot camera","Camera 1  ·  1280 × 720  ·  30 fps");progress.Report(10,40,"Frame",TimeSpan.FromSeconds(30),TimeSpan.FromSeconds(90),null,0,0);await Until(()=>progress.CardSettledForChecks);
    progress.Hide();var hidMid=await Until(()=>progress.Visibility==Visibility.Collapsed);progress.Report(20,40,"Frame",TimeSpan.FromSeconds(60),TimeSpan.FromSeconds(60),null,0,0);
    var afterHide=(progress.IsRunning,progress.IsShown,progress.CountForChecks,progress.Visibility);progress.End("Saved 40 frames.",true);var reshown=await Until(()=>progress.CardSettledForChecks);
    Require(hidMid&&afterHide.IsRunning&&!afterHide.IsShown&&afterHide.CountForChecks=="Frame 20 of 40"&&afterHide.Visibility==Visibility.Collapsed&&reshown&&progress.IsShown&&progress.HeaderForChecks=="FINISHED",
     "Hide() mid-render hides only the card: the job keeps running (IsRunning true, IsShown false, Report still updates it while hidden) and End() shows the result card again");
    Click(progress.CloseForChecks);await Until(()=>progress.Visibility==Visibility.Collapsed);
    // small viewport: the card shrinks to fit
-   stage.Width=640;stage.Height=360;progressWindow.Width=640;progressWindow.Height=360;progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps");progress.Report(30,48,"Frame",TimeSpan.FromSeconds(100),TimeSpan.FromSeconds(60),frameBytes,fw,fh);
+   stage.Width=640;stage.Height=360;progressWindow.Width=640;progressWindow.Height=360;progress.Begin("Rendering shot camera","Camera 1  ·  1280 × 720  ·  30 fps");progress.Report(30,48,"Frame",TimeSpan.FromSeconds(100),TimeSpan.FromSeconds(60),frameBytes,fw,fh);
    var smallSettled=await Until(()=>progress.CardSettledForChecks&&Math.Abs(progress.FillFractionForChecks-.625)<1e-9);stage.UpdateLayout();Require(smallSettled,"Small viewport: the card settles");
    var bounds=progress.CardForChecks.TransformToAncestor(stage).TransformBounds(new Rect(progress.CardForChecks.RenderSize));
    Require(bounds.Left>=0&&bounds.Top>=0&&bounds.Right<=640&&bounds.Bottom<=360,FormattableString.Invariant($"In a 640x360 viewport the card scales down to fit ({bounds.Width:0}x{bounds.Height:0})"));
@@ -300,7 +300,7 @@ static class OverlayVerification
    var live=new RenderProgressOverlay();var host=new Grid{Width=640,Height=360,Children={live}};var liveWindow=OffscreenWindow(host,640,360);var closed=false;
    try
    {
-    await Task.Delay(60);live.Begin("Rendering shot camera","Campath 1");var on=live.ClockRunningForChecks&&live.LoopingForChecks;
+    await Task.Delay(60);live.Begin("Rendering shot camera","Camera 1");var on=live.ClockRunningForChecks&&live.LoopingForChecks;
     host.Children.Remove(live);var parked=await Until(()=>!live.ClockRunningForChecks&&!live.LoopingForChecks);var stillRunning=live.IsRunning;
     host.Children.Add(live);var resumed=await Until(()=>live.ClockRunningForChecks&&live.LoopingForChecks);live.End("Saved.",true);var endQuiet=!live.ClockRunningForChecks&&!live.LoopingForChecks;
     Require(on&&parked&&stillRunning&&resumed&&endQuiet,"Removed from the tree mid-render, the overlay stops its 1 s clock and looping animations (the job stays running); re-added, both resume; End stops them");
@@ -309,7 +309,7 @@ static class OverlayVerification
     var weakEarly=AddOverlay(host);BeginAndRemove(host,weakEarly);
     await Task.Delay(150);for(var i=0;i<3;i++){GC.Collect();GC.WaitForPendingFinalizers();await Task.Delay(30);}
     stats["RemovedRunningOverlayCollected"]=new{AfterLoad=!weakLoaded.IsAlive,BeforeLoad=!weakEarly.IsAlive};
-    live.Begin("Rendering shot camera","Campath 2");var on2=live.ClockRunningForChecks&&live.LoopingForChecks;liveWindow.Close();closed=true;var parked2=await Until(()=>!live.ClockRunningForChecks&&!live.LoopingForChecks);
+    live.Begin("Rendering shot camera","Camera 2");var on2=live.ClockRunningForChecks&&live.LoopingForChecks;liveWindow.Close();closed=true;var parked2=await Until(()=>!live.ClockRunningForChecks&&!live.LoopingForChecks);
     Require(on2&&parked2,"Closing the window mid-render (no End or Hide) stops the clock and looping animations");
    }
    finally{if(!closed)liveWindow.Close();}

@@ -659,7 +659,7 @@ sealed partial class LoaderWindow : Window
   var stack=new StackPanel();var thumb=new Grid{ClipToBounds=true};
   thumb.Children.Add(Thumbnail(recent.ThumbnailPath,out var zoom));
   thumb.Children.Add(new Rectangle{IsHitTestVisible=false,Fill=Frozen(new LinearGradientBrush(new GradientStopCollection{new GradientStop(Rgb(Ink,0),0.45),new GradientStop(Rgb(Ink,0xD0),1)},90))});
-  var chip=Label(recent.Campaths==1?"1 campath":$"{recent.Campaths} campaths",9,TextB,0.2);chip.Margin=new(14,0,0,12);chip.VerticalAlignment=VerticalAlignment.Bottom;chip.HorizontalAlignment=HorizontalAlignment.Left;thumb.Children.Add(chip);
+  var chip=Label(recent.Campaths==1?"1 camera":$"{recent.Campaths} cameras",9,TextB,0.2);chip.Margin=new(14,0,0,12);chip.VerticalAlignment=VerticalAlignment.Bottom;chip.HorizontalAlignment=HorizontalAlignment.Left;thumb.Children.Add(chip);
   // A recovery copy (written when a save failed) is opened like any project, but must never pass for the original.
   if(recent.IsRecovery)thumb.Children.Add(new Border{Background=Solid(Ink,0xD8),BorderBrush=Solid(Danger,0x90),BorderThickness=new(1),CornerRadius=new(2),Padding=new(8,5,8,5),Margin=new(10,10,0,0),
    HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=Label("Recovered copy",8.5,TextB,0.22)});
@@ -893,7 +893,7 @@ sealed partial class LoaderWindow : Window
   var back=Link("Back","\uE72B","back");back.Click+=GoHome;left.Children.Add(Rise(back,0,0));
   var over=Label("New project",11,AccentB,0.3);over.Margin=new(0,28,0,0);left.Children.Add(Rise(over,60,10));
   var head=Heading("Name your film",58);head.Margin=new(0,16,0,0);left.Children.Add(Rise(head,100,16));
-  var about=Txt("A project keeps your campaths, render settings and notes in one file. The replay itself is never changed.",14,MutedB,null,500,true);about.Margin=new(0,18,0,0);left.Children.Add(Rise(about,150,10));
+  var about=Txt("A project keeps your cameras, render settings and notes in one file. The replay itself is never changed.",14,MutedB,null,500,true);about.Margin=new(0,18,0,0);left.Children.Add(Rise(about,150,10));
   var nameField=Reg(new TextBox{Style=textBox,Text=suggestedName},"name");var folderField=Reg(new TextBox{Style=textBox,Text=store.ProjectsFolder},"folder");nameBox=nameField;folderBox=folderField;
   left.Children.Add(Rise(Field("Project name",nameField,30),200,10));
   var folderRow=new Grid();folderRow.ColumnDefinitions.Add(new());folderRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});folderRow.Children.Add(folderField);

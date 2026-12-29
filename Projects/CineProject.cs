@@ -195,19 +195,19 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   project.Demo?.SourceTake?.Validate();
   if(project.Demo is null||!IsSha(project.Demo.Sha256)||project.Demo.PathHint is null||project.Demo.PathHint.Length>1024||project.Demo.PathHint.Any(char.IsControl))
    throw new InvalidDataException("The project's demo reference is invalid (SHA-256 must be 64 lowercase hex characters).");
-  if(project.Shots is null||project.Shots.Count>MaxShots)throw new InvalidDataException($"A project holds at most {MaxShots} campaths.");
+  if(project.Shots is null||project.Shots.Count>MaxShots)throw new InvalidDataException($"A project holds at most {MaxShots} cameras.");
   // Each campath follows the shots contract (CameraMath.ValidateDraft: 0-1000 keys, key ids unique per campath, Spline never
   // cuts, first keys never cut); the project adds unique campath ids, the demo binding and control-free names.
   var ids=new HashSet<string>(StringComparer.Ordinal);
   for(var index=0;index<project.Shots.Count;index++)
   {
    var shot=project.Shots[index];
-   if(shot is null||!Guid.TryParse(shot.Id,out _)||!ids.Add(shot.Id))throw new InvalidDataException("Each campath needs a unique GUID id.");
-   if(string.IsNullOrWhiteSpace(shot.Name)||shot.Name.Length>128||shot.Name.Any(char.IsControl))throw new InvalidDataException($"Campath {index+1}: names must be 1-128 characters without control characters.");
-   if(shot.DemoId!=project.Demo.Sha256)throw new InvalidDataException($"Campath \"{shot.Name}\" belongs to a different demo.");
-   try{CameraMath.ValidateDraft(shot,maxTimeMs);}catch(InvalidDataException error){throw new InvalidDataException($"Campath \"{shot.Name}\": {error.Message}",error);}
+   if(shot is null||!Guid.TryParse(shot.Id,out _)||!ids.Add(shot.Id))throw new InvalidDataException("Each camera needs a unique GUID id.");
+   if(string.IsNullOrWhiteSpace(shot.Name)||shot.Name.Length>128||shot.Name.Any(char.IsControl))throw new InvalidDataException($"Camera {index+1}: names must be 1-128 characters without control characters.");
+   if(shot.DemoId!=project.Demo.Sha256)throw new InvalidDataException($"Camera \"{shot.Name}\" belongs to a different demo.");
+   try{CameraMath.ValidateDraft(shot,maxTimeMs);}catch(InvalidDataException error){throw new InvalidDataException($"Camera \"{shot.Name}\": {error.Message}",error);}
   }
-  if(project.ActiveShotId is not null&&!ids.Contains(project.ActiveShotId))throw new InvalidDataException("The active campath is not in this project.");
+  if(project.ActiveShotId is not null&&!ids.Contains(project.ActiveShotId))throw new InvalidDataException("The active camera is not in this project.");
   if(project.PlayheadMs<0||project.PlayheadMs>maxTimeMs)throw new InvalidDataException("The playhead is outside the match.");
   if(project.ActiveTab is not (CineProject.TabShot or CineProject.TabPlayer))throw new InvalidDataException("The active tab must be \"shot\" or \"player\".");
   if(project.SelectedPlayer is < -1 or > 63)throw new InvalidDataException("The selected player is out of range.");
@@ -427,7 +427,7 @@ sealed class CineProjectSession
   try
   {
    Project.ModifiedUtc=(now??DateTimeOffset.UtcNow).ToUniversalTime();CineProjectStore.Validate(Project,MaxTimeMs);bytes=CineProjectStore.Serialize(Project);
-   if(bytes.Length>CineProjectStore.MaxBytes)throw new InvalidDataException("The project would exceed the 16 MB limit, so the saved file was kept. Remove unused campaths or keys and save again.");
+   if(bytes.Length>CineProjectStore.MaxBytes)throw new InvalidDataException("The project would exceed the 16 MB limit, so the saved file was kept. Remove unused cameras or keys and save again.");
   }
   catch{Project.ModifiedUtc=previous;throw;}
   // Access denied (read-only file, folder or drive; Controlled folder access on Documents) is a save failure like any other:

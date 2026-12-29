@@ -62,11 +62,11 @@ sealed class ReplayCinematicTake
   var id=Identity();
   if(data.Format!=FormatV2||data.SourceReplaySha256!=id.Replay||data.SourceClipSha256!=id.Clip||
      data.SceneSha256!=id.Scene||data.SourceWindow!=id.Window||data.Shot is null)
-   throw new InvalidDataException("Campath file does not match this validated owned replay.");
+   throw new InvalidDataException("Camera file does not match this validated owned replay.");
   ValidateWholeMatch(data.Shot);
  }
  static void ValidateWholeMatch(CameraShot value)
- {var id=Identity();CameraMath.ValidateDraft(value,id.Ms);if(value.DemoId!=id.Replay)throw new InvalidDataException("Campath belongs to a different replay.");}
+ {var id=Identity();CameraMath.ValidateDraft(value,id.Ms);if(value.DemoId!=id.Replay)throw new InvalidDataException("Camera belongs to a different replay.");}
  // Reads a v1 take (window-bound, legacy Linear/Ease and cuts kept as saved) or a v2 campath; returns a copy of its camera path.
  // With a clip, a v1 window must be one of the clip's validated windows exactly (as Load requires).
  public static CameraShot ImportShot(string path,ReplayClip? clip=null)
@@ -83,7 +83,7 @@ sealed class ReplayCinematicTake
  public static string SaveShot(string path,CameraShot shot,bool overwrite=false)
  {
   var copy=CameraMath.CopyShot(shot);ValidateWholeMatch(copy);var full=Path.GetFullPath(path);
-  if(!overwrite&&(File.Exists(full)||Directory.Exists(full)))throw new IOException("A campath file already exists at this path.");
+  if(!overwrite&&(File.Exists(full)||Directory.Exists(full)))throw new IOException("A camera file already exists at this path.");
   Directory.CreateDirectory(Path.GetDirectoryName(full)!);
   var id=Identity();var data=new Saved(FormatV2,id.Replay,id.Clip,id.Scene,id.Window,copy);
   var temporary=full+"."+Guid.NewGuid().ToString("N")+".partial";
@@ -110,7 +110,7 @@ sealed class ReplayCinematicTake
    CameraMath.ValidatePose(new(key.X,key.Y,key.Z,key.Yaw,key.Pitch,key.Roll,key.Fov));previous=key.TimeMs;
   }
  }
- const string WholeMatchRefusal="This is a whole-match campath (format 2). Open it in the Shot camera campath list; the camera take window edits one replay window only.";
+ const string WholeMatchRefusal="This is a whole-match camera (format 2). Open it with the Shot camera; the camera take window edits one replay window only.";
  public PreviewBridge CreateBridge()=>wholeMatch?throw new InvalidDataException(WholeMatchRefusal):new()
  {
   Refresh=()=>Shot,
@@ -141,7 +141,7 @@ sealed class ReplayCinematicTake
  }
  public CameraShot Capture(long time,CameraPose pose,bool cut)
  {
-  CameraMath.ValidatePose(pose);if(cut&&wholeMatch)throw new InvalidDataException("Whole-match campaths take no new hard cuts.");var next=Shot;var previous=next.Keys.FirstOrDefault(key=>key.TimeMs==time);
+  CameraMath.ValidatePose(pose);if(cut&&wholeMatch)throw new InvalidDataException("Whole-match cameras take no new hard cuts.");var next=Shot;var previous=next.Keys.FirstOrDefault(key=>key.TimeMs==time);
   var key=Key(time,pose);if(previous is not null){key.Id=previous.Id;next.Keys[next.Keys.IndexOf(previous)]=key;}
   else next.Keys.Add(key);
   key.Cut=cut;next.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));Validate(next);shot=next;return Shot;

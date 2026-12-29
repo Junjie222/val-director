@@ -245,7 +245,7 @@ static partial class StudioCapture
   var keys=w.Editor.Active.Keys.ToArray();long[] Times()=>[..w.Editor.Active.Keys.Select(k=>k.TimeMs)];var before=Times();w.Timeline.SelectCameraKeys([keys[0].Id,keys[1].Id]);w.CopyCameraKeys();w.SeekTo(at+4000);w.PasteCameraKeys();var pasted=Times();await shot("keys-pasted");w.UndoAny();var undone=Times();
   w.Timeline.SelectCameraKeys([keys[2].Id,keys[3].Id]);w.Editor.MoveKeys([keys[2].Id,keys[3].Id],1500);await shot("keys-moved");var moved=Times();w.UndoAny();
   report.Add(new{Kind="editing",Found=found,WentTo=went,Round=round,Before=before,Pasted=pasted,Moved=moved,Commands=w.CommandsForChecks});
-  if(found.Length==0||went!=round||!undone.SequenceEqual(before)||!Times().SequenceEqual(before)||pasted.Length!=6||pasted[4]!=at+4000||moved[3]!=at+4000)throw new InvalidDataException("Editing several campath keys did not behave as expected.");
+  if(found.Length==0||went!=round||!undone.SequenceEqual(before)||!Times().SequenceEqual(before)||pasted.Length!=6||pasted[4]!=at+4000||moved[3]!=at+4000)throw new InvalidDataException("Editing several camera keys did not behave as expected.");
  }
  // A campath that keeps a running player in view, in the middle and then to the left.
  static async Task LooksAt(StudioWindow w,Func<string,Task> shot,long at,List<object> report)

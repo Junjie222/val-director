@@ -64,7 +64,7 @@ static class TakeImportVerification
   Require(saved.SceneObjects[2].Actor!.Track!.Count==2&&saved.SceneObjects[2].Actor!.Actions is null,"A bot that never moves costs two samples");
   Require(saved.SceneObjects[3].Actor!.Actions is [{Kind:ActorSettings.Death,TimeMs:t0-500}],"A bot that was already down lies there from the start");
   var helper=saved.SceneObjects[4];double Shown(long at)=>keys.SampleProperty(ObjectKeyCatalog.Id(helper.Id,"visible"),at)![0];Require(Shown(t0+500)==0&&Shown(t0+1500)==1&&Shown(t0+3000)==0,"The boost teammate is only there during the boost");
-  var path=saved.Shots.Single();var key=path.Keys[0];Require(path.Keys.Count==2&&path.Interpolation==CameraInterpolation.Linear&&key.TimeMs==t0+1000&&Near(key.X,100)&&Near(key.Y,-300)&&Near(key.Z,200)&&Near(key.Yaw,-.5*180/Math.PI,.01)&&Near(key.Fov,102.45,.1)&&saved.ActiveTab==CineProject.TabShot,"Camera keys from the take become the first campath");
+  var path=saved.Shots.Single();var key=path.Keys[0];Require(path.Keys.Count==2&&path.Interpolation==CameraInterpolation.Linear&&key.TimeMs==t0+1000&&Near(key.X,100)&&Near(key.Y,-300)&&Near(key.Z,200)&&Near(key.Yaw,-.5*180/Math.PI,.01)&&Near(key.Fov,102.45,.1)&&saved.ActiveTab==CineProject.TabShot,"Camera keys from the take become the first camera");
 
   // The hidden world camera and the timeline feed read the same clip.
   var map=new MapPack{Codename="Triad",Name="Haven",BuiltIn=false,Placeholder=false,ScenePath=Environment.ProcessPath!,SceneSha256=Scene};var binding=saved.Demo.SourceTake!;

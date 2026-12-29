@@ -63,7 +63,7 @@ sealed class CampathGraph : FrameworkElement
   dc.DrawLine(RowLine,new(PlotLeft,0),new(PlotLeft,h));dc.DrawLine(RowLine,new(0,RulerHeight),new(w,RulerHeight));
   // ---- channel list: swatch (shown or hidden), name and the value at the playhead
   var source=Drafted;CameraPose? now=source is { Keys.Count: >=2 }?CameraMath.SampleUnattached(source,Math.Clamp(playhead,0,86_400_000)):source is { Keys.Count: 1 }?CampathCurves.Pose(source.Keys[0]):null;
-  dc.DrawText(Ft(shot?.Name??"Campath",11,Label),new(10,3));
+  dc.DrawText(Ft(shot?.Name??"Camera",11,Label),new(10,3));
   foreach(var c in CampathCurves.All)
   {
    var row=LegendRect(c);if(c==active)dc.DrawRectangle(ActiveRow,null,row);var ink=TimelineInk.B(Ink[(int)c]);var on=shown[(int)c];
@@ -78,7 +78,7 @@ sealed class CampathGraph : FrameworkElement
   for(var t=Math.Floor(viewStart/step)*step;t<=viewEnd;t+=step){var x=X(t);if(x<PlotLeft-1)continue;dc.DrawLine(TickPen,new(x,RulerHeight-6),new(x,RulerHeight));dc.DrawLine(GridPen,new(x,RulerHeight),new(x,h));dc.DrawText(Ft(TimelineInk.Clock((long)t,step<1000),10,Label),new(x+3,3));}
   if(series is null||source is null||source.Keys.Count<2)
   {
-   var hint=Ft(source is null?"This campath has no keys yet.":"Add a second key to draw its curves.",12,Label);dc.DrawText(hint,new(PlotLeft+(PlotWidth-hint.Width)/2,PlotTop+(PlotHeight-hint.Height)/2));
+   var hint=Ft(source is null?"This camera has no keys yet.":"Add a second key to draw its curves.",12,Label);dc.DrawText(hint,new(PlotLeft+(PlotWidth-hint.Width)/2,PlotTop+(PlotHeight-hint.Height)/2));
    DrawPlayhead(dc,h);dc.Pop();return;
   }
   // ---- value grid of the active channel

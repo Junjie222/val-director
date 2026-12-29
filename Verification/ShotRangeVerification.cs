@@ -17,7 +17,7 @@ static class ShotRangeVerification
    w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();await PlayerVisibilityVerification.Settle(w);await PlayerVisibilityVerification.Settle(w);
    Check(w.GpuFailure is null&&w.Gpu.RenderCallbacks>=2,"The real studio presents off-screen GPU frames");
    StudioWindow.ShotRangeFromKeys=true;w.Timeline.SetWorkArea(new(539000,541000),true);
-   Check(w.Editor.Active.Keys.Count==0&&w.SequenceRange(true)==(539000,541000)&&w.SequenceRange(false)==(539000,541000),"With no campath keys, Shot and Player renders both take the work area");
+   Check(w.Editor.Active.Keys.Count==0&&w.SequenceRange(true)==(539000,541000)&&w.SequenceRange(false)==(539000,541000),"With no camera keys, Shot and Player renders both take the work area");
    w.SelectTab(0);w.SeekTo(540000);var pose=w.FreePose;w.Editor.Capture(540000,pose,0);
    Check(w.Editor.Active.Keys.Count==1&&w.SequenceRange(true)==(539000,541000),"A single key leaves the Shot render on the work area");
    w.Editor.Capture(540100,pose with{X=pose.X+20,Yaw=pose.Yaw+2},0);

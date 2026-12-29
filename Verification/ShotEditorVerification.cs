@@ -73,7 +73,7 @@ static class ShotEditorVerification
    foreach(var k in spline.Keys){var x=40+(double)(k.TimeMs-start)/(end-start)*(W-80);g.DrawLine(new Pen(Brushes.Orange,1){DashStyle=DashStyles.Dash},new Point(x,410),new Point(x,H-30));}
    SpeedLine(l,Brushes.Gray,1.5);SpeedLine(s,new SolidColorBrush(Color.FromRgb(90,170,255)),2);
    var typeface=new Typeface("Segoe UI");void Text(string t,double x,double y)=>g.DrawText(new FormattedText(t,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,typeface,13,Brushes.Gainsboro,1),new Point(x,y));
-   Text("Campath X/Y (top view): blue = Spline (centripetal Catmull-Rom), grey = Linear, orange = keys",40,6);
+   Text("Camera path X/Y (top view): blue = Spline (centripetal Catmull-Rom), grey = Linear, orange = keys",40,6);
    Text("Speed (cm per ms) over time: Spline is continuous at keys (dashed); Linear jumps",40,388);
   }
   var bitmap=new RenderTargetBitmap(W,H,96,96,PixelFormats.Pbgra32);bitmap.Render(visual);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -109,18 +109,18 @@ static class ShotEditorVerification
    var splineDir=await editor.ExportAsync(viewer,Path.Combine(root,"campath-spline"),12,(_,_)=>{},CancellationToken.None,Render,restorePreview:Restore)??throw new InvalidOperationException(editor.LastMessage);
    var lastSpline=beforeRestore;
    Check(previous is not null&&restores==2&&lastLinear is {TimeMs:462000}&&lastLinear!=previous&&lastLinear.Camera==CameraMath.Sample(shot,462000)&&lastSpline is {TimeMs:462000}&&lastSpline.Camera==CameraMath.Sample(editor.Active,462000)&&restoredAfterLinear&&gpu.CurrentFrame==previous,
-    "ExportAsync calls restorePreview once per render after its last frame: each render left the GPU preview on its last campath frame (462.000 s, last key camera) and the hook put the earlier preview frame back");
+    "ExportAsync calls restorePreview once per render after its last frame: each render left the GPU preview on its last camera frame (462.000 s, last key camera) and the hook put the earlier preview frame back");
    string[] Frames(string dir)=>Directory.GetFiles(dir,"frame-*.png").OrderBy(f=>f,StringComparer.Ordinal).ToArray();
    var legacy=Frames(legacyDir);var linear=Frames(linearDir);var spline=Frames(splineDir);
    Check(legacy.Length==25&&linear.Length==25&&spline.Length==25&&legacy.All(f=>new FileInfo(f).Length>100000),"All three GPU exports wrote 25 nonempty 1280x720 PNG frames");
-   Check(legacy.Zip(linear).All(z=>ProjectSession.Hash(z.First)==ProjectSession.Hash(z.Second)),"Campath export with the GPU renderer reproduces the existing camera-take export byte-for-byte (Linear)");
+   Check(legacy.Zip(linear).All(z=>ProjectSession.Hash(z.First)==ProjectSession.Hash(z.Second)),"Camera export with the GPU renderer reproduces the existing camera-take export byte-for-byte (Linear)");
    var keyFrames=new[]{0,12,24};var differing=Enumerable.Range(0,25).Count(i=>ProjectSession.Hash(spline[i])!=ProjectSession.Hash(linear[i]));
    Check(keyFrames.All(i=>ProjectSession.Hash(spline[i])==ProjectSession.Hash(linear[i]))&&differing>=10,$"Spline frames equal Linear exactly at the three key times and differ between them ({differing} of 22 in-between frames differ)");
    using(var proof=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(linearDir,"proof.json"))))
     Check(proof.RootElement.GetProperty("WorldSource").GetString()==declared.WorldSource&&proof.RootElement.GetProperty("WorldSourceSha256").GetString()==ReplayClip.ExpectedClipSha256&&
      proof.RootElement.GetProperty("CameraTakeSha256").GetString()==declared.CameraTakeSha256&&!proof.RootElement.GetProperty("Overlays").GetBoolean()&&!proof.RootElement.GetProperty("FirstPersonOverlay").GetBoolean()&&
      proof.RootElement.GetProperty("SceneSha256").GetString()==ReplayClip.ExpectedSceneSha256,
-     "Linear campath proof records the declared world source (clip SHA-256), the take SHA-256, the scene the GPU renderer drew, no overlays and no first-person weapon");
+     "Linear camera proof records the declared world source (clip SHA-256), the take SHA-256, the scene the GPU renderer drew, no overlays and no first-person weapon");
    using(var proof=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(splineDir,"proof.json"))))
     Check(proof.RootElement.GetProperty("Complete").GetBoolean()&&proof.RootElement.GetProperty("Renderer").GetString()==CampathRenderInfo.Default.Renderer&&proof.RootElement.GetProperty("Interpolation").GetString()=="Spline"&&
      proof.RootElement.GetProperty("WorldSource").GetString()==CampathRenderInfo.Default.WorldSource&&proof.RootElement.GetProperty("SceneSha256").ValueKind==JsonValueKind.Null&&
@@ -178,7 +178,7 @@ static class ShotEditorVerification
   for(long t=0;t<=2500;t++){var p=CameraMath.Sample(hold,t);if(!double.IsFinite(p.X+p.Y+p.Z))holdFinite=false;if(t<=1000)holdDrift=Math.Max(holdDrift,Norm(p.X-10,p.Y-20,p.Z-30));}
   Check(holdFinite&&holdDrift<1e-3,$"Repeated key positions hold still and stay finite (drift {holdDrift:E1} cm)");
   var cut=Shot(CameraInterpolation.Spline,Key(0,0,0,0,0,0,0,90),Key(1000,100,0,0,10,0,0,90),Key(2000,900,50,0,40,0,0,80,true),Key(3000,1000,60,0,50,0,0,70));
-  Check(CameraMath.Sample(cut,1999)==Pose(cut.Keys[1])&&CameraMath.Sample(cut,2000)==Pose(cut.Keys[2])&&Refused(()=>CameraMath.ValidateDraft(cut,86_400_000)),"A cut inside a spline still holds then jumps when sampled, but new spline campaths refuse cuts");
+  Check(CameraMath.Sample(cut,1999)==Pose(cut.Keys[1])&&CameraMath.Sample(cut,2000)==Pose(cut.Keys[2])&&Refused(()=>CameraMath.ValidateDraft(cut,86_400_000)),"A cut inside a spline still holds then jumps when sampled, but new spline cameras refuse cuts");
   var order=new long[]{6900,0,3100,1234,700,2600,5999};var first=order.Select(t=>CameraMath.Sample(smooth,t)).ToArray();var second=order.Reverse().Select(t=>CameraMath.Sample(smooth,t)).Reverse().ToArray();
   Check(first.SequenceEqual(second),"Spline sampling is stateless and deterministic in any order");
   Plot(Path.Combine(root,"spline-vs-linear.png"),smooth);
@@ -196,12 +196,14 @@ static class ShotEditorVerification
    ("NaN position",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].X=double.NaN)),("yaw 181",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].Yaw=181)),("pitch 91",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].Pitch=91)),
    ("FOV 0",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].Fov=0)),("FOV 180",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].Fov=180)),("position 1e6+1",Draft(CameraInterpolation.Spline,2,s=>s.Keys[1].Z=1_000_001)),
    ("cut on first key",Draft(CameraInterpolation.Linear,2,s=>s.Keys[0].Cut=true)),("cut in a spline",Draft(CameraInterpolation.Spline,3,s=>s.Keys[2].Cut=true)),
-   ("empty name",Draft(CameraInterpolation.Spline,1,s=>s.Name=" ")),("bad shot ID",Draft(CameraInterpolation.Spline,1,s=>s.Id="campath")),("undefined interpolation",Draft(CameraInterpolation.Spline,1,s=>s.Interpolation=(CameraInterpolation)42))};
+   ("empty name",Draft(CameraInterpolation.Spline,1,s=>s.Name=" ")),("bad shot ID",Draft(CameraInterpolation.Spline,1,s=>s.Id="camera")),("undefined interpolation",Draft(CameraInterpolation.Spline,1,s=>s.Interpolation=(CameraInterpolation)42))};
   Check(refusals.All(r=>Refused(()=>CameraMath.ValidateDraft(r.Shot,Max))),"ValidateDraft refuses "+string.Join(", ",refusals.Select(r=>r.Label)));
   // 4. Editor operations, snapping, ordering and undo/redo.
   var list=new List<CameraShot>();var changed=0;var messages=0;var editor=new CinematicShotEditor(list,ReplayClip.ExpectedReplaySha256,Max,World);editor.Changed+=()=>changed++;editor.MessageChanged+=()=>messages++;
-  Check(list.Count==1&&ReferenceEquals(editor.Shots[0],list[0])&&editor.Active.Name=="Campath 1"&&editor.Active.Keys.Count==0&&editor.Active.Interpolation==CameraInterpolation.Cinematic&&editor.PathPose(1000) is null&&!editor.CanUndo&&!editor.CanRedo,
-   "A new project starts with one empty cinematic \"Campath 1\" and no camera path");
+  Check(list.Count==1&&ReferenceEquals(editor.Shots[0],list[0])&&editor.Active.Name=="Camera 1"&&editor.Active.Keys.Count==0&&editor.Active.Interpolation==CameraInterpolation.Cinematic&&editor.PathPose(1000) is null&&!editor.CanUndo&&!editor.CanRedo,
+   "A new project starts with one empty cinematic \"Camera 1\" and no camera path");
+  CameraShot Old(string name)=>new(){Id=Guid.NewGuid().ToString("D"),Name=name,DemoId=ReplayClip.ExpectedReplaySha256,Keys=[]};var older=new List<CameraShot>{Old("Campath 1"),Old("Campath 1 copy"),Old("Campath 2"),Old("Camera 2"),Old("Campath to site")};var olderEditor=new CinematicShotEditor(older,ReplayClip.ExpectedReplaySha256,Max,World);
+  Check(older.Select(s=>s.Name).SequenceEqual(["Camera 1","Camera 1 copy","Campath 2","Camera 2","Campath to site"])&&!olderEditor.CanUndo&&olderEditor.NewShot().Name=="Camera 3","An older project's own camera names are brought up to date; a taken or typed name stays");
   var p1=new CameraPose(100,200,300,10,5,0,90);var p2=new CameraPose(900,-200,350,-170,-10,3,70);var p3=new CameraPose(500,0,320,175,0,-2,80);
   editor.Capture(10_000,p1);Check(editor.Active.Keys.Count==1&&editor.PathPose(0)==p1&&editor.PathPose(900_000)==p1&&changed==1&&editor.CanUndo,"One key gives that view at every replay time");
   var history=new List<string>{J(list)};editor.Capture(30_000,p2);history.Add(J(list));editor.Capture(20_000,p3);history.Add(J(list));
@@ -211,7 +213,7 @@ static class ShotEditorVerification
   Check(editor.Active.Keys.Count==3&&editor.Active.Keys[1].Id==middleId&&editor.Active.Keys[1].TimeMs==20_000&&Pose(editor.Active.Keys[1])==p4&&editor.LastKeyId==middleId,"A capture within 16 ms re-poses that key in place (same time and ID)");
   editor.Capture(20_017,p4 with{Y=40});Check(editor.Active.Keys.Count==4&&editor.Active.Keys[2].TimeMs==20_017,"A capture 17 ms away inserts a new key");
   editor.Capture(20_057,p4 with{Y=60},snapMs:50);Check(editor.Active.Keys.Count==4&&editor.Active.Keys[2].TimeMs==20_017&&editor.Active.Keys[2].Y==60,"A wider snap re-poses the nearest key within range");
-  var depth=editor.UndoDepth;var events=changed;var notes=messages;editor.Capture(30_000,p2);editor.Rename("Campath 1");
+  var depth=editor.UndoDepth;var events=changed;var notes=messages;editor.Capture(30_000,p2);editor.Rename("Camera 1");
   Check(editor.UndoDepth==depth&&changed==events&&messages==notes+2&&editor.LastMessage=="No change.","No-op edits (same pose on a key, same name) add no undo step and raise no Changed, but raise MessageChanged with \"No change.\"");
   var deleted=editor.DeleteKeyAt(20_020);events=changed;notes=messages;var missed=editor.DeleteKeyAt(25_000);
   Check(deleted&&editor.Active.Keys.Count==3&&!missed&&changed==events&&messages==notes+1&&editor.LastMessage=="No key at this time."&&editor.UndoDepth==depth+1,"Delete removes the key within tolerance; a miss changes nothing (no Changed) and says \"No key at this time.\" through MessageChanged");
@@ -225,27 +227,27 @@ static class ShotEditorVerification
   var afterMoves=J(list);editor.Undo();editor.Undo();editor.Undo();Check(J(list)==history[^1]&&editor.CanRedo,"Undo walks back through the three moves");
   editor.Redo();editor.Redo();editor.Redo();Check(J(list)==afterMoves&&!editor.CanRedo,"Redo restores the same state exactly");
   editor.Undo();editor.Capture(40_000,p1);Check(!editor.CanRedo,"A new edit clears redo");
-  while(editor.CanUndo)editor.Undo();Check(list.Count==1&&list[0].Keys.Count==0&&list[0].Name=="Campath 1","Undo all the way returns to the empty campath");
+  while(editor.CanUndo)editor.Undo();Check(list.Count==1&&list[0].Keys.Count==0&&list[0].Name=="Camera 1","Undo all the way returns to the empty camera");
   // Campath list.
   editor.Capture(1000,p1);editor.Capture(3000,p2);var firstId=editor.Active.Id;var second2=editor.NewShot();
-  Check(editor.Shots.Count==2&&second2.Name=="Campath 2"&&editor.Active.Id==second2.Id&&editor.Active.Keys.Count==0&&editor.PathPose(2000) is null,"New campath is \"Campath 2\", empty and active");
+  Check(editor.Shots.Count==2&&second2.Name=="Camera 2"&&editor.Active.Id==second2.Id&&editor.Active.Keys.Count==0&&editor.PathPose(2000) is null,"New camera is \"Camera 2\", empty and active");
   editor.Select(firstId);editor.Duplicate();var copy=editor.Active;var original=editor.Shots.First(s=>s.Id==firstId);
-  Check(editor.Shots.Count==3&&copy.Name=="Campath 1 copy"&&copy.Id!=firstId&&copy.Keys.Select(k=>k.TimeMs).SequenceEqual(original.Keys.Select(k=>k.TimeMs))&&copy.Keys.Zip(original.Keys).All(z=>z.First.Id!=z.Second.Id&&Pose(z.First)==Pose(z.Second))&&editor.ActiveIndex==1,
+  Check(editor.Shots.Count==3&&copy.Name=="Camera 1 copy"&&copy.Id!=firstId&&copy.Keys.Select(k=>k.TimeMs).SequenceEqual(original.Keys.Select(k=>k.TimeMs))&&copy.Keys.Zip(original.Keys).All(z=>z.First.Id!=z.Second.Id&&Pose(z.First)==Pose(z.Second))&&editor.ActiveIndex==1,
    "Duplicate copies the path with new IDs right after the original");
   editor.Rename("  Hero dolly ");Check(editor.Active.Name=="Hero dolly"&&Refused(()=>editor.Rename(""))&&Refused(()=>editor.Rename(new string('x',129))),"Rename trims and refuses empty or over-long names");
-  Check(editor.NewShot().Name=="Campath 3"&&editor.NewShot("Wide").Name=="Wide","Names continue Campath N and accept custom names");
-  editor.Select(firstId);editor.DeleteActive();Check(editor.Shots.All(s=>s.Id!=firstId)&&editor.Shots.Count==4,"Delete removes the active campath");
-  while(editor.Shots.Count>1)editor.DeleteActive();var lastId=editor.Active.Id;editor.DeleteActive();Check(editor.Active.Id!=lastId&&editor.Shots.Count==1&&editor.Active.Keys.Count==0&&editor.Active.Name=="Campath 1","Deleting the last campath leaves one empty campath");
-  editor.Undo();Check(editor.Shots.Count==1&&editor.Active.Id==lastId&&editor.CanUndo,"Deleting campaths is undoable");
-  Check(ReferenceEquals(editor.Shots[0],list[0])&&list.Count==editor.Shots.Count,"The caller's campath list is edited in place");
+  Check(editor.NewShot().Name=="Camera 3"&&editor.NewShot("Wide").Name=="Wide","Names continue Camera N and accept custom names");
+  editor.Select(firstId);editor.DeleteActive();Check(editor.Shots.All(s=>s.Id!=firstId)&&editor.Shots.Count==4,"Delete removes the active camera");
+  while(editor.Shots.Count>1)editor.DeleteActive();var lastId=editor.Active.Id;editor.DeleteActive();Check(editor.Active.Id!=lastId&&editor.Shots.Count==1&&editor.Active.Keys.Count==0&&editor.Active.Name=="Camera 1","Deleting the last camera leaves one empty camera");
+  editor.Undo();Check(editor.Shots.Count==1&&editor.Active.Id==lastId&&editor.CanUndo,"Deleting cameras is undoable");
+  Check(ReferenceEquals(editor.Shots[0],list[0])&&list.Count==editor.Shots.Count,"The caller's camera list is edited in place");
   var readOnly=0;foreach(var fixedList in new IList<CameraShot>[]{Array.Empty<CameraShot>(),new List<CameraShot>().AsReadOnly()})try{_=new CinematicShotEditor(fixedList,ReplayClip.ExpectedReplaySha256,Max,World);}catch(ArgumentException){readOnly++;}
-  Check(readOnly==2,"A read-only campath list is refused (the editor never silently edits a detached copy)");
+  Check(readOnly==2,"A read-only camera list is refused (the editor never silently edits a detached copy)");
   Check(Refused(()=>new CinematicShotEditor(new List<CameraShot>(),"other",Max,World))&&Refused(()=>new CinematicShotEditor(new List<CameraShot>(),ReplayClip.ExpectedReplaySha256.ToUpperInvariant(),Max,World))&&
    Refused(()=>new CinematicShotEditor(new List<CameraShot>(),ReplayClip.ExpectedReplaySha256[..63],Max,World)),"The replay identity must be a lowercase SHA-256 (proof.json records it as SourceReplaySha256)");
   var lone=new CinematicShotEditor(new List<CameraShot>(),ReplayClip.ExpectedReplaySha256,Max,World);var loneId=lone.Active.Id;var loneEvents=0;var loneNotes=0;lone.Changed+=()=>loneEvents++;lone.MessageChanged+=()=>loneNotes++;lone.DeleteActive();
-  Check(lone.Active.Id==loneId&&!lone.CanUndo&&loneEvents==0&&loneNotes==1&&lone.LastMessage=="No change: Campath 1 is the only campath and already empty.","Deleting the only campath when it is already an empty \"Campath 1\" changes nothing, adds no undo step and says so through MessageChanged");
+  Check(lone.Active.Id==loneId&&!lone.CanUndo&&loneEvents==0&&loneNotes==1&&lone.LastMessage=="No change: Camera 1 is the only camera and already empty.","Deleting the only camera when it is already an empty \"Camera 1\" changes nothing, adds no undo step and says so through MessageChanged");
   lone.Undo();lone.Redo();Check(loneEvents==0&&loneNotes==3&&lone.LastMessage=="Nothing to redo.","Undo/Redo with nothing to undo or redo change nothing and say so");
-  lone.Rename("Wide");lone.DeleteActive();Check(lone.Shots.Count==1&&lone.Active.Name=="Campath 1"&&lone.Active.Id!=loneId&&lone.UndoDepth==2&&loneEvents==2,"Deleting a renamed lone campath resets it to an empty \"Campath 1\" (undoable)");
+  lone.Rename("Wide");lone.DeleteActive();Check(lone.Shots.Count==1&&lone.Active.Name=="Camera 1"&&lone.Active.Id!=loneId&&lone.UndoDepth==2&&loneEvents==2,"Deleting a renamed lone camera resets it to an empty \"Camera 1\" (undoable)");
   var nudge=new CinematicShotEditor(new List<CameraShot>(),ReplayClip.ExpectedReplaySha256,Max,World);nudge.Capture(100,p1);nudge.Capture(101,p2,snapMs:0);
   var nudgeState=J(nudge.Shots);var nudgeDepth=nudge.UndoDepth;var nudgeId=nudge.Active.Keys[1].Id;var nudgeEvents=0;var nudgeNotes=0;nudge.Changed+=()=>nudgeEvents++;nudge.MessageChanged+=()=>nudgeNotes++;nudge.MoveKey(1,100);
   Check(J(nudge.Shots)==nudgeState&&nudge.UndoDepth==nudgeDepth&&nudge.LastKeyId==nudgeId&&nudge.LastMessage.StartsWith("Key stays at 0.101 s",StringComparison.Ordinal)&&nudgeEvents==0&&nudgeNotes==1,
@@ -256,9 +258,9 @@ static class ShotEditorVerification
   var undone=0;while(cap.CanUndo){cap.Undo();undone++;}Check(undone==100&&cap.Active.Keys.Count==20,"After 100 undos the oldest 20 captures remain");
   var full=new CinematicShotEditor(new List<CameraShot>(),ReplayClip.ExpectedReplaySha256,Max,World);
   var bulk=Shot(CameraInterpolation.Spline,Enumerable.Range(0,1000).Select(i=>Key(i*1000L,i,0,0,0,0,0,90)).ToArray());full.Add(bulk);
-  var stateBefore=J(full.Shots);Check(full.Active.Keys.Count==1000&&Refused(()=>full.Capture(999_500,p1))&&J(full.Shots)==stateBefore,"The 1,001st key is refused and leaves the campath unchanged");
+  var stateBefore=J(full.Shots);Check(full.Active.Keys.Count==1000&&Refused(()=>full.Capture(999_500,p1))&&J(full.Shots)==stateBefore,"The 1,001st key is refused and leaves the camera unchanged");
   full.Capture(999_000,p2);Check(full.Active.Keys.Count==1000&&Pose(full.Active.Keys[^1])==p2,"At 1,000 keys a capture can still re-pose an existing key");
-  var dup=full.Add(bulk);Check(dup.Id!=bulk.Id&&dup.Keys.Select(k=>k.Id).Intersect(bulk.Keys.Select(k=>k.Id)).Count()==0&&full.Shots.Count==3,"Adding the same campath again gets fresh IDs (IDs stay unique)");
+  var dup=full.Add(bulk);Check(dup.Id!=bulk.Id&&dup.Keys.Select(k=>k.Id).Intersect(bulk.Keys.Select(k=>k.Id)).Count()==0&&full.Shots.Count==3,"Adding the same camera again gets fresh IDs (IDs stay unique)");
   // 5. Format 1 takes load as before; format 2 round trip.
   var clip=ReplayClip.Load(ReplayClip.DataDirectory);
   using(var clipJson=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(ReplayClip.DataDirectory,"owned-replay-clip.json"))))
@@ -292,20 +294,20 @@ static class ShotEditorVerification
    "A legacy cut that becomes the first key (moved ahead of it, or the key before it deleted) loses its cut and the message says so; other moves keep it; Undo restores it");
   var campath=Shot(CameraInterpolation.Spline,Key(0,1,2,3,4,5,6,90),Key(250_000,100,200,300,-170,-5,0,80),Key(520_000,-300,0,250,175,20,10,60),Key(800_000,0,-900,600,0,0,-10,103),Key(Max,50,50,50,90,-30,0,95));campath.Name="Whole match";
   var v2Path=Path.Combine(root,"v2","whole-match.mvmshot.json");ReplayCinematicTake.SaveShot(v2Path,campath);var v2Text=File.ReadAllText(v2Path);
-  Check(v2Text.Contains("\"mvm-replay-camera-take-2\"")&&v2Text.Contains("\"Spline\"")&&J(ReplayCinematicTake.ImportShot(v2Path))==J(campath),"A v2 campath saves and imports with the identical shot");
+  Check(v2Text.Contains("\"mvm-replay-camera-take-2\"")&&v2Text.Contains("\"Spline\"")&&J(ReplayCinematicTake.ImportShot(v2Path))==J(campath),"A v2 camera saves and imports with the identical shot");
   var take2=ReplayCinematicTake.Load(clip,v2Path);var v2Hash=ProjectSession.Hash(v2Path);
   var windowExportRefused=false;try{await take2.ExportToAsync(null!,Path.Combine(root,"v2","never-exported"),12);}catch(InvalidDataException){windowExportRefused=true;}
   Check(take2.IsWholeMatch&&J(take2.Shot)==J(campath)&&Refused(()=>take2.CreateBridge())&&windowExportRefused&&!Directory.Exists(Path.Combine(root,"v2","never-exported"))&&ProjectSession.Hash(v2Path)==v2Hash,
-   "A v2 campath loads as a whole-match take; the window-bound take bridge (old take window) and window export refuse it with a clear message");
+   "A v2 camera loads as a whole-match take; the window-bound take bridge (old take window) and window export refuse it with a clear message");
   Check(Refused(()=>take2.Capture(400_000,new CameraPose(0,0,0,0,0,0,90),true))&&J(take2.Shot)==J(campath)&&take2.Capture(400_000,new CameraPose(0,0,0,0,0,0,90),false).Keys.Count==6&&J(take2.Delete(400_000))==J(campath),
    "A whole-match take refuses a new hard cut and leaves the path unchanged; an ordinary key is still accepted");
-  take2.Save();Check(ProjectSession.Hash(v2Path)==v2Hash,"Re-saving a loaded v2 campath writes identical bytes");
+  take2.Save();Check(ProjectSession.Hash(v2Path)==v2Hash,"Re-saving a loaded v2 camera writes identical bytes");
   var overwriteRefused=false;try{ReplayCinematicTake.SaveShot(v2Path,campath);}catch(IOException){overwriteRefused=true;}
   Check(overwriteRefused&&ReplayCinematicTake.SaveShot(v2Path,campath,overwrite:true)==Path.GetFullPath(v2Path),"SaveShot refuses to overwrite unless asked");
   foreach(var key in campath.Keys.ToList())take2.Delete(key.TimeMs);take2.Save();
   Check(ReplayCinematicTake.Load(clip,v2Path).Shot.Keys.Count==0,"A whole-match take may become empty (0 keys) and still round-trips");
   var bigPath=Path.Combine(root,"v2","thousand.mvmshot.json");ReplayCinematicTake.SaveShot(bigPath,bulk);
-  Check(J(ReplayCinematicTake.ImportShot(bigPath))==J(bulk),"A 1,000-key v2 campath round-trips");
+  Check(J(ReplayCinematicTake.ImportShot(bigPath))==J(bulk),"A 1,000-key v2 camera round-trips");
   var foreign=CameraMath.CopyShot(campath);foreign.DemoId="other";var late=CameraMath.CopyShot(campath);late.Keys[^1].TimeMs=Max+1;
   Check(Refused(()=>ReplayCinematicTake.SaveShot(Path.Combine(root,"v2","x.mvmshot.json"),Draft(CameraInterpolation.Spline,1001)))&&Refused(()=>ReplayCinematicTake.SaveShot(Path.Combine(root,"v2","y.mvmshot.json"),foreign))&&
    Refused(()=>ReplayCinematicTake.SaveShot(Path.Combine(root,"v2","z.mvmshot.json"),late))&&!File.Exists(Path.Combine(root,"v2","x.mvmshot.json")),"v2 refuses >1,000 keys, another replay and keys past the match, writing nothing");
@@ -316,7 +318,7 @@ static class ShotEditorVerification
   var pa=new CameraPose(6000,3500,600,-20,-5,0,90);var pb=new CameraPose(6250,3800,560,15,0,2,85);var pc=new CameraPose(6400,4200,520,60,8,0,75);
   exporter.Capture(300_000,pa);exporter.Capture(301_000,pb);exporter.Capture(302_000,pc);
   var frameTimes=ReplaySequenceExport.CampathFrameTimes(300_000,302_000,12);
-  Check(frameTimes.Length==25&&frameTimes[0]==300_000&&frameTimes[^1]==302_000&&frameTimes.All(t=>clip.SegmentAt(t) is null),"The test campath (300.000-302.000 s) lies outside all 16 validated windows: 25 frames at 12 FPS");
+  Check(frameTimes.Length==25&&frameTimes[0]==300_000&&frameTimes[^1]==302_000&&frameTimes.All(t=>clip.SegmentAt(t) is null),"The test camera (300.000-302.000 s) lies outside all 16 validated windows: 25 frames at 12 FPS");
   // Any span: strictly increasing times from the first key to the last; equal to the legacy take formula with its repeated end time dropped.
   int spans=0,takeGridRepeats=0;var timesOk=true;
   foreach(var f in new[]{12,24,25,30,48,50,60})for(long span=1;span<=20_000;span++)
@@ -326,14 +328,14 @@ static class ShotEditorVerification
    if(repeat)takeGridRepeats++;if(j!=ts.Length||ts[0]!=S||ts[^1]!=e)timesOk=false;for(var i=1;i<ts.Length;i++)if(ts[i]<=ts[i-1])timesOk=false;
   }
   Check(timesOk&&takeGridRepeats>0&&ReplaySequenceExport.CampathFrameTimes(0,167,12).SequenceEqual(new long[]{0,83,167})&&ReplaySequenceExport.CampathFrameTimes(0,17,60).SequenceEqual(new long[]{0,17}),
-   $"Campath frame times are strictly increasing from the first key to the last for every span of 1-20,000 ms at 12/24/25/30/48/50/60 FPS ({spans:N0} spans); the legacy take formula repeats the end time in {takeGridRepeats:N0} of them (e.g. 167 ms at 12 FPS), which the shared grid drops");
+   $"Camera frame times are strictly increasing from the first key to the last for every span of 1-20,000 ms at 12/24/25/30/48/50/60 FPS ({spans:N0} spans); the legacy take formula repeats the end time in {takeGridRepeats:N0} of them (e.g. 167 ms at 12 FPS), which the shared grid drops");
   metrics["FrameTimes"]=new{Spans=spans,TakeFormulaRepeatedEndTimes=takeGridRepeats,Fps=new[]{12,24,25,30,48,50,60},MaxSpanMs=20_000};
   int w=RenderSettings.ExportWidth,h=RenderSettings.ExportHeight;var owner=new Window();var parent=Path.Combine(root,"exports");var rendered=new List<ReplayFrame>();var progress=new List<(int Done,int Total)>();
   var info=new CampathRenderInfo("synthetic_test_pattern","synthetic_world_no_recorded_state");
   var restores=0;var renderedAtRestore=-1;var exportingAtRestore=true;void Restore(){restores++;renderedAtRestore=rendered.Count;exportingAtRestore=exporter.IsExporting;}
   var folder=await exporter.ExportAsync(owner,parent,12,(done,total)=>progress.Add((done,total)),CancellationToken.None,frame=>{rendered.Add(frame);return Task.FromResult(FakeFrame(frame,w,h));},info,Restore);
   var folderName=Path.GetFileName(folder!);var files=Directory.GetFiles(folder!,"frame-*.png").OrderBy(f=>f,StringComparer.Ordinal).ToArray();
-  Check(Path.GetDirectoryName(folder)==Path.GetFullPath(parent)&&Regex.IsMatch(folderName,@"^Campath 1 \d{8}-\d{6}-[0-9a-f]{6}$")&&exporter.LastExportFolder==folder&&exporter.LastMessage==$"Rendered Campath 1 to {folder}.",$"Export writes a new folder \"{folderName}\"");
+  Check(Path.GetDirectoryName(folder)==Path.GetFullPath(parent)&&Regex.IsMatch(folderName,@"^Camera 1 \d{8}-\d{6}-[0-9a-f]{6}$")&&exporter.LastExportFolder==folder&&exporter.LastMessage==$"Rendered Camera 1 to {folder}.",$"Export writes a new folder \"{folderName}\"");
   Check(restores==1&&renderedAtRestore==25&&!exportingAtRestore,"restorePreview runs once, after the last of the 25 frames and after the render ends");
   static async Task<Exception?> Thrown(Task task){try{await task;return null;}catch(Exception error){return error;}}
   Check(files.Length==25&&files.Select(f=>Path.GetFileName(f)).SequenceEqual(Enumerable.Range(0,25).Select(i=>$"frame-{i:0000}.png"))&&Directory.GetFiles(folder!,"*.partial").Length==0,"Export writes 25 PNG frames and leaves no partial files");
@@ -371,7 +373,7 @@ static class ShotEditorVerification
   var restoresBefore=restores;var reentry=await Thrown(exporter.ExportAsync(owner,parent,12,(_,_)=>{},CancellationToken.None,frame=>Task.FromResult(FakeFrame(frame,w,h)),info,Restore));
   var busy=reentry is InvalidOperationException&&exporter.IsExporting&&!running.IsCompleted&&exporter.LastExportFolder is null&&restores==restoresBefore;var busyMessage=exporter.LastMessage;gate.SetResult(FakeFrame(held!,w,h));var gated=await running;
   var gatedFiles=Directory.GetFiles(gated!,"frame-*.png").OrderBy(f=>f,StringComparer.Ordinal).ToArray();
-  Check(busy&&busyMessage=="A campath render is already running; wait for it or cancel it first."&&!exporter.IsExporting&&exporter.LastExportFolder==gated&&File.Exists(Path.Combine(gated!,"proof.json"))&&restores==restoresBefore+1&&
+  Check(busy&&busyMessage=="A camera render is already running; wait for it or cancel it first."&&!exporter.IsExporting&&exporter.LastExportFolder==gated&&File.Exists(Path.Combine(gated!,"proof.json"))&&restores==restoresBefore+1&&
    gatedFiles.Length==25&&gatedFiles.Zip(files).All(z=>ProjectSession.Hash(z.First)==ProjectSession.Hash(z.Second)),"A second render while one runs is refused (InvalidOperationException) without restoring the preview; the running render still finishes complete with the same frames");
   var cts=new CancellationTokenSource();var calls=0;restoresBefore=restores;
   var cancelled=await Thrown(exporter.ExportAsync(owner,parent,12,(_,_)=>{},cts.Token,frame=>{if(++calls==6)cts.Cancel();return Task.FromResult(FakeFrame(frame,w,h));},info,Restore)) is OperationCanceledException;
@@ -386,12 +388,12 @@ static class ShotEditorVerification
   Check(wrongSize&&restores==restoresBefore+3&&failed is not null&&failed!=partial&&Directory.GetFiles(failed,"*").Length==0&&exporter.LastMessage.StartsWith("Render failed: The renderer returned 16 bytes",StringComparison.Ordinal)&&exporter.LastMessage.EndsWith($"(0 finished frames kept in {failed} (no proof.json)).",StringComparison.Ordinal),
    "Wrong-size renderer output fails (InvalidDataException) with no frame and no proof, names the folder it created and still restores the preview");
   var badFps=await Thrown(exporter.ExportAsync(owner,parent,0,(_,_)=>{},CancellationToken.None,frame=>Task.FromResult(FakeFrame(frame,w,h)))) is InvalidDataException;
-  Check(badFps&&exporter.LastExportFolder is null&&exporter.LastMessage=="Render failed: Campath frame rate must be 1-60 FPS. (no frames were written).","A bad frame rate is refused before any folder exists and LastExportFolder no longer names the earlier failed folder");
+  Check(badFps&&exporter.LastExportFolder is null&&exporter.LastMessage=="Render failed: Camera frame rate must be 1-60 FPS. (no frames were written).","A bad frame rate is refused before any folder exists and LastExportFolder no longer names the earlier failed folder");
   var badInfo=0;foreach(var wrong in new[]{info with{WorldSourceSha256="ABC"},info with{CameraTakeSha256=worldHash.ToUpperInvariant()},info with{Renderer=" "},info with{OverlayLayers=[""]},info with{SceneSha256="SCENE"}})
    if(await Thrown(exporter.ExportAsync(owner,parent,12,(_,_)=>{},CancellationToken.None,frame=>Task.FromResult(FakeFrame(frame,w,h)),wrong)) is InvalidDataException&&exporter.LastExportFolder is null)badInfo++;
   var oneKey=await Thrown(single.ExportAsync(owner,parent,12,(_,_)=>{},CancellationToken.None,frame=>Task.FromResult(FakeFrame(frame,w,h)))) is InvalidDataException;
   Check(badInfo==5&&oneKey&&single.LastMessage.StartsWith("Render failed: Add at least two keys",StringComparison.Ordinal)&&Directory.GetDirectories(parent).Length==exportsBefore+1,
-   "Export refuses malformed provenance (non-lowercase SHA-256 for world, take or scene, blank renderer or overlay) and one-key campaths without creating a folder");
+   "Export refuses malformed provenance (non-lowercase SHA-256 for world, take or scene, blank renderer or overlay) and one-key cameras without creating a folder");
   var misuse=0;try{await exporter.ExportAsync(null!,parent,12,(_,_)=>{},CancellationToken.None,frame=>Task.FromResult(FakeFrame(frame,w,h)));}catch(ArgumentNullException){misuse++;}
   try{await exporter.ExportAsync(owner,parent,12,(_,_)=>{},CancellationToken.None,null!);}catch(ArgumentNullException){misuse++;}
   Check(misuse==2&&!exporter.IsExporting&&Directory.GetDirectories(parent).Length==exportsBefore+1,"A null owner or renderer is an ArgumentNullException and creates nothing");

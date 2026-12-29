@@ -39,7 +39,7 @@ static class CleanPlaybackVerification
   // ---- when the view is clean
   CleanPlayback.EnvironmentOffForChecks=false;var combos=0;
   foreach(var setting in new[]{false,true})foreach(var playing in new[]{false,true})foreach(var path in new[]{false,true})foreach(var rendering in new[]{false,true})
-  {var expected=setting&&playing&&path&&!rendering;Require(CleanPlayback.Active(setting,playing,path,rendering)==expected,$"setting {setting}, playing {playing}, campath {path}, rendering {rendering}: clean = {expected}");combos++;}
+  {var expected=setting&&playing&&path&&!rendering;Require(CleanPlayback.Active(setting,playing,path,rendering)==expected,$"setting {setting}, playing {playing}, camera {path}, rendering {rendering}: clean = {expected}");combos++;}
   stats["Combinations"]=combos;
   Require(CleanPlayback.Active(true,true,true,false),"Clean only while Play cinematic plays with the setting on and no render running");
   Require(CleanPlayback.EnvironmentOff(n=>n=="MVM_CLEAN_PLAYBACK_OFF"?"1":null)&&!CleanPlayback.EnvironmentOff(n=>null)&&!CleanPlayback.EnvironmentOff(n=>"0")&&!CleanPlayback.EnvironmentOff(n=>""),"MVM_CLEAN_PLAYBACK_OFF=1 (and only 1) is the escape hatch");
@@ -63,7 +63,7 @@ static class CleanPlaybackVerification
   if(NativePlacement.Offscreen)Require(!StudioPreferences.FilePath.StartsWith(Keybinds.UserFolder,StringComparison.OrdinalIgnoreCase),"Off-screen runs never read or write the user's own settings folder");
  }
  // Every overlay the user sees, and the settings behind them.
- static string Overlays(StudioWindow w,CheckBox campaths,CheckBox tags)=>$"campaths drawn {w.CampathsDrawn} · tags {(w.TagsShown>0?"shown":"none")} · gizmo {w.GizmoShown} · mode chip {w.ModeChipShown} · crosshair {w.CrosshairShown} · settings campaths {campaths.IsChecked} tags {tags.IsChecked} · panels hidden {w.PanelsHidden}";
+ static string Overlays(StudioWindow w,CheckBox campaths,CheckBox tags)=>$"cameras drawn {w.CampathsDrawn} · tags {(w.TagsShown>0?"shown":"none")} · gizmo {w.GizmoShown} · mode chip {w.ModeChipShown} · crosshair {w.CrosshairShown} · settings cameras {campaths.IsChecked} tags {tags.IsChecked} · panels hidden {w.PanelsHidden}";
  static async Task<StudioWindow> Studio(string root,Action<bool,string> Require,Dictionary<string,object?> stats,List<string> images)
  {
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");Keybinds.Load();
@@ -87,24 +87,24 @@ static class CleanPlaybackVerification
    var basis=NativeStage.CameraBasis(view);var f=basis.Forward;f.Normalize();var r=Vector3D.CrossProduct(f,basis.Up);r.Normalize();
    CameraPose Ahead(double side,double drop)=>view with{X=view.X+f.X*700+r.X*side,Y=view.Y+f.Y*700+r.Y*side,Z=view.Z+f.Z*700-drop};
    ed.NewShot("Guide");w.SetFreePoseForChecks(Ahead(-260,60));w.SeekTo(462500);w.AddKey();w.SetFreePoseForChecks(Ahead(260,20));w.SeekTo(463500);w.AddKey();ed.Select(mainId);
-   Require(ed.Active.Id==mainId&&ed.Active.Keys.Count==2&&ed.Shots.Count==2,"Two campaths: the active still one and a guide line in front of it");
+   Require(ed.Active.Id==mainId&&ed.Active.Keys.Count==2&&ed.Shots.Count==2,"Two cameras: the active still one and a guide line in front of it");
    w.ObjectPanel.AddDownwardSpotlight();w.SetFreePoseForChecks(view);w.SeekTo(462000);w.Refresh();
    Require(w.ObjectPanel.SelectedId is not null,"A spotlight is selected, so its gizmo shows");
    // ---- (a) paused: every overlay shows
    Require(w.SaveProject()&&!w.Dirty,"The project is saved first, so any project change would show as unsaved");
    var before=Overlays(w,campaths,tags);stats["Paused"]=before;
-   Require(w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown&&!w.PanelsHidden&&!w.CleanPlaybackActive,"Paused: campath lines, player tags, the gizmo and the mode chip show: "+before);
+   Require(w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown&&!w.PanelsHidden&&!w.CleanPlaybackActive,"Paused: camera path lines, player tags, the gizmo and the mode chip show: "+before);
    await Shot("1-paused-overlays.png","Screenshot: paused, overlays shown");
    byte[] Doc()=>CineProjectStore.Serialize(w.Project);var doc=Doc();var depth=ed.UndoDepth;var steps=w.UndoStepsForChecks;var sceneEdits=w.SceneKeys.Edits;
    // ---- (b) Play cinematic hides them; nothing the user set changes
    w.SetSpeedForChecks(.25);// a slow cinematic, so the screenshot and the notification checks happen while it still plays
    w.ToastForChecks("Leftover notification");await Task.Delay(150);Require(w.ToastOpacity>.5,"A notification is showing just before Play");
-   w.PlayCinematic();Require(w.IsPlaying&&w.FollowPath&&w.CleanPlaybackActive,"Play cinematic runs the active campath, clean");
+   w.PlayCinematic();Require(w.IsPlaying&&w.FollowPath&&w.CleanPlaybackActive,"Play cinematic runs the active camera, clean");
    Require(w.ToastOpacity==0,"A notification still fading from before Play is cleared");
    var frames=w.PlaybackFramesForChecks;await Task.Delay(450);
    var playing=Overlays(w,campaths,tags);stats["Playing"]=playing;
    Require(w.PlaybackFramesForChecks>frames&&w.IsPlaying,"Playback advances frames");
-   Require(!w.CampathsDrawn&&w.TagsShown==0&&!w.GizmoShown&&!w.ModeChipShown&&!w.CrosshairShown,"While it plays no campath line, tag, gizmo or mode chip shows: "+playing);
+   Require(!w.CampathsDrawn&&w.TagsShown==0&&!w.GizmoShown&&!w.ModeChipShown&&!w.CrosshairShown,"While it plays no camera path line, tag, gizmo or mode chip shows: "+playing);
    Require(campaths.IsChecked==true&&tags.IsChecked==true&&!w.PanelsHidden,"The overlay settings stay on and the side panels stay as they are");
    Require(Doc().AsSpan().SequenceEqual(doc)&&!w.Dirty&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps&&w.SceneKeys.Edits==sceneEdits,"No project change and no undo step: the serialized project is byte-identical");
    await Shot("2-cinematic-clean.png","Screenshot: the cinematic playing, clean",false);
@@ -119,7 +119,7 @@ static class CleanPlaybackVerification
    var stopped=Overlays(w,campaths,tags);stats["Stopped"]=stopped;Require(stopped==before,$"Stop restores every overlay exactly: {stopped}");
    // ---- (e) the campath's end restores exactly
    w.SetFreePoseForChecks(view);w.SeekTo(462000);w.PlayCinematic();for(var i=0;i<160&&w.IsPlaying;i++)await Task.Delay(50);
-   Require(!w.IsPlaying&&w.TimeMs==ed.Active.Keys[^1].TimeMs&&w.StatusText.StartsWith("Campath finished",StringComparison.Ordinal),"The cinematic plays to its last key and stops");
+   Require(!w.IsPlaying&&w.TimeMs==ed.Active.Keys[^1].TimeMs&&w.StatusText.StartsWith("Cinematic finished",StringComparison.Ordinal),"The cinematic plays to its last key and stops");
    var ended=Overlays(w,campaths,tags);stats["Ended"]=ended;Require(!w.CleanPlaybackActive&&w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown,$"The end restores every overlay: {ended}");
    await Shot("3-cinematic-ended.png","Screenshot: the cinematic ended, overlays back");
    w.StopAndRestore();w.SetFreePoseForChecks(view);w.SeekTo(462000);
@@ -139,10 +139,10 @@ static class CleanPlaybackVerification
    w.PlayCinematic();await Task.Delay(200);tags.IsChecked=false;Require(w.CleanPlaybackActive&&w.TagsShown==0&&!w.CampathsDrawn,"Turning tags off mid-cinematic keeps the view clean");
    w.StopAndRestore();Require(w.TagsShown==0&&tags.IsChecked==false&&w.CampathsDrawn&&w.GizmoShown,"After stopping the tags stay off (the user's change) and the rest come back");
    tags.IsChecked=true;Require(w.TagsShown>0,"Tags back on");
-   campaths.IsChecked=false;w.PlayCinematic();await Task.Delay(200);campaths.IsChecked=true;Require(!w.CampathsDrawn,"Turning campaths on mid-cinematic does not draw them yet");
+   campaths.IsChecked=false;w.PlayCinematic();await Task.Delay(200);campaths.IsChecked=true;Require(!w.CampathsDrawn,"Turning cameras on mid-cinematic does not draw them yet");
    w.TogglePlay();Require(w.CampathsDrawn&&w.TagsShown>0,"Paused they show, as set");w.StopAndRestore();
    // ---- (i) the Player camera, the escape hatch
-   w.PlayCinematic();await Task.Delay(150);w.SelectTab(1);Require(!w.CleanPlaybackActive,"Switching to the Player camera mid-cinematic leaves the campath, so nothing is hidden");w.StopPlayback();w.SelectTab(0);w.StopAndRestore();
+   w.PlayCinematic();await Task.Delay(150);w.SelectTab(1);Require(!w.CleanPlaybackActive,"Switching to the Player camera mid-cinematic leaves the camera, so nothing is hidden");w.StopPlayback();w.SelectTab(0);w.StopAndRestore();
    CleanPlayback.EnvironmentOffForChecks=true;w.SetFreePoseForChecks(view);w.SeekTo(462000);w.PlayCinematic();await Task.Delay(200);
    Require(w.IsPlaying&&!w.CleanPlaybackActive&&w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown,"MVM_CLEAN_PLAYBACK_OFF=1 keeps every overlay during the cinematic");
    w.StopAndRestore();CleanPlayback.EnvironmentOffForChecks=false;

@@ -51,7 +51,7 @@ static class TimelineInteractionVerification
  static void CheckStickyRuler(Action<bool,string> require)
  {
   Point pointer=new();var seq=new SequencerTimeline{PointerForChecks=()=>pointer};seq.SetRange(0,120000,true);seq.Fit(40000,60000);seq.Playhead=50000;
-  seq.SetKeys([new CameraKey{Id="camera",TimeMs=50000}],"Campath",-1);
+  seq.SetKeys([new CameraKey{Id="camera",TimeMs=50000}],"Camera",-1);
   seq.SetSceneKeys([..Enumerable.Range(0,20).Select(i=>new SceneLane("p"+i,"Property "+i,[new SceneLaneKey(50000,"linear","1")],false))]);
   var scroller=new ScrollViewer{Content=seq,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
   scroller.ScrollChanged+=(_,_)=>seq.VerticalViewOffset=scroller.VerticalOffset;

@@ -10,7 +10,7 @@ sealed class LookAtPanel:StackPanel
  internal event Action<CameraLookAt?,object?>? Changed;internal event Action<object>? Cancelled;
  internal LookAtPanel()
  {
-  Name="LookAtPanel";Props.Row(this,"Target",target,"The campath keeps moving along its keys while the camera turns to this player or actor.");Children.Add(rows);
+  Name="LookAtPanel";Props.Row(this,"Target",target,"The camera keeps moving along its keys while it turns to this player or actor.");Children.Add(rows);
   Props.Row(rows,"Smoothing",smoothing,"How softly the camera turns. 0 locks onto the target.");Props.Row(rows,"Height",height,"Above or below the eyes.");Props.Row(rows,"Across",across,"Where the target sits: left or right of the middle, in parts of the picture's width.");Props.Row(rows,"Up",up,"Where the target sits: above or below the middle, in parts of the picture's height.");
   target.SelectionChanged+=(s,e)=>{if(updating||target.SelectedIndex<0)return;Changed?.Invoke(target.SelectedIndex==0?null:(shown??new()) with{Target=targets[target.SelectedIndex-1].Id},null);};
   foreach(var (field,change) in new (ValueField,Func<CameraLookAt,double,CameraLookAt>)[]{(smoothing,(l,v)=>l with{SmoothingSeconds=v}),(height,(l,v)=>l with{HeightCm=v}),(across,(l,v)=>l with{X=v/100}),(up,(l,v)=>l with{Y=v/100})})
@@ -34,6 +34,6 @@ sealed partial class StudioWindow
  internal void SetLookAt(CameraLookAt? look,object? gesture=null)=>Act(()=>
  {
   editor.SetLookAt(look,look is null?"":FocusTracking.Name(look.Target),gesture);if(look is not null&&editor.Active.Keys.Count>0&&!followPath&&!playing){cinematicReturn=freePose;followPath=true;if(tab!=0)SetTabCore(0);}
-  Refresh();if(look is not null&&editor.Active.Keys.Count==0)status.Text="Add a campath key: the camera looks at "+FocusTracking.Name(look.Target)+" from there.";
+  Refresh();if(look is not null&&editor.Active.Keys.Count==0)status.Text="Add a camera key: the camera looks at "+FocusTracking.Name(look.Target)+" from there.";
  });
 }

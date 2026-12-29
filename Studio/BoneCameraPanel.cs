@@ -74,7 +74,7 @@ sealed class BoneCameraPanel : StackPanel
     else{savedTargetMissing=false;for(var i=0;i<6;i++)offsets[i].Text="0";rotation.IsChecked=true;}
    }finally{syncing=false;}
   }
-  if(attachment is not null)status.Text=savedTargetMissing?$"Saved target '{attachment.Bone}' is unavailable. Select a replacement and Apply; the camera uses its authored fallback.":!following?"Attachment saved. Enable Follow campath to preview it.":resolved?$"Following {attachment.Bone} at the replay time.":"Target has no usable bone pose here; using the authored camera fallback.";
+  if(attachment is not null)status.Text=savedTargetMissing?$"Saved target '{attachment.Bone}' is unavailable. Select a replacement and Apply; the camera uses its authored fallback.":!following?"Attachment saved. Enable Follow keys to preview it.":resolved?$"Following {attachment.Bone} at the replay time.":"Target has no usable bone pose here; using the authored camera fallback.";
   else if(actors.SelectedItem is null)status.Text="Expand this section to choose a character and a rig bone.";
  }
  internal void Commit()

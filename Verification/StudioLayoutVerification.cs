@@ -29,7 +29,7 @@ static class StudioLayoutVerification
   Require(!field.TypeForChecks("12")&&field.IsEditing&&field.Value==4.26&&!field.CommitPending(),"Out-of-range text stays as a highlighted draft and is never applied");field.Cancel();
   Require(!field.IsEditing&&field.CommitPending(),"Cancel discards the draft");
 
-  var match=MatchData.LoadBundled();var selected=match.RecordingPlayer;var seq=new SequencerTimeline();seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),selected);seq.SetKeys([],"Campath 1",-1);seq.SetCoverage([..match.PovBands(selected).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))],"Player POV");
+  var match=MatchData.LoadBundled();var selected=match.RecordingPlayer;var seq=new SequencerTimeline();seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),selected);seq.SetKeys([],"Camera 1",-1);seq.SetCoverage([..match.PovBands(selected).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))],"Player POV");
   // Work area lives on the ruler: the bar body slides both ends together, keeping the duration.
   seq.Measure(new Size(1200,1000));seq.Arrange(new Rect(0,0,1200,400));seq.UpdateLayout();seq.Fit(400000,500000);seq.Playhead=10;seq.SetWorkArea(new ReplayWorkArea(440000,450000));
   var areaEvents=new List<ReplayWorkArea>();seq.WorkAreaChanged+=areaEvents.Add;var mid=seq.XForChecks(445000);

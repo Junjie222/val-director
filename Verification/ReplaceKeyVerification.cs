@@ -52,7 +52,7 @@ static class ReplaceKeyVerification
   const string demo=ReplayClip.ExpectedReplaySha256;
   CameraKey K(long t,CameraPose p,bool cut=false)=>new(){Id=Guid.NewGuid().ToString("D"),TimeMs=t,X=p.X,Y=p.Y,Z=p.Z,Yaw=p.Yaw,Pitch=p.Pitch,Roll=p.Roll,Fov=p.Fov,Cut=cut};
   var p1=new CameraPose(1200,-800,350,35,-8,0,80);var p2=new CameraPose(1500,-600,380,60,-5,3,75);var p3=new CameraPose(1800,-300,420,80,-2,0,70);var fresh=new CameraPose(-2500,4100,900,-120,12,-6,62);
-  var shot=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Campath 1",DemoId=demo,Keys=[K(10000,p1),K(20000,p2,true),K(30000,p3)],Interpolation=CameraInterpolation.Linear};
+  var shot=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Camera 1",DemoId=demo,Keys=[K(10000,p1),K(20000,p2,true),K(30000,p3)],Interpolation=CameraInterpolation.Linear};
   var shots=new List<CameraShot>{shot};var ed=new CinematicShotEditor(shots,demo,1_000_000,_=>throw new InvalidOperationException("No world in the CPU check."));
   var ids=ed.Active.Keys.Select(k=>k.Id).ToArray();var before=Json(ed.Shots);var depth=ed.UndoDepth;var edits=ed.Edits;var changes=0;ed.Changed+=()=>changes++;
   var replaced=ed.ReplaceKey(ids[1],fresh);var keys=ed.Active.Keys;
@@ -65,8 +65,8 @@ static class ReplaceKeyVerification
   var threw=false;try{ed.ReplaceKey(ids[0],p1 with{Fov=0});}catch(InvalidDataException){threw=true;}
   Require(threw&&ed.UndoDepth==depth&&Json(ed.Shots)==after,"An invalid view (FOV 0) throws and leaves the keys alone");
   var other=ed.NewShot("Other");ed.Capture(5000,p1);var otherKey=ed.LastKeyId!;var otherDepth=ed.UndoDepth;
-  Require(!ed.ReplaceKey(ids[0],fresh)&&ed.UndoDepth==otherDepth,"A key of another (inactive) campath is not found in the active one");
-  ed.Select(shot.Id);Require(ed.ReplaceKey(ids[0],fresh)&&Pose(ed.Shots.Single(s=>s.Id==other.Id).Keys.Single(k=>k.Id==otherKey))==p1,"Replacing in the active campath leaves the other campath's keys alone");
+  Require(!ed.ReplaceKey(ids[0],fresh)&&ed.UndoDepth==otherDepth,"A key of another (inactive) camera is not found in the active one");
+  ed.Select(shot.Id);Require(ed.ReplaceKey(ids[0],fresh)&&Pose(ed.Shots.Single(s=>s.Id==other.Id).Keys.Single(k=>k.Id==otherKey))==p1,"Replacing in the active camera leaves the other camera's keys alone");
   // ---- keybinds
   Keybinds.StorageFolder=Path.Combine(root,"keybinds");Keybinds.Load();
   Require(Keybinds.Describe(ReplaceKey)=="U"&&Keybinds.Describe(ApplyKeyView)=="T","Defaults: U replaces the selected key with the current view, T applies the selected key's view here");
@@ -82,8 +82,8 @@ static class ReplaceKeyVerification
   Require(Keybinds.FiredMouse(MouseButton.Middle,ModifierKeys.None).SequenceEqual([AddKey])&&Keybinds.Describe(AddKey)=="Mouse 3 / K"&&Keybinds.FiredMouse(MouseButton.XButton2,ModifierKeys.None).SequenceEqual([PlayPath])&&Keybinds.Describe(MoveUp)=="Space"&&Keybinds.Describe(MoveDown)=="Ctrl"
    &&Keybinds.Describe(RollLeft)=="Z / Q"&&Keybinds.Describe(RollRight)=="C / E"&&Keybinds.Describe(ToggleUi)=="Tab"&&Keybinds.Describe(Stop)=="Backspace"&&Keybinds.Describe(PreviousKey)=="Page Up"&&Keybinds.Describe(NextKey)=="Page Down",
    "The camera controls are unchanged: Mouse 3 / K key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop, Page Up / Page Down keys");
-  Require(Keybinds.Groups.Single(g=>g.Name=="Campaths").Actions.Intersect(newActions).Count()==2&&Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&newActions.All(a=>!Keybinds.IsHoldAction(a)&&!string.IsNullOrEmpty(Keybinds.Detail(a)))&&Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length,
-   "Both actions are rebindable commands in the Campaths group of Controls & keybinds, each with its own label and a description");
+  Require(Keybinds.Groups.Single(g=>g.Name=="Camera keys").Actions.Intersect(newActions).Count()==2&&Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&newActions.All(a=>!Keybinds.IsHoldAction(a)&&!string.IsNullOrEmpty(Keybinds.Detail(a)))&&Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length,
+   "Both actions are rebindable commands in the Cameras group of Controls & keybinds, each with its own label and a description");
   var old=Keybinds.Parse(Encoding.UTF8.GetBytes("{\"format\":\"mvm-keybinds\",\"version\":1,\"bindings\":{\"AddKey\":[{\"input\":\"MiddleMouse\"}]}}"));
   Require(old.Notes.Length==0&&old.Map[ReplaceKey].SequenceEqual([B("U")])&&old.Map[ApplyKeyView].SequenceEqual([B("T")]),"An older keybinds.json without these actions gets their defaults");
   var taken=Keybinds.Parse(Encoding.UTF8.GetBytes("{\"format\":\"mvm-keybinds\",\"version\":1,\"bindings\":{\"Info\":[{\"input\":\"U\"}]}}"));
@@ -145,10 +145,10 @@ static class ReplaceKeyVerification
    Require(w.KeyDownForChecks(Key.U,ModifierKeys.None)&&KeyPose(0)==reframe2&&ed.Active.Keys[0].TimeMs==462000&&ed.UndoDepth==depth+1,"U through the studio's key handler replaces the selected key");
    depth=ed.UndoDepth;w.Dispatch(ReplaceKey);Require(ed.UndoDepth==depth&&KeyPose(0)==reframe2,"Replacing with the same view adds no undo step");
    // nothing selected: a new campath has no keys
-   var first=ed.Active.Id;ed.NewShot("Empty");depth=ed.UndoDepth;Require(w.SelectedKeyIndex<0,"A new campath has no selected key");
+   var first=ed.Active.Id;ed.NewShot("Empty");depth=ed.UndoDepth;Require(w.SelectedKeyIndex<0,"A new camera has no selected key");
    w.Dispatch(ReplaceKey);Require(ed.UndoDepth==depth&&w.StatusText.Contains("Select a key",StringComparison.Ordinal),$"Replace with nothing selected changes nothing and says to select a key: \"{w.StatusText}\"");
    w.Dispatch(ApplyKeyView);Require(w.FreePose==reframe2&&w.StatusText.Contains("Select a key",StringComparison.Ordinal),"Apply key view with nothing selected leaves the camera alone and says to select a key");
-   ed.Select(first);Require(ed.Active.Keys.Select(k=>k.Id).SequenceEqual(ids),"Back on the first campath");
+   ed.Select(first);Require(ed.Active.Keys.Select(k=>k.Id).SequenceEqual(ids),"Back on the first camera");
    // Player camera: the recorded view is taken over (as Add key does), then written into the selected key
    w.SeekTo(478000);w.SelectTab(1);await Task.Delay(50);RowClick(1);Require(w.Tab==1&&w.SelectedKeyIndex==1&&w.TimeMs==478000,"A click in the Keys list selects key 2 and stays in the Player camera");
    var recorded=w.Current!.Camera;w.Dispatch(ReplaceKey);var k2=ed.Active.Keys[1];
@@ -162,7 +162,7 @@ static class ReplaceKeyVerification
    Require(w.StatusText.Contains("Key 3",StringComparison.Ordinal),$"Status: \"{w.StatusText}\"");stats["StatusApply"]=w.StatusText;
    w.SetFreePoseForChecks(elsewhere);Keyboard.ClearFocus();Require(w.KeyDownForChecks(Key.T,ModifierKeys.None)&&w.FreePose==p3&&w.TimeMs==480000,"T through the key handler applies the selected key's view");
    w.SelectTab(1);w.Dispatch(ApplyKeyView);Require(w.Tab==0&&w.FreePose==p3&&w.TimeMs==480000,"From the Player camera, Apply key view switches to the Shot camera at the key's view, playhead unchanged");
-   w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the campath");w.Dispatch(ApplyKeyView);Require(!w.FollowPath&&w.FreePose==p3&&w.Current?.Camera==p3,"Apply key view while following the campath takes the camera off the path, at the key's view");
+   w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the camera");w.Dispatch(ApplyKeyView);Require(!w.FollowPath&&w.FreePose==p3&&w.Current?.Camera==p3,"Apply key view while following the camera takes the camera off the path, at the key's view");
    // the polishing loop: apply a key's view, reframe, write it back
    RowClick(1);w.Dispatch(ApplyKeyView);var nudged=w.FreePose with{X=w.FreePose.X+25,Pitch=w.FreePose.Pitch-2};w.SetFreePoseForChecks(nudged);w.Dispatch(ReplaceKey);
    Require(KeyPose(1)==nudged&&ed.Active.Keys[1].TimeMs==464000&&w.TimeMs==480000,"Apply key 2's view, nudge it, Replace: key 2 gets the nudged view at 464 s while the playhead never left 480 s");

@@ -149,18 +149,18 @@ static class StudioChrome
 // say in a few words what is inside. Whether the part applies at all (Shot or Player camera) is the window's own matter.
 sealed class SidePart
 {
- readonly TextBlock chevron,readout;readonly Func<string>? summary;readonly string id;bool folded;
+ readonly TextBlock chevron,readout,heading;readonly Func<string>? summary;readonly string id;bool folded;
  public Border Header {get;}public Grid Body {get;}public event Action? Changed;
  public SidePart(string id,string title,UIElement content,Func<string>? summary=null,params UIElement[] tools)
  {
-  this.id=id;this.summary=summary;Header=StudioChrome.Header(title,tools);Body=new Grid{Children={content}};var dock=(DockPanel)Header.Child;var heading=(TextBlock)dock.Children[^1];dock.Children.Remove(heading);
+  this.id=id;this.summary=summary;Header=StudioChrome.Header(title,tools);Body=new Grid{Children={content}};var dock=(DockPanel)Header.Child;heading=(TextBlock)dock.Children[^1];dock.Children.Remove(heading);
   chevron=new TextBlock{FontFamily=new("Segoe MDL2 Assets"),FontSize=8,Width=14,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(9,0,0,0)};heading.Margin=new(0);
   readout=new TextBlock{FontSize=11,Foreground=Props.Muted,Margin=new(8,0,4,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
   var line=new DockPanel{Background=Brushes.Transparent,Cursor=Cursors.Hand,Name=id+"Fold",Children={chevron,heading,readout}};AutomationProperties.SetName(line,title);line.MouseLeftButtonDown+=(s,e)=>{e.Handled=true;Folded=!folded;};dock.Children.Add(line);
   folded=SideFolds.Is(id);Show();
  }
  public bool Folded{get=>folded;set{if(folded==value)return;folded=value;SideFolds.Set(id,value);Show();Changed?.Invoke();}}
- internal string Readout=>readout.Text;
+ internal string Readout=>readout.Text;internal string Title{get=>heading.Text;set{if(heading.Text!=value)heading.Text=value;}}
  void Show(){chevron.Text=folded?"\uE76C":"\uE70D";Body.Visibility=folded?Visibility.Collapsed:Visibility.Visible;Update();}
  // Cheap; runs with the readouts.
  internal void Update(){var text=folded&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;}

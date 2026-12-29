@@ -38,7 +38,7 @@ static class CineProjectVerification
  {
   var p=CineProject.CreateNew(name,sha,demo);
   var a=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Retake B",DemoId=sha,Interpolation=CameraInterpolation.EaseInOut,Keys=[Key(46_927,100),Key(48_000,220.5),Key(51_000,260,true)]};
-  var b=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Empty campath",DemoId=sha,Keys=[]};
+  var b=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Empty camera",DemoId=sha,Keys=[]};
   p.Shots.AddRange([a,b]);p.ActiveShotId=a.Id;p.PlayheadMs=48_000;p.ActiveTab=CineProject.TabPlayer;p.SelectedPlayer=3;
   p.Render=new(){Quality=2,Size=1,Rate=1,Look=1,Focus=2,OutputFolder=@"C:\Renders\Night market"};p.Crosshair.Enabled=false;
   using(var c=JsonDocument.Parse("""{"Version":0,"Layers":[{"Kind":"future","Opacity":0.5}]}"""))p.Composition=c.RootElement.Clone();
@@ -81,7 +81,7 @@ static class CineProjectVerification
    var a=CineProjectStore.Serialize(session.Project);var b=CineProjectStore.Serialize(reopened.Project);
    log.Check(a.AsSpan().SequenceEqual(b)&&b.AsSpan().SequenceEqual(bytes),"round trip is byte-identical",new{Bytes=bytes.Length});
    var shot0=reopened.Project.Shots[0];
-   log.Check(shot0.Keys.Count==3&&shot0.Keys[2].Cut&&!shot0.Keys[0].Cut&&shot0.Interpolation==CameraInterpolation.EaseInOut&&reopened.Project.Shots[1].Keys.Count==0,"campaths keep keys, Cut and interpolation; 0-key campath allowed");
+   log.Check(shot0.Keys.Count==3&&shot0.Keys[2].Cut&&!shot0.Keys[0].Cut&&shot0.Interpolation==CameraInterpolation.EaseInOut&&reopened.Project.Shots[1].Keys.Count==0,"cameras keep keys, Cut and interpolation; 0-key camera allowed");
    log.Check(JsonSerializer.Serialize(reopened.Project.Composition)==JsonSerializer.Serialize(sample.Composition)&&JsonSerializer.Serialize(reopened.Project.Weather)==JsonSerializer.Serialize(sample.Weather)&&reopened.Project.Notes==sample.Notes,"reserved Composition/Weather and unicode notes round-trip",JsonSerializer.Serialize(reopened.Project.Composition));
    log.Check(reopened.Project.Render.Quality==2&&reopened.Project.Render.OutputFolder==sample.Render.OutputFolder&&!reopened.Project.Crosshair.Enabled&&reopened.Project.ActiveTab=="player"&&reopened.Project.SelectedPlayer==3&&reopened.Project.PlayheadMs==48_000,"settings round-trip");
    var text=Encoding.UTF8.GetString(bytes);
@@ -153,14 +153,14 @@ static class CineProjectVerification
    Bad("unknown nested member",Mutate(good,r=>r["Render"]!.AsObject()["Bloom"]=0.25));
    Bad("duplicate member",Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(good).Replace("\"Notes\":","\"Notes\": \"dup\",\n  \"Notes\":")));
    Bad("uppercase SHA-256",Mutate(good,r=>r["Demo"]!["Sha256"]=sha.ToUpperInvariant()));
-   Bad("campath from another demo",Mutate(good,r=>Shot0(r)["DemoId"]=new string('0',64)));
+   Bad("camera from another demo",Mutate(good,r=>Shot0(r)["DemoId"]=new string('0',64)));
    Bad("duplicate key id",Mutate(good,r=>Keys0(r)[1]!["Id"]=Keys0(r)[0]!["Id"]!.GetValue<string>()));
-   Bad("duplicate campath id",Mutate(good,r=>r["Shots"]![1]!["Id"]=Shot0(r)["Id"]!.GetValue<string>()));
+   Bad("duplicate camera id",Mutate(good,r=>r["Shots"]![1]!["Id"]=Shot0(r)["Id"]!.GetValue<string>()));
    Bad("key times not increasing",Mutate(good,r=>Keys0(r)[1]!["TimeMs"]=46_000));
    Bad("first key cut",Mutate(good,r=>Keys0(r)[0]!["Cut"]=true));
    Bad("pitch out of range",Mutate(good,r=>Keys0(r)[0]!["Pitch"]=120));
    Bad("key after the match",good,40_000);
-   Bad("unknown active campath",Mutate(good,r=>r["ActiveShotId"]=Guid.NewGuid().ToString("D")));
+   Bad("unknown active camera",Mutate(good,r=>r["ActiveShotId"]=Guid.NewGuid().ToString("D")));
    Bad("unknown tab",Mutate(good,r=>r["ActiveTab"]="replay"));
    Bad("player out of range",Mutate(good,r=>r["SelectedPlayer"]=99));
    Bad("render index out of range",Mutate(good,r=>r["Render"]!["Quality"]=9));
@@ -190,15 +190,15 @@ static class CineProjectVerification
    }
    log.Check(plainOk,"damaged files are refused in plain words (field names as in the file, no .NET type names); the parser's own text is kept as the inner exception",plain);
    // campaths follow the merged shots contract (CameraMath.ValidateDraft): Spline round-trips, Spline never cuts, key ids are unique per campath
-   var splined=store.Create(store.ProjectsFolder,"Spline campaths",sha,demo);
+   var splined=store.Create(store.ProjectsFolder,"Spline cameras",sha,demo);
    var dolly=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Dolly",DemoId=sha,Interpolation=CameraInterpolation.Spline,Keys=[Key(1000,10),Key(2000,40),Key(3000,90),Key(4000,160)]};
    var twin=new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Twin",DemoId=sha,Keys=[new CameraKey{Id=dolly.Keys[0].Id,TimeMs=500,X=1,Y=2,Z=180,Fov=80},Key(900,3)]};
    splined.Project.Shots.AddRange([dolly,twin]);splined.Save();var splineBytes=File.ReadAllBytes(splined.PathName);var splineBack=CineProjectStore.Read(splined.PathName);
    log.Check(splineBack.Shots[0].Interpolation==CameraInterpolation.Spline&&Encoding.UTF8.GetString(splineBytes).Contains("\"Interpolation\": \"Spline\"")&&splineBack.Shots[1].Keys[0].Id==splineBack.Shots[0].Keys[0].Id
-    &&CameraMath.Sample(splineBack.Shots[0],2500)==CameraMath.Sample(dolly,2500),"a Spline campath round-trips (same samples); the same key id in two different campaths is accepted (unique per campath, as ValidateDraft)");
+    &&CameraMath.Sample(splineBack.Shots[0],2500)==CameraMath.Sample(dolly,2500),"a Spline camera round-trips (same samples); the same key id in two different cameras is accepted (unique per camera, as ValidateDraft)");
    string? cutMessage=null;try{CineProjectStore.Parse(Mutate(splineBytes,r=>Keys0(r)[2]!["Cut"]=true));}catch(InvalidDataException error){cutMessage=error.Message;}
-   log.Check(cutMessage is not null&&cutMessage.StartsWith("Campath \"Dolly\": ",StringComparison.Ordinal)&&cutMessage.Contains("spline",StringComparison.OrdinalIgnoreCase),"a cut key on a Spline campath is refused (ValidateDraft), named by campath",cutMessage);
-   Bad("duplicate key id inside one Spline campath",Mutate(splineBytes,r=>Keys0(r)[3]!["Id"]=Keys0(r)[1]!["Id"]!.GetValue<string>()));
+   log.Check(cutMessage is not null&&cutMessage.StartsWith("Camera \"Dolly\": ",StringComparison.Ordinal)&&cutMessage.Contains("spline",StringComparison.OrdinalIgnoreCase),"a cut key on a Spline camera is refused (ValidateDraft), named by camera",cutMessage);
+   Bad("duplicate key id inside one Spline camera",Mutate(splineBytes,r=>Keys0(r)[3]!["Id"]=Keys0(r)[1]!["Id"]!.GetValue<string>()));
    Bad("1,001 keys",Mutate(splineBytes,r=>{var keys=Keys0(r);var template=keys[0]!.ToJsonString();keys.Clear();for(var i=0;i<1001;i++){var k=JsonNode.Parse(template)!.AsObject();k["Id"]=Guid.NewGuid().ToString("D");k["TimeMs"]=i*10;keys.Add(k);}}));
    // size cap
    var padded=Path.Combine(store.ProjectsFolder,"Padded.mvmcine");var pad=new byte[CineProjectStore.MaxBytes+1];Array.Fill(pad,(byte)' ');good.CopyTo(pad,0);File.WriteAllBytes(padded,pad);
@@ -436,7 +436,7 @@ static class CineProjectVerification
    for(var i=0;i<samples.Length;i++)
    {
     var (name,hoursAgo,shots)=samples[i];var s=store.Create(store.ProjectsFolder,name,ReplayClip.ExpectedReplaySha256,bundled);
-    for(var k=0;k<shots;k++)s.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name=$"Campath {k+1}",DemoId=ReplayClip.ExpectedReplaySha256,Interpolation=CameraInterpolation.EaseInOut,Keys=[Key(460_000+k*4000,100+k),Key(462_000+k*4000,180+k)]});
+    for(var k=0;k<shots;k++)s.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name=$"Camera {k+1}",DemoId=ReplayClip.ExpectedReplaySha256,Interpolation=CameraInterpolation.EaseInOut,Keys=[Key(460_000+k*4000,100+k),Key(462_000+k*4000,180+k)]});
     s.Save(now.AddHours(-hoursAgo));var frameIndex=samples.Length-1-i;
     if(frameIndex<frames.Count){var px=Bgra(frames[frameIndex],out var w,out var h);s.SaveThumbnail(px,w,h);}
     store.Touch(s.PathName,s.Project,now.AddMinutes(-60+i));paths.Add(s.PathName);
@@ -518,10 +518,10 @@ static class CineProjectVerification
    await Task.Delay(800);await Shot("06b-error-damaged.png");
    // the demo's recorded length (DemoInfo.DurationMs) bounds the preview, as CineProjectStore.Open(path,durationMs) will
    var tooLong=side.Create(Path.Combine(sandbox,"Elsewhere"),"Past the end",ReplayClip.ExpectedReplaySha256,bundled);
-   tooLong.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Late campath",DemoId=ReplayClip.ExpectedReplaySha256,Keys=[Key(1_000_000,1),Key(1_100_000,2)]});tooLong.Save();
+   tooLong.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Late camera",DemoId=ReplayClip.ExpectedReplaySha256,Keys=[Key(1_000_000,1),Key(1_100_000,2)]});tooLong.Save();
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("back");return 0;});await Task.Delay(700);await LoaderLaunch.OnLoaderAsync(w=>w.OpenProjectAsync(tooLong.PathName));await Task.Delay(500);
    var past=await LoaderLaunch.OnLoaderAsync(w=>(w.PageName,w.ErrorText??""));
-   log.Check(past.PageName=="error"&&past.Item2.Contains("\"Late campath\"")&&past.Item2.Contains("1016006"),"a project with keys past the demo's recorded length is refused at preview (the same bound Open uses)",past.Item2);
+   log.Check(past.PageName=="error"&&past.Item2.Contains("\"Late camera\"")&&past.Item2.Contains("1016006"),"a project with keys past the demo's recorded length is refused at preview (the same bound Open uses)",past.Item2);
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("back");return 0;});await Task.Delay(800);await LoaderLaunch.OnLoaderAsync(w=>w.RecentsLoading??Task.CompletedTask);
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("recent-0");return 0;});var opened=await Within(thirdChoice,8000,"Recent project choice");
    log.Check(opened.ProjectPath==paths[^1]&&opened.DemoPath==bundled&&opened.NewProjectName is null,"a recent card opens that project (demo matched by SHA-256)",opened);

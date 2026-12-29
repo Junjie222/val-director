@@ -17,11 +17,14 @@ sealed partial class CinematicShotEditor
  public CinematicShotEditor(IList<CameraShot> shots,string demoId,long durationMs,Func<long,ReplayFrame> worldAt)
  {
   ArgumentNullException.ThrowIfNull(shots);ArgumentNullException.ThrowIfNull(worldAt);
-  if(!CampathRenderInfo.Sha256(demoId))throw new InvalidDataException("Campaths need the replay identity (its lowercase SHA-256).");
-  if(durationMs<1||durationMs>86_400_000)throw new InvalidDataException("Campath range must be 1 ms to 24 hours.");
-  if(shots.IsReadOnly)throw new ArgumentException("The campath list must be editable: the editor edits the project's list in place.",nameof(shots));
+  if(!CampathRenderInfo.Sha256(demoId))throw new InvalidDataException("Cameras need the replay identity (its lowercase SHA-256).");
+  if(durationMs<1||durationMs>86_400_000)throw new InvalidDataException("Camera range must be 1 ms to 24 hours.");
+  if(shots.IsReadOnly)throw new ArgumentException("The camera list must be editable: the editor edits the project's list in place.",nameof(shots));
   this.shots=shots;view=new(shots);demo=demoId;duration=durationMs;world=worldAt;
-  Check(this.shots);if(this.shots.Count==0)this.shots.Add(Empty(NextName(this.shots)));activeId=this.shots[0].Id;
+  Check(this.shots);
+  // Projects from before say "Campath 1" where the app named the camera itself; a name someone typed stays.
+  foreach(var shot in this.shots)if(OldName().Match(shot.Name) is {Success:true} old&&"Camera "+old.Groups[1].Value is var name&&this.shots.All(s=>s.Name!=name))shot.Name=name;
+  if(this.shots.Count==0)this.shots.Add(Empty(NextName(this.shots)));activeId=this.shots[0].Id;
  }
  public IReadOnlyList<CameraShot> Shots=>view;
  internal CinematicShotEditor(IList<CameraShot> shots,string demoId,long durationMs,Func<long,ReplayFrame> worldAt,Func<int,long,string,BoneCameraFrame?> frameAt):this(shots,demoId,durationMs,worldAt){boneFrameAt=frameAt;}
@@ -49,19 +52,20 @@ sealed partial class CinematicShotEditor
  public event Action? Changed;
  public event Action? MessageChanged;
  CameraShot Empty(string name)=>new(){Id=Guid.NewGuid().ToString("D"),Name=name,DemoId=demo,Keys=[],Interpolation=CameraInterpolation.Cinematic};
- [GeneratedRegex(@"^Campath (\d{1,6})$")] private static partial Regex CampathName();
- static string NextName(IEnumerable<CameraShot> list)=>"Campath "+(list.Select(s=>CampathName().Match(s.Name)).Where(m=>m.Success).Select(m=>int.Parse(m.Groups[1].Value)).DefaultIfEmpty(0).Max()+1);
+ [GeneratedRegex(@"^(?:Camera|Campath) (\d{1,6})$")] private static partial Regex CampathName();
+ [GeneratedRegex(@"^Campath (\d{1,6}(?: copy)?)$")] private static partial Regex OldName();
+ static string NextName(IEnumerable<CameraShot> list)=>"Camera "+(list.Select(s=>CampathName().Match(s.Name)).Where(m=>m.Success).Select(m=>int.Parse(m.Groups[1].Value)).DefaultIfEmpty(0).Max()+1);
  static string CleanName(string? name)
- {var clean=(name??"").Trim();if(clean.Length is 0 or >128)throw new InvalidDataException("A campath name needs 1-128 characters.");return clean;}
+ {var clean=(name??"").Trim();if(clean.Length is 0 or >128)throw new InvalidDataException("A camera name needs 1-128 characters.");return clean;}
  void Check(IList<CameraShot> list)
  {
-  if(list.Count>MaxShots)throw new InvalidDataException("A project holds at most 1,000 campaths.");
+  if(list.Count>MaxShots)throw new InvalidDataException("A project holds at most 1,000 cameras.");
   var ids=new HashSet<string>();var keyIds=new HashSet<string>();
   foreach(var shot in list)
   {
    CameraMath.ValidateDraft(shot,duration);
-   if(shot.DemoId!=demo)throw new InvalidDataException("A campath belongs to a different replay.");
-   if(!ids.Add(shot.Id)||shot.Keys.Any(k=>!keyIds.Add(k.Id)))throw new InvalidDataException("Campath and key IDs must be unique across the project.");
+   if(shot.DemoId!=demo)throw new InvalidDataException("A camera belongs to a different replay.");
+   if(!ids.Add(shot.Id)||shot.Keys.Any(k=>!keyIds.Add(k.Id)))throw new InvalidDataException("Camera and key IDs must be unique across the project.");
   }
  }
  string Snapshot()=>JsonSerializer.Serialize(new State(shots.ToList(),activeId));
@@ -89,7 +93,7 @@ sealed partial class CinematicShotEditor
  string? selectAfter,pendingKey,unchangedMessage;string pendingMessage="";
  public void Select(string id)
  {
-  if(!shots.Any(s=>s.Id==id))throw new InvalidDataException("That campath is no longer in this project.");
+  if(!shots.Any(s=>s.Id==id))throw new InvalidDataException("That camera is no longer in this project.");
   if(id==activeId)return;activeId=id;LastMessage=$"{Active.Name} selected.";Changed?.Invoke();
  }
  public CameraShot NewShot(string? name=null)
@@ -107,7 +111,7 @@ sealed partial class CinematicShotEditor
  public void DeleteActive()
  {
   var lone=Active;if(shots.Count==1&&lone.Keys.Count==0&&lone.BoneAttachment is null&&lone.LookAt is null&&lone.Interpolation==CameraInterpolation.Cinematic&&lone.Name==NextName([]))
-  {LastMessage=$"No change: {lone.Name} is the only campath and already empty.";return;}
+  {LastMessage=$"No change: {lone.Name} is the only camera and already empty.";return;}
   Edit((list,active)=>
   {
    var index=list.IndexOf(active);list.Remove(active);if(list.Count==0)list.Add(Empty(NextName(list)));
@@ -128,7 +132,7 @@ sealed partial class CinematicShotEditor
  // Adds an imported campath (for example ReplayCinematicTake.ImportShot); colliding IDs are replaced by new ones.
  public CameraShot Add(CameraShot imported)
  {
-  var copy=CameraMath.CopyShot(imported);if(copy.DemoId!=demo)throw new InvalidDataException("This campath belongs to a different replay.");
+  var copy=CameraMath.CopyShot(imported);if(copy.DemoId!=demo)throw new InvalidDataException("This camera belongs to a different replay.");
   CameraMath.ValidateDraft(copy,duration);
   return Edit((list,active)=>
   {
@@ -164,7 +168,7 @@ sealed partial class CinematicShotEditor
   {
    var index=Nearest(active.Keys,timeMs,snapMs);
    if(index>=0){var old=active.Keys[index];var key=NewKey(old.TimeMs,pose);key.Id=old.Id;active.Keys[index]=key;pendingKey=key.Id;pendingMessage=$"Key {index+1} at {old.TimeMs/1000d:0.000} s re-captured. Replay keeps playing.";return 0;}
-   if(active.Keys.Count>=MaxKeys)throw new InvalidDataException("A campath holds at most 1,000 keys.");
+   if(active.Keys.Count>=MaxKeys)throw new InvalidDataException("A camera holds at most 1,000 keys.");
    var added=NewKey(timeMs,pose);active.Keys.Add(added);active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingKey=added.Id;
    pendingMessage=$"Key {active.Keys.IndexOf(added)+1} of {active.Keys.Count} captured at {timeMs/1000d:0.000} s. Replay keeps playing.";return 0;
   });
@@ -173,7 +177,7 @@ sealed partial class CinematicShotEditor
  // when the key is not in the active campath or already has this view (nothing recorded).
  public bool ReplaceKey(string keyId,CameraPose pose)
  {
-  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active campath.";return false;}
+  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active camera.";return false;}
   var edits=Edits;
   Edit((list,active)=>
   {
@@ -191,8 +195,8 @@ sealed partial class CinematicShotEditor
  public int DeleteKeys(IEnumerable<string> keyIds)
  {
   var ids=keyIds.ToHashSet(StringComparer.Ordinal);var count=Active.Keys.Count(k=>ids.Contains(k.Id));
-  if(count==0){LastMessage="No selected campath keys.";return 0;}
-  return Edit((list,active)=>{var removed=active.Keys.RemoveAll(k=>ids.Contains(k.Id));pendingMessage=$"{removed} campath key{(removed==1?"":"s")} deleted. Undo restores them.";return removed;});
+  if(count==0){LastMessage="No selected camera keys.";return 0;}
+  return Edit((list,active)=>{var removed=active.Keys.RemoveAll(k=>ids.Contains(k.Id));pendingMessage=$"{removed} camera key{(removed==1?"":"s")} deleted. Undo restores them.";return removed;});
  }
  // Moves a key in time (clamped to the match). Times stay strictly increasing: landing on another key nudges 1 ms forward
  // (backward at the end of the match); keys re-sort, so LastKeyId tracks the moved key.
@@ -215,9 +219,9 @@ sealed partial class CinematicShotEditor
  // whole milliseconds when one of its keys would land on a key that is not moving. One undo step.
  public bool MoveKeys(IEnumerable<string> keyIds,long deltaMs)
  {
-  var ids=keyIds.ToHashSet(StringComparer.Ordinal);var moving=Active.Keys.Where(k=>ids.Contains(k.Id)).Select(k=>k.TimeMs).ToArray();if(moving.Length==0){LastMessage="No selected campath keys.";return false;}
+  var ids=keyIds.ToHashSet(StringComparer.Ordinal);var moving=Active.Keys.Where(k=>ids.Contains(k.Id)).Select(k=>k.TimeMs).ToArray();if(moving.Length==0){LastMessage="No selected camera keys.";return false;}
   var others=Active.Keys.Where(k=>!ids.Contains(k.Id)).Select(k=>k.TimeMs).ToHashSet();var delta=FreeOffset(moving,Math.Clamp(deltaMs,-moving[0],duration-moving[^1]),others);var edits=Edits;if(delta==0){LastMessage="No change.";return false;}
-  Edit((list,active)=>{foreach(var k in active.Keys)if(ids.Contains(k.Id))k.TimeMs+=delta;active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingMessage=$"{moving.Length} campath key{(moving.Length==1?"":"s")} moved {(delta<0?"−":"+")}{Math.Abs(delta)/1000d:0.000} s.";return 0;});return Edits!=edits;
+  Edit((list,active)=>{foreach(var k in active.Keys)if(ids.Contains(k.Id))k.TimeMs+=delta;active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingMessage=$"{moving.Length} camera key{(moving.Length==1?"":"s")} moved {(delta<0?"−":"+")}{Math.Abs(delta)/1000d:0.000} s.";return 0;});return Edits!=edits;
  }
  // The offset nearest to the one asked for that puts none of these times on a taken one or outside the match.
  long FreeOffset(long[] times,long wanted,HashSet<long> taken)
@@ -230,20 +234,20 @@ sealed partial class CinematicShotEditor
  // Pastes copied keys with the first one at timeMs and returns the new IDs. One undo step.
  public string[] PasteKeys(IReadOnlyList<CameraKey> copied,long timeMs)
  {
-  if(copied.Count==0)return [];if(Active.Keys.Count+copied.Count>MaxKeys)throw new InvalidDataException("A campath holds at most 1,000 keys.");
+  if(copied.Count==0)return [];if(Active.Keys.Count+copied.Count>MaxKeys)throw new InvalidDataException("A camera holds at most 1,000 keys.");
   var times=copied.Select(k=>k.TimeMs).ToArray();if(times[^1]-times[0]>duration){LastMessage="The copied keys are longer than this replay.";return [];}
   var offset=FreeOffset(times,Math.Clamp(timeMs-times[0],-times[0],duration-times[^1]),Active.Keys.Select(k=>k.TimeMs).ToHashSet());
   return Edit((list,active)=>
   {
    var added=JsonSerializer.Deserialize<CameraKey[]>(JsonSerializer.Serialize(copied))!;foreach(var k in added){k.Id=Guid.NewGuid().ToString("D");k.TimeMs+=offset;}
-   active.Keys.AddRange(added);active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingKey=added[0].Id;pendingMessage=$"{added.Length} campath key{(added.Length==1?"":"s")} pasted at {added[0].TimeMs/1000d:0.000} s.";return added.Select(k=>k.Id).ToArray();
+   active.Keys.AddRange(added);active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingKey=added[0].Id;pendingMessage=$"{added.Length} camera key{(added.Length==1?"":"s")} pasted at {added[0].TimeMs/1000d:0.000} s.";return added.Select(k=>k.Id).ToArray();
   });
  }
  // Graph edit: one key's time and view together, as a single undo step. The time follows MoveKey's rule (clamped to the match,
  // nudged a millisecond off a time another key holds); the key keeps its ID and cut. False when nothing changed.
  public bool EditKey(string keyId,long newTimeMs,CameraPose pose)
  {
-  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active campath.";return false;}
+  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active camera.";return false;}
   var target=Math.Clamp(newTimeMs,0,duration);var edits=Edits;
   Edit((list,active)=>
   {
@@ -265,7 +269,7 @@ sealed partial class CinematicShotEditor
  // Fit: the first key goes to startMs, the last to endMs, the keys between keep their fraction of the span.
  public bool FitToRange(long startMs,long endMs)
  {
-  var keys=Active.Keys;if(keys.Count<2){LastMessage="Fit needs a campath with at least two keys.";return false;}
+  var keys=Active.Keys;if(keys.Count<2){LastMessage="Fit needs a camera with at least two keys.";return false;}
   if(startMs<0||endMs>duration||endMs<=startMs){LastMessage=$"The range {Sec(startMs)} – {Sec(endMs)} must lie within the match (0 – {Sec(duration)}) and end after it starts.";return false;}
   if(endMs-startMs<keys.Count-1){LastMessage=$"{endMs-startMs} ms cannot hold {keys.Count} keys 1 ms apart.";return false;}
   long first=keys[0].TimeMs,last=keys[^1].TimeMs;var ratio=(double)(endMs-startMs)/(last-first);
@@ -275,7 +279,7 @@ sealed partial class CinematicShotEditor
  // rather than being clamped, which would change their relative timing.
  public bool ScaleAround(long pivotMs,double factor)
  {
-  var keys=Active.Keys;if(keys.Count<2){LastMessage="Scale needs a campath with at least two keys.";return false;}
+  var keys=Active.Keys;if(keys.Count<2){LastMessage="Scale needs a camera with at least two keys.";return false;}
   if(!double.IsFinite(factor)||factor<MinScale||factor>MaxScale){LastMessage=$"The scale factor must be between {MinScale} and {MaxScale} (2 = twice as long, 0.5 = half as long).";return false;}
   if(pivotMs<0||pivotMs>duration){LastMessage=$"The pivot {Sec(pivotMs)} is outside the match (0 – {Sec(duration)}).";return false;}
   double Map(long t)=>pivotMs+(t-pivotMs)*factor;double lo=Math.Round(Map(keys[0].TimeMs),MidpointRounding.AwayFromZero),hi=Math.Round(Map(keys[^1].TimeMs),MidpointRounding.AwayFromZero);
@@ -309,7 +313,7 @@ sealed partial class CinematicShotEditor
  static string FolderName(string name)
  {
   var invalid=Path.GetInvalidFileNameChars();var safe=new string(name.Select(c=>invalid.Contains(c)||char.IsControl(c)?'_':c).ToArray()).Trim().TrimEnd('.');
-  return safe.Length==0?"Campath":safe.Length>48?safe[..48].TrimEnd():safe;
+  return safe.Length==0?"Camera":safe.Length>48?safe[..48].TrimEnd():safe;
  }
  // Renders the active campath from its first to its last key into a NEW folder "<name> <yyyyMMdd-HHmmss>-<6 hex>".
  // Each frame is worldAt(t) with Camera = PathPose(t); renderFrame returns top-down BGRA at RenderSettings.ExportWidth x ExportHeight
@@ -327,14 +331,14 @@ sealed partial class CinematicShotEditor
   Func<ReplayFrame,Task<byte[]>> renderFrame,CampathRenderInfo? info=null,Action? restorePreview=null)
  {
   ArgumentNullException.ThrowIfNull(owner);ArgumentNullException.ThrowIfNull(renderFrame);owner.Dispatcher.VerifyAccess();
-  if(IsExporting){LastMessage="A campath render is already running; wait for it or cancel it first.";throw new InvalidOperationException(LastMessage);}
+  if(IsExporting){LastMessage="A camera render is already running; wait for it or cancel it first.";throw new InvalidOperationException(LastMessage);}
   IsExporting=true;LastExportFolder=null;string? created=null;
   try
   {
-   var shot=CameraMath.CopyShot(Active);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this campath before rendering.");
-   if(fps<1||fps>60)throw new InvalidDataException("Campath frame rate must be 1-60 FPS.");if(string.IsNullOrWhiteSpace(parentFolder))throw new InvalidDataException("Choose a render folder.");
+   var shot=CameraMath.CopyShot(Active);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this camera before rendering.");
+   if(fps<1||fps>60)throw new InvalidDataException("Camera frame rate must be 1-60 FPS.");if(string.IsNullOrWhiteSpace(parentFolder))throw new InvalidDataException("Choose a render folder.");
    var output=Path.Combine(Path.GetFullPath(parentFolder),$"{FolderName(shot.Name)} {DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}");
-   if(Directory.Exists(output)||File.Exists(output))throw new IOException("The campath render folder already exists.");created=output;
+   if(Directory.Exists(output)||File.Exists(output))throw new IOException("The camera render folder already exists.");created=output;
    var renderInfo=info??CampathRenderInfo.Default;if(boneFrameAt is not null)renderInfo=renderInfo with{BoneFrameAt=boneFrameAt};
    await ReplaySequenceExport.RunCampathAsync(shot,world,renderFrame,output,fps,RenderSettings.ExportWidth,RenderSettings.ExportHeight,renderInfo,progress,ct);
    LastExportFolder=output;LastMessage=$"Rendered {shot.Name} to {output}.";return output;

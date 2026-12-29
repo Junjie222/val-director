@@ -25,19 +25,19 @@ static class CameraKeyGroupVerification
   editor.Undo();editor.Undo();var depth=editor.UndoDepth;Require(!editor.MoveKeys([a.Id],0)&&!editor.MoveKeys(["missing"],500)&&editor.UndoDepth==depth,"Moving nothing leaves no undo step");
 
   var copied=editor.CopyKeys([d.Id,b.Id]);Require(copied.Select(k=>k.TimeMs).SequenceEqual([2000L,4000])&&!ReferenceEquals(copied[0],editor.Active.Keys[1]),"Copied keys come in time order and are separate from the originals");
-  copied[0].X=77;Require(editor.Active.Keys[1].X==2,"Changing a copy does not change the campath");copied[0].X=2;
+  copied[0].X=77;Require(editor.Active.Keys[1].X==2,"Changing a copy does not change the camera");copied[0].X=2;
   var added=editor.PasteKeys(copied,6000);Require(added.Length==2&&Times(editor).SequenceEqual([1000L,2000,3000,4000,6000,8000])&&editor.UndoDepth==depth+1,"Pasted keys start at the time asked for, keep their spacing and form one undo step");
   Require(editor.Active.Keys.Select(k=>k.Id).Distinct().Count()==6&&editor.Active.Keys.Where(k=>added.Contains(k.Id)).Select(k=>k.X).SequenceEqual([2d,4]),"Pasted keys have their own IDs and the copied views");
   editor.Undo();Require(Times(editor).SequenceEqual([1000L,2000,3000,4000]),"One Undo removes everything that was pasted");
   editor.PasteKeys(copied,2000);Require(Times(editor).Distinct().Count()==6&&Times(editor).Contains(2001)&&Times(editor).Contains(4001),"Pasting on top of existing keys steps aside as a block");
   editor.Undo();editor.PasteKeys(copied,9500);Require(Times(editor)[^1]==10000&&Times(editor)[^2]==8000,"Pasting near the end of the match moves the whole block back so that it fits");
-  editor.Select(editor.Shots[1].Id);editor.PasteKeys(copied,1000);Require(Times(editor).SequenceEqual([500L,1000,3000])&&editor.Shots[0].Keys.Count==6,"Keys copied from one campath paste into another");
+  editor.Select(editor.Shots[1].Id);editor.PasteKeys(copied,1000);Require(Times(editor).SequenceEqual([500L,1000,3000])&&editor.Shots[0].Keys.Count==6,"Keys copied from one camera paste into another");
   Require(editor.PasteKeys([],1000).Length==0,"An empty clipboard pastes nothing");
-  editor.PasteKeys([Key(0,1,true),Key(100,2)],0);Require(!editor.Active.Keys[0].Cut,"A pasted key that becomes the first one of a campath is never a cut");
+  editor.PasteKeys([Key(0,1,true),Key(100,2)],0);Require(!editor.Active.Keys[0].Cut,"A pasted key that becomes the first one of a camera is never a cut");
 
   // Dragging one key of a selection moves the selection; a drag catches on marks within a few pixels.
   var keys=new List<CameraKey>{Key(1000),Key(2000),Key(3000),Key(4000)};Point pointer=new();var seq=new SequencerTimeline{PointerForChecks=()=>pointer,ModifiersForChecks=ModifierKeys.None};
-  seq.SetRange(0,10000,true);seq.SetScopedKeys(keys,"Campath",-1,"shot-a");seq.Measure(new Size(1200,240));seq.Arrange(new Rect(0,0,1200,240));seq.UpdateLayout();
+  seq.SetRange(0,10000,true);seq.SetScopedKeys(keys,"Camera",-1,"shot-a");seq.Measure(new Size(1200,240));seq.Arrange(new Rect(0,0,1200,240));seq.UpdateLayout();
   var row=seq.LaneForChecks("Keys")!.Value;var y=row.Top+row.Height/2;var single=new List<(int,long)>();var group=new List<(string[] Ids,long Delta)>();seq.KeyMoved+=(i,t)=>single.Add((i,t));seq.KeysMoved+=(ids,delta)=>group.Add(([..ids],delta));
   void Drag(double from,double to){pointer=new(from,y);seq.PressForChecks(pointer);foreach(var x in new[]{(from+to)/2,to}){pointer=new(x,y);seq.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseMoveEvent});}seq.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){RoutedEvent=Mouse.MouseUpEvent});}
   double X(long ms)=>seq.XForChecks(ms);

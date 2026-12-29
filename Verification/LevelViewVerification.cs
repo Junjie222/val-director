@@ -99,7 +99,7 @@ static class LevelViewVerification
    w.Dispatch(LevelView);var expected=tilted with{Roll=0,Fov=CineProject.DefaultFov};
    Require(w.FreePose==expected&&w.Current?.Camera==expected&&w.Tab==0&&w.TimeMs==time,$"Level view sets roll 0 and FOV {CineProject.DefaultFov} on the live Shot camera; position, yaw, pitch and the playhead stay ({w.FreePose})");
    Require(Doc().AsSpan().SequenceEqual(doc)&&!w.Dirty,"No project change: the serialized project is byte-identical and the project stays saved (no unsaved mark)");
-   Require(Keys()==keys&&ed.Active.Keys.Count==2&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps&&w.SceneKeys.Edits==sceneEdits,"No key is added or changed and there is no undo step (campath, scene and combined histories unchanged)");
+   Require(Keys()==keys&&ed.Active.Keys.Count==2&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps&&w.SceneKeys.Edits==sceneEdits,"No key is added or changed and there is no undo step (camera, scene and combined histories unchanged)");
    Require(w.StatusText.StartsWith("View levelled",StringComparison.Ordinal),$"Status: \"{w.StatusText}\"");stats["StatusLevel"]=w.StatusText;
    Require(w.LensValueForChecks==CineProject.DefaultFov,"The Lens field shows the default lens");
    await Shot("level-view-after.png","Screenshot after: the same view levelled at the default lens");
@@ -116,9 +116,9 @@ static class LevelViewVerification
    Require(button is not null&&(button.ToolTip as string ?? "").Contains(Keybinds.Describe(LevelView),StringComparison.Ordinal),"Camera › Transform has a Level view button whose tooltip names the key");
    w.SetFreePoseForChecks(tilted);button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Require(w.FreePose==expected,"The Level view button levels the view");
    // ---- (c) a followed campath hands over at its levelled pose; the keys stay
-   w.SeekTo(464000);w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the campath");var path=ed.PathPose(464000)!;
-   Require(Math.Abs(path.Roll)>1&&Math.Abs(path.Fov-CineProject.DefaultFov)>1,$"The campath's pose at 464 s is tilted and zoomed ({path})");keys=Keys();depth=ed.UndoDepth;steps=w.UndoStepsForChecks;
-   w.Dispatch(LevelView);Require(!w.FollowPath&&w.FreePose==CameraLevel.Of(path)&&w.Current?.Camera==CameraLevel.Of(path)&&Keys()==keys&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps,"While following a campath the camera leaves the path at the path's view, levelled; the keys and history stay");
+   w.SeekTo(464000);w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the camera");var path=ed.PathPose(464000)!;
+   Require(Math.Abs(path.Roll)>1&&Math.Abs(path.Fov-CineProject.DefaultFov)>1,$"The camera's pose at 464 s is tilted and zoomed ({path})");keys=Keys();depth=ed.UndoDepth;steps=w.UndoStepsForChecks;
+   w.Dispatch(LevelView);Require(!w.FollowPath&&w.FreePose==CameraLevel.Of(path)&&w.Current?.Camera==CameraLevel.Of(path)&&Keys()==keys&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps,"While following a camera the camera leaves the path at the path's view, levelled; the keys and history stay");
    // ---- (d) the Player camera is the recorded view: left alone
    w.SelectTab(1);await Task.Delay(50);var recorded=w.Current!.Camera;var free=w.FreePose;doc=Doc();dirty=w.Dirty;var fov=w.Project.PlayerCameraFov;
    w.Dispatch(LevelView);Require(w.Tab==1&&w.Current!.Camera==recorded&&w.FreePose==free&&w.Project.PlayerCameraFov==fov&&w.Dirty==dirty&&Doc().AsSpan().SequenceEqual(doc),"In the Player camera Level view changes nothing: the recorded view, its lens and the project stay");

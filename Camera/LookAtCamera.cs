@@ -10,7 +10,7 @@ public sealed record CameraLookAt
  internal void Validate()
  {
   static bool In(double v,double low,double high)=>double.IsFinite(v)&&v>=low&&v<=high;
-  if(Target<1||!In(SmoothingSeconds,0,3)||!In(HeightCm,-300,300)||!In(X,-.45,.45)||!In(Y,-.45,.45))throw new InvalidDataException("The campath's Look at settings are out of range.");
+  if(Target<1||!In(SmoothingSeconds,0,3)||!In(HeightCm,-300,300)||!In(X,-.45,.45)||!In(Y,-.45,.45))throw new InvalidDataException("The camera's Look at settings are out of range.");
  }
 }
 // A function of replay time alone, so a scrub, a still and every render frame agree. The recording also knows what comes next, so the

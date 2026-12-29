@@ -22,7 +22,7 @@ sealed partial class StudioWindow
   return menu;
  }
  void SyncShading()=>shadingLabel.Text=ViewportDisplayModes.Choices.First(c=>c.Mode==project.ViewportMode).Label+" ▾";
- static readonly string[] ShotSections=["CameraTransformSection","CameraNavigationSection","BoneCameraSection","LookAtSection"];
+ static readonly string[] ShotSections=["CameraTransformSection","CameraNavigationSection","CameraPathSection","BoneCameraSection","LookAtSection"];
  // The Camera page lists the settings of the camera in use.
  void SyncCameraKind()
  {
@@ -40,7 +40,7 @@ sealed partial class StudioWindow
  void SyncWhatShows()
  {
   static Visibility If(bool shown)=>shown?Visibility.Visible:Visibility.Collapsed;var keys=editor.Active.Keys.Count;
-  objectsOutliner.Visibility=If(objectList.Items.Count>0);interpRow.Visibility=If(keys>=2);if(cinematicButton is not null)cinematicButton.Visibility=If(tab==0&&keys>=2);if(graphButton is not null)graphButton.Visibility=If(tab==0&&(keys>=2||graphOn));
+  objectsOutliner.Visibility=If(objectList.Items.Count>0);interp.IsEnabled=keys>=2;keysPart.Title="Keys of "+editor.Active.Name;if(cinematicButton is not null)cinematicButton.Visibility=If(tab==0&&keys>=2);if(graphButton is not null)graphButton.Visibility=If(tab==0&&(keys>=2||graphOn));
   foreach(var part in new[]{playersPart,campathsPart,objectsPart,keysPart})part.Update();
   modeChip.Visibility=Visibility.Collapsed;viewportTip.Margin=new(0);
   var tip=tab!=0?"":flyMode||followPath?viewportTip.Text:keys==0&&!playing?$"Hold right mouse and press W A S D to fly · {Keybinds.Describe(KeyAction.AddKey)} adds a camera key":"";

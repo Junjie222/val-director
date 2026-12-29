@@ -295,7 +295,7 @@ static class LookToolsVerification
    Expander Section(FrameworkElement page,string name)=>Props.Logical(page).OfType<Expander>().Single(e=>e.Name==name);
    var sections=new[]{lookPage,scenePage,cameraPage}.SelectMany(p=>Props.Logical(p).OfType<Expander>()).ToArray();var readouts=new Dictionary<string,string>();
    foreach(var e in sections){e.IsExpanded=false;var h=(SectionHeader)e.Header;h.Update();readouts[e.Name]=h.Readout;}
-   stats["CollapsedReadouts"]=readouts;Require(readouts.All(r=>r.Value.Length>0),"Every Camera, Scene and Look section shows a one-line readout while collapsed");
+   stats["CollapsedReadouts"]=readouts;Require(sections.All(e=>e is OpenCategory||readouts[e.Name].Length>0)&&sections.OfType<OpenCategory>().All(e=>e.IsExpanded),"Every Camera, Scene and Look section shows a one-line readout while collapsed; the always open ones cannot collapse");
    var resettable=sections.Where(e=>((SectionHeader)e.Header).ResetButton is not null).Select(e=>e.Name).ToArray();
    Require(new[]{"LookExposureSection","LookColourSection","LookFinishSection","LookFlareSection","LookLensSection","SceneSunSection","SceneSkySection","SceneFogSection","SceneShaftSection","SceneDustSection"}.All(resettable.Contains),"Every Look and Scene section has its own reset");
    var finish=Section(lookPage,"LookFinishSection");var finishHead=(SectionHeader)finish.Header;

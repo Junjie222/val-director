@@ -144,8 +144,8 @@ static class FrameStepVerification
    // ---- a campath being followed is held at the pose it showed
    w.SetFreePoseForChecks(pose);w.SeekTo(462000);w.AddKey();var poseB=new CameraPose(1800,-300,420,80,-2,0,70);w.SetFreePoseForChecks(poseB);w.SeekTo(466000);w.AddKey();
    w.Dispatch(ResetToPath);w.SeekTo(464000);var shown=w.Current!.Camera;
-   Require(w.FollowPath&&w.Editor.PathPose(464000)==shown&&w.Editor.PathPose(Next(464000))!=shown&&shown!=poseB,"The camera follows the campath and the path pose would change by the next frame");
-   w.Dispatch(NextFrame);Require(w.TimeMs==Next(464000)&&!w.FollowPath&&w.FreePose==shown&&w.Current!.Camera==shown,"Next frame while following the campath holds the shot camera at the pose it showed (it becomes the free camera)");
+   Require(w.FollowPath&&w.Editor.PathPose(464000)==shown&&w.Editor.PathPose(Next(464000))!=shown&&shown!=poseB,"The camera follows the camera and the path pose would change by the next frame");
+   w.Dispatch(NextFrame);Require(w.TimeMs==Next(464000)&&!w.FollowPath&&w.FreePose==shown&&w.Current!.Camera==shown,"Next frame while following the camera holds the shot camera at the pose it showed (it becomes the free camera)");
    w.PlayCinematic();await Task.Delay(400);Require(w.IsPlaying&&w.FollowPath,"Play cinematic runs");var t0=w.TimeMs;var pathPose=w.Editor.PathPose(t0);w.Dispatch(PreviousFrame);
    Require(!w.IsPlaying&&w.TimeMs==Prev(t0)&&!w.FollowPath&&w.FreePose==pathPose&&w.Current!.Camera==pathPose,$"Previous frame during Play cinematic pauses and holds the camera where the cinematic had it ({t0} → {w.TimeMs} ms)");
    w.Dispatch(KeyAction.Stop);

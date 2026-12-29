@@ -35,7 +35,7 @@ static class Program
    Window Make(bool available)
    {
     var ctor=type.GetConstructors(All).Single();var values=ctor.GetParameters().Select(p=>p.HasDefaultValue?p.DefaultValue:null).ToArray();
-    foreach(var p in ctor.GetParameters())values[p.Position]=p.Name switch{"owner"=>owner,"shotLabel"=>"Test campath","shotDurationMs"=>1000L,"windowLabel"=>"Test player","windowDurationMs"=>1000L,"photographicAvailable"=>available,_=>values[p.Position]};
+    foreach(var p in ctor.GetParameters())values[p.Position]=p.Name switch{"owner"=>owner,"shotLabel"=>"Test camera","shotDurationMs"=>1000L,"windowLabel"=>"Test player","windowDurationMs"=>1000L,"photographicAvailable"=>available,_=>values[p.Position]};
     var window=(Window)ctor.Invoke(values);window.ShowActivated=false;window.ShowInTaskbar=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=-24000;window.Top=-24000;return window;
    }
    static IEnumerable<T> Find<T>(DependencyObject node)where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){var child=VisualTreeHelper.GetChild(node,i);if(child is T found)yield return found;foreach(var nested in Find<T>(child))yield return nested;}}

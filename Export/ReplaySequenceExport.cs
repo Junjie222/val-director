@@ -20,7 +20,7 @@ public sealed record CampathRenderInfo(string Renderer,string WorldSource,string
  internal void Validate()
  {
   if(string.IsNullOrWhiteSpace(Renderer)||string.IsNullOrWhiteSpace(WorldSource)||!Hex(WorldSourceSha256)||!Hex(CameraTakeSha256)||!Hex(SceneSha256)||OverlayLayers?.Any(string.IsNullOrWhiteSpace)==true)
-   throw new InvalidDataException("Campath render provenance needs a renderer, a world source and lowercase SHA-256 identities.");
+   throw new InvalidDataException("Camera render provenance needs a renderer, a world source and lowercase SHA-256 identities.");
  }
 }
 static class ReplaySequenceExport
@@ -90,8 +90,8 @@ static class ReplaySequenceExport
  // times are strictly increasing for any span. Replay windows and native/take exports share this endpoint policy.
  internal static long[] CampathFrameTimes(long start,long end,int fps)
  {
-  if(fps<1||fps>60)throw new InvalidDataException("Campath frame rate must be 1-60 FPS.");if(start<0||end<=start)throw new InvalidDataException("A campath render needs two keys at different times.");
-  if((end-start)*(double)fps/1000>1_000_000)throw new InvalidDataException("A campath render is limited to 1,000,000 frames.");
+  if(fps<1||fps>60)throw new InvalidDataException("Camera frame rate must be 1-60 FPS.");if(start<0||end<=start)throw new InvalidDataException("A camera render needs two keys at different times.");
+  if((end-start)*(double)fps/1000>1_000_000)throw new InvalidDataException("A camera render is limited to 1,000,000 frames.");
   var times=new List<long>();for(var i=0;;i++){var t=start+(long)Math.Round(i*1000d/fps);if(t>=end)break;times.Add(t);}times.Add(end);return times.ToArray();
  }
  // The caller supplies the world state (any match time) and the renderer; this layer only swaps in the authored camera, writes
@@ -99,10 +99,10 @@ static class ReplaySequenceExport
  public static async Task RunCampathAsync(CameraShot source,Func<long,ReplayFrame> worldAt,Func<ReplayFrame,Task<byte[]>> renderFrame,string directory,
   int fps,int width,int height,CampathRenderInfo info,Action<int,int>? progress=null,CancellationToken cancellation=default)
  {
-  ArgumentNullException.ThrowIfNull(info);info.Validate();if(Directory.Exists(directory)||File.Exists(directory))throw new IOException("Campath output must be new.");
-  if(width<16||height<16||width>8192||height>8192)throw new InvalidDataException("Campath render size is unsupported.");
-  var shot=CameraMath.CopyShot(source);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this campath before rendering.");
-  CameraMath.ValidateDraft(shot,86_400_000);if(!CampathRenderInfo.Sha256(shot.DemoId))throw new InvalidDataException("A campath render needs the replay's lowercase SHA-256 identity.");var times=CampathFrameTimes(shot.Keys[0].TimeMs,shot.Keys[^1].TimeMs,fps);
+  ArgumentNullException.ThrowIfNull(info);info.Validate();if(Directory.Exists(directory)||File.Exists(directory))throw new IOException("Camera output must be new.");
+  if(width<16||height<16||width>8192||height>8192)throw new InvalidDataException("Camera render size is unsupported.");
+  var shot=CameraMath.CopyShot(source);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this camera before rendering.");
+  CameraMath.ValidateDraft(shot,86_400_000);if(!CampathRenderInfo.Sha256(shot.DemoId))throw new InvalidDataException("A camera render needs the replay's lowercase SHA-256 identity.");var times=CampathFrameTimes(shot.Keys[0].TimeMs,shot.Keys[^1].TimeMs,fps);
   var digits=Math.Max(4,(times.Length-1).ToString(System.Globalization.CultureInfo.InvariantCulture).Length);var pattern="frame-"+new string('0',digits);
   var boneFrameAt=info.BoneFrameAt??(shot.BoneAttachment is null?null:BoneCameraPath.CaptureProvider(shot.BoneAttachment));
   cancellation.ThrowIfCancellationRequested();Directory.CreateDirectory(directory);var frames=new List<object>();

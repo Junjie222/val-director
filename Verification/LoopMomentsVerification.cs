@@ -67,7 +67,7 @@ static class LoopMomentsVerification
    Require(!PlaybackLoop.Usable(1000,1099)&&PlaybackLoop.Usable(1000,1100)&&!PlaybackLoop.Usable(1000,null)&&!PlaybackLoop.Usable(null,1000)&&PlaybackLoop.MinMs==100,"The loop runs only with both marks at least 100 ms apart");
    Require(PlaybackLoop.Range(6000,2000,0,10000)==L(2000,6000)&&PlaybackLoop.Range(5000,5050,0,10000)==L(5000,5100)&&PlaybackLoop.Range(9950,9990,0,10000)==L(9900,10000)&&PlaybackLoop.Range(-50,300,0,10000)==L(0,300),"Setting the range swaps crossed marks and keeps at least 100 ms inside the replay");
    Require(PlaybackLoop.Seed(null,null,[1000,2500,4000],7000,0,10000)==L(1000,4000)&&PlaybackLoop.Seed(null,null,[1000],7000,0,10000)==L(7000,10000)&&PlaybackLoop.Seed(null,null,[],2000,0,10000)==L(2000,8000)
-    &&PlaybackLoop.Seed(3000,null,[1000,4000],0,0,10000)==L(3000,9000)&&PlaybackLoop.Seed(null,4000,[1000,4000],0,0,10000)==L(0,4000),"Switching on with no usable loop: a lone mark + 6 s, else the active campath's keys (2+), else 6 s from the playhead (shortened at the replay end)");
+    &&PlaybackLoop.Seed(3000,null,[1000,4000],0,0,10000)==L(3000,9000)&&PlaybackLoop.Seed(null,4000,[1000,4000],0,0,10000)==L(0,4000),"Switching on with no usable loop: a lone mark + 6 s, else the active camera's keys (2+), else 6 s from the playhead (shortened at the replay end)");
    Require(PlaybackLoop.Advance(5900,6100,L(2000,6000))==2100&&PlaybackLoop.Advance(5990,6000,L(2000,6000))==2000&&PlaybackLoop.Advance(5000,13000,L(2000,6000))==5000,"Crossing the out point goes back to the in point, keeping the overshoot modulo the length");
    Require(PlaybackLoop.Advance(7000,7100,L(2000,6000))==2000&&PlaybackLoop.Advance(3000,3500,L(2000,6000))==3500&&PlaybackLoop.Advance(1000,1100,L(2000,6000))==1100,"Already past the out point lands on the in point; inside and the lead-in before the in point play on");
    Require(PlaybackLoop.Where(1000,L(2000,6000))=="ahead of the loop"&&PlaybackLoop.Where(2000,L(2000,6000))=="in the loop"&&PlaybackLoop.Where(6000,L(2000,6000))=="after the loop","Loop status names where the playhead is (before / inside / past)");
@@ -77,7 +77,7 @@ static class LoopMomentsVerification
    Require(recording.StartPlaying(21771,trim,null)==21771&&recording.StartPlaying(20,null,null)==5000,"In-range playback resumes at its playhead and an untrimmed recording starts at its first sample");
    Require(recording.IntersectLoop(trim)==L(17943,33023)&&recording.IntersectLoop(L(40000,45000)) is null&&recording.StartPlaying(61369,trim,L(21000,24000))==21000,"Only the part of an active POV loop covered by the actor recording plays");
    // ---- 3. timeline: loop bar and Moments lane (routed pointer events)
-   var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),P(1204));seq.SetKeys([],"Campath 1",-1);
+   var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),P(1204));seq.SetKeys([],"Camera 1",-1);
    Require(!seq.MomentsVisible,"The Moments timeline lane is hidden by default and can be enabled for highlight editing");seq.MomentsVisible=true;
    seq.SetMoments(TimelineFeed.Moments(moments));TimelineVerification.Lay(seq,1600);TimelineVerification.Pixels(seq,1600);
    var lane=seq.LaneForChecks("Moments")??throw new InvalidOperationException("No Moments lane");var rounds=seq.LaneForChecks("Rounds")!.Value;var kills=seq.LaneForChecks("Kills")!.Value;
@@ -129,11 +129,11 @@ static class LoopMomentsVerification
    Require(seq.Loop==L(500000,510000)&&!seq.LoopEnabled,"Loop to work area: the loop takes the work area's range and keeps on / off");
    menu=null;seq.OpenLoopMenuForChecks(505000);Click(Item(menu!,"Clear loop"));Require(seq.LoopState is null&&!seq.LoopEnabled&&loopEvents[^1] is null&&seq.LoopHeaderForChecks=="none","Clear loop removes both marks and switches it off");
    menu=null;seq.OpenLoopMenuForChecks(505000);Require(!Item(menu!,"Work area to loop").IsEnabled&&!Item(menu!,"Clear loop").IsEnabled,"With no loop, Work area to loop and Clear loop are disabled");
-   seq.Playhead=505000;seq.ToggleLoop();Require(seq.ActiveLoop==L(505000,511000),"Switching on with no loop and no campath keys: 6 s from the playhead");
-   seq.ClearLoop();seq.SetKeys([new CameraKey{Id="a",TimeMs=502000},new CameraKey{Id="b",TimeMs=508500}],"Campath 1",-1);seq.ToggleLoop();Require(seq.ActiveLoop==L(502000,508500),"Switching on with no loop uses the active campath's first..last key");
+   seq.Playhead=505000;seq.ToggleLoop();Require(seq.ActiveLoop==L(505000,511000),"Switching on with no loop and no camera keys: 6 s from the playhead");
+   seq.ClearLoop();seq.SetKeys([new CameraKey{Id="a",TimeMs=502000},new CameraKey{Id="b",TimeMs=508500}],"Camera 1",-1);seq.ToggleLoop();Require(seq.ActiveLoop==L(502000,508500),"Switching on with no loop uses the active camera's first..last key");
    seq.ClearLoop();seq.SetLoopIn(520000);seq.ToggleLoop();Require(seq.ActiveLoop==L(520000,526000),"A lone in mark switched on closes 6 s after it");
    seq.SetLoopIn(526000);Require(seq.LoopEnabled&&seq.ActiveLoop is null&&seq.LoopIn==526000&&seq.LoopOut is null&&seq.LoopHeaderForChecks=="on · set out","In past the out while on: armed but waiting for a new out (not running)");
-   seq.SetKeys([],"Campath 1",-1);
+   seq.SetKeys([],"Camera 1",-1);
    seq.Fit(100000,130000);var span=seq.ViewEnd-seq.ViewStart;seq.Reveal(200000,200000);var afterRight=(seq.ViewStart,seq.ViewEnd);seq.Reveal(195000,199000);var onScreen=(seq.ViewStart,seq.ViewEnd);seq.Reveal(150000,150000);
    Require(Math.Abs(afterRight.ViewEnd-(200000+span*.03))<1e-6&&Math.Abs(afterRight.ViewEnd-afterRight.ViewStart-span)<1e-6&&onScreen==afterRight&&Math.Abs(seq.ViewStart-(150000-span*.03))<1e-6&&Math.Abs(seq.ViewEnd-seq.ViewStart-span)<1e-6,
     "Jumping to an off-screen event pans it 3 % inside the view without zooming; on-screen targets do not move the view");
@@ -168,7 +168,7 @@ static class LoopMomentsVerification
    Require(!momentsSection.IsExpanded&&!w.Timeline.MomentsVisible&&w.Timeline.LaneForChecks("Moments") is null,"The Studio starts with the Moments section collapsed and its optional timeline lane hidden");
    momentsSection.IsExpanded=true;w.Timeline.MomentsVisible=true;w.UpdateLayout();
    var named=Find<FrameworkElement>(w).ToArray();var panel=w.MomentsOutliner;
-   Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="MomentsPanel")&&named.Any(e=>e.Name=="MomentsList")&&named.OfType<Button>().Any(b=>b.Name=="LoopToggle")&&named.OfType<Button>().Any(b=>b.Name=="TimelineOptions"),"The Outliner has Campaths, Keys and Moments; the transport has the loop toggle and the timeline options");
+   Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="MomentsPanel")&&named.Any(e=>e.Name=="MomentsList")&&named.OfType<Button>().Any(b=>b.Name=="LoopToggle")&&named.OfType<Button>().Any(b=>b.Name=="TimelineOptions"),"The Outliner has Cameras, Keys and Moments; the transport has the loop toggle and the timeline options");
    Require(panel.RowCount==moments.Count&&w.Timeline.MomentsForChecks.Count==moments.Count&&w.Moments.Count==moments.Count,$"All {moments.Count} moments are listed in the Outliner and on the timeline");
    Require(w.Project.Loop is null&&!w.Timeline.LoopEnabled,"A new project has no loop");
    var timelineScroller=Find<ScrollViewer>(w).First(x=>x.Name=="TimelineScroller");
@@ -207,7 +207,7 @@ static class LoopMomentsVerification
    // Play cinematic keeps its own range: a campath running past the out point is not looped
    w.SelectTab(0);w.SeekTo(462200);w.AddKey();w.SeekTo(464300);w.AddKey();var cinematicKeys=w.Editor.Active.Keys.Count;wrapsBefore=w.LoopWraps;var cine=new List<long>();w.PlayCinematic();watch.Restart();
    while(watch.ElapsedMilliseconds<5000&&w.IsPlaying){cine.Add(w.TimeMs);await Task.Delay(25);}cine.Add(w.TimeMs);var cineStopped=!w.IsPlaying;w.Dispatch(KeyAction.Stop);w.SelectTab(1);
-   Require(cinematicKeys==2&&cineStopped&&w.LoopWraps==wrapsBefore&&cine.Max()==464300&&cine.Any(t=>t>463600)&&w.Timeline.ActiveLoop==L(462000,463500),$"Play cinematic runs its campath (462.2–464.3 s) past the loop's out point without wrapping and stops at the last key ({cine.Count} samples, max {cine.Max()} ms)");
+   Require(cinematicKeys==2&&cineStopped&&w.LoopWraps==wrapsBefore&&cine.Max()==464300&&cine.Any(t=>t>463600)&&w.Timeline.ActiveLoop==L(462000,463500),$"Play cinematic runs its camera (462.2–464.3 s) past the loop's out point without wrapping and stops at the last key ({cine.Count} samples, max {cine.Max()} ms)");
    Keyboard.ClearFocus();Press(Key.L);Require(!w.Timeline.LoopEnabled&&w.Project.Loop is {StartMs:462000,EndMs:463500,Enabled:false},"L again turns looping off and keeps the marks");
    w.SeekTo(463200);w.TogglePlay();watch.Restart();while(watch.ElapsedMilliseconds<3000&&w.TimeMs<463700)await Task.Delay(25);var passed1=w.TimeMs;w.StopPlayback();Require(passed1>=463700,"With looping off playback runs past the out point");
    // menus: Timeline (via the timeline's own commands) and Work area <-> loop
@@ -226,12 +226,12 @@ static class LoopMomentsVerification
    TimelineVerification.Down(row,MouseButton.Left,new Point(5,5),2);
    Require(w.SelectedPlayer==P(1204)&&w.TimeMs==iso4k.JumpMs&&panel.SelectedId==iso4k.Id&&w.Timeline.SelectedMoment==iso4k.Id,"Double-clicking the 4K row selects Iso and puts the playhead 2 s before the first kill");
    ContextMenu? cm=null;w.ContextMenuForChecks=m=>cm=m;TimelineVerification.Up(row,MouseButton.Right,new Point(5,5));
-   Require(cm is not null&&new[]{"Go to moment (2 s before)","Set work area","Set loop","New campath here"}.All(h=>cm.Items.OfType<MenuItem>().Any(i=>(i.Header as string)==h)),"Right-clicking a moment row offers Go to, Set work area, Set loop and New campath here");
+   Require(cm is not null&&new[]{"Go to moment (2 s before)","Set work area","Set loop","New camera here"}.All(h=>cm.Items.OfType<MenuItem>().Any(i=>(i.Header as string)==h)),"Right-clicking a moment row offers Go to, Set work area, Set loop and New camera here");
    var clip=iso4k.ClipRange(match.DurationMs);Click(Item(cm!,"Set work area"));Require(w.Project.WorkArea==clip&&w.Timeline.WorkArea==clip,"Set work area uses the moment with a 2 s lead-in and tail");
    w.SeekTo(100000);Click(Item(cm!,"Set loop"));Require(w.Project.Loop is { } pl&&pl.StartMs==clip.StartMs&&pl.EndMs==clip.EndMs&&pl.Enabled&&w.TimeMs==clip.StartMs,"Set loop loops the moment (on) and brings the playhead to its in point");
-   var shotsBefore=w.Editor.Shots.Count;Click(Item(cm!,"New campath here"));
-   Require(w.Editor.Shots.Count==shotsBefore+1&&w.Editor.Active.Name=="Iso 4K R4"&&w.Editor.Active.Keys.Count==0&&w.Tab==0&&w.TimeMs==iso4k.JumpMs&&w.SelectedPlayer==P(1204),"New campath here adds an empty campath named after the moment, in the Shot camera at the lead-in");
-   var pov=match.PovCameraOrLastValid(P(1204),w.TimeMs,w.PlayerCameraFov).Pose;Require(Math.Abs(w.FreePose.X-pov.X)<25&&Math.Abs(w.FreePose.Y-pov.Y)<25&&Math.Abs(w.FreePose.Z-pov.Z)<25,"The new campath's free camera starts from Iso's recorded view (within 25 cm: presentation camera motion applies)");
+   var shotsBefore=w.Editor.Shots.Count;Click(Item(cm!,"New camera here"));
+   Require(w.Editor.Shots.Count==shotsBefore+1&&w.Editor.Active.Name=="Iso 4K R4"&&w.Editor.Active.Keys.Count==0&&w.Tab==0&&w.TimeMs==iso4k.JumpMs&&w.SelectedPlayer==P(1204),"New camera here adds an empty camera named after the moment, in the Shot camera at the lead-in");
+   var pov=match.PovCameraOrLastValid(P(1204),w.TimeMs,w.PlayerCameraFov).Pose;Require(Math.Abs(w.FreePose.X-pov.X)<25&&Math.Abs(w.FreePose.Y-pov.Y)<25&&Math.Abs(w.FreePose.Z-pov.Z)<25,"The new camera's free camera starts from Iso's recorded view (within 25 cm: presentation camera motion applies)");
    var clutch=moments.First(m=>m.Kind==MomentKind.Clutch);w.Timeline.Fit(clutch.StartMs-5000,clutch.EndMs+5000);w.UpdateLayout();await Settle();
    var cb=w.Timeline.MomentBoundsForChecks(clutch.Id)??throw new InvalidOperationException("Clutch label not drawn in the studio timeline");var cp=new Point(cb.Left+cb.Width/2,cb.Top+cb.Height/2);w.Timeline.PointerForChecks=()=>cp;
    try{TimelineVerification.Click(w.Timeline,cp);}finally{w.Timeline.PointerForChecks=null;}
@@ -249,7 +249,7 @@ static class LoopMomentsVerification
    w.Timeline.ClearLoop();w.SeekTo(500000);w.Dispatch(KeyAction.SetLoopIn);Require(w.SaveProject()&&CineProjectStore.Read(projectFile,match.DurationMs).Loop is {StartMs:500000,EndMs:null,Enabled:false},"A lone in mark is saved as such");
    w.SetLoopToMoment(iso4k);
    Require(w.SaveProject(),"The project saves");var saved=CineProjectStore.Read(projectFile,match.DurationMs);
-   Require(saved.Loop is { } sl&&sl.StartMs==clip.StartMs&&sl.EndMs==clip.EndMs&&sl.Enabled&&saved.WorkArea==w.Project.WorkArea&&saved.Shots.Any(s=>s.Name=="Iso 4K R4"),"Save then read: the loop (on), work area and moment campath are in the project file");
+   Require(saved.Loop is { } sl&&sl.StartMs==clip.StartMs&&sl.EndMs==clip.EndMs&&sl.Enabled&&saved.WorkArea==w.Project.WorkArea&&saved.Shots.Any(s=>s.Name=="Iso 4K R4"),"Save then read: the loop (on), work area and moment camera are in the project file");
    w.Timeline.ClearLoop();Require(w.SaveProject()&&CineProjectStore.Read(projectFile,match.DurationMs).Loop is null&&!File.ReadAllText(projectFile).Contains("\"Loop\"",StringComparison.Ordinal),"Clearing the loop and saving removes the Loop member again");
    w.Width=1904;w.Height=1041;w.UpdateLayout();await Settle();TimelineFits("1904x1041");
    passed=true;

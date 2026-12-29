@@ -197,16 +197,16 @@ static class SceneKeysVerification
    Require(w.SceneKeys.Tracks.Where(t=>t.Property is not ("look.exposure" or "lens.focus")).All(t=>t.Keys[^1].TimeMs==t1+1000)&&w.SceneKeys.Tracks.Sum(t=>t.Keys.Count)==before2,"Dragging a Scene keys diamond retimes every key at that moment");
    w.Timeline.DragSceneKeyForChecks("look.exposure",u,u-500);Require(w.SceneKeys.KeyAt("look.exposure",u) is not null&&w.StatusText.Contains("already has a key",StringComparison.Ordinal),"Dragging onto another key of the same property is refused");
    // ---- undo order: campath and scene-key edits undo in the order made
-   var campathKeys=w.Editor.Active.Keys.Count;w.SeekTo(t0+500);w.AddKey();Require(w.Editor.Active.Keys.Count==campathKeys+1,"A campath key is added");w.SeekTo(t0+600);w.Dispatch(KeyAction.KeyScene);var keyedAll=w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+600));
+   var campathKeys=w.Editor.Active.Keys.Count;w.SeekTo(t0+500);w.AddKey();Require(w.Editor.Active.Keys.Count==campathKeys+1,"A camera key is added");w.SeekTo(t0+600);w.Dispatch(KeyAction.KeyScene);var keyedAll=w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+600));
    Require(keyedAll&&Keybinds.Describe(KeyAction.KeyScene)=="Ctrl+K","Ctrl+K (rebindable) keys every animated property at the playhead");
    w.UndoAny();Require(w.SceneKeys.Tracks.All(t=>t.Keys.All(k=>k.TimeMs!=t0+600))&&w.Editor.Active.Keys.Count==campathKeys+1,"Undo first removes the scene keys (the latest edit)");
-   w.UndoAny();Require(w.Editor.Active.Keys.Count==campathKeys,"then the campath key");w.RedoAny();w.RedoAny();Require(w.Editor.Active.Keys.Count==campathKeys+1&&w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+600)),"Redo restores both in order");
+   w.UndoAny();Require(w.Editor.Active.Keys.Count==campathKeys,"then the camera key");w.RedoAny();w.RedoAny();Require(w.Editor.Active.Keys.Count==campathKeys+1&&w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+600)),"Redo restores both in order");
    w.UndoAny();w.UndoAny();
    System.Windows.Input.Keyboard.ClearFocus();w.SeekTo(t0+700);var campathBefore=w.Editor.Active.Keys.Count;var ctrlK=w.KeyDownForChecks(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.Control);
    var ctrlKeyed=w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+700))&&w.Editor.Active.Keys.Count==campathBefore;w.UndoAny();var plainK=w.KeyDownForChecks(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.None);
    var plainKeyed=w.Editor.Active.Keys.Count==campathBefore+1&&w.SceneKeys.Tracks.All(t=>t.Keys.All(k=>k.TimeMs!=t0+700));w.UndoAny();
    Require(ctrlK&&ctrlKeyed&&plainK&&plainKeyed&&Keybinds.Fired(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.Control).SequenceEqual([KeyAction.KeyScene])&&w.Editor.Active.Keys.Count==campathBefore,
-    "Through the studio's key handler Ctrl+K keys only the scene properties and K alone adds only a campath key");
+    "Through the studio's key handler Ctrl+K keys only the scene properties and K alone adds only a camera key");
    // ---- save and reopen
    var exported=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Require(w.SaveProject(),"Project saves");var saved=CineProjectStore.Read(session.PathName);
    Require(saved.SceneKeys is {Count:9}&&SceneKeyTracks.Signature(saved.SceneKeys)==exported&&!Encoding.UTF8.GetString(initialBytes).Contains("SceneKeys",StringComparison.Ordinal),"The saved project carries the scene keys (the original, unkeyed file had none)");
@@ -234,7 +234,7 @@ static class SceneKeysVerification
     var dirtyBeforePress=w.Dirty;var campathPress=PressThenRightClick("Keys",t0+500);var dirtyAfterCampath=w.Dirty;var scenePress=PressThenRightClick("Scene",t0);
     stats["PressRightClick"]=new{DirtyBefore=dirtyBeforePress,CampathPress=campathPress,DirtyAfterCampathPress=dirtyAfterCampath,ScenePress=scenePress,DirtyAfterScenePress=w.Dirty,Status=w.StatusText};
     Require(dirtyBeforePress&&campathPress&&dirtyAfterCampath&&scenePress&&w.Dirty&&w.Editor.Active.Keys.Count==pressKeys&&SceneKeyTracks.Signature(w.SceneKeys.Tracks)==pressScene&&w.TimeMs==pressTime,
-     "Unsaved project: pressing a campath key or a scene key and right-clicking before it moves withdraws the press (no click, nothing changed) and the project stays unsaved");
+     "Unsaved project: pressing a camera key or a scene key and right-clicking before it moves withdraws the press (no click, nothing changed) and the project stays unsaved");
     w.UndoAny();
    }
    async Task<(double PanelMs,double Advanced,double Gpu)> PlaybackCost()
@@ -262,7 +262,7 @@ static class SceneKeysVerification
    // ---- combined undo: each history keeps 100 steps; entries whose step was dropped are skipped, so Undo reaches the other history at once
    w.SeekTo(t0+400);var undoCampath=w.Editor.Active.Keys.Count;w.AddKey();for(var i=0;i<SceneKeyEditor.UndoLimit+20;i++)w.SceneKeys.Put([("look.vignette",[(i%50)/100d])],t0+(i%2)*3000);
    for(var i=0;i<SceneKeyEditor.UndoLimit;i++)w.UndoAny();var sceneDrained=!w.SceneKeys.CanUndo;w.UndoAny();
-   Require(sceneDrained&&w.Editor.Active.Keys.Count==undoCampath,$"After more than {SceneKeyEditor.UndoLimit} scene-key edits, Undo goes on to the campath key made before them (no 'Nothing to undo' in between)");
+   Require(sceneDrained&&w.Editor.Active.Keys.Count==undoCampath,$"After more than {SceneKeyEditor.UndoLimit} scene-key edits, Undo goes on to the camera key made before them (no 'Nothing to undo' in between)");
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}

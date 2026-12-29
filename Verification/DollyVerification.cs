@@ -48,7 +48,7 @@ static class DollyVerification
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio editor presents GPU frames off-screen");
    Require(savedAtCreate,"A project created from the start screen is written to disk straight away");
    var match=MatchData.LoadBundled();var rec=match.RecordingPlayer;
-   Require(w.Tab==0&&w.TimeMs==460000&&w.Current is {FirstPersonWeapon:false}&&w.Editor.Active.Keys.Count==0,"A new project opens in the Shot camera at 7:40 with an empty campath (no pre-placed keys)");
+   Require(w.Tab==0&&w.TimeMs==460000&&w.Current is {FirstPersonWeapon:false}&&w.Editor.Active.Keys.Count==0,"A new project opens in the Shot camera at 7:40 with an empty camera (no pre-placed keys)");
    w.SeekTo(200000);Require(w.TimeMs==200000&&w.Current?.TimeMs==200000,"The shot camera roams the whole match: 3:20 (formerly a gap) is shown, not snapped");
    Require(w.Timeline.Max==match.DurationMs&&!w.Timeline.AllKillsVisible&&!w.Timeline.CoverageVisible&&!w.Timeline.PlayersExpanded&&w.Timeline.VisibleKillMarksForChecks==match.Kills.Count(k=>k.Killer==rec||k.Victim==rec),"The whole-match timeline defaults to selected-player kills/deaths with detailed tracks hidden");
    w.Timeline.AllKillsVisible=true;Require(w.Timeline.KillMarksForChecks==70&&w.Timeline.MatchEventMarksForChecks==70&&w.Timeline.VisibleKillMarksForChecks==match.Kills.Count(k=>k.Killer==rec||k.Victim==rec),"Match events reveals all 70 recorded kills in a separate lane while selected-player events remain focused");w.Timeline.AllKillsVisible=false;
@@ -74,15 +74,15 @@ static class DollyVerification
    var before=w.FreePose;Require(w.ReplayInfoText.Contains("your free camera (authored)",StringComparison.Ordinal),"The Replay panel calls the free camera authored, not recorded");
    w.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.XButton2){RoutedEvent=Mouse.PreviewMouseDownEvent});Require(w.IsPlaying&&w.FollowPath&&w.TimeMs>=keys[0].TimeMs,"Mouse 5 plays the cinematic from its first key");
    for(var i=0;i<300&&w.IsPlaying;i++)await Task.Delay(30);Require(!w.IsPlaying&&w.TimeMs==keys[^1].TimeMs,"Play cinematic stops at the last key");
-   var mid=(keys[0].TimeMs+keys[1].TimeMs)/2;w.SeekTo(mid);Require(w.Current!.Camera==w.Editor.PathPose(mid)&&w.ReplayInfoText.Contains("(authored)",StringComparison.Ordinal),"While following, the view is the spline campath pose at the playhead (labelled authored)");
+   var mid=(keys[0].TimeMs+keys[1].TimeMs)/2;w.SeekTo(mid);Require(w.Current!.Camera==w.Editor.PathPose(mid)&&w.ReplayInfoText.Contains("(authored)",StringComparison.Ordinal),"While following, the view is the spline camera pose at the playhead (labelled authored)");
    Key(w,System.Windows.Input.Key.Escape);Require(!w.FollowPath&&w.FreePose==before&&w.Tab==0,"Esc stops the cinematic and gives the free camera back where it was");
    w.Dispatch(KeyAction.Undo);Require(w.Editor.Active.Keys.Count==1,"Undo removes the last key");w.Dispatch(KeyAction.Redo);Require(w.Editor.Active.Keys.Count==2,"Redo restores it");
    await Settle(w);await CaptureAsync(w,Path.Combine(root,"studio-campath.png"));
    await w.RenderStillAsync();var shotStill=w.LastRenderPath;Require(shotStill is not null&&File.Exists(shotStill)&&Png(shotStill).W==1280,"Render current frame (Shot camera) saves a 1280x720 PNG");
    w.SelectTab(1);w.SeekTo(462000);await w.RenderStillAsync(false);var plain=Png(w.LastRenderPath!);await w.RenderStillAsync(true);var withCross=Png(w.LastRenderPath!);var diff=Changed(plain.Px,withCross.Px);
    Require(diff>20&&diff<2000,$"The crosshair option burns VALORANT's default crosshair into player-view stills ({diff} changed pixels)");stats["CrosshairPixels"]=diff;
-   w.SelectTab(0);var campath=await w.RenderCampathAsync();Require(campath is not null&&File.Exists(Path.Combine(campath,"proof.json")),"Render campath writes an image sequence with a complete proof");
-   using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(campath!,"proof.json")))){var n=Directory.GetFiles(campath!,"frame-*.png").Length;Require(proof.RootElement.GetProperty("Complete").GetBoolean()&&n>=2,$"Campath proof is complete ({n} frames)");stats["CampathFrames"]=n;}
+   w.SelectTab(0);var campath=await w.RenderCampathAsync();Require(campath is not null&&File.Exists(Path.Combine(campath,"proof.json")),"Render camera writes an image sequence with a complete proof");
+   using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(campath!,"proof.json")))){var n=Directory.GetFiles(campath!,"frame-*.png").Length;Require(proof.RootElement.GetProperty("Complete").GetBoolean()&&n>=2,$"Camera proof is complete ({n} frames)");stats["CampathFrames"]=n;}
    var fromShot=await w.RenderPovAsync(462000,462100,false);Require(fromShot is not null,"Player POV render runs from the Shot camera tab");
    using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(fromShot!,"proof.json"))))Require(proof.RootElement.GetProperty("Frames").EnumerateArray().All(f=>f.GetProperty("Weapon").GetBoolean()),"Its proof records the weapon drawn on every frame");
    Require(Png(Path.Combine(fromShot!,"frame-0000.png")).Px.SequenceEqual(plain.Px),"A Player POV render started from the Shot camera is pixel-identical to the Player-camera still at 7:42 (weapon drawn)");
@@ -90,12 +90,12 @@ static class DollyVerification
    Require(w.IsRendering&&w.SelectedPlayer==other&&w.Tab==1,"While a render runs, clicking another player, tab or time is ignored");
    var pov=await job;Require(pov is not null&&Directory.GetFiles(pov,"frame-*.png").Length==25,"Player POV sequence renders 25 frames for 1 s at 24 fps for another player");
    using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(pov!,"proof.json")))){var r=proof.RootElement;Require(r.GetProperty("Player").GetString()==match.Players[other].Label&&r.GetProperty("Frames").EnumerateArray().All(f=>f.GetProperty("Weapon").GetBoolean()==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,other,f.GetProperty("TimeMs").GetInt64(),match.PovHorizontalFov)).FirstPersonWeapon),"Its proof names that player and accurately records supported gun presentation on every frame");}
-   w.SelectTab(0);w.ProgressOverlay.Begin("Rendering Campath 1","48 frames · 24 fps · 1920×1080 · path traced, High","Frame");w.ProgressOverlay.LiveClock=false;w.ProgressOverlay.Report(19,48,"Frame",TimeSpan.FromSeconds(41),TimeSpan.FromSeconds(62),null,0,0);
+   w.SelectTab(0);w.ProgressOverlay.Begin("Rendering Camera 1","48 frames · 24 fps · 1920×1080 · path traced, High","Frame");w.ProgressOverlay.LiveClock=false;w.ProgressOverlay.Report(19,48,"Frame",TimeSpan.FromSeconds(41),TimeSpan.FromSeconds(62),null,0,0);
    await Settle(w);await CaptureAsync(w,Path.Combine(root,"studio-render-progress.png"));w.ProgressOverlay.End("check",true,false);w.ProgressOverlay.Hide();
    Key(w,System.Windows.Input.Key.Tab);Require(w.PanelsHidden&&w.FlyMode,"Tab hides the panels and enters fly mode in the Shot camera");Key(w,System.Windows.Input.Key.Tab);Require(!w.PanelsHidden&&!w.FlyMode,"Tab again brings the panels back and leaves fly mode");
    Require(w.SaveProject()&&!w.Dirty&&File.Exists(session.PathName),"Ctrl+S saves the project");
    var reopened=store.Open(session.PathName,MatchData.ExpectedDurationMs).Project;var savedShot=reopened.Shots.Single(s=>s.Id==reopened.ActiveShotId);
-   Require(savedShot.Keys.Count==2&&savedShot.Interpolation==CameraInterpolation.Cinematic&&reopened.SelectedPlayer==other&&reopened.ActiveTab==CineProject.TabShot,"The reopened project has the campath (2 cinematic keys), selected player and tab");
+   Require(savedShot.Keys.Count==2&&savedShot.Interpolation==CameraInterpolation.Cinematic&&reopened.SelectedPlayer==other&&reopened.ActiveTab==CineProject.TabShot,"The reopened project has the camera (2 cinematic keys), selected player and tab");
   }
   finally{w.Close();}
   File.WriteAllText(Path.Combine(root,"dolly-verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,Stats=stats,Scope="Off-screen studio window driven through routed key/mouse events and its own methods; physical input, the hidden cursor and on-monitor behaviour are not tested."},new JsonSerializerOptions{WriteIndented=true}));

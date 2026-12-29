@@ -58,7 +58,7 @@ static class CampathGraphVerification
   Require(edits.Count==0,"A click without movement edits nothing");
   edits.Clear();graph.DragForChecks(middle,CampathChannel.Yaw,new Vector(0,-5000));
   Require(edits.Count==1&&edits[0].Pose.Yaw is >=-180 and <180,"A yaw drag past the top of the scale stays a valid angle");
-  Require(graph.FitRange() is { } fit&&fit.Start<editor.Active.Keys[0].TimeMs&&fit.Start>=0&&fit.End>editor.Active.Keys[^1].TimeMs&&fit.End<=duration,"A fit frames the campath with a margin inside the match");
+  Require(graph.FitRange() is { } fit&&fit.Start<editor.Active.Keys[0].TimeMs&&fit.Start>=0&&fit.End>editor.Active.Keys[^1].TimeMs&&fit.End<=duration,"A fit frames the camera with a margin inside the match");
   graph.Show(CampathChannel.Roll,true);graph.ActiveChannel=CampathChannel.Fov;
   Require(graph.ActiveChannel==CampathChannel.Fov&&graph.IsShown(CampathChannel.Roll),"Channels can be shown and made active");
   graph.InvalidateVisual();graph.UpdateLayout();var bitmap=new RenderTargetBitmap(1100,300,96,96,PixelFormats.Pbgra32);bitmap.Render(graph);var pixels=new byte[1100*300*4];bitmap.CopyPixels(pixels,4400,0);
@@ -67,7 +67,7 @@ static class CampathGraphVerification
   if(picture is not null){var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=new FileStream(picture,FileMode.CreateNew);encoder.Save(stream);}
   var empty=new CampathGraph();empty.SetView(0,8000);empty.SetShot(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Empty",DemoId=demo,Keys=[]},duration);
   empty.Measure(new Size(600,200));empty.Arrange(new Rect(0,0,600,200));empty.UpdateLayout();var blank=new RenderTargetBitmap(600,200,96,96,PixelFormats.Pbgra32);blank.Render(empty);
-  Require(empty.SeriesForChecks is null,"A campath without keys draws an empty graph without failing");
+  Require(empty.SeriesForChecks is null,"A camera without keys draws an empty graph without failing");
   return checks;
  }
 }
