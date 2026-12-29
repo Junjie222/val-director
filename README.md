@@ -32,6 +32,9 @@ For stills, **Render > Quality > Photographic / realistic still** combines rewor
     <td width="50%"><img src="assets/media/haven-reyna.jpg" width="100%" alt="Reyna running through a sunlit courtyard on Haven"></td>
     <td width="50%"><img src="assets/media/sheriff-duel.jpg" width="100%" alt="Two players aiming pistols, shot from a low angle against a pale sky"></td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="assets/media/white-fall.jpg" width="100%" alt="A player falling beside a dropped sniper rifle in an all-white scene, with a blurred reflection below"></td>
+  </tr>
 </table>
 
 <sub>Rendered from recorded matches. Positions, aim and timing come from the replay; the camera is keyed in the Studio.</sub>
