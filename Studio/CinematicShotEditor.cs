@@ -51,6 +51,13 @@ sealed partial class CinematicShotEditor
  // set, also by outcomes that change nothing ("No change.", a refused move, a missed delete, a refused render), which raise no Changed.
  public event Action? Changed;
  public event Action? MessageChanged;
+ // The first edit of a session loads the project format and this class's code, which took 80-300 ms at the first key a user dropped in flight.
+ // A throwaway editor does that beforehand, away from the UI thread.
+ internal static void Warm()
+ {
+  var e=new CinematicShotEditor([],new string('0',64),10_000,_=>throw new InvalidOperationException("Not rendered."));
+  for(var i=0;i<3;i++)e.CaptureView(1000+i*1000,new(i*10,0,0,i,0,0,103),false,new(0,0,0,0,0,0,103));e.Undo();GpuWorldRenderer.BuildCampathLines(e.Shots,e.Active.Id,0);
+ }
  CameraShot Empty(string name)=>new(){Id=Guid.NewGuid().ToString("D"),Name=name,DemoId=demo,Keys=[],Interpolation=CameraInterpolation.Cinematic};
  [GeneratedRegex(@"^(?:Camera|Campath) (\d{1,6})$")] private static partial Regex CampathName();
  [GeneratedRegex(@"^Campath (\d{1,6}(?: copy)?)$")] private static partial Regex OldName();

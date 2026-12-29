@@ -383,6 +383,8 @@ public partial class App : Application
   {try{TextureMatchAudit.Run(e.Args[1],e.Args[2],e.Args[3]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[3]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--measure-freecam-input")
   {try{await FreecamMeasure.RunInputAsync(e.Args[1],e.Args.Length==3?long.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):462000);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--measure-freecam-keys")
+  {try{await FreecamMeasure.RunKeysAsync(e.Args[1],e.Args.Length==3?long.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):462000);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--measure-freecam")
   {try{await FreecamMeasure.RunAsync(e.Args[1],e.Args.Length==3?long.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):462000);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--measure-playback")

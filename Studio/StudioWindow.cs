@@ -304,7 +304,7 @@ sealed partial class StudioWindow : Window
   loadingKeys=true;try{OnSceneKeysChanged();}finally{loadingKeys=false;}
   // ---- input
    presentationTimer.Tick+=(s,e)=>PulsePresentation();
-   prewarmTimer.Tick+=(s,e)=>PrewarmTick();prewarmTimer.Start();
+   prewarmTimer.Tick+=(s,e)=>PrewarmTick();prewarmTimer.Start();Task.Run(CinematicShotEditor.Warm).Forget(this);
   OpenableFiles.AcceptDrops(this,()=>!rendering&&!openingFile&&!checkpointClosePending,path=>_=OpenFileAsync(path));
   PreviewKeyDown+=OnKeyDown;PreviewKeyUp+=(s,e)=>{if(held.Remove(Keybinds.RealKey(e)))e.Handled=true;};PreviewMouseDown+=OnMouseButton;
   var surface=gpu.RenderSurface;
@@ -474,7 +474,7 @@ sealed partial class StudioWindow : Window
  {
   if(rendering)return;
   SyncInteractionPreview();SyncCleanPlayback(false);
-  try{Current=HeldFrame(FrameAt(time));gpu.AuthoredCamera=tab==0&&Current.ActorView is null;if(tab==0)gpu.SetCampaths(editor.Shots,editor.Active.Id,SelectedKeyIndex);gpu.SetReplayFrame(Current);}catch(Exception error){status.Text=error.Message;return;}
+  try{Current=HeldFrame(FrameAt(time));gpu.AuthoredCamera=tab==0&&Current.ActorView is null;if(tab==0){pathLinesStale=false;gpu.SetCampaths(editor.Shots,editor.Active.Id,SelectedKeyIndex);}gpu.SetReplayFrame(Current);}catch(Exception error){status.Text=error.Message;return;}
   var f=Current;var ow=viewport.ActualWidth;var oh=viewport.ActualHeight;var povView=tab==1||f.ActorView is not null;
   if(povView&&!cleanView&&feelPanel.ShowPivot&&f.FirstPersonWeapon&&f.Pov!=PovKind.None)pivotMarker.Show(f.Feel?.Pivot??PovFeel.Hinge(f),GeneralPovWeapon.ViewmodelFov(f));else pivotMarker.Clear();
   crosshair.Visibility=tab==1&&!cleanView&&showCrosshair.IsChecked==true&&f.Pov!=PovKind.None?Visibility.Visible:Visibility.Collapsed;crosshair.TrueAim=f.AimCamera is { } aim&&SmoothAt(f.TimeMs).TrueAimCrosshair?(f.Camera,aim):null;if(crosshair.Visibility==Visibility.Visible)crosshair.Style=CrosshairStyle.For(f);ShowTitles();
@@ -493,7 +493,7 @@ sealed partial class StudioWindow : Window
   {
    if(Current is null||Current.TimeMs!=time||Current.ActorView is not null){Refresh();return;}
    var m=FreecamMeasure.Active;var c=m?Stopwatch.StartNew():null;double Lap(){if(c is null)return 0;var t=c.Elapsed.TotalMilliseconds;c.Restart();return t;}
-   SyncInteractionPreview();Current=Current with{Camera=OutputFraming.ToOutput(ShotPose(time))};gpu.SetCameraPose(Current.Camera);FreecamMeasure.PoseMs+=Lap();
+   SyncInteractionPreview();Current=Current with{Camera=OutputFraming.ToOutput(ShotPose(time))};ShowPathLines();gpu.SetCameraPose(Current.Camera);FreecamMeasure.PoseMs+=Lap();
    if(!cleanView&&showTags.IsChecked==true&&viewport.ActualWidth>0)tags.Update(Current.Camera,viewport.ActualWidth,viewport.ActualHeight,VisibleTags(time));
    objectGizmo?.InvalidateVisual();FreecamMeasure.TagsMs+=Lap();if(!playing&&PropertyUiDue())UpdateReadouts();FreecamMeasure.ReadoutsMs+=Lap();lookPreview?.Request(Current);FreecamMeasure.LookMs+=Lap();UpdateViewportTrace();FreecamMeasure.TraceMs+=Lap();
   }
@@ -597,6 +597,7 @@ sealed partial class StudioWindow : Window
  void UpdateTitle(){var title=$"{(dirty?"* ":"")}{project.Name} — Valorant Director";if(title!=lastTitle){Title=title;lastTitle=title;}}
  void UpdateReadouts()
  {
+  FlushKeyLists();
    sceneEnvironment.RefreshCamera();composition.RefreshGunFocusAvailability();
   updating=true;
   try
@@ -960,12 +961,25 @@ sealed partial class StudioWindow : Window
  }
  void OnEditorChanged()
  {
-  dirty=true;if(editor.Edits!=seenCampathEdits){if(editor.Edits>seenCampathEdits)NoteUndoable(0);else WithdrawUndoable();seenCampathEdits=editor.Edits;}if(selectedKeyId is not null&&editor.Active.Keys.All(k=>k.Id!=selectedKeyId))selectedKeyId=null;RebuildCampaths();RebuildKeys();
+  dirty=true;if(editor.Edits!=seenCampathEdits){if(editor.Edits>seenCampathEdits)NoteUndoable(0);else WithdrawUndoable();seenCampathEdits=editor.Edits;}if(selectedKeyId is not null&&editor.Active.Keys.All(k=>k.Id!=selectedKeyId))selectedKeyId=null;
+  if(CameraMoving&&tab==0&&!followPath){RebuildKeys();return;}
+  RebuildCampaths();RebuildKeys();
   if(followPath&&editor.Active.Keys.Count==0&&editor.Active.BoneAttachment is null)followPath=false;Refresh();
  }
+ // A key added in flight must not stop the flight. A full Refresh there draws one more frame from the position before the next flight step (the
+ // camera stood still for a frame), and rebuilding the lists made the frame after it late. While the camera moves an edit only updates the
+ // timeline; the next flight or playback frame draws the new path, and the lists follow once per edit.
+ bool CameraMoving=>playing||flying||looking||flyMode;bool keyListsStale,pathLinesStale;
+ internal bool KeyListsStaleForChecks=>keyListsStale;
+ void QueueKeyLists()
+ {
+  pathLinesStale=true;if(keyListsStale)return;keyListsStale=true;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,new Action(()=>{FlushKeyLists();if(!playing&&(!flying||flyVelocity==default))ShowPathLines();}));
+ }
+ void FlushKeyLists(){if(!keyListsStale)return;keyListsStale=false;RebuildCampaths();SyncKeyRows();}
+ void ShowPathLines(){if(!pathLinesStale)return;pathLinesStale=false;if(tab==0)gpu.SetCampaths(editor.Shots,editor.Active.Id,SelectedKeyIndex);}
  void RebuildCampaths()
  {
-  updating=true;
+  var before=updating;updating=true;
   try
   {
    campaths.Children.Clear();
@@ -981,18 +995,34 @@ sealed partial class StudioWindow : Window
    project.ActiveShotId=editor.Active.Id;
    interp.SelectedIndex=editor.Active.Interpolation switch{CameraInterpolation.Linear=>1,CameraInterpolation.EaseInOut=>2,CameraInterpolation.Cinematic=>3,_=>0};
   }
-  finally{updating=false;}
+  finally{updating=before;}
  }
  void RebuildKeys()
  {
-  var keys=editor.Active.Keys;var selected=SelectedKeyIndex;seq.SetScopedKeys(keys,editor.Active.Name,selected,editor.Active.Id);if(graphOn){graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;}keyRows.Children.Clear();keyHeader.Text=keys.Count==0?$"{(tab==0?"Fly to a view and press":"To start from this player's view, press")} {Keybinds.Describe(KeyAction.AddKey)}, or use the + above.":seq.KeySelection.Count>1?$"{seq.KeySelection.Count} of {keys.Count} selected":"";keyHeader.Visibility=keyHeader.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
+  seq.SetScopedKeys(editor.Active.Keys,editor.Active.Name,SelectedKeyIndex,editor.Active.Id);if(graphOn){graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;}
+  if(CameraMoving){QueueKeyLists();return;}
+  SyncKeyRows();UpdateReadouts();
+ }
+ // One row per key, changed in place: a new key adds one row instead of building the whole list again.
+ sealed record KeyRow(Grid Row,TextBlock Time,TextBlock Fov){internal bool Selected;}
+ readonly List<KeyRow> keyRowViews=[];
+ void SyncKeyRows()
+ {
+  var keys=editor.Active.Keys;keyHeader.Text=keys.Count==0?$"{(tab==0?"Fly to a view and press":"To start from this player's view, press")} {Keybinds.Describe(KeyAction.AddKey)}, or use the + above.":seq.KeySelection.Count>1?$"{seq.KeySelection.Count} of {keys.Count} selected":"";keyHeader.Visibility=keyHeader.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
+  if(keyRowViews.Count>keys.Count){keyRows.Children.RemoveRange(keys.Count,keyRowViews.Count-keys.Count);keyRowViews.RemoveRange(keys.Count,keyRowViews.Count-keys.Count);}
+  while(keyRowViews.Count<keys.Count){var view=NewKeyRow(keyRowViews.Count);keyRowViews.Add(view);keyRows.Children.Add(view.Row);}
   for(var i=0;i<keys.Count;i++)
   {
-   var k=keys[i];var index=i;var row=new Grid{Background=seq.KeySelection.Contains(k.Id)?Res("Selection",28,74,130):Brushes.Transparent,Cursor=Cursors.Hand,Margin=new(0,1,0,1)};
-   foreach(var (text,w) in new[]{($"◆  {i+1}",.7),(Clock(k.TimeMs),1.7),($"{k.Fov:0.#}°",.8)}){row.ColumnDefinitions.Add(new(){Width=new GridLength(w,GridUnitType.Star)});var t=new TextBlock{Text=text,FontSize=11.5,Padding=new(2)};if(row.Children.Count==0)t.Foreground=Res("Key",240,163,48);if(row.Children.Count==2){t.Foreground=Res("Muted",140,140,140);t.HorizontalAlignment=HorizontalAlignment.Right;}Grid.SetColumn(t,row.Children.Count);row.Children.Add(t);}
-   row.ToolTip="Click: select · Shift/Ctrl-click: add or remove · double-click: go to this key · right-click: options · Delete: remove selected keys (time and field of view)";row.MouseLeftButtonDown+=(s,e)=>{if(e.ClickCount>=2)Act(()=>GoToKey(index));else Act(()=>SelectKey(index));e.Handled=true;};row.MouseRightButtonUp+=(s,e)=>{Act(()=>KeyMenu(index));e.Handled=true;};keyRows.Children.Add(row);
+   var k=keys[i];var view=keyRowViews[i];var timeText=Clock(k.TimeMs);var fovText=$"{k.Fov:0.#}°";var chosen=seq.KeySelection.Contains(k.Id);
+   if(view.Time.Text!=timeText)view.Time.Text=timeText;if(view.Fov.Text!=fovText)view.Fov.Text=fovText;if(view.Selected!=chosen){view.Selected=chosen;view.Row.Background=chosen?Res("Selection",28,74,130):Brushes.Transparent;}
   }
-  UpdateReadouts();
+ }
+ KeyRow NewKeyRow(int index)
+ {
+   var row=new Grid{Background=Brushes.Transparent,Cursor=Cursors.Hand,Margin=new(0,1,0,1)};
+   foreach(var (text,w) in new[]{($"◆  {index+1}",.7),("",1.7),("",.8)}){row.ColumnDefinitions.Add(new(){Width=new GridLength(w,GridUnitType.Star)});var t=new TextBlock{Text=text,FontSize=11.5,Padding=new(2)};if(row.Children.Count==0)t.Foreground=Res("Key",240,163,48);if(row.Children.Count==2){t.Foreground=Res("Muted",140,140,140);t.HorizontalAlignment=HorizontalAlignment.Right;}Grid.SetColumn(t,row.Children.Count);row.Children.Add(t);}
+   row.ToolTip="Click: select · Shift/Ctrl-click: add or remove · double-click: go to this key · right-click: options · Delete: remove selected keys (time and field of view)";row.MouseLeftButtonDown+=(s,e)=>{if(e.ClickCount>=2)Act(()=>GoToKey(index));else Act(()=>SelectKey(index));e.Handled=true;};row.MouseRightButtonUp+=(s,e)=>{Act(()=>KeyMenu(index));e.Handled=true;};
+   return new(row,(TextBlock)row.Children[1],(TextBlock)row.Children[2]);
  }
  internal Func<string,string,string,string?>? PromptForChecks {get;set;}internal Panel CampathRowsForChecks=>campaths;
  string? Prompt(string title,string label,string value,string action)

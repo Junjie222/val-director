@@ -96,6 +96,16 @@ static class DollyVerification
    Require(w.SaveProject()&&!w.Dirty&&File.Exists(session.PathName),"Ctrl+S saves the project");
    var reopened=store.Open(session.PathName,MatchData.ExpectedDurationMs).Project;var savedShot=reopened.Shots.Single(s=>s.Id==reopened.ActiveShotId);
    Require(savedShot.Keys.Count==2&&savedShot.Interpolation==CameraInterpolation.Cinematic&&reopened.SelectedPlayer==other&&reopened.ActiveTab==CineProject.TabShot,"The reopened project has the camera (2 cinematic keys), selected player and tab");
+   // Keys added in flight: the camera must not stand still for a frame at a press, and the lists catch up by themselves.
+   w.Editor.NewShot("Flight");w.SeekTo(462000);w.TogglePlay();w.HeldForChecks=a=>a==KeyAction.MoveForward;w.StartFly();await Task.Delay(700);
+   var drawn=w.Gpu.RenderCallbacks;var last=w.FreePose;var frames=0;var still=0;
+   void OnFrame(object? s,EventArgs e){if(w.Gpu.RenderCallbacks==drawn)return;drawn=w.Gpu.RenderCallbacks;frames++;if(w.FreePose==last)still++;last=w.FreePose;}
+   CompositionTarget.Rendering+=OnFrame;var atPress=true;
+   try{for(var i=0;i<8;i++){Middle(w);var k=w.Editor.Active.Keys[^1];var p=w.FreePose;atPress&=w.KeyListsStaleForChecks&&w.IsPlaying&&k.X==p.X&&k.Y==p.Y&&k.Z==p.Z;await Task.Delay(260);}}finally{CompositionTarget.Rendering-=OnFrame;}
+   w.HeldForChecks=_=>false;w.FlyStep(.05);w.HeldForChecks=null;w.StopFly();w.TogglePlay();stats["FlightFrames"]=frames;stats["FlightFramesStandingStill"]=still;
+   Require(w.Editor.Active.Keys.Count==8&&atPress,"Eight presses in flight add eight keys, each at the camera's place at that moment, with playback still running");
+   Require(frames>20&&still<=1,$"The camera keeps moving through the presses ({still} of {frames} drawn frames stood still)");
+   Require(!w.KeyListsStaleForChecks&&w.KeyRowsForChecks.Children.Count==8&&w.Gpu.LastCampathLinesDrawn>0,"The key list and the path in the picture show the new keys");
   }
   finally{w.Close();}
   File.WriteAllText(Path.Combine(root,"dolly-verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,Stats=stats,Scope="Off-screen studio window driven through routed key/mouse events and its own methods; physical input, the hidden cursor and on-monitor behaviour are not tested."},new JsonSerializerOptions{WriteIndented=true}));

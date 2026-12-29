@@ -127,4 +127,58 @@ static class FreecamMeasure
   finally{StudioWindow.PhysicalKeyForChecks=null;dispatcher.Hooks.OperationStarted-=OpStarted;dispatcher.Hooks.OperationCompleted-=OpCompleted;w.Close();}
   File.WriteAllText(output,JsonSerializer.Serialize(new{TimeMs=timeMs,WarmSeconds=Math.Round(warmSeconds,1),PrewarmedWeapons=warmCount,Gpu=w.Gpu.GpuName,HeapMb=GC.GetTotalMemory(false)/1048576,Gc=new{System.Runtime.GCSettings.IsServerGC,System.Runtime.GCSettings.LatencyMode},Cases=cases},new JsonSerializerOptions{WriteIndented=true}));
  }
+ // --measure-freecam-keys <new.json> [replay-ms]: flies forward and turns while the replay plays and presses the middle mouse button every
+ // 400 ms on the viewport, with no, few and many keys in the camera. Reports what one press costs on the UI thread, the frame gaps with and
+ // without presses, and how far the flight falls behind its own speed. Measurement only.
+ public static async Task RunKeysAsync(string output,long timeMs)
+ {
+  if(File.Exists(output)||Directory.Exists(output))throw new IOException("Measurement output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
+  var root=output+".sandbox";var store=new CineProjectStore(Path.Combine(root,"Projects"),Path.Combine(root,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(root,"keybinds");
+  RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;
+  var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Freecam keys measure",ReplayViewerLauncher.BundledReplay);
+  var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
+  w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1920;w.Height=1080;w.Show();
+  var cases=new List<object>();var clock=Stopwatch.StartNew();
+  var methodField=typeof(System.Windows.Threading.DispatcherOperation).GetField("_method",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+  var started=new Dictionary<System.Windows.Threading.DispatcherOperation,double>();var ops=new List<(string Name,double At,double Ms)>();
+  void OpStarted(object? s,System.Windows.Threading.DispatcherHookEventArgs e)=>started[e.Operation]=clock.Elapsed.TotalMilliseconds;
+  void OpCompleted(object? s,System.Windows.Threading.DispatcherHookEventArgs e){if(!started.Remove(e.Operation,out var t0))return;var ms=clock.Elapsed.TotalMilliseconds-t0;if(ms<4||ops.Count>20000)return;var d=methodField?.GetValue(e.Operation) as Delegate;ops.Add((d is null?"?":d.Method.DeclaringType?.Name+"."+d.Method.Name,t0,ms));}
+  static double At(List<double> v,double q)=>v.Count==0?0:Math.Round(v.Order().ElementAt(Math.Min(v.Count-1,(int)(v.Count*q))),1);
+  try
+  {
+   for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SeekTo(timeMs);
+   var warm=Stopwatch.StartNew();while(!w.PrewarmComplete&&warm.Elapsed.TotalSeconds<60)await Task.Delay(100);
+   w.Dispatcher.Hooks.OperationStarted+=OpStarted;w.Dispatcher.Hooks.OperationCompleted+=OpCompleted;
+   foreach(var (existing,press) in new[]{(0,false),(0,true),(40,false),(40,true),(200,true)})
+   {
+    w.Editor.NewShot();var origin=w.FreePose;w.SeekTo(timeMs);
+    for(var i=0;i<existing;i++)w.Editor.Capture(10_000+i*1000,origin with{X=origin.X+i*30,Yaw=CameraMath.Wrap(i*7)});
+    if(!w.IsPlaying)w.TogglePlay();var held=true;w.HeldForChecks=a=>held&&a is KeyAction.MoveForward or KeyAction.LookRight&&held;w.StartFly();await Task.Delay(900);
+    ops.Clear();var frames=new List<(double T,CameraPose P)>();var presses=new List<(double T,double Ms)>();var renders=w.Gpu.RenderCallbacks;
+    void OnRendering(object? s,EventArgs e){if(w.Gpu.RenderCallbacks==renders)return;renders=w.Gpu.RenderCallbacks;frames.Add((clock.Elapsed.TotalMilliseconds,w.FreePose));}
+    System.Windows.Media.CompositionTarget.Rendering+=OnRendering;var t0=clock.Elapsed.TotalMilliseconds;
+    var pump=Task.Run(async()=>
+    {
+     for(var i=0;i<15;i++)
+     {
+      var wait=t0+200+i*400-clock.Elapsed.TotalMilliseconds;if(wait>0)await Task.Delay(TimeSpan.FromMilliseconds(wait));
+      _=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,new Action(()=>
+      {var a=clock.Elapsed.TotalMilliseconds;if(press)w.Gpu.RenderSurface.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Middle){RoutedEvent=Mouse.PreviewMouseDownEvent});presses.Add((a,clock.Elapsed.TotalMilliseconds-a));}));
+     }
+    });
+    await pump;await Task.Delay(500);System.Windows.Media.CompositionTarget.Rendering-=OnRendering;
+    held=false;w.FlyStep(.05);w.HeldForChecks=null;w.StopFly();if(w.IsPlaying)w.TogglePlay();
+    var gaps=frames.Zip(frames.Skip(1),(a,b)=>(b.T,Gap:b.T-a.T,Path:Math.Sqrt(Math.Pow(b.P.X-a.P.X,2)+Math.Pow(b.P.Y-a.P.Y,2)+Math.Pow(b.P.Z-a.P.Z,2)))).ToList();
+    var near=presses.Select(p=>gaps.Where(g=>g.T>=p.T&&g.T<p.T+250).Select(g=>g.Gap).DefaultIfEmpty(0).Max()).ToList();
+    var seconds=gaps.Sum(g=>g.Gap)/1000;var still=gaps.Count(g=>g.Path<.01);
+    cases.Add(new{ExistingKeys=existing,Pressed=press,Presses=press?presses.Count:0,FirstPressMs=press?Math.Round(presses[0].Ms,1):0,KeysAfter=w.Editor.Active.Keys.Count,Frames=frames.Count,FramesPerSecond=Math.Round(frames.Count/Math.Max(.001,seconds),1),
+     PressMs=new{Median=At([..presses.Select(p=>p.Ms)],.5),Max=At([..presses.Select(p=>p.Ms)],1)},FrameGapMs=new{Median=At([..gaps.Select(g=>g.Gap)],.5),P95=At([..gaps.Select(g=>g.Gap)],.95),Max=At([..gaps.Select(g=>g.Gap)],1)},
+     LongestGapAfterPressMs=new{Median=At(near,.5),Max=At(near,1)},FramesWithoutMovement=still,FlownOfExpected=Math.Round(gaps.Sum(g=>g.Path)/Math.Max(1,Keybinds.FlySpeedCmS*seconds),3),
+     SlowWork=ops.GroupBy(o=>o.Name).Select(g=>new{Name=g.Key,Count=g.Count(),MedianMs=At([..g.Select(o=>o.Ms)],.5),MaxMs=At([..g.Select(o=>o.Ms)],1)}).OrderByDescending(g=>g.Count*g.MedianMs).Take(8).ToArray()});
+    await Task.Delay(400);
+   }
+  }
+  finally{w.HeldForChecks=null;w.Dispatcher.Hooks.OperationStarted-=OpStarted;w.Dispatcher.Hooks.OperationCompleted-=OpCompleted;w.Close();}
+  File.WriteAllText(output,JsonSerializer.Serialize(new{TimeMs=timeMs,Gpu=w.Gpu.GpuName,Cases=cases},new JsonSerializerOptions{WriteIndented=true}));
+ }
 }
