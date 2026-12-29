@@ -171,8 +171,8 @@ static class ReplaceKeyVerification
    void Invoke(MenuItem m)=>m.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
    captured=null;Require(w.Timeline.RightClickForChecks(At(466000))&&captured is not null,"Right-click on key 3 on the timeline opens the key menu");
    var menu=captured!;var headers=menu.Items.OfType<MenuItem>().Select(m=>m.Header as string ?? "").ToArray();stats["KeyMenu"]=headers;
-   Require(headers.Length==4&&headers[0]=="Go to key 3"&&Item(menu,"Replace with current view").InputGestureText==Keybinds.Describe(ReplaceKey)&&Item(menu,"Apply key view here").InputGestureText==Keybinds.Describe(ApplyKeyView)&&headers[3]=="Delete key",
-    $"The key menu offers Go to key 3, Replace with current view ({Keybinds.Describe(ReplaceKey)}), Apply key view here ({Keybinds.Describe(ApplyKeyView)}) and Delete key: {string.Join(" | ",headers)}");
+   Require(headers.Length==5&&headers[0]=="Go to key 3"&&Item(menu,"Replace with current view").InputGestureText==Keybinds.Describe(ReplaceKey)&&Item(menu,"Apply key view here").InputGestureText==Keybinds.Describe(ApplyKeyView)&&headers[3]=="Copy key"&&headers[4]=="Delete key",
+    $"The key menu offers Go to key 3, Replace with current view ({Keybinds.Describe(ReplaceKey)}), Apply key view here ({Keybinds.Describe(ApplyKeyView)}), Copy key and Delete key: {string.Join(" | ",headers)}");
    w.SetFreePoseForChecks(elsewhere);Invoke(Item(menu,"Apply key view here"));Require(w.FreePose==p3&&w.TimeMs==480000&&w.SelectedKeyIndex==2,"Apply key view here from the timeline menu");
    var fromMenu=new CameraPose(1700,-350,440,85,-4,0,72);w.SetFreePoseForChecks(fromMenu);depth=ed.UndoDepth;Invoke(Item(menu,"Replace with current view"));
    Require(KeyPose(2)==fromMenu&&ed.Active.Keys[2].TimeMs==466000&&ed.UndoDepth==depth+1&&w.TimeMs==480000,"Replace with current view from the timeline menu writes key 3 at 466 s");
