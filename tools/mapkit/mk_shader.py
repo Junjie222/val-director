@@ -400,12 +400,16 @@ class Shader:
             out.append('uvec4 r%d=uvec4(0u);' % i)
         out += ['uvec4 x%d[%d];' % (k, n) for k, n in sorted(self.arrays.items())]
         start, end = [], []
+        if self.pixel:
+            # The app's side: uPixel holds the height of the picture, the nearest distance drawn and whether solid things may cover this surface;
+            # uScene holds their depth the way the game keeps it, nearest distance / distance.
+            out.append('uniform vec4 uPixel;uniform sampler2D uScene;')
+            end.append('if(uPixel.z>0.5&&texelFetch(uScene,ivec2(gl_FragCoord.x,uPixel.x-gl_FragCoord.y),0).r>uPixel.y*gl_FragCoord.w)discard;')
         for semantic, number, slot, system, form in self.ins:
             if ('uvec4 v%d=uvec4(0u);' % slot) not in out:
                 out.append('uvec4 v%d=uvec4(0u);' % slot)
             if semantic == 'SV_POSITION':
-                out.append('uniform vec4 uPixel;')  # height of the picture; what is left is for later
-                start.append('v%d=floatBitsToUint(vec4(gl_FragCoord.x,uPixel.x-gl_FragCoord.y,gl_FragCoord.z,1.0/gl_FragCoord.w));' % slot)
+                start.append('v%d=floatBitsToUint(vec4(gl_FragCoord.x,uPixel.x-gl_FragCoord.y,uPixel.y*gl_FragCoord.w,1.0/gl_FragCoord.w));' % slot)
             elif semantic == 'SV_ISFRONTFACE':
                 out.append('uniform bool uTurned;')
                 start.append('v%d.x=(gl_FrontFacing!=uTurned)?0xffffffffu:0u;' % slot)
@@ -443,7 +447,8 @@ class Shader:
 
 
 def pair(vertex, pixel):
-    """Both shaders of one surface, translated, handing over the same things."""
+    """Both shaders of one surface, translated, handing over the same things. Buffers and pictures carry v or p in front, because one
+    program holds both shaders and each counts its own from 0."""
     pixel = Shader(pixel)
     vertex = Shader(vertex, pixel.flat)
     if vertex.pixel or not pixel.pixel:
@@ -452,6 +457,8 @@ def pair(vertex, pixel):
     for semantic, number, slot, _, _ in pixel.ins:
         if not semantic.startswith('SV_') and given.get((semantic, number)) != slot:
             raise Unknown('what the shaders hand over')
+    for shader, stage in ((vertex, 'v'), (pixel, 'p')):
+        shader.glsl = re.sub(r'\b(B\d+\{|cb\d+\[|t\d+_(?:x|\d+)\b)', stage + r'\1', shader.glsl)
     return vertex, pixel
 
 

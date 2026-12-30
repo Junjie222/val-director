@@ -28,11 +28,7 @@ static class MapRasterPreview
   if(map.Placeholder)throw new InvalidDataException("A placeholder does not supply native world geometry.");
   var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);
   var renderer=GpuWorldRenderer.ForMapPreview(scene);
-  using var context=new NativeWindow(new NativeWindowSettings
-  {
-   StartVisible=false,StartFocused=false,ClientSize=new Vector2i(16,16),
-   API=ContextAPI.OpenGL,APIVersion=new Version(4,1),Profile=ContextProfile.Core,Flags=ContextFlags.ForwardCompatible
-  });
+  using var context=Window();
   context.MakeCurrent();
   renderer.Initialize();
   var pixels=Draw(renderer,camera,width,height);
@@ -55,7 +51,7 @@ static class MapRasterPreview
     SceneSha256=scene.SourceSha256,Camera=camera,Width=width,Height=height,
     WorldModelsDrawn=renderer.LastWorldModelsDrawn,TrianglesDrawn=renderer.LastTrianglesDrawn,
     LightmappedModelsDrawn=renderer.LastLightmappedModelsDrawn,FarVistaModelsDrawn=renderer.LastFarVistaModelsDrawn,
-    FogEnabled=renderer.SourceFogEnabled,SkyDomeDrawn=renderer.LastSkyDomeDrawn,
+    FogEnabled=renderer.SourceFogEnabled,SkyDomeDrawn=renderer.LastSkyDomeDrawn,MapSurfacesDrawn=renderer.LastMapSurfacesDrawn,
     PlayerBodiesDrawn=renderer.LastPlayerBodiesDrawn,PngSha256=ProjectSession.Hash(image)
    };
    NativeStage.WriteAtomicFile(report,stream=>JsonSerializer.Serialize(stream,receipt,new JsonSerializerOptions{WriteIndented=true}));
@@ -72,6 +68,17 @@ static class MapRasterPreview
   }
  }
 
+ // Water and light sheets need OpenGL 4.3; an older graphics driver still shows the map without them.
+ static NativeWindow Window()
+ {
+  NativeWindow Make(Version version)=>new(new NativeWindowSettings
+  {
+   StartVisible=false,StartFocused=false,ClientSize=new Vector2i(16,16),
+   API=ContextAPI.OpenGL,APIVersion=version,Profile=ContextProfile.Core,Flags=ContextFlags.ForwardCompatible
+  });
+  try{return Make(new(4,6));}catch(Exception e)when(e is not OutOfMemoryException){return Make(new(4,1));}
+ }
+
  static CameraPose ReadCamera(string value)
  {
   var fields=value.Split(',');
@@ -86,7 +93,7 @@ static class MapRasterPreview
   return new(numbers[0],numbers[1],numbers[2],numbers[3]%360,numbers[4],0,numbers[5]);
  }
 
- static byte[] Draw(GpuWorldRenderer renderer,CameraPose camera,int width,int height)
+ internal static byte[] Draw(GpuWorldRenderer renderer,CameraPose camera,int width,int height)
  {
   var target=GL.GenFramebuffer();
   var color=GL.GenRenderbuffer();

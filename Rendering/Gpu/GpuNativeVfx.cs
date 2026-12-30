@@ -77,7 +77,7 @@ sealed partial class GpuWorldRenderer
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=NativeVfxScene.Joined(SwitchedVfx(NativeVfxScene.RasterWorld(frame)),WallHitParts(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=NativeVfxScene.Joined(NativeVfxScene.Joined(SwitchedVfx(NativeVfxScene.RasterWorld(frame)),WallHitParts(frame)),LevelParts(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
   SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over
@@ -122,7 +122,7 @@ sealed partial class GpuWorldRenderer
  internal static bool RasterOnly(NativeVfxScene.Part part)=>part.Smoke is null&&MatchEffects is { } v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame,true);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=NativeVfxScene.Joined(WallHitParts(frame,true),LevelParts(frame));var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
   void Add(NativeVfxScene.Part part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];
@@ -140,6 +140,8 @@ sealed partial class GpuWorldRenderer
  // Abilities strength (EffectSwitches.cs): additive particles scale emission, alpha particles opacity (and emission above 100 %);
  // opaque lit native meshes are unchanged until the switch turns the family off.
  static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)=>VfxAtStrength(parts,EffectSwitches.Drawn.Abilities.Strength);
+ // What the map itself plays; not in Iso's arena, which has none of the map.
+ IReadOnlyList<NativeVfxScene.Part> LevelParts(ReplayFrame frame)=>realmLightingForFrame?[]:NativeVfxScene.LevelParts(frame);
  // Hits on walls belong to the Impacts switch.
  static IReadOnlyList<NativeVfxScene.Part> WallHitParts(ReplayFrame frame,bool all=false)=>ShotEffectsEnabled&&EffectSwitches.ImpactsOn?VfxAtStrength(NativeVfxScene.WallHits(frame,all),EffectSwitches.Drawn.Impacts.Strength):[];
  static IReadOnlyList<NativeVfxScene.Part> VfxAtStrength(IReadOnlyList<NativeVfxScene.Part> parts,double strength)

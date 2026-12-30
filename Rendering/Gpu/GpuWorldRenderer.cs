@@ -750,6 +750,7 @@ SourceLighting.Light? sourceLight;
    }
    if(ReadOptionalMapLayer("volume",()=>layers.Has("volume")))LoadVolume();
    if(domeLayer)LoadSkyDome();
+   if(!SurfacesOff)LoadMapSurfaces();
   }
   iblLoc=GL.GetUniformLocation(program,"uIbl");iblMeanLoc=GL.GetUniformLocation(program,"uIblMeanLum");shLoc=GL.GetUniformLocation(program,"uSh");
   GL.UseProgram(program);GL.Uniform1(iblLoc,0);GL.Uniform1(GL.GetUniformLocation(program,"uSkyCube"),4);
@@ -1511,9 +1512,11 @@ SourceLighting.Light? sourceLight;
   if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky&&!skyDrawn)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
   // World and player translucency share the completed opaque depth buffer and
   // one back-to-front ordering; player commands restore their local transforms.
+  // The map's light sheets and water (GpuMapSurfaces.cs) lie on the solid world and its marks and under glass, smoke and effects.
+  var surfacesDue=true;void DrawSurfaces(){if(!surfacesDue)return;surfacesDue=false;DrawMapSurfaces(frame,width,height,environment,1-whiteWorldAmount);}
   void DrawSorted(List<TranslucentDraw> draws)
   {
-   if(draws.Count==0)return;
+   if(draws.Count==0){DrawSurfaces();return;}
    // Marks lie on solid surfaces, so they come first and in the order of the map, a step before their wall however far it is.
    var marks=draws.FindAll(d=>d.Mesh.Material.Decal);if(marks.Count>0)draws=draws.FindAll(d=>!d.Mesh.Material.Decal);
    draws.Sort((a,b)=>Depth(b.Bounds,eye,basis.Forward).CompareTo(Depth(a.Bounds,eye,basis.Forward)));
@@ -1524,6 +1527,7 @@ SourceLighting.Light? sourceLight;
     try{foreach(var draw in marks)if(layerMask is not { } mm||!mm.Data&&mm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
     finally{GL.PolygonOffset(0,0);GL.Disable(EnableCap.PolygonOffsetFill);}
    }
+   if(surfacesDue&&mapSurfaces is not null){translucentPass=false;DrawSurfaces();GL.DepthMask(false);sDepth=0;translucentPass=true;}
    try{foreach(var draw in draws)if(layerMask is not { } tm||!tm.Data&&tm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
    finally{translucentPass=false;GL.DepthMask(true);sDepth=-1;}
   }

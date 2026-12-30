@@ -10,6 +10,9 @@
 // Usage: MapEnv <bundle> <paks> <usmap> <levels.json> <new-output-dir>
 //  levels.json (schema mapkit-env-levels/1): {"map":"/Game/Maps/Rook/Rook","levels":["ShooterGame/Content/Maps/Rook/Rook.umap",...]}
 //  With "classes":["DecalComponent"] only those are listed, each with its material, size and order; no component file is written then.
+//  A "ParticleSystemComponent" is listed with its system and what the placement sets of it.
+//  The mesh component classes are listed with the values the placement gives its material. "surfaces":[material packages] adds the
+//  shader and the values of each (surfaces/<n>.json, Surfaces.cs); their parents are added by themselves.
 // For each level L.umap, every export whose class is environment-related (see EnvClass) is written as CUE4Parse's Newtonsoft
 // JSON of the cooked object, exactly as MapBuiltData writes light components (the Pearl dump of that format is byte-identical
 // to the app's source-lighting files):
@@ -75,7 +78,7 @@ static class Env
   "SkyAtmosphereComponent" or "VolumetricCloudComponent" or "PostProcessVolume" or "PostProcessComponent" or "SphereReflectionCaptureComponent" or
   "BoxReflectionCaptureComponent" or "PlaneReflectionCaptureComponent" or "LightmassImportanceVolume" or "PrecomputedVisibilityVolume";
  // A request may name the classes it wants instead; a decal then carries what draws it, with what its template sets where it sets nothing.
- static readonly string[] Askable=["DecalComponent"];
+ static readonly string[] Askable=["DecalComponent","StaticMeshComponent","InstancedStaticMeshComponent","HierarchicalInstancedStaticMeshComponent","ParticleSystemComponent"];
  static T? Set<T>(UObject obj,string name) where T:class
  {
   UObject? at=obj;for(var depth=0;at!=null&&depth<8;depth++){if(at.Properties.FirstOrDefault(p=>p.Name.Text==name)?.Tag?.GenericValue is T value)return value;try{at=at.Template?.Load();}catch{return null;}}
@@ -91,6 +94,19 @@ static class Env
   var size=Set<FScriptStruct>(obj,"DecalSize")?.StructType is FVector v?v:new FVector(128,256,256);var colour=Set<FScriptStruct>(obj,"DecalColor")?.StructType is FLinearColor c?new[]{c.R,c.G,c.B,c.A}:null;
   return new{Material=PackageOf(Set<FPackageIndex>(obj,"DecalMaterial")?.ResolvedObject?.GetPathName()),SizeUECm=new[]{size.X,size.Y,size.Z},Colour=colour,
    SortOrder=Set(obj,"SortOrder"),FadeScreenSize=Set(obj,"FadeScreenSize"),FadeDuration=Set(obj,"FadeDuration"),Visible=Set(obj,"bVisible"),HiddenInGame=Set(obj,"bHiddenInGame"),DetailMode=Set(obj,"DetailMode")};
+ }
+ // A particle system that a level places: which one, whether it runs by itself, and the values and materials this placement gives it.
+ static object Particles(UObject obj)
+ {
+  var given=new List<object>();
+  foreach(var row in Set<UScriptArray>(obj,"InstanceParameters")?.Properties??[])if(row.GenericValue is FScriptStruct{StructType:FStructFallback p})
+  {
+   object? Value(string name)=>p.Properties.FirstOrDefault(x=>x.Name.Text==name)?.Tag?.GenericValue switch{FScriptStruct{StructType:FVector v}=>new[]{v.X,v.Y,v.Z},FScriptStruct{StructType:FColor c}=>new int[]{c.R,c.G,c.B,c.A},FPackageIndex i=>PackageOf(i.ResolvedObject?.GetPathName()),FName n=>n.Text,float f=>f,string s=>s,_=>null};
+   given.Add(new{Name=Value("Name"),Type=Value("ParamType"),Scalar=Value("Scalar"),ScalarLow=Value("Scalar_Low"),Vector=Value("Vector"),VectorLow=Value("Vector_Low"),Color=Value("Color"),Material=Value("Material")});
+  }
+  var materials=(Set<UScriptArray>(obj,"EmitterMaterials")?.Properties??[]).Select(m=>PackageOf((m.GenericValue as FPackageIndex)?.ResolvedObject?.GetPathName())).ToArray();
+  return new{Template=PackageOf(Set<FPackageIndex>(obj,"Template")?.ResolvedObject?.GetPathName()),AutoActivate=Set(obj,"bAutoActivate"),Visible=Set(obj,"bVisible"),HiddenInGame=Set(obj,"bHiddenInGame"),Parameters=given,Materials=materials,
+   Farthest=Set(obj,"LDMaxDrawDistance"),SortPriority=Set(obj,"TranslucencySortPriority"),CustomTimeDilation=Set(obj,"CustomTimeDilation")};
  }
  static string Sha(string path){using var s=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();}
  static string Sha(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
@@ -147,7 +163,7 @@ static class Env
   if(ValorantRunning()){Console.Error.WriteLine("REFUSED: a VALORANT process is running");return 3;}
   if(!NativeSafety.OutputAllowed(Output,paks,Program.Bundle))
   {Console.Error.WriteLine("REFUSED: output must be outside the game install and tool bundle, without reparse points");return 4;}
-  string map;string[] levels;string[]? only=null;
+  string map;string[] levels;string[]? only=null;string[] surfaces=[];object[] drawn=[];
   try
   {
    using var doc=JsonDocument.Parse(File.ReadAllText(levelsPath));var root=doc.RootElement;
@@ -155,6 +171,7 @@ static class Env
    map=root.GetProperty("map").GetString()??"";levels=root.GetProperty("levels").EnumerateArray().Select(x=>x.GetString()??"").ToArray();
    if(!Regex.IsMatch(map,@"^/Game/[A-Za-z0-9_/]+$")||levels.Length==0||levels.Length>256||levels.Any(l=>!Regex.IsMatch(l,@"^ShooterGame/Content/[A-Za-z0-9_/]+\.umap$")))throw new InvalidDataException("bad map or level list");
    if(root.TryGetProperty("classes",out var asked)){only=asked.EnumerateArray().Select(x=>x.GetString()??"").ToArray();if(only.Length==0||only.Any(c=>!Askable.Contains(c)))throw new InvalidDataException("bad class list");}
+   if(root.TryGetProperty("surfaces",out var wanted)){surfaces=wanted.EnumerateArray().Select(x=>x.GetString()??"").ToArray();if(surfaces.Length>4096||surfaces.Any(l=>l.Contains("..")||!Regex.IsMatch(l,@"^ShooterGame/Content/[A-Za-z0-9_/.\-]+\.uasset$")))throw new InvalidDataException("bad surface list");}
   }
   catch(Exception e){Console.Error.WriteLine("Invalid levels file: "+e.Message);return 2;}
   if(!Directory.Exists(paks)||!File.Exists(mappingPath)){Console.Error.WriteLine("Missing input");return 2;}
@@ -207,7 +224,7 @@ static class Env
         catch(Exception e){transformError=e.GetBaseException().Message;}
        }
        else transformError="not a scene component: "+obj.GetType().Name;
-       if(only!=null){found.Add(new{Class=type,ExportIndex=exportIndex,Owner=owner,OwnerClass=ownerObj?.ExportType,OwnerFlags=Scalars(ownerObj),Export=obj.Name,Transform=transform,TransformError=transformError,Decal=Decal(obj)});components++;continue;}
+       if(only!=null){found.Add(new{Class=type,ExportIndex=exportIndex,Owner=owner,OwnerClass=ownerObj?.ExportType,OwnerFlags=Scalars(ownerObj),Export=obj.Name,Transform=transform,TransformError=transformError,Decal=type=="DecalComponent"?Decal(obj):null,Paint=type is "DecalComponent" or "ParticleSystemComponent"?null:Surfaces.Placement(obj,Set),Particles=type=="ParticleSystemComponent"?Particles(obj):null});components++;continue;}
        var w=WriteText($"components/{levelStem}--{Safe(owner??"none")}--{Safe(obj.Name)}.json",Newtonsoft.Json.JsonConvert.SerializeObject(obj,Newtonsoft.Json.Formatting.Indented));
        if(type=="SkyLightComponent"&&PackageOf(obj.GetOrDefault<FPackageIndex?>("Cubemap")?.ResolvedObject?.GetPathName()) is { } cube)
        {if(!cubemapRefs.TryGetValue(cube,out var list))cubemapRefs[cube]=list=[];list.Add($"{levelStem}:{owner}");}
@@ -221,6 +238,7 @@ static class Env
     rows.Add(new{Level=level,ExportClasses=classes,Components=found,LevelError=levelError,Seconds=Math.Round(levelWatch.Elapsed.TotalSeconds,2)});
     Console.WriteLine($"level {li+1}/{levels.Length} {levelStem}: {found.Count} environment exports{(levelError is null?"":" ERROR "+levelError)}");
    }
+   if(surfaces.Length>0)drawn=Surfaces.Write(provider,surfaces,WriteText,PackageOf,errors);
    foreach(var (package,users) in cubemapRefs)
    {
     try
@@ -252,7 +270,7 @@ static class Env
    Archives=new{Folder=paks,Containers=containers,MountedContainers=mounted,IndexedPaths=indexed,PakFilesRegistered=0,UnencryptedOnly=refused==null,Refused=refused,Fatal=fatal},
    Note="Component JSON is CUE4Parse's Newtonsoft serialization of the cooked export (properties equal to the archetype are absent); transforms are CUE4Parse GetAbsoluteTransform; cubemap mips are the raw serialized bulk bytes (no decode)",
    Counts=new{Levels=levels.Length,Components=components,Cubemaps=cubemaps.Count,Errors=errors.Count,BytesWritten=written},
-   Levels=rows,Cubemaps=cubemaps,Errors=errors,
+   Levels=rows,Surfaces=drawn,Cubemaps=cubemaps,Errors=errors,
    Safety=new{GameProcessAbsentAtStart=true,GameProcessAbsentAtEnd=!ValorantRunning(),NetworkCalls="none in code; IoStore on-demand disabled",KeysUsed=0,OriginalsOpenedReadOnly=true,PrivateLocalUseOnly=true},
    StartedUtc=started,FinishedUtc=DateTime.UtcNow,Seconds=Math.Round(watch.Elapsed.TotalSeconds,1),ExitCode=exit,
   };

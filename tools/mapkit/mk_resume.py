@@ -10,6 +10,7 @@ from mk_common import AGENT_EXPORT, BUNDLE, HERE, MAP_CENSUS, SCENECHECK, USMAP,
 from mk_env import MAP_ENV
 from mk_lighting import ATLAS_CHECK, MAP_BUILTDATA
 from mk_materials import TEXTOOL
+from mk_particles import EFFECT_EXPORT, SCRIPTS
 
 RECORD, SCHEMA = 'stage-code.json', 'mapkit-stage-code/1'
 # stage: (own scripts, programs, stages it is built from, what it leaves in the pass). In the order they run.
@@ -26,7 +27,9 @@ STAGES = dict(
     env=(('mk_env',), (), ('plan', 'envdump'), ('env',)),
     backdrop=(('mk_backdrop',), (AGENT_EXPORT,), ('plan', 'export', 'scene'), ('backdrop',)),
     materials=(('mk_materials',), (TEXTOOL,), ('plan', 'export', 'scene'), ('materials',)),
-    objects=(('mk_objects',), (AGENT_EXPORT,), ('census', 'scene'), ('objects',)))
+    surfaces=(('mk_surfaces',), (MAP_ENV, AGENT_EXPORT), ('census', 'plan', 'scene'), ('surfaces',)),
+    particles=(('mk_particles',), (MAP_ENV, EFFECT_EXPORT, *SCRIPTS), ('census', 'scene'), ('particles',)),
+    objects=(('mk_objects',), (AGENT_EXPORT,), ('census', 'scene', 'surfaces', 'particles'), ('objects',)))
 IMPORT = re.compile(r'^\s*(?:from|import)\s+(mk_\w+)', re.M)
 
 

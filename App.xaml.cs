@@ -148,6 +148,10 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpFlowerBloomAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--dump-world-presentation")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpWorldPresentationAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-map-surfaces")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;try{MapSurfacesVerification.RunGpu(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[1])+".error.txt",error.ToString());Shutdown(1);}return;
+  }
   if(e.Args.FirstOrDefault()=="--render-map")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;

@@ -69,7 +69,9 @@ class Translation(unittest.TestCase):
         self.assertIn('textureLod(t2_1,F(v0.xy),F(uint(0x40400000u))).yz', shader.glsl)
 
     def test_the_screen_place_counts_from_the_top_and_w_is_the_depth(self):
-        self.assertIn('v2=floatBitsToUint(vec4(gl_FragCoord.x,uPixel.x-gl_FragCoord.y,gl_FragCoord.z,1.0/gl_FragCoord.w));', body('mov o0.xyzw, v2.xyzw'))
+        glsl = body('mov o0.xyzw, v2.xyzw')
+        self.assertIn('v2=floatBitsToUint(vec4(gl_FragCoord.x,uPixel.x-gl_FragCoord.y,uPixel.y*gl_FragCoord.w,1.0/gl_FragCoord.w));', glsl)
+        self.assertLess(glsl.index(' shade();'), glsl.index('discard;'))  # what lies behind solid things ends last, so slopes stay right
 
     def test_constant_tables_and_computed_places(self):
         glsl = body('ftou r0.x, v0.x', 'mov o0.xyzw, icb[r0.x + 1].xyzw', table='dcl_immediateConstantBuffer { { 1.0, 0, 0, 0},\n{ 0, 2.0, 0, 0} }')
@@ -101,6 +103,9 @@ ret
         self.assertIn('flat out vec4 way1;', front.glsl)
         self.assertIn('flat in vec4 way1;', back.glsl)
         self.assertIn('gl_Position=F(o2);', front.glsl)
+        front, back = mk_shader.pair(vertex % 0, PIXEL % ('dcl_constantbuffer CB3[2], immediateIndexed', 'mad o0.xyzw, v0.xyzw, cb3[1].xyzw, cb3[0].xxxx'))
+        self.assertIn('uniform pB3{uvec4 pcb3[2];};', back.glsl)
+        self.assertIn('F(pcb3[1].xyzw)', back.glsl)
         with self.assertRaises(Unknown):
             mk_shader.pair(vertex % 5, PIXEL % ('', 'mov o0.xyzw, v0.xyzw'))
 

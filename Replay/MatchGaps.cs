@@ -8,9 +8,9 @@ enum GapMark{Exact,BestGuess,Missing}
 sealed record MatchGap(string Kind,string Text,GapMark Mark,string Note="");
 static class MatchGaps
 {
- internal const string Map="Map",Light="Light",Version="Game version",Movement="Players",Teams="Teams",Animation="Animation",Agents="Agents",Skins="Gun skins",Sights="Reload and zoom",Inspections="Inspections",
+ internal const string Map="Map",Light="Light",MapEffects="Water and mist",MapParticles="Steam and sparks",Version="Game version",Movement="Players",Teams="Teams",Animation="Animation",Agents="Agents",Skins="Gun skins",Sights="Reload and zoom",Inspections="Inspections",
   Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Iso="Iso's arena and shield",WallHits="Shots on walls",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",SkinSounds="Skin sounds",EffectSounds="Ability sounds",Sounds="Other sounds";
- static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,SkinSounds,EffectSounds,Sounds,Spike,Abilities,Iso,Blinds,WallHits,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
+ static readonly string[] order=[Map,Light,MapEffects,MapParticles,Version,Agents,Skins,GunSounds,SkinSounds,EffectSounds,Sounds,Spike,Abilities,Iso,Blinds,WallHits,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
  static readonly object gate=new();static readonly List<MatchGap> rows=[];static long version=-1;
  internal static event Action? Changed;
  // Rows of another replay are gone as soon as this one is asked for.
@@ -45,6 +45,8 @@ static class MatchGaps
    (string Kind,string Name,string One,string Many)[] kinds=[("water","water","water surface","water surfaces"),("decals","wall marks","wall mark or sign","wall marks and signs"),("glows","light sheets","sheet of light, smoke or mist","sheets of light, smoke or mist"),("particles","particle effects","particle effect","particle effects"),("terrain","ground","piece of terrain","pieces of terrain"),("unreadable","unreadable parts","part that could not be read","parts that could not be read")];
    var without=kinds.Where(k=>assets.LeftOut.GetValueOrDefault(k.Kind)>0).ToArray();
    if(without.Length>0)yield return new(Map,"map details ("+string.Join(", ",without.Select(k=>k.Name))+")",missing,"The map is built without "+string.Join(", ",without.Select(k=>Count(assets.LeftOut[k.Kind],k.One,k.Many)))+".");
+   if(map.Has(MapSurfaces.LayerName))yield return new(MapEffects,"water, light and mist",guess,"Drawn with the game's own small shaders in this app's light.");
+   if(map.Has(LevelParticles.LayerName))yield return new(MapParticles,"steam, sparks and dust",guess,"The game's own particle systems; their random moments are not recorded.");
    foreach(var row in ForBackdrop(map))yield return row;
   }
   if(!pack.VersionTested)yield return new(Version,"not tested",guess,"This game version was not tested with this app.");
@@ -210,10 +212,10 @@ static class MatchGaps
   var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
  }
  // Moving scenery far outside a map, such as a storm. The map preparation lists it with its materials, but how a material mixes its noise
- // pictures is not in the exported files, so it is left out of the map.
+ // pictures is not in those files. What the map's effect surfaces draw of it is not missing.
  internal static IEnumerable<MatchGap> ForBackdrop(MapPack map)
  {
-  if(BackdropPieces(map.Root) is >0 and var left)yield return new(Map,"distant moving scenery",GapMark.Missing,Count(left,"piece")+" far outside the map, such as storm clouds or fog, not shown: how their moving materials are put together is not in the exported files.");
+  if(BackdropPieces(map.Root)-MapSurfaces.Vistas(map) is >0 and var left)yield return new(Map,"distant moving scenery",GapMark.Missing,Count(left,"piece")+" far outside the map, such as storm clouds or fog, not shown: how their moving materials are put together is not in the exported files.");
  }
  static int BackdropPieces(string? root)
  {
