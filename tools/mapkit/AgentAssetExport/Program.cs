@@ -212,6 +212,7 @@ internal static class Adapter
             if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0 || provider.GlobalData is null) throw new InvalidDataException("REFUSED: unexpected encryption keys or missing global metadata.");
             indexed = provider.Files.Count;
             CUE4Parse_Conversion.Textures.TextureDecoder.UseAssetRipperTextureDecoder = true;
+            var ready = GC.GetTotalMemory(true); // what the opened archives hold for the whole run
             foreach (var item in items)
             {
                 if (ValorantRunning()) { fatal = "REFUSED: a VALORANT process started during export"; exitCode = 3; break; }
@@ -219,7 +220,8 @@ internal static class Adapter
                 rows.Add(row);
                 Console.WriteLine($"{(row.Passed ? "items" : "FAIL")} {rows.Count}/{items.Length}: {item.Path}{(row.Error is null ? "" : ": " + row.Error)}");
                 if (!row.Passed) exitCode = 1;
-                // Package/conversion locals belong to a no-inline method, so collection here releases every completed item.
+                // Package/conversion locals belong to a no-inline method, so collection here releases every completed item. It takes longer than a small item, so it waits until they add up.
+                if (GC.GetTotalMemory(false) < ready + 160L * 1024 * 1024) continue;
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
                 GC.WaitForPendingFinalizers();
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
@@ -244,7 +246,7 @@ internal static class Adapter
             OutputBytes = outputs.Sum(row => row.Bytes), OutputCount = outputs.Length, Job = jobPath, JobSha256 = JsonTools.Sha(jobPath), MappingSha256 = JsonTools.Sha(mapping),
             RepositoryRoot = root, Bundle = Program.Bundle, MountedContainers = mounted, ProviderPaths = indexed, Containers = stamps, ContainersUnchanged = unchanged,
             Items = rows, Outputs = outputs, NetworkEnabled = false, AdditionalDownloads = 0, GameLaunched = false, EncryptionKeysUsed = 0,
-            MaxDegreeOfParallelism = 1, PerObjectTimeoutSeconds = 90, GarbageCollectionBetweenItems = true,
+            MaxDegreeOfParallelism = FastPictures.AtOnce, PerObjectTimeoutSeconds = 90, GarbageCollectionBetweenItems = "every 160 MB",
             TextureDecoder = "AssetRipper (UseAssetRipperTextureDecoder=true)"
         };
         File.WriteAllText(Path.Combine(output, "provenance.json"), JsonSerializer.Serialize(provenance, JsonTools.Indented));
@@ -306,15 +308,16 @@ internal static class Adapter
         throw new InvalidDataException("Material parent chain exceeds 12 packages.");
     }
 
-    private static async Task ConvertObject(UObject obj, string output, bool materials, bool rebaseGeometry = false)
+    private static Task ConvertObject(UObject obj, string output, bool materials, bool rebaseGeometry = false) => ConvertObjects([obj], output, materials, rebaseGeometry);
+    private static async Task ConvertObjects(IReadOnlyList<UObject> objects, string output, bool materials, bool rebaseGeometry = false)
     {
-        var session = new ExportSession { MaxDegreeOfParallelism = 1 };
-        session.Add(obj);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce };
+        foreach (var obj in objects) { if (materials || obj is UTexture) FastPictures.AddTo(session, obj, Path.Combine(output, "export")); session.Add(obj); }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90 * objects.Count));
         var results = await session.RunAsync(Path.Combine(output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, meshQuality: EMeshQuality.Highest,
             naniteMeshFormat: rebaseGeometry ? ENaniteMeshFormat.NoNanite : DefaultNaniteFormat,
             textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: materials, exportMorphTargets: false), ct: timeout.Token);
-        if (results.Count == 0) throw new InvalidDataException("Converter produced no result for " + obj.Name);
+        if (results.Count == 0) throw new InvalidDataException("Converter produced no result for " + objects[0].Name);
         var failed = results.Where(result => !result.Success).ToArray();
         if (failed.Length != 0) throw new InvalidDataException(string.Join("; ", failed.Select(result => result.Error?.GetBaseException().Message ?? "conversion failed: " + result.ObjectPath)));
         session.Clear();
@@ -349,13 +352,14 @@ internal static class Adapter
         // The payload shape of the bundle's JsonMaterialFormat and that list, without its automatic texture fan-out.
         File.WriteAllText(Destination(output, "export/" + item.Path[..^7] + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new { Textures = textures, Parameters = parameters, TextureSrgb = srgb }, Newtonsoft.Json.Formatting.Indented));
         if (!item.Textures) return;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var wanted = new List<UObject>();
         foreach (var texture in parameters.Textures.Values.OfType<UTexture>())
         {
             if (!seen.Add(texture.GetPathName())) continue;
             if (JobSpec.PackageOf(texture.GetPathName()) is null) { row.Warnings.Add("Texture outside approved game content: " + texture.GetPathName()); continue; }
-            await ConvertObject(texture, output, false);
+            wanted.Add(texture);
         }
+        if (wanted.Count > 0) await ConvertObjects(wanted, output, false);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

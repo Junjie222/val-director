@@ -196,7 +196,8 @@ foreach (var item in items)
             }
             if (item.Kind == "export" && (material || hierarchy.Contains("UTexture2D") || hierarchy.Contains("UStaticMesh") || obj is USkeletalMesh))
             {
-                var session = new ExportSession { MaxDegreeOfParallelism = 1 };
+                var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce };
+                FastPictures.AddTo(session, obj, Path.Combine(output, "export"));
                 session.Add(obj);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                 var results = await session.RunAsync(Path.Combine(output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, exportHdrTexturesAsHdr: false, exportMaterials: true, exportMorphTargets: false), ct: timeout.Token);

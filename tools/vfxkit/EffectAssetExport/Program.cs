@@ -219,7 +219,7 @@ static class Exporter
 
     static async Task<string[]> Convert_(UObject obj)
     {
-        var session = new ExportSession { MaxDegreeOfParallelism = 1 }; session.Add(obj);
+        var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce }; if (obj is UTexture2D) FastPictures.AddTo(session, obj, Path.Combine(Output, "export")); session.Add(obj);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var results = await session.RunAsync(Path.Combine(Output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: false, exportMorphTargets: false), ct: timeout.Token);
         session.Clear();
@@ -236,7 +236,7 @@ static class Exporter
     }
     static void WritePng(string path, byte[] bgra, int width, int height)
     {
-        using var image = SkiaSharp.SKImage.FromPixelCopy(new SkiaSharp.SKImageInfo(width, height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), bgra); using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var image = SkiaSharp.SKImage.FromPixelCopy(new SkiaSharp.SKImageInfo(width, height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), bgra); using var pixels = image.PeekPixels(); using var png = pixels.Encode(FastPictures.Packing);
         File.WriteAllBytes(path, png.ToArray());
     }
     public static bool Bc7Colours()
@@ -383,7 +383,8 @@ static class Exporter
         var mounted = provider.Mount();
         if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0) throw new InvalidDataException("Unexpected archive keys.");
         var mountSeconds = watch.Elapsed.TotalSeconds; string? fatal = null; var classes = new List<string>(); var unreadable = new List<string>(); var listed = 0;
-        void Collect() { GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); }
+        var ready = GC.GetTotalMemory(true); // what the opened archives hold; a clean-up takes longer than a small package, so it waits until they add up
+        void Collect() { if (GC.GetTotalMemory(false) < ready + 160L * 1024 * 1024) return; GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); }
         if (Work.Folders.Length > 0)
         {
             foreach (var package in provider.Files.Values.Select(f => f.Path.Replace('\\', '/')).Select(p => p.StartsWith("../../../") ? p[9..] : p)
