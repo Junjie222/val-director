@@ -577,7 +577,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     starts = {str(sound): media.starts[sound] for sound in sorted(lost) if sound in media.starts}
     sizes = media.sizes(clips, lost - media.starts.keys())
     if starts or sizes:
-        if problem := run.export(tool, run.job(folder / 'rest.job.json', {'schema': 'sound-source-job/1', 'starts': starts, 'sizes': sizes}), folder / 'rest'): notes.append(problem)
+        if problem := run.export(tool, run.job(folder / 'rest.job.json', {'schema': 'sound-source-job/1', 'starts': starts, 'sizes': sizes, **({'entries': media.name(places)} if (places := folder / 'banks' / 'entries.json').is_file() else {})}), folder / 'rest'): notes.append(problem)
         folders.append(folder / 'rest'); media = Media(run.out, folders); ready, problems, lost = plan(clips, media)
     if key and (problems or lost):
         progress('Opening the missing sounds with your archive key')

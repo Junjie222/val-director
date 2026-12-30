@@ -17,6 +17,7 @@ using (var pak = new PakEntries(path))
     var entries = pak.Walk().ToArray();
     Check("Every entry is found by its own header, also after padding", entries.Length == 6 && entries[2].Encrypted && entries.Count(e => e.Encrypted) == 1);
     Check("A header read a byte too early is not taken for an entry", entries[4].Size == 60 && entries[5].Size == 30_000 && pak.At(entries[4].Offset - 1) is { Size: 60 << 8 });
+    Check("The entries of an earlier walk are found again by their places", pak.Walk(entries.Select(e => e.Offset)).Zip(entries).All(p => (p.First.Offset, p.First.Data, p.First.Size, p.First.Method, p.First.Encrypted) == (p.Second.Offset, p.Second.Data, p.Second.Size, p.Second.Method, p.Second.Encrypted)) && Refused(() => pak.Walk([entries[0].Offset + 1]).ToArray()));
     Check("A plain entry is read back", pak.Content(entries[0], Unpack).AsSpan().SequenceEqual(plain));
     Check("A packed entry is unpacked block by block", pak.Content(entries[1], Unpack).AsSpan().SequenceEqual(packed) && pak.Content(entries[1], Unpack, 1).AsSpan().SequenceEqual(packed.AsSpan(0, Archive.Block)));
     Check("An encrypted entry is never opened", Refused(() => pak.Content(entries[2], Unpack)));

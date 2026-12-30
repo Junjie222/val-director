@@ -172,17 +172,17 @@ static class Exporter
                 groups.Add((group.Name, all, group.Value.GetProperty("take").EnumerateArray().Select(s => uint.Parse(s.GetString()!).ToString()).Where(all.ContainsKey).ToHashSet()));
             }
         var known = groups.SelectMany(g => g.All.Values).ToHashSet();
-        var rows = new List<object>(); var made = 0; var written = new HashSet<string>();
+        var rows = new List<object>(); var made = 0; var written = new HashSet<string>(); var places = new Dictionary<string, Places>(); var before = job.TryGetProperty("entries", out var listed) ? JsonSerializer.Deserialize<Dictionary<string, Places>>(File.ReadAllBytes(Inside(Root, listed.GetString()!)))! : [];
         if (wanted.Count > 0 || starts.Count > 0 || named.Count > 0 || groups.Count > 0)
             foreach (var path in Directory.GetFiles(paks, "*.pak").Order(StringComparer.OrdinalIgnoreCase))
             {
                 int entries = 0, encrypted = 0, banks = 0, sounds = 0; string? problem = null; var spots = new List<(int Place, long Size, PakEntry Entry)>();
                 try
                 {
-                    using var pak = new PakEntries(path);
-                    foreach (var entry in pak.Walk())
+                    using var pak = new PakEntries(path); var file = new FileInfo(path); var own = new Places(file.Length, file.LastWriteTimeUtc.Ticks, []);
+                    foreach (var entry in before.TryGetValue(pak.Name, out var known_) && known_.Bytes == own.Bytes && known_.Written == own.Written ? pak.Walk(known_.At) : pak.Walk())
                     {
-                        entries++; if (entry.Encrypted) { encrypted++; continue; } if (entry.Unpacked < Known || entry.Method > 0 && !pak.Method(entry).Equals("Oodle", StringComparison.OrdinalIgnoreCase)) continue;
+                        own.At.Add(entry.Offset); entries++; if (entry.Encrypted) { encrypted++; continue; } if (entry.Unpacked < Known || entry.Method > 0 && !pak.Method(entry).Equals("Oodle", StringComparison.OrdinalIgnoreCase)) continue;
                         byte[] head; try { head = pak.Content(entry, Unpack, 1); } catch (Exception e) when (e is not IOException) { continue; }
                         if (head.Length < Known) continue;
                         if (head.AsSpan(0, 4).SequenceEqual("RIFF"u8))
@@ -197,6 +197,7 @@ static class Exporter
                             found.UnionWith(held); Write($"banks/{id}.bnk", bytes); made++; rows.Add(new { Bank = id, Events = held.Select(e => wanted[e]).Order(StringComparer.Ordinal).ToArray(), Archive = pak.Name, Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) });
                         }
                     }
+                    places[pak.Name] = own;
                     foreach (var (name, all, take) in groups)
                         foreach (var (id, spot) in SizeMatch.Find(all, [.. spots.Select(s => (s.Place, s.Size))], entries).Where(f => take.Contains(f.Key) && !written.Contains(f.Key)))
                         {
@@ -206,6 +207,7 @@ static class Exporter
                 catch (Exception e) { problem = e.GetBaseException().Message; }
                 rows.Add(new { Archive = Path.GetFileName(path), Entries = entries, Encrypted = encrypted, Banks = banks, Sounds = sounds, Error = problem });
             }
+        if (places.Count > 0) WriteText("entries.json", places);
         foreach (var name in wanted.Where(w => !found.Contains(w.Key)).Select(w => w.Value).Order(StringComparer.Ordinal)) rows.Add(new { Event = name, Error = "No readable sound bank holds this event." });
         foreach (var start in starts.Values.Where(v => !written.Contains(v.Id))) rows.Add(new { Sound = start.Id, Error = "The rest of this sound is not among the readable entries." });
         foreach (var id in groups.SelectMany(g => g.Take).Distinct().Where(i => !written.Contains(i))) rows.Add(new { Sound = id, Error = "No readable entry fits this sound." });
@@ -213,6 +215,8 @@ static class Exporter
         return (made, rows);
     }
     const int Known = 64;
+    // Where the entries of an archive begin, for the next job that reads the same file.
+    sealed record Places(long Bytes, long Written, List<long> At);
     static string Name2(JsonElement value) => value.GetString() is { Length: > 0 and <= 128 } name && Regex.IsMatch(name, @"\A[A-Za-z0-9_\-]+\.(bnk|wem)\z") ? name : throw new InvalidDataException("A file name in the job is not valid.");
 
     // Files by name: the archive's list is encrypted, so the person's own key opens it. The key stays in this function.
@@ -233,10 +237,21 @@ static class Exporter
         return made;
     }
 
+    // The clips are drawn in up to four stretches at a time. Each keeps its own decoded sounds only as long as one of its clips needs them.
     static (int, List<object>) Render(JsonElement job)
     {
-        var sounds = job.GetProperty("sounds"); var decoded = new Dictionary<string, (Sound? Sound, string? Problem)>(); var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase); var rows = new List<object>(); var made = 0;
-        var clips = List(job, "clips"); var last = new Dictionary<string, int>(); for (var i = 0; i < clips.Length; i++) foreach (var layer in clips[i].GetProperty("layers").EnumerateArray()) last[layer.GetProperty("sound").GetString()!] = i;
+        var clips = List(job, "clips"); var sounds = job.GetProperty("sounds"); var files = new System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>>(StringComparer.OrdinalIgnoreCase);
+        var parts = Math.Clamp(Math.Min(RenderThreads, clips.Length / 16), 1, 4); var done = new (int Made, List<object> Rows)[parts];
+        var threads = Enumerable.Range(0, parts).Select(n => new Thread(() => done[n] = Render(clips[(clips.Length * n / parts)..(clips.Length * (n + 1) / parts)], sounds, files)) { Priority = ThreadPriority.BelowNormal }).ToArray();
+        foreach (var thread in threads) thread.Start(); foreach (var thread in threads) thread.Join();
+        if (done.Any(d => d.Rows is null)) throw new InvalidDataException("A part of the clips could not be made.");
+        return (done.Sum(d => d.Made), [.. done.SelectMany(d => d.Rows)]);
+    }
+    static readonly int RenderThreads = int.TryParse(Environment.GetEnvironmentVariable("MVM_SOUND_THREADS"), out var set) ? set : 4;
+    static (int, List<object>) Render(JsonElement[] clips, JsonElement sounds, System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>> files)
+    {
+        var decoded = new Dictionary<string, (Sound? Sound, string? Problem)>(); var rows = new List<object>(); var made = 0;
+        var last = new Dictionary<string, int>(); for (var i = 0; i < clips.Length; i++) foreach (var layer in clips[i].GetProperty("layers").EnumerateArray()) last[layer.GetProperty("sound").GetString()!] = i;
         for (var i = 0; i < clips.Length; i++)
         {
             var name = Name(clips[i].GetProperty("name")); var layers = clips[i].GetProperty("layers").EnumerateArray().ToArray();
@@ -257,7 +272,7 @@ static class Exporter
             {
                 try
                 {
-                    if (!sounds.TryGetProperty(id, out var place)) throw new InvalidDataException("the job does not say where it is"); var file = place.GetProperty("file").GetString()!; if (!files.TryGetValue(file, out var bytes)) files[file] = bytes = File.ReadAllBytes(Inside(Root, file));
+                    if (!sounds.TryGetProperty(id, out var place)) throw new InvalidDataException("the job does not say where it is"); var file = place.GetProperty("file").GetString()!; var bytes = files.GetOrAdd(file, f => new(() => File.ReadAllBytes(Inside(Root, f)))).Value;
                     known = (WwiseSound.Decode(bytes.AsMemory(place.GetProperty("offset").GetInt32(), place.GetProperty("size").GetInt32())), null);
                 }
                 catch (Exception e) { known = (null, e.GetBaseException().Message); }

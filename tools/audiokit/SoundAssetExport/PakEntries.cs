@@ -8,10 +8,12 @@ sealed record PakEntry(long Offset, long Data, long Size, long Unpacked, int Met
 sealed class PakEntries : IDisposable
 {
     const int Header = 53, MaxBlocks = 65_536, Window = 1 << 16; internal const long MaxEntry = 256L << 20;
-    readonly byte[] buffer = new byte[1 << 20]; readonly FileStream file; readonly string[] methods; internal long End { get; } internal string Name { get; }
+    readonly FileStream file; readonly Microsoft.Win32.SafeHandles.SafeFileHandle handle; readonly long length;
+    // What was read last. The walk goes through the archive once from front to back, so nearly everything it asks for is in here.
+    readonly byte[] ahead = new byte[8 << 20]; long aheadAt; int aheadSize; readonly string[] methods; internal long End { get; } internal string Name { get; }
     internal PakEntries(string path)
     {
-        file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan); Name = Path.GetFileName(path);
+        file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 0, FileOptions.SequentialScan); handle = file.SafeFileHandle; length = file.Length; Name = Path.GetFileName(path);
         try
         {
             // The footer of format 11: key id, encrypted-list mark, magic, format, place and size of the list, its hash, five method names.
@@ -25,43 +27,61 @@ sealed class PakEntries : IDisposable
         catch { file.Dispose(); throw; }
     }
     public void Dispose() => file.Dispose();
-    byte[] Read(long at, int size) { var bytes = new byte[size]; file.Position = at; file.ReadExactly(bytes); return bytes; }
+    byte[] Read(long at, int size)
+    {
+        var bytes = new byte[size]; if (Seen(at, size) is { Length: > 0 } seen) { seen.CopyTo(bytes); return bytes; }
+        for (var got = 0; got < size;) { var read = RandomAccess.Read(handle, bytes.AsSpan(got), at + got); if (read == 0) throw new EndOfStreamException(); got += read; }
+        return bytes;
+    }
+    // The bytes when they are in memory, or empty. Asking for some behind them reads on from there; asking for some in front leaves them as they are.
+    ReadOnlySpan<byte> Seen(long at, int size)
+    {
+        if (at >= aheadAt && at + size <= aheadAt + aheadSize) return ahead.AsSpan((int)(at - aheadAt), size); if (size > ahead.Length || at + size > length || at < aheadAt) return default;
+        aheadAt = at; aheadSize = 0; while (aheadSize < size || aheadSize < ahead.Length) { var read = RandomAccess.Read(handle, ahead.AsSpan(aheadSize), at + aheadSize); if (read == 0) break; aheadSize += read; }
+        return aheadSize < size ? default : ahead.AsSpan(0, size);
+    }
     internal string Method(PakEntry entry) => methods[entry.Method];
 
     internal IEnumerable<PakEntry> Walk()
     {
         for (long at = 0; at + Header < End;)
         {
-            var entry = Whole(at); if (entry is null) { at = Next(at + 1); continue; }
+            var entry = Whole(At(at), at) ?? Next(at + 1); if (entry is null) yield break;
             yield return entry; at = entry.Data + entry.Size;
         }
     }
+    // The entries an earlier walk through this very file found, without comparing their bytes again.
+    internal IEnumerable<PakEntry> Walk(IEnumerable<long> places) => places.Select(at => At(at) ?? throw new InvalidDataException("The archive changed: " + Name));
     // Entries may be aligned, and a header read a few bytes too early inside the padding can look valid with a wrong size. The header holds the
     // SHA-1 of the stored bytes, so only an entry whose bytes fit it counts.
-    PakEntry? Whole(long at)
+    PakEntry? Whole(PakEntry? found, long at)
     {
-        if (At(at) is not { Size: <= MaxEntry } entry) return null; var hash = Read(at + 28, 20); if (Fits(entry.Size)) return entry;
+        if (found is not { Size: <= MaxEntry } entry) return null; var hash = Read(at + 28, 20); if (Fits(entry.Size)) return entry;
         var padded = (entry.Size + 15) & ~15L; return entry.Encrypted && padded != entry.Size && entry.Data + padded <= End && Fits(padded) ? entry : null;
         bool Fits(long size)
         {
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA1); file.Position = entry.Data;
-            while (size > 0) { var read = file.Read(buffer, 0, (int)Math.Min(buffer.Length, size)); if (read == 0) return false; sha.AppendData(buffer, 0, read); size -= read; }
+            Span<byte> own = stackalloc byte[20]; if (size <= ahead.Length && Seen(entry.Data, (int)size) is { Length: > 0 } whole) { SHA1.HashData(whole, own); return own.SequenceEqual(hash); }
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA1); var from = entry.Data;
+            while (size > 0) { var part = (int)Math.Min(1 << 20, size); sha.AppendData(Read(from, part)); from += part; size -= part; }
             return sha.GetHashAndReset().AsSpan().SequenceEqual(hash);
         }
     }
-    // A header starts with eight zero bytes.
-    long Next(long from)
+    // A header starts with eight zero bytes. Inside padding the same header also seems to begin up to seven bytes early, each time with 256 times the
+    // size. So the smallest of them is compared first; the others would mean reading far into the archive for nothing.
+    PakEntry? Next(long from)
     {
         for (var at = from; at + Header < End; at += Window)
         {
             var bytes = Read(at, (int)Math.Min(Window + 32, End - at)); var span = bytes.AsSpan();
             for (var i = 0; i < Math.Min(Window, bytes.Length - 28); i++)
             {
-                if (span[i] != 0 || BinaryPrimitives.ReadInt64LittleEndian(span[i..]) != 0) continue; var size = BinaryPrimitives.ReadInt64LittleEndian(span[(i + 8)..]); if (size <= 0 || size > End) continue;
-                if (Whole(at + i) is not null) return at + i;
+                if (!Zero(span, i)) continue; var first = at + i; var last = first; while (last < first + 7 && last + 1 - at + 16 <= bytes.Length && Zero(span, (int)(last + 1 - at))) last++;
+                foreach (var entry in Enumerable.Range(0, (int)(last - first) + 1).Select(n => At(first + n)).OfType<PakEntry>().OrderBy(e => e.Size)) if (Whole(entry, entry.Offset) is not null) return entry;
+                i += (int)(last - first);
             }
         }
-        return End;
+        return null;
+        static bool Zero(ReadOnlySpan<byte> span, int i) => span[i] == 0 && BinaryPrimitives.ReadInt64LittleEndian(span[i..]) == 0 && BinaryPrimitives.ReadInt64LittleEndian(span[(i + 8)..]) > 0;
     }
     internal PakEntry? At(long at)
     {

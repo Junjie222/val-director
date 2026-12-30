@@ -27,9 +27,9 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
 // is paused, and a part under way goes on where it was.
 static class MapPreparationMatch
 {
- // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 0.5 GB, sounds 0.25 GB. With the effects
+ // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 45 MB per agent, sounds 0.25 GB. With the effects
  // and skins of a match the sounds are larger; that size is an estimate.
- const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500, AgentEffectsSize = 17, SoundsSize = 250, MatchSoundsSize = 800;
+ const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 1400, AgentEffectsSize = 45, SoundsSize = 250, MatchSoundsSize = 800;
  // The spike, as the finished set of agents and guns names it when it is left out.
  internal const string Spike = "spike";
  internal static IReadOnlyList<MatchStep> Steps(MatchFacts facts)
@@ -106,7 +106,7 @@ static class MapPreparationMatch
    details = result.DetailsDirectory ?? details;
    if (result.Stopped) return Stop(step, result.Message);
    if (result.Completed && settle is not null) unread = await settle(line => Set(step with { State = MatchStepState.Working, Text = line, Progress = 1 }), token).ConfigureAwait(false);
-   Set(step with { State = result.Completed ? MatchStepState.Done : MatchStepState.Failed, Text = result.Message, Progress = result.Completed ? 1 : 0 });
+   Set(step with { State = result.Completed ? MatchStepState.Done : MatchStepState.Failed, Text = result.Completed ? result.Short ?? result.Message : result.Message, Progress = result.Completed ? 1 : 0 });
   }
   changed(steps); var open = steps.Where(s => s.State is not (MatchStepState.Ready or MatchStepState.Done)).ToArray(); var failed = open.Where(s => results.GetValueOrDefault(s.Key)?.State == MatchStepState.Failed).ToArray(); var skipped = open.Except(failed).ToArray();
   var said = new[] { failed.Length == 0 ? null : "Not made: " + Named(failed), skipped.Length == 0 ? null : "Not ready: " + Named(skipped), unread is null ? null : "The match was not read: " + unread.TrimEnd('.') + "." }.Where(s => s is not null);

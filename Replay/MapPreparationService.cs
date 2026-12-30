@@ -12,6 +12,8 @@ sealed record MapPreparationResult(bool Completed, string Message, string? Manif
 {
  // Something outside the run was in the way or the user stopped it; the same request goes on later.
  internal bool Stopped { get; init; }
+ // The same in a few words, for a part's line under "Prepare this match"; null = the message.
+ internal string? Short { get; init; }
  // With Completed false: nothing went wrong in the run, but parts of the match are not here and the message names them.
  internal bool Skipped { get; init; }
 }
@@ -118,7 +120,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    try { options.InventoryChanged(); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
    { return new(true, done + " Restart Director to see it in the list (" + error.Message + ").", published, attempt); }
-   return new(true, done, published, attempt);
+   return new(true, done, published, attempt) { Short = MapPreparationAssetFiles.Short(assets, made) };
 
    // Only for looks: a game version without them, or a picture that cannot be read, does not end the run.
    async Task Pictures()
@@ -135,7 +137,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    {
     stage = step.Name; index++; if (owned!.Finished(step.Name)) return;
     CheckRunning(); token.ThrowIfCancellationRequested(); MapPreparationAttempt.MoveAside(step.Outputs);
-    void Show(string text) => progress(new("preparing", step.Name, $"Step {index} of {count}: {text}." + (support.Length == 0 ? "" : " " + support), attempt));
+    void Show(string text) => progress(new("preparing", step.Name, $"Step {index} of {count}: {text}.", attempt));
     Show(stage);
     await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, $"stage-{index:00}" + (run > 1 ? "-run-" + run : ""), CheckRunning, token, Show).ConfigureAwait(false);
     owned.Finish(step.Name);

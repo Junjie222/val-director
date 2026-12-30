@@ -84,6 +84,8 @@ static class MapPreparationAssetFiles
   if (assets.ByList && !made.Order(StringComparer.Ordinal).SequenceEqual(Keys(root).Order(StringComparer.Ordinal))) throw new InvalidDataException("The prepared skins differ from their list.");
   return (assets.ByList ? made.Length + (made.Length == 1 ? " skin" : " skins") : assets.Name) + (missing == 0 ? "" : missing == 1 ? " (1 part left out)" : $" ({missing} parts left out)");
  }
+ // "Ready", and how many small pieces the installed game could not give. The full sentence stays in the receipt.
+ internal static string Short(MapPreparationAssets? assets, string made) => System.Text.RegularExpressions.Regex.Match(made, @"\((\d+) parts? left out\)$") is { Success: true } left && assets?.ByList != true ? "Ready. " + (left.Groups[1].Value == "1" ? "1 small piece" : left.Groups[1].Value + " small pieces") + " could not be read." : "Ready";
  internal static IEnumerable<string> Keys(string folder) => !Directory.Exists(folder) ? [] : new DirectoryInfo(folder).EnumerateDirectories().Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0 && PreparationSkin.IsKey(d.Name) && File.Exists(Path.Combine(d.FullName, "cosmetic-manifest.json"))).Select(d => d.Name);
  // The skins that runs of this kit could not make from this game version, each with the reason the last run gave. A list of an older kit says nothing about this one.
  internal static Dictionary<string, string> LeftOut(string cosmetics, string? build, int kit)
