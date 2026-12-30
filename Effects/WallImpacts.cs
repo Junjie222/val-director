@@ -127,7 +127,7 @@ internal sealed class WallImpacts
  // The short bursts of a hit. Left out: helper particles without a look of their own, trails that follow them, and the glowing crack, whose
  // shape is made by a material graph this app does not have.
  static readonly HashSet<string> leftOut=new(StringComparer.Ordinal){"/Engine/EngineMaterials/DefaultParticle","/Game/VFX/Materials/HotCrack_RDF"};
- static JsonElement[] Bursts(NativeVfx.Emitter e)=>NativeVfx.Field(e.Spawn,"BurstList") is {ValueKind:JsonValueKind.Array} list?[..list.EnumerateArray()]:[];
+ static VfxNode[] Bursts(NativeVfx.Emitter e)=>NativeVfx.Field(e.Spawn,"BurstList") is {ValueKind:JsonValueKind.Array} list?[..list.EnumerateArray()]:[];
  static NativeVfx.ParticleSystemData? Burst(NativeVfx.ParticleSystemData system)
  {var kept=system.Emitters.Where(e=>e.Kind=="sprite"&&e.Loops==1&&e.MaxLife>0&&double.IsFinite(e.MaxLife)&&e.Material is { } m&&!leftOut.Contains(m)&&Bursts(e).Length>0).ToArray();return kept.Length==0?null:system with{Emitters=kept};}
  // ---- the walls

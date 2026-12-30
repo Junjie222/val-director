@@ -128,7 +128,7 @@ static class NativeVfxCoverageVerification
    &&team.FakeLightParameter=="DecalColor"&&team.FakeLightAlly==team.FakeLightEnemy&&team.TrailParameters is ["SecondaryColor","TeamColor"]&&Same(team.Trail02Ally,1,1,1)&&Same(team.Trail02Enemy,5,.04263,0),
    "TeamColor writes BaseColor (ally) or DefaultEnemyColor (enemy) into the TeamColor tint (Gekko's blob sphere, Miks's second trail, also through Evaluate); an unknown relation keeps the material default; a material tinted by another parameter is untouched");
   // (l) unbaked distributions in the bundle: Gekko trail sub-image (constant 2) and Reyna's orb embers sub-image curve (0 -> 3.1 over 0.76)
-  JsonElement ModuleOf(string system,string emitter,string type)=>vfx.System(system)!.Emitters.First(x=>x.Name==emitter).Modules.First(m=>NativeVfx.ModuleType(m)==type).GetProperty("properties");
+  VfxNode ModuleOf(string system,string emitter,string type)=>vfx.System(system)!.Emitters.First(x=>x.Name==emitter).Modules.First(m=>NativeVfx.ModuleType(m)==type).GetProperty("properties");
   var resolvedCount=0;void Count(JsonElement x){if(x.ValueKind==JsonValueKind.Object){if(x.TryGetProperty("Resolved",out _))resolvedCount++;foreach(var p in x.EnumerateObject())Count(p.Value);}else if(x.ValueKind==JsonValueKind.Array)foreach(var v in x.EnumerateArray())Count(v);}
   using(var bundle=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(NativeVfx.DataDirectory,"native-vfx.json"))))Count(bundle.RootElement.GetProperty("particles"));
   var gooFrame=NativeVfx.Dist(ModuleOf("/Game/Characters/AggroBot/S0/VFX/PS_X/Aggrobot_X_idleTrail","Trail","ParticleModuleSubUV"),"SubImageIndex",.3,.5)?[0];

@@ -383,7 +383,7 @@ internal static partial class NativeVfxScene
  }
 
  // An absent assignment can defer to the next source. A present but unresolved assignment cannot.
- static bool RecordedMaterialReference(JsonElement value,out string? material)
+ static bool RecordedMaterialReference(VfxNode value,out string? material)
  {
   material=NativeVfx.Package(NativeVfx.Text(value,"ObjectPath"));
   return value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&

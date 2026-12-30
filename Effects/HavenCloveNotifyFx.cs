@@ -20,7 +20,7 @@ static class HavenCloveNotifyClock
  }
  internal static bool TryNaturalEnd(NativeVfx.ParticleSystemData system,out double end)
  {
-  static bool ZeroDistribution(System.Text.Json.JsonElement value)
+  static bool ZeroDistribution(VfxNode value)
   {
    var table=NativeVfx.Field(value,"Table");var values=NativeVfx.Field(table,"Values");
    return values.ValueKind==System.Text.Json.JsonValueKind.Array&&values.GetArrayLength()>0&&NativeVfx.Num(table,"EntryCount",1)>0&&values.EnumerateArray().All(v=>v.GetDouble()<=0);

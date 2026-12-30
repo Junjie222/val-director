@@ -239,7 +239,10 @@ internal sealed class NativeSourceSpritePresentation
   Vector3D Ue(Vector3D value)=>new(value.X,-value.Y,value.Z);var x=Ue(forward)*scale;var y=Ue(right)*scale;var z=Ue(up)*scale;
   return new(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,origin.X,-origin.Y,origin.Z,1);
  }
- internal static NativeVfx.ParticleSystemData WorldAcceleration(NativeVfx.ParticleSystemData source,Matrix3D sourceFrame)
+ // The same impact is drawn for many frames, so its translated system is kept.
+ internal static NativeVfx.ParticleSystemData WorldAcceleration(NativeVfx.ParticleSystemData source,Matrix3D sourceFrame){sourceFrame.OffsetX=sourceFrame.OffsetY=sourceFrame.OffsetZ=0;return turned.For(source,sourceFrame,TurnAcceleration);}
+ static readonly TurnedSystems turned=new();
+ static NativeVfx.ParticleSystemData TurnAcceleration(NativeVfx.ParticleSystemData source,Matrix3D sourceFrame)
  {
   var changed=false;sourceFrame.OffsetX=sourceFrame.OffsetY=sourceFrame.OffsetZ=0;Need(sourceFrame.HasInverse,"invertible source frame");sourceFrame.Invert();
   var emitters=source.Emitters.Select(emitter=>

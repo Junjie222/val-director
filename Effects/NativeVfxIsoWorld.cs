@@ -52,7 +52,7 @@ internal static partial class NativeVfxScene
   {
    NativeVfx.Particle? p;try{p=vfx.Evaluate(data with{Emitters=[e]},1,1).FirstOrDefault();}catch(Exception error)when(IsoUnreadable(error)){continue;}if(p is null)continue;
    var world=new Matrix3D();world.Scale(p.Size);world.Append(Trs((Vector3D)(p.Position+p.Drift),p.MeshRotationDeg,new(1,1,1)));world.Append(at);
-   parts.AddRange(IsoMesh(vfx,e.Mesh,e.NamedMaterials??[],world,NativeVfx.Flag(NativeVfx.Field(e.TypeData,"properties"),"bOverrideMaterial",false)?e.Material:null));
+   parts.AddRange(IsoMesh(vfx,e.Mesh,e.NamedMaterials??[],world,NativeVfx.Flag(NativeVfx.Field(e.TypeData,"properties").Source,"bOverrideMaterial",false)?e.Material:null));
   }
   return [..parts];
  }

@@ -352,7 +352,20 @@ internal static partial class NativeVfxScene
  // earlier rule (first object of the agent) gave two Jett smokes thrown 1.1 s apart the same smoke, and a re-thrown thumper the previous
  // thumper's pulse.
  static readonly object impactGate=new();static AbilityData? impactData;static Dictionary<int,AbilityData.Object>? impacts;
+ // The answer for a projectile stays the same for a loaded match, and the view asks for it in every frame.
+ sealed class KnownImpacts{internal string Replay="";internal readonly Dictionary<AbilityData.Object,AbilityData.Object?> On=new(ReferenceEqualityComparer.Instance),Off=new(ReferenceEqualityComparer.Instance);}
+ static readonly ConditionalWeakTable<AbilityData,KnownImpacts> knownImpacts=new();
  static AbilityData.Object? AssignedImpact(AbilityData data,AbilityData.Object projectile)
+ {
+  var known=knownImpacts.GetValue(data,static _=>new());var off=NativeVfx.AuditOff;var replay=ReplayPacks.Active.ReplaySha256;
+  lock(known)
+  {
+   if(known.Replay!=replay){known.On.Clear();known.Off.Clear();known.Replay=replay;}
+   var answers=off?known.Off:known.On;if(answers.TryGetValue(projectile,out var answer))return answer;
+   if(answers.Count>=20000)answers.Clear();return answers[projectile]=FindImpact(data,projectile);
+  }
+ }
+ static AbilityData.Object? FindImpact(AbilityData data,AbilityData.Object projectile)
  {
   var recordedOwner=data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&o.OwnerActorGuid==projectile.ActorGuid&&Follows(projectile,o)).Take(2).ToArray();
   if(recordedOwner.Length==1)return recordedOwner[0];

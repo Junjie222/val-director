@@ -129,7 +129,10 @@ internal sealed class NativeHitPresentation
  }
  // NativeVfx's generic module evaluator assumes emitter-frame acceleration. Preserve the
  // character hit modules' explicit world-space flag without changing the ability evaluator.
- static NativeVfx.ParticleSystemData WorldAcceleration(NativeVfx.ParticleSystemData system,Matrix3D frame)
+ // The same hit is drawn for many frames, so its translated system is kept.
+ static NativeVfx.ParticleSystemData WorldAcceleration(NativeVfx.ParticleSystemData system,Matrix3D frame){frame.OffsetX=frame.OffsetY=frame.OffsetZ=0;return turned.For(system,frame,TurnAcceleration);}
+ static readonly TurnedSystems turned=new();
+ static NativeVfx.ParticleSystemData TurnAcceleration(NativeVfx.ParticleSystemData system,Matrix3D frame)
  {
   var changed=false;frame.OffsetX=frame.OffsetY=frame.OffsetZ=0;Need(frame.HasInverse,"invertible hit frame");frame.Invert();
   var emitters=system.Emitters.Select(e=>
