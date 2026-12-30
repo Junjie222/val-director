@@ -86,7 +86,7 @@ sealed partial class LoaderWindow
   new("Edited",1,p=>Ago(p.ModifiedUtc),p=>p.ModifiedUtc,MostFirst:true)
  ]);
  internal void PickDemo(DemoInfo? demo){if(demo is not null)DemoTable.Choose(demo);}
- Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.Supported)StartFrom(d);},
+ Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.CanStart)StartFrom(d);else if(d is {Supported:true,Prepared:false})PrepareMatch(d);},
  [
   new("Map",1.1,MapOf,MapOf),
   new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
@@ -99,8 +99,8 @@ sealed partial class LoaderWindow
  static string MapOf(DemoInfo? demo)=>demo is null?"–":demo.Map??FactOf(demo,"Map")??(demo.PreparationState==ReplayPreparationState.NeedsMapAssets?Needs(demo).Map?.Name:null)??"–";
  static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
  static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
- static string StatusOf(DemoInfo demo)=>demo.InspectionPending?"Checking":demo.Supported?"Ready":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
- static Brush StatusInk(DemoInfo demo)=>demo.Supported?ReadyB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
+ static string StatusOf(DemoInfo demo)=>demo.InspectionPending?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
+ static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
  bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
  internal string HomeTab=>homeTab;
  internal void ShowTab(string tab)
@@ -123,7 +123,7 @@ sealed partial class LoaderWindow
   var icon=Glyph("\uE721",12,MutedB);icon.Margin=new(10,0,0,0);icon.IsHitTestVisible=false;icon.HorizontalAlignment=HorizontalAlignment.Left;var word=At(Txt("Search",12,DimB),32,0);word.VerticalAlignment=VerticalAlignment.Center;word.IsHitTestVisible=false;
   homeSearchBox.TextChanged+=(_,_)=>{homeSearch=homeSearchBox.Text.Trim();word.Visibility=homeSearchBox.Text.Length==0?Visibility.Visible:Visibility.Collapsed;FillDemos();};
   var search=new Grid{Width=220,Children={homeSearchBox,icon,word}};DockPanel.SetDock(search,Dock.Right);tools.Children.Add(search);
-  var create=Primary("New project","new-project");create.ToolTip="Ctrl+N. Needs a demo that is ready.";ToolTipService.SetShowOnDisabled(create,true);create.Click+=()=>ShowNewProject(homeTab=="demos"&&DemoTable.Chosen is {Supported:true} demo?demo:null);createButton=create;
+  var create=Primary("New project","new-project");create.ToolTip="Ctrl+N. Needs a match that is prepared.";ToolTipService.SetShowOnDisabled(create,true);create.Click+=()=>ShowNewProject(homeTab=="demos"&&DemoTable.Chosen is {CanStart:true} demo?demo:null);createButton=create;
   var open=Secondary("Open project",null,"open-project");open.ToolTip="Ctrl+O";open.Click+=()=>OpenProject(null);
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
   var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
@@ -140,14 +140,16 @@ sealed partial class LoaderWindow
  void FillDemos()
  {
   if(homePanel is null)return;DemoTable.Show(demos,()=>Empty("No demos yet","Download a match replay in VALORANT and it appears here by itself. Browse demo opens a .vrf file from another folder."));
-  FillProjects();if(createButton is not null)createButton.IsEnabled=demos.Any(d=>d.Supported);
+  FillProjects();
  }
+ // With a match chosen, New project is about that match; it never starts with another one instead.
+ bool CanCreate=>homeTab=="demos"&&DemoTable.Chosen is { } chosen?chosen.CanStart:demos.Any(d=>d.CanStart);
  // A project's map and length come from its demo, so its line is written again when the demos change.
- void FillProjects()=>ProjectTable.Show(RecentShown,()=>!recentsRead?new Border():Empty("No projects yet","Choose a match under Demos and press New project. Projects are saved in Documents\\VALORANT Movie Maker\\Projects."));
+ void FillProjects()=>ProjectTable.Show(RecentShown,()=>!recentsRead?new Border():Empty("No projects yet","Prepare a match under Demos, then press New project. Projects are saved in Documents\\VALORANT Movie Maker\\Projects."));
  void FillPanel()
  {
   if(homePanel is not { } panel)return;panel.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("chosen-",StringComparison.Ordinal)).ToArray())named.Remove(key);
-  if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);
+  if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);if(createButton is not null)createButton.IsEnabled=CanCreate;
   if(homeCount is null)return;var total=RecentShown.Count;
   homeCount.Text=homeTab=="demos"?string.Join("  ·  ",new[]{DemoCount(),discoveryStatus}.Where(t=>t.Length>0)):homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
  }
@@ -185,11 +187,12 @@ sealed partial class LoaderWindow
  void DemoDetails(StackPanel panel)
  {
   if(DemoTable.Chosen is not { } demo){if(demos.Count>0)panel.Children.Add(Txt("No demo selected",12,MutedB));return;}
-  var ok=demo.Supported;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
+  var ok=demo.Supported;var start=demo.CanStart;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
   Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
   if(!ok&&AutomaticReplayImport.Progress(demo.Path) is { } progress)panel.Children.Add(ReadingBar(demo.Path,progress));
   else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
-  if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
+  if(ok&&!start)panel.Children.Add(At(Txt(demo.Prepared is null?"Looking at what this match needs…":"Prepare this match before you start a project with it. "+demo.ToPrepare,12,MutedB,null,double.PositiveInfinity,true),0,10));
+  else if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(ok&&demo.Layers.Count>0)
   {
    var layers=new WrapPanel{Margin=new(0,10,0,0)};
@@ -197,11 +200,11 @@ sealed partial class LoaderWindow
    panel.Children.Add(layers);
   }
   var top=12d;void Add(Pressable button,Action click){panel.Children.Add(Wide(button,top,click));top=8;}
-  if(ok)Add(Primary("New project","chosen-new"),()=>StartFrom(demo));
+  if(start)Add(Primary("New project","chosen-new"),()=>StartFrom(demo));else if(ok&&demo.Prepared==false)Add(Primary("Prepare this match","chosen-prepare"),()=>PrepareMatch(demo));
   if(demo.PreparationState is { } preparation)
   {
-   var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>new MatchPreparationWindow(this,demo).ShowDialog();
-   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(ok)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
+   var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>PrepareMatch(demo);
+   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
    if(!ok)
    {
     var ended=needs||preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion;
@@ -223,6 +226,8 @@ sealed partial class LoaderWindow
   var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(500)};
   timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Progress(path) is { } p)Show(p);};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
  }
+ void PrepareMatch(DemoInfo demo)=>Prepare(new MatchPreparationWindow(this,demo));
+ void Prepare(Window window){window.ShowDialog();readiness?.LookAgain();}
  void StartFrom(DemoInfo demo){if(busy)return;selectionAnchor=selected=demo;ShowNewProject(demo);}
  // Shows the file in Explorer, or its folder when the file itself is gone. The disk is asked off the UI thread, as a share may be slow.
  internal static Action<string>? RevealForChecks {get;set;}

@@ -1,0 +1,88 @@
+using System.IO;
+using System.Text.Json;
+namespace ValorantMvm;
+
+// Whether a match still has parts to prepare. A project can be started once it has none.
+enum MatchReady { Unknown, Needed, Allowed, Complete }
+
+// Looked up in the background, one match after another, and kept while the app runs. A match that was complete once stays so, also after the next
+// game update: that is written down, by its SHA-256 only. Allowed: something is missing that this PC cannot make now, which never holds a match back.
+sealed class MatchReadiness(string? file,Func<string,(MatchReady State,string Text)> look)
+{
+ readonly object gate=new();readonly HashSet<string> kept=Load(file);readonly Dictionary<string,(MatchReady State,string Text)> answers=new(StringComparer.OrdinalIgnoreCase);
+ readonly Queue<string> waiting=new();readonly HashSet<string> queued=new(StringComparer.OrdinalIgnoreCase);bool working;
+ // An answer is new or different. Raised on a background thread.
+ internal event Action? Changed;
+ internal static MatchReadiness Live {get;}=new(NativePlacement.Offscreen?null:Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","prepared-matches.json"),Look);
+ internal static MatchReadiness? ForChecks {get;set;}
+
+ internal DemoInfo Mark(DemoInfo demo)
+ {
+  if(!demo.Supported||demo.Sha256 is not {Length:>0} sha)return demo;
+  lock(gate)
+  {
+   if(kept.Contains(sha))return demo;
+   if(answers.TryGetValue(sha,out var answer))return answer.State==MatchReady.Needed?demo with{Prepared=false,ToPrepare=answer.Text}:demo;
+   Queue(sha);return demo with{Prepared=null};
+  }
+ }
+ // After something was prepared: every match that lacked a part is looked at again. Until then its last answer holds.
+ internal void LookAgain(){lock(gate)foreach(var sha in answers.Where(a=>a.Value.State!=MatchReady.Complete).Select(a=>a.Key).ToArray())Queue(sha);}
+ // A preparation that went through every part once is done with this match, also when a part could not be made.
+ internal void Remember(string sha){bool added;lock(gate){added=kept.Add(sha);if(added)Save();}if(added)Changed?.Invoke();}
+ void Queue(string sha)
+ {
+  if(!queued.Add(sha))return;waiting.Enqueue(sha);if(working)return;working=true;_=Task.Run(Work);
+ }
+ void Work()
+ {
+  while(true)
+  {
+   string sha;lock(gate){if(waiting.Count==0){working=false;return;}sha=waiting.Dequeue();queued.Remove(sha);}
+   (MatchReady State,string Text) found;
+   try{found=look(sha);}catch(Exception error)when(error is not OutOfMemoryException){found=(MatchReady.Allowed,"");}// a match that cannot be checked is not held back
+   bool changed;
+   lock(gate)
+   {
+    var known=answers.TryGetValue(sha,out var old);
+    // Not listed as read just now, as happens while the packs are checked again: asked once more with the next list.
+    if(found.State==MatchReady.Unknown){answers.Remove(sha);changed=false;}
+    else{answers[sha]=found;changed=!known||old!=found;if(found.State==MatchReady.Complete&&kept.Add(sha))Save();}
+   }
+   if(changed)Changed?.Invoke();
+  }
+ }
+ static HashSet<string> Load(string? file)
+ {
+  try{if(file is null||!File.Exists(file)||new FileInfo(file).Length>1024*1024)return new(StringComparer.OrdinalIgnoreCase);return new((JsonSerializer.Deserialize<string?[]>(File.ReadAllText(file))??[]).OfType<string>().Where(ReplayPreparationPaths.IsSha),StringComparer.OrdinalIgnoreCase);}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException){return new(StringComparer.OrdinalIgnoreCase);}
+ }
+ void Save()
+ {
+  if(file is null)return;var temporary=file+"."+Guid.NewGuid().ToString("N")+".partial";
+  try{Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(temporary,JsonSerializer.Serialize(kept.Order(StringComparer.Ordinal)));File.Move(temporary,file,true);}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
+  finally{try{File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}
+ }
+
+ internal static (MatchReady State,string Text) Of(IReadOnlyList<MatchStep> steps)=>
+  steps.Any(s=>s.State is MatchStepState.Needed or MatchStepState.Paused)?(MatchReady.Needed,MapPreparationMatch.Summary(steps)):steps.All(s=>s.State is MatchStepState.Ready or MatchStepState.Done)?(MatchReady.Complete,""):(MatchReady.Allowed,"");
+ static (MatchReady,string) Look(string sha)
+ {
+  if(ReplayPacks.ForSha(sha) is not { } pack)return(MatchReady.Unknown,"");if(pack.BuiltIn)return(MatchReady.Complete,"");
+  // Without VALORANT nothing can be made, so the match opens with what is here.
+  if(GameInstallFinder.Find() is not { } game)return(MatchReady.Allowed,"");
+  return Of(MapPreparationMatch.Steps(MatchNeeds.Of(pack,null,false,game.Folder,BuildOf(game.Executable),true)));
+ }
+ // The version is searched for in the whole program file, so it is asked once for each file.
+ static readonly object buildGate=new();static (string Path,long Length,DateTime Written,string? Build)? lastBuild;
+ internal static string? BuildOf(string executable)
+ {
+  var info=new FileInfo(executable);
+  lock(buildGate)
+  {
+   if(lastBuild is { } known&&known.Path==info.FullName&&known.Length==info.Length&&known.Written==info.LastWriteTimeUtc)return known.Build;
+   var build=GameInstallFinder.ReadBuild(executable);lastBuild=(info.FullName,info.Length,info.LastWriteTimeUtc,build);return build;
+  }
+ }
+}

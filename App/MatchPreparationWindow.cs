@@ -123,17 +123,17 @@ sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayP
 sealed class MatchPreparationWindow : Window
 {
  readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly TextBlock runLabel;
- readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause;
+ readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause; readonly string? match;
  readonly Dictionary<string, (TextBlock Name, TextBlock Text, System.Windows.Shapes.Rectangle Bar, Border Track)> shown = [];
 
- internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, new MatchReading(() => demo.Sha256 is { } sha ? ReplayPacks.ForSha(sha) : null, demo)) { }
+ internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, new MatchReading(() => demo.Sha256 is { } sha ? ReplayPacks.ForSha(sha) : null, demo)) { match = demo.Sha256; }
  internal MatchPreparationWindow(Window? owner, string match, MatchReading reading) : this(owner, match, (game, build) => reading.Facts(game?.Folder ?? "", build, game is not null), reading.SettleAsync) { }
- internal MatchPreparationWindow(Window? owner, string match, Func<GameInstall?, string?, MatchFacts> read, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
+ internal MatchPreparationWindow(Window? owner, string title, Func<GameInstall?, string?, MatchFacts> read, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
  {
   this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
   Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   var page = new StackPanel { Margin = new Thickness(28) };
-  page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(match); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
+  page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(title); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
   page.Children.Add(rows); status.Margin = new Thickness(0, 18, 0, 18); page.Children.Add(status);
   run = MapPreparationWindow.Push("Prepare", true, out runLabel); close = MapPreparationWindow.Push("Close", false, out _); run.IsEnabled = false; page.Children.Add(new WrapPanel { Children = { run, close } });
   run.Click += async () => { if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; } else await RunAsync(); };
@@ -143,7 +143,7 @@ sealed class MatchPreparationWindow : Window
  {
   try
   {
-   var steps = await Task.Run(() => { game = GameInstallFinder.Find(); build = game is null ? null : GameInstallFinder.ReadBuild(game.Executable); return MapPreparationMatch.Steps(read(game, build)); });
+   var steps = await Task.Run(() => { game = GameInstallFinder.Find(); build = game is null ? null : MatchReadiness.BuildOf(game.Executable); return MapPreparationMatch.Steps(read(game, build)); });
    Show(steps); status.Text = MapPreparationMatch.Summary(steps); Offer(steps);
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.SecurityException) { status.Text = "This match could not be checked: " + error.Message; }
@@ -155,7 +155,7 @@ sealed class MatchPreparationWindow : Window
   {
    var service = new MapPreparationService(MapPreparationWindow.Options());
    var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)), (selection, progress, token) => service.RunAsync(selection, progress, token), steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle));
-   Show(steps); status.Text = result.Message; Offer(steps); if (result.Stopped) runLabel.Text = "Resume";
+   Show(steps); status.Text = result.Message; Offer(steps); if (!result.Stopped && match is { } sha && ReplayPacks.ForSha(sha) is not null) MatchReadiness.Live.Remember(sha); if (result.Stopped) runLabel.Text = "Resume";
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception) { status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; }
   finally { running = null; if (closeAfterPause) Close(); }

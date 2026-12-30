@@ -17,14 +17,14 @@ static class StartCheck
  {
   if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
   output=Path.GetFullPath(output);if(Directory.Exists(output)||File.Exists(output))throw new IOException("Use a new output folder.");Directory.CreateDirectory(output);
-  LaunchDefaults.Apply([]);StartupChecks.RunForChecks=true;CrashReporter.CrashDialog=ErrorDialog.ShowCrash;CrashReporter.Install(app);StartupChecks.Start(RenderSettings.OutputFolder);
+  MatchReadiness.ForChecks=MatchReadiness.Live;LaunchDefaults.Apply([]);StartupChecks.RunForChecks=true;CrashReporter.CrashDialog=ErrorDialog.ShowCrash;CrashReporter.Install(app);StartupChecks.Start(RenderSettings.OutputFolder);
   var ended=new TaskCompletionSource<int>();var start=StudioStartup.RunAsync(app,null,code=>ended.TrySetResult(code),null);
   var watch=Stopwatch.StartNew();while(!LoaderLaunch.IsOpen||LoaderLaunch.Handle==0){if(start.IsFaulted)await start;if(ended.Task.IsCompleted||watch.Elapsed.TotalSeconds>60)throw new TimeoutException("The start screen did not open.");await Task.Delay(50);}
   await StartupChecks.Issues;await LoaderLaunch.OnLoaderAsync(async w=>{while(w.NoticesLoading is null||w.RecentsLoading is null)await Task.Delay(50);await w.NoticesLoading;await w.RecentsLoading;});
   await Task.Delay(TimeSpan.FromSeconds(settle));
   var pages=new Dictionary<string,object>();
-  await Shot("home");pages["home"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.ErrorText,NewProjectEnabled=w.Demos.Any(d=>d.Supported),Notices=w.NoticeIds.Select(id=>new{Id=id,Text=w.NoticeText(id)}).ToArray(),
-   Demos=w.Demos.Select(d=>new{d.Title,d.Subtitle,d.Supported,State=d.PreparationState?.ToString(),d.UnsupportedReason}).ToArray()});
+  await Shot("home");pages["home"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.ErrorText,NewProjectEnabled=w.Demos.Any(d=>d.CanStart),Notices=w.NoticeIds.Select(id=>new{Id=id,Text=w.NoticeText(id)}).ToArray(),
+   Demos=w.Demos.Select(d=>new{d.Title,d.Subtitle,d.Supported,d.Prepared,d.ToPrepare,State=d.PreparationState?.ToString(),d.UnsupportedReason}).ToArray()});
   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.PickDemo(w.Demos.FirstOrDefault(d=>!d.Supported)??w.Demos.FirstOrDefault());return 0;});await Task.Delay(700);await Shot("demos");
   await LoaderLaunch.OnLoaderAsync(async w=>{w.Press("play-yourself");await w.PlayLoading!;});await Task.Delay(1500);
   await Shot("play-yourself");pages["play-yourself"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.PlayStatusText});

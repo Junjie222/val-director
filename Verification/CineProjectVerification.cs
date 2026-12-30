@@ -412,7 +412,8 @@ static class CineProjectVerification
    var other=new DemoInfo(Path.Combine(sandbox,"Demos","public-12-08.vrf"),"public-12-08.vrf","Public capture  ·  sample entry for this capture",[("Build","12.08")],false,
     "Only the validated owned 13.08 replay can be loaded in this build. Other replays are listed, never loaded.");
    DemoInfo Inspect(string path)=>string.Equals(Path.GetFullPath(path),Path.GetFullPath(bundled),StringComparison.OrdinalIgnoreCase)?good:new(path,Path.GetFileName(path),"Not inspected in this capture",[],false,"Only the validated owned 13.08 replay can be loaded in this build.");
-   IReadOnlyList<DemoInfo> list=[good,other];
+   var unprepared=good with{Path=Path.Combine(sandbox,"Demos","not-prepared.vrf"),Title="Sunset",Map="Sunset",Prepared=false,ToPrepare="5 parts to prepare, about 3.3 GB."};
+   IReadOnlyList<DemoInfo> list=[good,other,unprepared];
    // 0. a start screen that cannot be built faults the pending ShowAsync (no silent hang) and frees its thread; the next call recovers
    LoaderLaunch.Factory=()=>throw new InvalidOperationException("simulated start screen failure");string unbuilt;Thread? brokenThread;
    try{var failing=LoaderLaunch.ShowAsync(list,_=>throw new InvalidOperationException("unused"));brokenThread=LoaderLaunch.LastUiThread;unbuilt=await Outcome(failing);}finally{LoaderLaunch.Factory=()=>new LoaderWindow{DiscoveryFolderOverride=watched};}
@@ -451,6 +452,8 @@ static class CineProjectVerification
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.Press("demo-1");return 0;});await Task.Delay(300);await Shot("01d-demos-not-ready.png");
    AutomaticReplayImport.ProgressForChecks=_=>(.62,"Building weapons and shots");await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");w.Press("demo-1");return 0;});await Task.Delay(700);await Shot("01f-demos-reading.png");AutomaticReplayImport.ProgressForChecks=null;
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});await Task.Delay(300);await Shot("01e-demos.png");page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName+" "+w.HomeTab);log.Check(page=="home demos","clicking a demo shows its details and stays on the list",page);
+   var held=await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-2");return(Prepare:w.Has("chosen-prepare"),New:w.Has("chosen-new")||w.CanPress("new-project"),w.PageName);});await Task.Delay(300);await Shot("01g-demos-not-prepared.png");
+   log.Check(held is {Prepare:true,New:false,PageName:"home"},"a match that still has parts to prepare offers that instead of a new project",held.ToString());await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});
    var revealed=new List<string>();LoaderWindow.RevealForChecks=revealed.Add;await LoaderLaunch.OnLoaderAsync(w=>{w.Press("chosen-location");return 0;});await Task.Delay(400);LoaderWindow.RevealForChecks=null;log.Check(revealed.SequenceEqual([bundled]),"Open file location shows the demo's own file",revealed);
    // the change from one tab to the next, part of the way and settled
    LoaderWindow.MotionForChecks(true);
@@ -498,9 +501,9 @@ static class CineProjectVerification
    var otherDemo=Path.Combine(sandbox,"Demos","other-replay.vrf");Directory.CreateDirectory(Path.GetDirectoryName(otherDemo)!);File.WriteAllBytes(otherDemo,[1,2,3,4]);
    await LoaderLaunch.OnLoaderAsync(w=>w.AddDemoAsync(otherDemo));await Task.Delay(900);
    var listed=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Select(d=>(d.Path,d.Supported)).ToArray());
-   log.Check(listed.Length==3&&listed[0].Path==otherDemo&&!listed[0].Supported,"a browsed unsupported demo is listed as not supported (never loaded)",listed.Select(d=>new{d.Path,d.Supported}).ToArray());
+   log.Check(listed.Length==list.Count+1&&listed[0].Path==otherDemo&&!listed[0].Supported,"a browsed unsupported demo is listed as not supported (never loaded)",listed.Select(d=>new{d.Path,d.Supported}).ToArray());
    await Shot("05-home-browsed-unsupported.png");
-   await LoaderLaunch.OnLoaderAsync(w=>w.AddDemoAsync(bundled));log.Check(await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Count)==3,"browsing an already listed demo does not duplicate it");
+   await LoaderLaunch.OnLoaderAsync(w=>w.AddDemoAsync(bundled));log.Check(await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Count)==list.Count+1,"browsing an already listed demo does not duplicate it");
    var side=new CineProjectStore(Path.Combine(sandbox,"Elsewhere"),Path.Combine(sandbox,"Elsewhere","recent-projects.json"));// keeps these out of the loader's recent list
    var orphan=side.Create(Path.Combine(sandbox,"Elsewhere"),"Unknown demo project",new string('b',64),"");orphan.Save();
    await LoaderLaunch.OnLoaderAsync(w=>w.OpenProjectAsync(orphan.PathName));await Task.Delay(900);

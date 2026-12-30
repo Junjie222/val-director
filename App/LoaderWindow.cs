@@ -131,7 +131,7 @@ sealed partial class LoaderWindow : Window
  List<DemoInfo> bundledDemos=[];
  DemoInfo? requestedDemo;
  IReadOnlyList<DemoInfo> registryDemos=[];
- bool liveRegistry;
+ bool liveRegistry;MatchReadiness? readiness;
  long requestedRegistryRevision=long.MinValue;
  IReadOnlyList<DemoInfo> actualDemos=[];
  DemoDiscovery? discovery;
@@ -328,7 +328,7 @@ sealed partial class LoaderWindow : Window
   var ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
   if(e.Key==Key.Escape&&preparationCancel is { } cancel){cancel();e.Handled=true;return;}
   if(busy)return;
-  if(PageName=="home"&&ctrl&&e.Key==Key.N&&demos.Any(d=>d.Supported)){ShowNewProject(null);e.Handled=true;}
+  if(PageName=="home"&&ctrl&&e.Key==Key.N&&CanCreate){ShowNewProject(homeTab=="demos"?DemoTable.Chosen:null);e.Handled=true;}
   else if(PageName=="home"&&ctrl&&e.Key==Key.O){OpenProject(null);e.Handled=true;}
   else if(PageName=="home"&&ctrl&&e.Key==Key.P){ShowPlay();e.Handled=true;}
   else if(PageName=="home"&&ctrl&&e.Key==Key.F){homeSearchBox?.Focus();homeSearchBox?.SelectAll();e.Handled=true;}
@@ -344,6 +344,7 @@ sealed partial class LoaderWindow : Window
  internal void SetDemos(List<DemoInfo> list,Func<string,DemoInfo> inspector,bool navigate,DemoInfo? requested=null)
  {
   bundledDemos=list;requestedDemo=requested;liveRegistry=inspector==(Func<string,DemoInfo>)StudioLauncher.Inspect;registryDemos=liveRegistry?list:[];requestedRegistryRevision=long.MinValue;
+  if(readiness is null&&(liveRegistry&&!NativePlacement.Offscreen?MatchReadiness.Live:MatchReadiness.ForChecks) is { } looked){readiness=looked;looked.Changed+=ReadinessChanged;Closed+=(_,_)=>looked.Changed-=ReadinessChanged;}
   var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
   if(restart)
   {
@@ -360,6 +361,7 @@ sealed partial class LoaderWindow : Window
   if(discovery is { } current)RequestRegistryCards(current);
   if(navigate&&PageName!="error"){GoHome();if(LoaderLaunch.TakePlayRequest() is { } play)ShowPlay(play);}
  }
+ void ReadinessChanged(){if(!Dispatcher.HasShutdownStarted)_=Dispatcher.BeginInvoke(()=>{if(!closed&&!busy)RefreshDemoList();});}
  void RequestRegistryCards(DemoDiscovery worker)
  {
   if(!liveRegistry||closed||discovery!=worker)return;var revision=AutomaticReplayImport.Revision;
@@ -398,13 +400,13 @@ sealed partial class LoaderWindow : Window
    var duplicate=bundled.Any(card=>Same(card.Path,updated.Path)||updated.Sha256 is {Length:>0} sha&&string.Equals(card.Sha256,sha,StringComparison.OrdinalIgnoreCase));
    if(!duplicate)bundled=DemoDiscovery.CurrentRegistryCards([updated],AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha).Concat(bundled);
   }
-  demos=DemoDiscovery.Merge(actualDemos,manual,bundled);var anchor=selectionAnchor??selected;
+  demos=DemoDiscovery.Merge(actualDemos,manual,bundled);if(readiness is { } looked)demos=[..demos.Select(looked.Mark)];var anchor=selectionAnchor??selected;
   if(PageName=="new"&&anchor is not null)
    selected=anchor.Sha256 is {Length:>0} expectedSha?demos.FirstOrDefault(d=>string.Equals(d.Sha256,expectedSha,StringComparison.OrdinalIgnoreCase)):demos.FirstOrDefault(d=>Same(d.Path,anchor.Path));
   else selected=DemoDiscovery.Select(demos,anchor);
   selectionAnchor??=selected;
   if(PageName=="home")FillDemos();
-  else if(PageName=="new"){FillDemoRows();FillSummary();if(newProjectCreate is not null)newProjectCreate.IsEnabled=selected?.Supported==true;}
+  else if(PageName=="new"){FillDemoRows();FillSummary();if(newProjectCreate is not null)newProjectCreate.IsEnabled=selected?.CanStart==true;}
  }
  void GoHome(){if(busy)return;preparationCancel=null;ticker?.Stop();Navigate(BuildHome(),"home");}
  void Choose(LoaderChoice choice,string title,string? subtitle){Chosen?.Invoke(choice);ShowLoading(title,subtitle,LoaderLaunch.DefaultSteps,InitProfile.Seconds);}
@@ -641,12 +643,12 @@ sealed partial class LoaderWindow : Window
   try{info=await Task.Run(()=>inspector(path));}
   catch(Exception error)when(error is not OutOfMemoryException){info=new DemoInfo(path,Path.GetFileName(path),"Could not read this file",[],false,error.Message);}
   finally{busy=false;}
-  if(closed)return;manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.Supported)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
+  if(closed)return;manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.CanStart)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
  }
  // ---------- new project ----------
  void ShowNewProject(DemoInfo? demo)
  {
-  if(busy)return;selected=demo??selected??demos.FirstOrDefault(d=>d.Supported);if(selected is null)return;selectionAnchor=selected;
+  if(busy)return;selected=demo??(selected is {CanStart:true}?selected:null)??demos.FirstOrDefault(d=>d.CanStart);if(selected is null)return;selectionAnchor=selected;
   Navigate(BuildNewProject(),"new");Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{nameBox?.Focus();nameBox?.SelectAll();});
  }
  // A page with its form on the left and what it is about on the right; a title adds a heading bar with the way back.
@@ -687,8 +689,8 @@ sealed partial class LoaderWindow : Window
  void FillDemoRows()
  {
   if(demoPickRows is not { } rows)return;rows.Children.Clear();demoRows.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("demo-row-",StringComparison.Ordinal)).ToArray())named.Remove(key);
-  foreach(var demo in demos.Where(d=>d.Supported))rows.Children.Add(DemoRow(demo,rows));
-  if(demos.Any(d=>!d.Supported)){rows.Children.Add(At(Txt("Matches that are not ready yet are listed under Demos.",11.5,DimB),1,3));}
+  foreach(var demo in demos.Where(d=>d.CanStart))rows.Children.Add(DemoRow(demo,rows));
+  if(demos.Any(d=>!d.CanStart)){rows.Children.Add(At(Txt("Matches that are not ready yet are listed under Demos.",11.5,DimB),1,3));}
  }
  FrameworkElement DemoRow(DemoInfo demo,StackPanel rows)
  {
@@ -697,7 +699,7 @@ sealed partial class LoaderWindow : Window
   var row=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(3),Margin=new(0,0,0,4),Child=texts};
   // The chosen demo is filled, as a chosen camera or player is in the editor.
   void Set(bool on){bg.Color=Rgb(on?Picked:row.Hot?Header:Ink);border.Color=Rgb(row.IsKeyboardFocused?Accent:on?Picked:Line);((TextBlock)texts.Children[1]).Foreground=on?TextB:MutedB;}
-  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selectionAnchor=selected=demo;foreach(var (d,set) in demoRows)set(d==demo);if(newProjectCreate is not null)newProjectCreate.IsEnabled=demo.Supported;FillSummary();};
+  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selectionAnchor=selected=demo;foreach(var (d,set) in demoRows)set(d==demo);if(newProjectCreate is not null)newProjectCreate.IsEnabled=demo.CanStart;FillSummary();};
   demoRows.Add((demo,Set));Set(selected==demo);return Reg(row,"demo-row-"+(demoRows.Count-1));
  }
  void FillSummary()
@@ -732,7 +734,7 @@ sealed partial class LoaderWindow : Window
  {
   if(nameBox is null||folderBox is null||busy)return;
   var name=nameBox.Text.Trim();var folder=folderBox.Text.Trim();
-  if(RuleProblem(name,folder) is not null||selected is not {Supported:true} demo){UpdateHint();return;}
+  if(RuleProblem(name,folder) is not null||selected is not {CanStart:true} demo){UpdateHint();return;}
   var target=CineProjectStore.ProjectPath(Path.GetFullPath(folder),name);bool? exists;
   busy=true;try{exists=await ExistsAsync(()=>File.Exists(target)||Directory.Exists(target));}finally{busy=false;}
   if(PageName!="new"||nameBox.Text.Trim()!=name||folderBox.Text.Trim()!=folder)return;
@@ -838,6 +840,7 @@ sealed partial class LoaderWindow : Window
  internal string? ErrorDetails {get;private set;}
  internal IReadOnlyList<DemoInfo> Demos=>demos;
  internal bool Has(string name)=>named.ContainsKey(name);
+ internal bool CanPress(string name)=>named.TryGetValue(name,out var element)&&element.IsEnabled;
  internal void ForceProgress(double fraction,double elapsed,string lastMark,double lastMarkSinceStart)
  {
   if(progress is null||loadFill is null||loadTrack is null||loadPercent is null||loadElapsed is null||loadLast is null||loadStep is null)throw new InvalidOperationException("Not loading.");

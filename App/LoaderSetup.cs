@@ -141,7 +141,7 @@ sealed partial class LoaderWindow
   panel.Children.Add(Txt(WordsFor(feature).Name,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(state,12,ink),0,2,0,9));panel.Children.Add(Txt(SetupText(item),12,TextB,null,double.PositiveInfinity,true));
   if(SetupPlace(item) is { } place){var text=At(Txt(place,11.5,MutedB,null,double.PositiveInfinity,true),0,8);panel.Children.Add(text);}
   var ready=item.State==ReadinessState.Ready;Pressable Act(string label,string name)=>ready?Secondary(label,null,name):Primary(label,name);
-  if(item.NextAction==ReadinessAction.PrepareMap)panel.Children.Add(Wide(Act("Prepare map","setup-prepare"),14,()=>new MapPreparationWindow(this).ShowDialog()));
+  if(item.NextAction==ReadinessAction.PrepareMap)panel.Children.Add(Wide(Act("Prepare map","setup-prepare"),14,()=>Prepare(new MapPreparationWindow(this))));
   else if(item.NextAction==ReadinessAction.ChooseFfmpeg&&!ready)panel.Children.Add(Wide(Act("Locate ffmpeg","setup-ffmpeg"),14,ChooseFfmpeg));
   // Without the material pack Blender has no use here.
   else if(item.Feature=="Photographic GPU stills"&&item is not {State:ReadinessState.Missing,NextAction:ReadinessAction.Instructions})panel.Children.Add(Wide(Act("Locate Blender","setup-blender"),14,ChooseBlender));

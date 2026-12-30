@@ -51,7 +51,7 @@ sealed partial class LoaderWindow
   if(playMaps.Count==0)
   {
    var none=new StackPanel();none.Children.Add(Empty("No maps yet","Prepare a map from your game first. It takes a few minutes and stays on this PC."));
-   var prepare=Secondary("Prepare map",null,"play-prepare");prepare.HorizontalAlignment=HorizontalAlignment.Left;prepare.Margin=new(0,10,0,0);prepare.Click+=()=>{new MapPreparationWindow(this).ShowDialog();PlayLoading=LoadPlayAsync();};none.Children.Add(prepare);playMapHost.Child=none;return;
+   var prepare=Secondary("Prepare map",null,"play-prepare");prepare.HorizontalAlignment=HorizontalAlignment.Left;prepare.Margin=new(0,10,0,0);prepare.Click+=()=>{Prepare(new MapPreparationWindow(this));PlayLoading=LoadPlayAsync();};none.Children.Add(prepare);playMapHost.Child=none;return;
   }
   var grid=new CardGrid{MinItemWidth=140,Gap=6};
   for(var i=0;i<playMaps.Count;i++){var tile=MapTile(playMaps[i],i);grid.Children.Add(tile);}

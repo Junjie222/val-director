@@ -87,7 +87,7 @@ sealed class DemoDiscovery(string folder,Func<string,DemoInfo> inspect,TimeSpan 
   return result;
  }
  internal static DemoInfo? Select(IReadOnlyList<DemoInfo> demos,DemoInfo? selected)=>
-  demos.FirstOrDefault(d=>d.Supported&&selected is not null&&string.Equals(d.Path,selected.Path,StringComparison.OrdinalIgnoreCase))??
-  demos.FirstOrDefault(d=>d.Supported&&selected?.Sha256 is {Length:>0} sha&&string.Equals(d.Sha256,sha,StringComparison.OrdinalIgnoreCase))??demos.FirstOrDefault(d=>d.Supported);
+  demos.FirstOrDefault(d=>d.CanStart&&selected is not null&&string.Equals(d.Path,selected.Path,StringComparison.OrdinalIgnoreCase))??
+  demos.FirstOrDefault(d=>d.CanStart&&selected?.Sha256 is {Length:>0} sha&&string.Equals(d.Sha256,sha,StringComparison.OrdinalIgnoreCase))??demos.FirstOrDefault(d=>d.CanStart);
  public void Dispose()=>stop.Cancel();
 }
