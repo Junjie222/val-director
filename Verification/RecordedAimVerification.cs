@@ -67,6 +67,8 @@ public static class RecordedAimVerification
   Write(true);var hits=new NativeHitPresentation(folder);
   require(hits.Select("headshot",false,true).ParticlePath==Head&&hits.Select("normal",false,false).ParticlePath==Body&&hits.MaximumLookbackMs==500,"Hit marks come from whatever the set holds");
   require(hits.Select("legshot",false,true).ParticlePath==Body&&hits.Select("headshot",true,true).ParticlePath==Head&&hits.Select("normal",true,false).ParticlePath==Body,"A part or a kill without an effect of its own uses the plain hit");
+  double Pull(double distance,double offset)=>GpuWorldRenderer.CameraPull(new(0,0,0),new(distance,0,0),offset).X;
+  require(Pull(2000,100)==100&&Pull(300,100)==100&&Pull(300,-20)==-20&&Math.Abs(Pull(110,100)-110*GpuWorldRenderer.NearPull)<1e-9&&Pull(0,100)==0,"A hit's glow stays at the body when the camera is close, and never lands on the lens");
   File.AppendAllText(Path.Combine(folder,"confirmed-character-selector.json")," ");var changed=Refused();Write(false);require(changed&&Refused(),"A changed set, or one without the plain hit, is refused");
  }
 }

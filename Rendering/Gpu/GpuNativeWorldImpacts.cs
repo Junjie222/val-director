@@ -29,7 +29,7 @@ sealed partial class GpuWorldRenderer
    foreach(var particle in sampled.Particles)
    {
     var sprite=particle.Sprite;var anchor=sampled.OriginCm;var center=anchor+basis.Map(sprite.OffsetCm);
-    if(particle.CameraOffsetCm!=0&&eye-center is var toCamera&&toCamera.LengthSquared>1e-8){toCamera.Normalize();anchor+=toCamera*particle.CameraOffsetCm;}
+    anchor+=CameraPull(center,eye,particle.CameraOffsetCm);
     var placement="native source world impact: literal Wood/NoPen; reconstructed static render-triangle contact; "+string.Join("; ",sampled.Diagnostics);
     if(NativeSpriteQuad(sprite,shot.EffectId,"world-impact",anchor,basis,eye,placement,null,cameraBasis) is { } part)parts.Add(part with{RecordedEndpoint=false,NativeAnchor=sampled.OriginCm});
    }
