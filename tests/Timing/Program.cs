@@ -1959,7 +1959,7 @@ static class Program
             Poll(watcher);
             var initial = Read(watcher);
             check("Installed replay polling initially reports missing map assets without preparation tools",
-                noService && Known(initial) && !initial.Supported && initial.Reason?.Contains("needs its real map assets", StringComparison.Ordinal) == true, initial.ToString());
+                noService && Known(initial) && !initial.Supported && initial.Reason?.Contains("is not on this PC yet", StringComparison.Ordinal) == true && !initial.Reason.Contains('('), initial.ToString());
             var alias = inspect.DynamicInvoke(aliasPath)!;
             check("The external alias initially identifies the same blocked replay", SameAlias(alias, false), ReadCard(alias).ToString());
             using var aliasLock = File.Open(aliasPath, FileMode.Open, FileAccess.Read, FileShare.None);

@@ -16,7 +16,7 @@ sealed class MapPreparationWindow : Window
  readonly TextBlock status = Note("Looking for VALORANT…"), found = Note("");
  readonly TextBlock detail = Note("");
  readonly Pressable prepare = Push("Prepare map", true, out _), cancel, copy = Push("Copy details", false, out _);
- readonly Tracked cancelLabel;
+ readonly TextBlock cancelLabel;
  readonly StackPanel inputs = new();
  readonly bool toolsInstalled = File.Exists(Path.Combine(AppContext.BaseDirectory, "map-tools", "preparation-tools.json"));
  CancellationTokenSource? cancellation;
@@ -26,11 +26,11 @@ sealed class MapPreparationWindow : Window
  internal MapPreparationWindow(Window owner)
  {
   Owner = owner; Title = "Prepare map"; Width = 720; Height = Math.Min(760, SystemParameters.WorkArea.Height); MinWidth = 600; MinHeight = 560;
-  WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13;
+  WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12;
   InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   cancel = Push("Close", false, out cancelLabel);
   var page = new StackPanel { Margin = new Thickness(28) };
-  page.Children.Add(new TextBlock { Text = "Prepare map", FontFamily = Display, FontSize = 28, Foreground = TextB, Margin = new Thickness(0, 0, 0, 12) });
+  page.Children.Add(new TextBlock { Text = "Prepare map", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 8) });
   page.Children.Add(Note("Builds a map, or the agents and guns, from your installed game. Close VALORANT first. This can take hours and needs 15 GB of free disk space."));
   page.Children.Add(inputs);
   Row("VALORANT folder", install, () => { var dialog = new OpenFolderDialog { Title = "Choose the folder VALORANT is installed in", Multiselect = false }; if (dialog.ShowDialog(this) == true) ChooseGame(dialog.FolderName); }, "The folder that contains ShooterGame, normally Riot Games\\VALORANT\\live.");
@@ -38,12 +38,12 @@ sealed class MapPreparationWindow : Window
   Row("Mappings file (optional)", mappings, () => { var dialog = new OpenFileDialog { Title = "Choose a mappings file for this game version", Filter = "Unreal mappings (*.usmap)|*.usmap", CheckFileExists = true, Multiselect = false }; if (dialog.ShowDialog(this) == true) mappings.Text = dialog.FileName; }, "Leave empty. Director reads the data layout from your installed game.");
   var mapTitle = Note("Map"); mapTitle.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(mapTitle);
   var presets = new WrapPanel();
-  foreach (var (name, path) in MapPreparationPlan.Maps) { var preset = Push(name, false, out _); preset.Height = 32; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.Click += () => { package.Text = path; displayName.Text = name; }; presets.Children.Add(preset); }
+  foreach (var (name, path) in MapPreparationPlan.Maps) { var preset = Push(name, false, out _); preset.Height = 28; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.Click += () => { package.Text = path; displayName.Text = name; }; presets.Children.Add(preset); }
   // The skins belong to a match, so they are prepared from its card.
   var tools = toolsInstalled ? MapPreparationAssetFiles.Tools(AppContext.BaseDirectory) : [];
   foreach (var assets in MapPreparationAssets.All.Where(a => !a.ByList))
   {
-   var preset = Push(assets.Name, false, out _); preset.Height = 32; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.IsEnabled = tools.Contains(assets.Role); ToolTipService.SetShowOnDisabled(preset, true);
+   var preset = Push(assets.Name, false, out _); preset.Height = 28; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.IsEnabled = tools.Contains(assets.Role); ToolTipService.SetShowOnDisabled(preset, true);
    preset.ToolTip = !preset.IsEnabled ? assets.Missing : assets == MapPreparationAssets.Characters ? "The default body, arms and guns of every agent. One run covers them all." : "One run covers every agent and gun."; preset.Click += () => { package.Text = assets.Package; displayName.Text = assets.Name; }; presets.Children.Add(preset);
   }
   inputs.Children.Add(presets);
@@ -110,7 +110,7 @@ sealed class MapPreparationWindow : Window
  void Row(string label, TextBox field, Action? browse, string? tip = null)
  {
   field.ToolTip = tip; var title = Note(label); title.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(title);
-  var row = new DockPanel(); if (browse is not null) { var button = Push("Browse", false, out _); button.Height = 34; button.MinWidth = 0; button.Margin = new Thickness(8, 0, 0, 0); button.Click += browse; DockPanel.SetDock(button, Dock.Right); row.Children.Add(button); }
+  var row = new DockPanel(); if (browse is not null) { var button = Push("Browse", false, out _); button.Height = 30; button.MinWidth = 0; button.Margin = new Thickness(8, 0, 0, 0); button.Click += browse; DockPanel.SetDock(button, Dock.Right); row.Children.Add(button); }
   row.Children.Add(field); inputs.Children.Add(row);
  }
  async Task StartAsync()
@@ -140,7 +140,8 @@ sealed class MapPreparationWindow : Window
  internal static MapPreparationOptions Options(bool graphicsCheck = true, bool keepWorkFiles = false) => new()
  {
   AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck, KeepWorkFiles = keepWorkFiles,
-  ValidateInventoryAsync = ValidateInventoryAsync, ValidateAssetsAsync = ValidateAssetsAsync, AcceptsSkin = folder => PreparedCosmetics.Open(folder) is not null, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
+  ValidateInventoryAsync = ValidateInventoryAsync, ValidateAssetsAsync = ValidateAssetsAsync, AcceptsSkin = folder => PreparedCosmetics.Open(folder) is not null, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); },
+  MapPicturesWanted = () => MapPictures.Wanted, SaveMapPictures = MapPictures.SaveGamePictures
  };
  void ClosingWindow(object? sender, CancelEventArgs args)
  {
@@ -190,18 +191,18 @@ sealed class MapPreparationWindow : Window
   }
   return false;
  }
- static TextBox Field() => new() { Foreground = TextB, Background = PanelB, BorderBrush = LineHiB, CaretBrush = TextB, SelectionBrush = AccentB, Padding = new Thickness(7), MinHeight = 34, Style = new Style(typeof(TextBox)) };
+ static TextBox Field() => new() { Foreground = TextB, Background = Solid(Well), BorderBrush = LineHiB, CaretBrush = TextB, SelectionBrush = AccentB, Padding = new Thickness(6, 5, 6, 5), MinHeight = 30, Style = new Style(typeof(TextBox)) };
  internal static TextBlock Note(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, Foreground = MutedB, Style = new Style(typeof(TextBlock)) };
  // The start screen's two button kinds (filled primary, outlined secondary) without its page registry.
- internal static Pressable Push(string label, bool primary, out Tracked text)
+ internal static Pressable Push(string label, bool primary, out TextBlock text)
  {
-  var fill = primary ? Live(LoaderTheme.Text) : Live(Ink, 0); var border = Live(primary ? LoaderTheme.Text : LineHi);
-  text = new Tracked(label, 12, 0.16, FontWeights.Bold, FontStretches.SemiCondensed, primary ? InkB : TextB) { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-  var p = new Pressable { Height = 40, MinWidth = 120, Padding = new Thickness(18, 0, 18, 0), Margin = new Thickness(0, 0, 10, 0), Background = fill, BorderBrush = border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2), Child = text };
+  var fill = Live(primary ? Accent : Raised); var border = Live(primary ? 0x0B5BB8 : LineHi);
+  text = new TextBlock { Text = label, FontFamily = Body, FontSize = 12, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal, Foreground = primary ? Solid(White) : TextB, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Style = new Style(typeof(TextBlock)) };
+  var p = new Pressable { Height = 30, MinWidth = 88, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 8, 0), Background = fill, BorderBrush = border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Child = text };
   p.Restyle = s =>
   {
-   Motion.Tint(fill, primary ? s.Down ? Rgb(0xCFCAC2) : s.Hot ? Rgb(White) : Rgb(LoaderTheme.Text) : s.Down ? Rgb(0x0E1115) : s.Hot ? Rgb(Raised) : Rgb(Ink, 0));
-   Motion.Tint(border, s.IsKeyboardFocused ? Rgb(Accent) : primary ? Rgb(LoaderTheme.Text) : s.Hot ? Rgb(0x3A424C) : Rgb(LineHi));
+   fill.Color = primary ? Rgb(s.Down ? 0x0B5BB8 : s.Hot ? 0x2A86F0 : Accent) : Rgb(s.Down ? Header : s.Hot ? RaisedHi : Raised);
+   border.Color = s.IsKeyboardFocused ? Rgb(primary ? White : Accent) : Rgb(primary ? 0x0B5BB8 : LineHi);
   };
   return p;
  }

@@ -320,14 +320,7 @@ static class CineProjectVerification
  static nint Hwnd(Window window)=>new System.Windows.Interop.WindowInteropHelper(window).Handle;
  static Window Dummy(string title)=>new(){Title=title,Width=480,Height=300,WindowStyle=WindowStyle.None,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,
   Left=NativePlacement.Left+40,Top=NativePlacement.Top+40,Background=Brushes.DimGray};
- static void Strip(IReadOnlyList<string> frames,string output)
- {
-  const double scale=0.3;var images=frames.Select(p=>{var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.UriSource=new Uri(p);b.EndInit();b.Freeze();return b;}).ToList();
-  double w=images[0].PixelWidth*scale,h=images[0].PixelHeight*scale;const double gap=8;
-  var visual=new DrawingVisual();using(var dc=visual.RenderOpen()){dc.DrawRectangle(Brushes.Black,null,new Rect(0,0,w*images.Count+gap*(images.Count-1),h));for(var i=0;i<images.Count;i++)dc.DrawImage(images[i],new Rect(i*(w+gap),0,w,h));}
-  var bitmap=new RenderTargetBitmap((int)Math.Ceiling(w*images.Count+gap*(images.Count-1)),(int)Math.Ceiling(h),96,96,PixelFormats.Pbgra32);bitmap.Render(visual);
-  var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var file=new FileStream(output,FileMode.CreateNew);encoder.Save(file);
- }
+
  // --verify-loader-live <new-dir> (heavy: run through run-app.ps1): the loader's Loading page while the real bundled replay scene
  // is imported and the GPU renderer initialises on the main thread. Samples the loader every 250 ms from the thread pool and a
  // main-thread heartbeat every 50 ms, so the JSON shows the loader rendering through the longest main-thread block.
@@ -407,20 +400,22 @@ static class CineProjectVerification
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Capture output must be new.");
   if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1 so the loader opens off-screen.");
   Directory.CreateDirectory(root);var sandbox=Path.Combine(root,"sandbox");var log=new Log();var files=new List<string>();var timings=new Dictionary<string,double>();var clock=Stopwatch.StartNew();
+  var watched=Path.Combine(sandbox,"Watched");Directory.CreateDirectory(watched);
   var realRecent=Stamp(CineProjectStore.DefaultRecentFile);var realProjects=Stamp(CineProjectStore.DefaultProjectsFolder);var previousStore=LoaderLaunch.Store;
   async Task Shot(string name){var file=Path.Combine(root,name);await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(file);return 0;});files.Add(file);}
   try
   {
    var bundled=ReplayViewerLauncher.BundledReplay;log.Check(File.Exists(bundled),"bundled replay present",bundled);
    var good=new DemoInfo(bundled,"Owned replay  ·  Pitt","owned.vrf  ·  your recording  ·  validated SHA-256 "+ReplayClip.ExpectedReplaySha256[..8],
-    [("Map","Pitt"),("Mode","Swiftplay"),("Length","16:56"),("Rounds","9"),("Players","10"),("Build","13.08")],true,null){DurationMs=1_016_006};
+    [("Map","Pitt"),("Mode","Swiftplay"),("Length","16:56"),("Rounds","9"),("Players","10"),("Build","13.08")],true,null){DurationMs=1_016_006,Map="Pearl"};
+   MapPictures.Folder=Path.Combine(sandbox,"map-pictures");if(frames.Count>0){Directory.CreateDirectory(MapPictures.Folder);File.Copy(frames[0],MapPictures.PathOf("Pearl")!);}
    var other=new DemoInfo(Path.Combine(sandbox,"Demos","public-12-08.vrf"),"public-12-08.vrf","Public capture  ·  sample entry for this capture",[("Build","12.08")],false,
     "Only the validated owned 13.08 replay can be loaded in this build. Other replays are listed, never loaded.");
    DemoInfo Inspect(string path)=>string.Equals(Path.GetFullPath(path),Path.GetFullPath(bundled),StringComparison.OrdinalIgnoreCase)?good:new(path,Path.GetFileName(path),"Not inspected in this capture",[],false,"Only the validated owned 13.08 replay can be loaded in this build.");
    IReadOnlyList<DemoInfo> list=[good,other];
    // 0. a start screen that cannot be built faults the pending ShowAsync (no silent hang) and frees its thread; the next call recovers
    LoaderLaunch.Factory=()=>throw new InvalidOperationException("simulated start screen failure");string unbuilt;Thread? brokenThread;
-   try{var failing=LoaderLaunch.ShowAsync(list,_=>throw new InvalidOperationException("unused"));brokenThread=LoaderLaunch.LastUiThread;unbuilt=await Outcome(failing);}finally{LoaderLaunch.Factory=null;}
+   try{var failing=LoaderLaunch.ShowAsync(list,_=>throw new InvalidOperationException("unused"));brokenThread=LoaderLaunch.LastUiThread;unbuilt=await Outcome(failing);}finally{LoaderLaunch.Factory=()=>new LoaderWindow{DiscoveryFolderOverride=watched};}
    for(var i=0;i<40&&LoaderLaunch.IsOpen;i++)await Task.Delay(50);
    log.Check(unbuilt.StartsWith("faulted: The start screen could not open: simulated",StringComparison.Ordinal)&&!LoaderLaunch.IsOpen&&LoaderLaunch.Handle==0&&brokenThread is not null&&brokenThread.Join(3000),
     "a window that fails to build faults ShowAsync with the reason; the loader thread ends",new{Outcome=unbuilt,Thread=brokenThread?.Name,ThreadEnded=brokenThread is {IsAlive:false}});
@@ -446,25 +441,30 @@ static class CineProjectVerification
    await Task.Delay(1900);await Shot("01-home.png");
    {var file=Path.Combine(root,"01a-prepare-map.png");await LoaderLaunch.OnLoaderAsync(w=>{w.CaptureMapPreparation(file);return 0;});files.Add(file);}
    {var file=Path.Combine(root,"01c-prepare-match.png");await LoaderLaunch.OnLoaderAsync(w=>{w.CaptureMatchPreparation(file);return 0;});files.Add(file);}
-   await LoaderLaunch.OnLoaderAsync(w=>{w.Hover("recent-0",true);w.Hover("demo-0",true);return 0;});await Task.Delay(800);await Shot("01b-home-hover.png");
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Hover("recent-0",true);w.Hover("demo-0",true);return 0;});await Task.Delay(300);await Shot("01b-home-hover.png");
    await LoaderLaunch.OnLoaderAsync(w=>{w.Hover("recent-0",false);w.Hover("demo-0",false);return 0;});await Task.Delay(500);
-   // 3. page transition filmstrip, then New project
-   // Each frame waits for a render tick on the loader thread (animations advanced) and records when it was really taken.
-   var strip=Path.Combine(root,"transition");Directory.CreateDirectory(strip);var stripFiles=new List<string>();var stripTimes=new List<double>();var tc=Stopwatch.StartNew();
-   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("new-project");return 0;});
-   foreach(var at in new[]{0,70,140,220,320,480,700})
-   {
-    var wait=at-(int)tc.ElapsedMilliseconds;if(wait>0)await Task.Delay(wait);var file=Path.Combine(strip,$"t{at:000}ms.png");
-    var taken=await LoaderLaunch.OnLoaderAsync(async w=>{await w.AfterRenderTickAsync();var ms=tc.Elapsed.TotalMilliseconds;w.Capture(file);return ms;});stripFiles.Add(file);stripTimes.Add(Math.Round(taken,1));
-   }
-   Strip(stripFiles,Path.Combine(root,"02a-transition-strip.png"));files.Add(Path.Combine(root,"02a-transition-strip.png"));
-   var stripHashes=stripFiles.Select(ProjectSession.Hash).ToArray();var moving=stripHashes.Zip(stripHashes.Skip(1)).Take(5).Count(p=>p.First!=p.Second);
-   log.Check(moving>=4&&stripTimes.Zip(stripTimes.Skip(1)).All(p=>p.Second>p.First),"the page transition really animates: consecutive frames up to ~480 ms differ, captured after render ticks",
-    new{ChangedPairsOfFirst5=moving,Frames=stripFiles.Select((f,i)=>new{File=Path.GetFileName(f),TakenMs=stripTimes[i],Sha=stripHashes[i][..12]}).ToArray()});
+   // 3. New project: the page is there at once, nothing slides
+   page=await LoaderLaunch.OnLoaderAsync(async w=>{w.Press("new-project");await w.AfterRenderTickAsync();return w.PageName;});
    page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="new","New project page",page);
    await Task.Delay(900);await Shot("02-new-project.png");
    await LoaderLaunch.OnLoaderAsync(w=>{w.PressKey(System.Windows.Input.Key.Escape);return 0;});await Task.Delay(500);page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="home","Esc on New project goes back Home",page);
-   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});await Task.Delay(900);page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="new","clicking a ready demo card opens New project",page);
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.Press("demo-1");return 0;});await Task.Delay(300);await Shot("01d-demos-not-ready.png");
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});await Task.Delay(300);await Shot("01e-demos.png");page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName+" "+w.HomeTab);log.Check(page=="home demos","clicking a demo shows its details and stays on the list",page);
+   var revealed=new List<string>();LoaderWindow.RevealForChecks=revealed.Add;await LoaderLaunch.OnLoaderAsync(w=>{w.Press("chosen-location");return 0;});await Task.Delay(400);LoaderWindow.RevealForChecks=null;log.Check(revealed.SequenceEqual([bundled]),"Open file location shows the demo's own file",revealed);
+   // the change from one tab to the next, part of the way and settled
+   LoaderWindow.MotionForChecks(true);
+   foreach(var (tab,name) in new[]{("tab-projects","projects"),("tab-demos","demos")}){await LoaderLaunch.OnLoaderAsync(w=>{w.Press(tab);return 0;});await Task.Delay(60);await Shot($"08-moving-to-{name}.png");await Task.Delay(500);await Shot($"08-at-{name}.png");}
+   LoaderWindow.MotionForChecks(false);
+   // Setup with every kind of answer
+   ReadinessItem Line(string feature,ReadinessState state,ReadinessAction action,string text="",string found="")=>new(feature,state,text,action,found);
+   ReadinessSnapshot Setup(ReadinessState maps,ReadinessState folder)=>new([Line("Native stills",ReadinessState.Ready,ReadinessAction.Instructions),Line("Preparation workspace",folder,ReadinessAction.Instructions,found:"D:\\Valorant Director\\workspace"),Line("Replay preparation",ReadinessState.Ready,ReadinessAction.Recheck),
+    Line("Map preparation",maps,ReadinessAction.PrepareMap,found:maps==ReadinessState.Ready?"13.11\nC:\\Riot Games\\VALORANT\\live":""),Line("H.265 and ProRes movies",ReadinessState.Missing,ReadinessAction.ChooseFfmpeg),Line("Photographic GPU stills",ReadinessState.Missing,ReadinessAction.ChooseBlender)],true);
+   await LoaderLaunch.OnLoaderAsync(w=>{w.ShowSetupForChecks(Setup(ReadinessState.Ready,ReadinessState.Ready));return 0;});await Task.Delay(900);await Shot("09-setup.png");
+   var setup=await LoaderLaunch.OnLoaderAsync(w=>{var maps=w.Has("setup-prepare");w.Press("setup-row-4");var ffmpeg=w.Has("setup-ffmpeg")&&!w.Has("setup-prepare");w.PressKey(System.Windows.Input.Key.Down);return(maps,ffmpeg,Blender:w.Has("setup-blender")&&!w.Has("setup-ffmpeg"),w.SetupHeadline);});
+   log.Check(setup.maps&&setup.ffmpeg&&setup.Blender&&setup.SetupHeadline=="Ready to use","Setup shows the chosen line's own action, follows the arrow keys, and extras do not count against it",setup.ToString());await Shot("09b-setup-extra.png");
+   await LoaderLaunch.OnLoaderAsync(w=>{w.ShowSetupForChecks(Setup(ReadinessState.Missing,ReadinessState.Error));return 0;});await Task.Delay(500);await Shot("09c-setup-problems.png");var trouble=await LoaderLaunch.OnLoaderAsync(w=>w.SetupHeadline);log.Check(trouble=="2 things need a look","Setup says how many needed things are missing",trouble);
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.Press("demo-0");return 0;});await Task.Delay(300);
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("chosen-new");return 0;});await Task.Delay(500);page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="new","New project on a ready demo opens the form",page);
    var suggested=await LoaderLaunch.OnLoaderAsync(w=>w.HintText??"");log.Check(suggested.Contains("Untitled film.mvmcine"),"suggested name and target path shown",suggested);
    await LoaderLaunch.OnLoaderAsync(w=>{w.SetField("name","B site retake");return 0;});var typedNow=await LoaderLaunch.OnLoaderAsync(w=>w.HintText??"");await Task.Delay(700);var typedLater=await LoaderLaunch.OnLoaderAsync(w=>w.HintText??"");
    log.Check(typedNow.StartsWith("Saves as ",StringComparison.Ordinal)&&typedLater.Contains("already exists"),"typing an existing name: rules apply at once, the off-thread existence check (debounced) then flags it without pressing Create",new{AtKeystroke=typedNow,After700ms=typedLater});
@@ -523,8 +523,8 @@ static class CineProjectVerification
    var past=await LoaderLaunch.OnLoaderAsync(w=>(w.PageName,w.ErrorText??""));
    log.Check(past.PageName=="error"&&past.Item2.Contains("\"Late camera\"")&&past.Item2.Contains("1016006"),"a project with keys past the demo's recorded length is refused at preview (the same bound Open uses)",past.Item2);
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("back");return 0;});await Task.Delay(800);await LoaderLaunch.OnLoaderAsync(w=>w.RecentsLoading??Task.CompletedTask);
-   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("recent-0");return 0;});var opened=await Within(thirdChoice,8000,"Recent project choice");
-   log.Check(opened.ProjectPath==paths[^1]&&opened.DemoPath==bundled&&opened.NewProjectName is null,"a recent card opens that project (demo matched by SHA-256)",opened);
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-projects");w.Press("recent-1");w.Press("recent-0");w.Press("chosen-open");return 0;});var opened=await Within(thirdChoice,8000,"Recent project choice");
+   log.Check(opened.ProjectPath==paths[^1]&&opened.DemoPath==bundled&&opened.NewProjectName is null,"Open on the chosen project opens it (demo matched by SHA-256)",opened);
    // a failed save's recovery copy stays out of Recent; once the user opens it, Home labels it as a recovered copy
    var heldSession=store.Open(paths[0]);heldSession.Project.Notes="kept through a disk error";
    using(new FileStream(paths[0],FileMode.Open,FileAccess.Read,FileShare.None)){try{heldSession.Save();}catch(IOException){}}

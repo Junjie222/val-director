@@ -48,7 +48,7 @@ sealed class PropertiesHost : DockPanel
  internal sealed record SearchHit(string PageId,string PageTitle,string Section,string Label,FrameworkElement Target,Expander[] Sections)
  {public string Path=>Section.Length>0?PageTitle+" › "+Section:PageTitle;public override string ToString()=>Label+"  —  "+Path;}
  readonly TextBox search=new(){Name="PropertiesSearch",BorderThickness=new(0),Background=Brushes.Transparent,FontSize=11.5,Padding=new(0),VerticalContentAlignment=VerticalAlignment.Center,MinHeight=0};
- readonly TextBlock placeholder=new(){Text="Find a setting",FontSize=11.5,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
+ readonly TextBlock placeholder=new(){Text="Find a setting",FontSize=11.5,Margin=new(2,0,0,0),IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
  readonly ListBox results=new(){Name="PropertiesSearchResults",MaxHeight=320,BorderThickness=new(0),Background=Brushes.Transparent,Focusable=false};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
  internal IReadOnlyList<SearchHit> LastResults {get;private set;}=[];internal SearchHit? LastJump {get;private set;}
  FrameworkElement BuildSearch()
@@ -160,7 +160,7 @@ sealed class SidePart
   folded=SideFolds.Is(id);Show();
  }
  public bool Folded{get=>folded;set{if(folded==value)return;folded=value;SideFolds.Set(id,value);Show();Changed?.Invoke();}}
- internal string Readout=>readout.Text;internal string Title{get=>heading.Text;set{if(heading.Text!=value)heading.Text=value;}}
+ internal string Id=>id;internal string Readout=>readout.Text;internal string Title{get=>heading.Text;set{if(heading.Text!=value)heading.Text=value;}}
  void Show(){chevron.Text=folded?"\uE76C":"\uE70D";Body.Visibility=folded?Visibility.Collapsed:Visibility.Visible;Update();}
  // Cheap; runs with the readouts.
  internal void Update(){var text=folded&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;}

@@ -333,6 +333,8 @@ public partial class App : Application
   {try{await FitCampathVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"fit-campath-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-save-while-rendering")
   {try{await SaveWhileRenderingVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"save-while-rendering-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-left-off")
+  {try{await LeftOffVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"left-off-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-memory-watchdog")
   {try{await MemoryWatchdogVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"memory-watchdog-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-crash-safety")

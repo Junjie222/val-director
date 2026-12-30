@@ -65,10 +65,12 @@ static class DemoDiscoveryVerification
   try
   {
    window.SetDemos(cards,StudioLauncher.Inspect,true);window.Show();window.Press("new-project");window.SetField("name","Preserve selected bundled Pearl");var original=window.SelectedDemo!;
-   for(var i=0;i<120&&(window.Demos.Any(d=>d.InspectionPending)||window.Demos.Any(d=>!actual.Any(a=>a.Path==d.Path)));i++)await Task.Delay(25);
-   check(window.Demos.Count==actual.Count&&window.Demos.All(d=>actual.Any(a=>a.Path==d.Path)),"Actual startup shows all local VRFs and removes duplicate bundled cards",window.Demos.Select(d=>new{d.Path,d.Supported}).ToArray());
+   // An installed match whose replay is not in the game's folder stays in the list; every other installed copy gives way to the file there.
+   var expected=DemoDiscovery.Merge(actual,[],cards);
+   for(var i=0;i<120&&(window.Demos.Any(d=>d.InspectionPending)||window.Demos.Any(d=>!expected.Any(a=>a.Path==d.Path)));i++)await Task.Delay(25);
+   check(window.Demos.Count==expected.Count&&window.Demos.All(d=>expected.Any(a=>a.Path==d.Path))&&actual.All(a=>window.Demos.Any(d=>d.Path==a.Path)),"Actual startup shows all local VRFs and removes duplicate bundled cards",window.Demos.Select(d=>new{d.Path,d.Supported}).ToArray());
    check(window.SelectedDemo?.Sha256==original.Sha256&&window.SelectedDemo?.Path!=original.Path&&window.PageName=="new"&&window.FieldText("name")=="Preserve selected bundled Pearl","Bundled-to-actual replacement preserves the selected replay and active form",window.SelectedDemo?.Path);
-   window.Press("back");await Task.Delay(1200);window.Capture(Path.Combine(output,"actual-demos-home.png"));check(window.DemoStatusText.Contains("not supported",StringComparison.OrdinalIgnoreCase),"Actual new unprepared replay remains visible on Home",window.DemoStatusText);
+   window.Press("back");await Task.Delay(1200);window.Capture(Path.Combine(output,"actual-demos-home.png"));check(window.DemoStatusText==DemoInfo.Count(expected)&&expected.All(d=>window.Demos.Any(x=>x.Path==d.Path)),"Home counts every replay, the ones that are not ready too",window.DemoStatusText);
   }
   finally{window.Close();LoaderLaunch.Store=oldStore;}
  }

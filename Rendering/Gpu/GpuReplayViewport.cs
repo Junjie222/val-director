@@ -452,6 +452,8 @@ sealed partial class GpuReplayViewport : Grid
  internal Task<byte[]> CaptureFirstPersonLayerForChecksAsync(ReplayFrame frame,int width,int height,float background,CancellationToken cancellation)=>CaptureRasterFrameAsync(frame,width,height,cancellation,true,null,background);
  internal Task<byte[]> CapturePhotographicFrameAsync(ReplayFrame frame,PhotographicPlate plate,CancellationToken cancellation,CompositionSettings composition,bool? includeFirstPersonOverlay=null,PhotographicDrawState? capturedState=null)
   =>CaptureRasterFrameAsync(frame,plate.Width,plate.Height,cancellation,includeFirstPersonOverlay,composition,photographicPlate:plate,capturedState:capturedState);
+ // The start screen's picture of a map: the plain look, whatever the open project uses.
+ internal Task<byte[]> CaptureMapPictureAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation)=>CaptureRasterFrameAsync(frame,width,height,cancellation,false,new CompositionSettings());
  async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition,float? layerBackground=null,PhotographicPlate? photographicPlate=null,PhotographicDrawState? capturedState=null)
  {
   if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster preview requires a live GPU viewport.");

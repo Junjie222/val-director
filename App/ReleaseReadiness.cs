@@ -8,7 +8,8 @@ namespace ValorantMvm;
 
 enum ReadinessState { Ready, Missing, Unsupported, Error }
 enum ReadinessAction { Recheck, ChooseBlender, Instructions, PrepareMap, ChooseFfmpeg }
-sealed record ReadinessItem(string Feature,ReadinessState State,string Explanation,ReadinessAction NextAction,string Diagnostics="");
+sealed record ReadinessItem(string Feature,ReadinessState State,string Explanation,ReadinessAction NextAction,string Diagnostics="")
+{ internal bool TimedOut=>State==ReadinessState.Error&&Diagnostics.StartsWith(ReleaseReadiness.Exceeded,StringComparison.Ordinal); }
 sealed record ReadinessSnapshot(IReadOnlyList<ReadinessItem> Items,bool NativeStillsAvailable);
 sealed record BlenderFinding(string Version,int Bits,string Backend,IReadOnlyList<string> Devices,bool HardwareAccelerated,string? Error=null);
 sealed record PhotographicPreflight(ReadinessItem Status,string? Blender=null,BlenderFinding? Finding=null)
@@ -32,24 +33,21 @@ sealed class ReadinessOptions
 sealed class ReleaseReadiness(ReadinessOptions options)
 {
  internal static ReleaseReadiness Default()=>new(new());
- internal Task<ReadinessSnapshot> SnapshotAsync(CancellationToken cancellation=default)=>Task.Run(()=>SnapshotCoreAsync(cancellation),cancellation);
- async Task<ReadinessSnapshot> SnapshotCoreAsync(CancellationToken cancellation)
+ internal const string Exceeded="Probe exceeded ";
+ string? MemoryFile=>options.LocalApplicationData is null&&NativePlacement.Offscreen?null:Path.Combine(options.LocalApplicationData??LinkPaths.Local,"VALORANT Movie Maker","setup-checks.json");
+ // fresh = look at everything again; seen gets each finding as soon as it is known, the slow ones last.
+ internal Task<ReadinessSnapshot> SnapshotAsync(CancellationToken cancellation=default,bool fresh=false,Action<ReadinessItem>? seen=null)=>Task.Run(()=>SnapshotCoreAsync(cancellation,fresh,seen),cancellation);
+ sealed class Found(Action<ReadinessItem>? seen) : List<ReadinessItem>
+ { internal new void Add(ReadinessItem item){base.Add(item);seen?.Invoke(item);} internal void Put(int at,ReadinessItem item){Insert(at,item);seen?.Invoke(item);} }
+ async Task<ReadinessSnapshot> SnapshotCoreAsync(CancellationToken cancellation,bool fresh,Action<ReadinessItem>? seen)
  {
-  var items=new List<ReadinessItem>();
+  var items=new Found(seen);var memory=new SetupMemory(MemoryFile);
   var issues=await options.StartupIssues().WaitAsync(options.Timeout,cancellation);
   var blocked=issues.FirstOrDefault(i=>i.Blocking);
   items.Add(new("Native stills",blocked is null?ReadinessState.Ready:ReadinessState.Unsupported,blocked is null?"Open existing prepared projects and use native stills. Studio graphics checks still apply.":blocked.Text,ReadinessAction.Instructions));
   foreach(var issue in issues.Where(i=>!i.Blocking))items.Add(new(issue.Title,ReadinessState.Missing,issue.Text,ReadinessAction.Instructions));
   items.Add(CheckFolder("Preparation workspace",()=>PreparationStorage.ResolveRoot(options.AppRoot,options.Environment("MVM_WORKSPACE_ROOT")??"",options.LocalApplicationData)));
-  items.Add(await CheckAsync("Replay preparation",async token=>
-  {
-   var manifest=Path.Combine(options.AppRoot,"replay-tools","preparation-tools.json");
-   using var json=ReplayPreparationPaths.ReadJson(manifest,256*1024);
-   var version=json.RootElement.GetProperty("version").GetString()??"";
-   var config=new ReplayPreparationOptions{AppRoot=options.AppRoot,SourceFolder=options.AppRoot,CacheRoot="prepared-replays",BundleManifestPath=manifest};
-   await new ReplayPreparationProcess(config).VerifyToolsAsync(version,token);
-   return new("Replay preparation",ReadinessState.Ready,"Pinned replay preparation tools are available. Each replay still needs matching prepared assets.",ReadinessAction.Recheck);
-  },cancellation));
+  var replays=items.Count;
   var maps=Path.Combine(options.AppRoot,"map-tools","preparation-tools.json");
   if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"This copy of Director has no map tools. Maps, agents and guns you already have keep working.",ReadinessAction.Instructions,maps));
   else if(options.MapSelection is null)items.Add(await CheckAsync("Map preparation",async token=>
@@ -61,13 +59,43 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   else items.Add(await CheckAsync("Map preparation",async token=>{using var bundle=await MapPreparationBundle.OpenAsync(options.AppRoot,options.MapSelection,token);return new("Map preparation",ReadinessState.Ready,"The map tools can read the selected installation. "+bundle.Support,ReadinessAction.PrepareMap,bundle.Version);},cancellation));
   var ffmpeg=VideoExport.TryFindEncoder(options.AppRoot,options.Environment("PATH"),options.Settings.LoadFfmpeg());
   items.Add(new("H.265 and ProRes movies",ffmpeg is null?ReadinessState.Missing:ReadinessState.Ready,ffmpeg is null?"MP4 (H.264) works without it. H.265, ProRes and videos on in-world screens need ffmpeg.":"ffmpeg is available.",ReadinessAction.ChooseFfmpeg,ffmpeg??"ffmpeg was not found."));
-  var photo=await PhotographicAsync(cancellation);items.Add(photo.Status);
+  // Reads a hundred megabytes, or starts Blender, the first time: after everything that answers at once.
+  items.Put(replays,await CheckAsync("Replay preparation",async token=>
+  {
+   var tools=Path.Combine(options.AppRoot,"replay-tools");var manifest=Path.Combine(tools,"preparation-tools.json");
+   using var json=ReplayPreparationPaths.ReadJson(manifest,256*1024);
+   var version=json.RootElement.GetProperty("version").GetString()??"";
+   var config=new ReplayPreparationOptions{AppRoot=options.AppRoot,SourceFolder=options.AppRoot,CacheRoot="prepared-replays",BundleManifestPath=manifest};
+   var item=new ReadinessItem("Replay preparation",ReadinessState.Ready,"Pinned replay preparation tools are available. Each replay still needs matching prepared assets.",ReadinessAction.Recheck);
+   var stamp=SetupMemory.Stamp(tools);if(!fresh&&memory.For(item.Feature,stamp) is not null)return item;
+   await new ReplayPreparationProcess(config).VerifyToolsAsync(version,token);memory.Keep(item.Feature,stamp,item);return item;
+  },cancellation,3));
+  var blenderStamp=BlenderStamp();ReadinessItem pictures;
+  if(!fresh&&memory.For("Photographic GPU stills",blenderStamp) is { } before)pictures=new("Photographic GPU stills",ReadinessState.Ready,before.Explanation,ReadinessAction.Recheck,before.Diagnostics);
+  else{pictures=(await PhotographicAsync(cancellation)).Status;if(pictures.State==ReadinessState.Ready)memory.Keep(pictures.Feature,blenderStamp,pictures);}
+  items.Add(pictures);
   return new(items,blocked is null);
  }
  ReadinessItem CheckFolder(string feature,Func<string> root)
  {
   try{var path=root();var problem=options.FolderProblem(path);return new(feature,problem is null?ReadinessState.Ready:ReadinessState.Error,problem is null?"Working storage is writable.":"Working storage is unavailable. Choose a writable local work location using the documented override.",ReadinessAction.Instructions,path+(problem is null?"":"\n"+problem));}
   catch(Exception error)when(Expected(error)){return Failure(feature,error);}
+ }
+ string? Blender(out string? configured)
+ {
+  configured=options.Environment("MVM_BLENDER_EXE");if(string.IsNullOrWhiteSpace(configured))configured=options.Settings.LoadBlender();
+  return string.IsNullOrWhiteSpace(configured)?PhotographicRender.DiscoverBlender(options.ProgramsRoot):Path.IsPathFullyQualified(configured)&&File.Exists(configured)?Path.GetFullPath(configured):null;
+ }
+ // Blender itself, the driver it renders with, the materials and the script. The folder it works in must still be writable.
+ string? BlenderStamp()
+ {
+  try
+  {
+   if(Blender(out _) is not { } blender||options.FolderProblem(PhotographicStorage.ResolveRoot(options.Environment,options.LocalApplicationData)) is not null)return null;
+   var driver=Path.Combine(System.Environment.SystemDirectory,"nvcuda.dll");string[] files=[blender,Path.Combine(options.AppRoot,"tools","photographic","render_scene.py"),Path.Combine(options.AppRoot,"assets","photographic-materials")];
+   return SetupMemory.Stamp(File.Exists(driver)?[..files,driver]:files);
+  }
+  catch(Exception error)when(Expected(error)){return null;}
  }
  internal async Task<PhotographicPreflight> PhotographicAsync(CancellationToken cancellation=default)
  {
@@ -77,8 +105,7 @@ sealed class ReleaseReadiness(ReadinessOptions options)
    // First, so nobody installs Blender for a pack this copy does not have.
    var materials=Path.Combine(options.AppRoot,"assets","photographic-materials");
    if(!File.Exists(Path.Combine(materials,"manifest.json")))return new("Photographic GPU stills",ReadinessState.Missing,"Needs a separate material pack that is not in this copy. All other stills and movies work without it.",ReadinessAction.Instructions,"Not found: "+Path.Combine(materials,"manifest.json"));
-   var configured=options.Environment("MVM_BLENDER_EXE");if(string.IsNullOrWhiteSpace(configured))configured=options.Settings.LoadBlender();
-   blender=string.IsNullOrWhiteSpace(configured)?PhotographicRender.DiscoverBlender(options.ProgramsRoot):Path.IsPathFullyQualified(configured)&&File.Exists(configured)?Path.GetFullPath(configured):null;
+   blender=Blender(out var configured);
    if(blender is null)return new("Photographic GPU stills",ReadinessState.Missing,"Locate Blender with Cycles, then recheck. Native stills remain available.",ReadinessAction.ChooseBlender,configured??"Blender was not found.");
    var script=Path.Combine(options.AppRoot,"tools","photographic","render_scene.py");
    if(!File.Exists(script))throw new FileNotFoundException("The photographic renderer is missing from this application. Restore the application files.",script);
@@ -93,16 +120,16 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   },cancellation);
   return new(status,blender,finding);
  }
- async Task<ReadinessItem> CheckAsync(string feature,Func<CancellationToken,Task<ReadinessItem>> check,CancellationToken cancellation)
+ async Task<ReadinessItem> CheckAsync(string feature,Func<CancellationToken,Task<ReadinessItem>> check,CancellationToken cancellation,int patience=1)
  {
   if(options.Timeout<=TimeSpan.Zero||options.Timeout>TimeSpan.FromMinutes(2))throw new ArgumentOutOfRangeException(nameof(options.Timeout));
-  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);deadline.CancelAfter(options.Timeout);
+  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);var limit=options.Timeout*patience;deadline.CancelAfter(limit);
   var running=Task.Run(()=>check(deadline.Token),deadline.Token);
   async Task RetireAsync(){deadline.Cancel();try{await running.WaitAsync(TimeSpan.FromSeconds(8));}catch(Exception error)when(error is OperationCanceledException or TimeoutException||Expected(error)){} }
-  try{return await running.WaitAsync(options.Timeout,cancellation);}
+  try{return await running.WaitAsync(limit,cancellation);}
   catch(OperationCanceledException)when(cancellation.IsCancellationRequested){await RetireAsync();throw;}
-  catch(OperationCanceledException)when(!cancellation.IsCancellationRequested){return new(feature,ReadinessState.Error,"The dependency check timed out. Recheck or inspect the diagnostic details.",ReadinessAction.Recheck,"Probe exceeded "+options.Timeout);}
-  catch(TimeoutException){await RetireAsync();return new(feature,ReadinessState.Error,"The dependency check timed out. Recheck or inspect the diagnostic details.",ReadinessAction.Recheck,"Probe exceeded "+options.Timeout);}
+  catch(OperationCanceledException)when(!cancellation.IsCancellationRequested){return new(feature,ReadinessState.Error,"The dependency check timed out. Recheck or inspect the diagnostic details.",ReadinessAction.Recheck,Exceeded+limit);}
+  catch(TimeoutException){await RetireAsync();return new(feature,ReadinessState.Error,"The dependency check timed out. Recheck or inspect the diagnostic details.",ReadinessAction.Recheck,Exceeded+limit);}
   catch(Exception error)when(Expected(error)){return Failure(feature,error);}
  }
  static bool Expected(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException or JsonException or KeyNotFoundException or InvalidOperationException or System.Security.SecurityException or System.ComponentModel.Win32Exception;

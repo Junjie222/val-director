@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
@@ -62,6 +63,7 @@ static partial class StudioCapture
    if(parts.Contains("lookat"))await LooksAt(w,Shot,timeMs,report);
    if(parts.Contains("animations"))await Animations(w,root,Shot,timeMs,report);
    if(parts.Contains("editing"))await KeyEditing(w,Shot,timeMs,report);
+   if(parts.Contains("rendermenu")){await Shot("render-menu-window");RenderMenuPicture(w,Path.Combine(root,"render-menu.png"));}
    if(parts.Contains("clips"))await RenderedClips(w,root,timeMs,report);
    if(parts.Contains("play"))await WholeMatch(w,Shot,report);
    if(parts.FirstOrDefault(p=>p=="aim"||p.StartsWith("aim="))is { } aim)await Aimed(w,root,aim.Split('=').ElementAtOrDefault(1),report);
@@ -132,6 +134,15 @@ static partial class StudioCapture
   finally{File.WriteAllText(Path.Combine(root,"capture.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));w.AbortOpen();}
  }
  // A window that is not shown on a desktop, drawn as it would look.
+ // The Render options and each of their lists side by side, drawn without opening a popup (Windows would move one onto the user's screen).
+ static void RenderMenuPicture(StudioWindow w,string file)
+ {
+  static ContextMenu Laid(IEnumerable<MenuItem> items){var m=new ContextMenu();foreach(var i in items)m.Items.Add(i);m.Measure(new(double.PositiveInfinity,double.PositiveInfinity));m.Arrange(new(m.DesiredSize));m.UpdateLayout();return m;}
+  var menus=new List<ContextMenu>{Laid(w.RenderOptionItems())};foreach(var option in w.RenderOptionItems()){var items=option.Items.OfType<MenuItem>().ToArray();option.Items.Clear();menus.Add(Laid(items));}
+  var width=menus.Sum(m=>m.ActualWidth+16)+16;var height=menus.Max(m=>m.ActualHeight)+32;var v=new DrawingVisual();
+  using(var dc=v.RenderOpen()){dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(20,20,20)),null,new(0,0,width,height));var x=16d;foreach(var m in menus){dc.DrawRectangle(new VisualBrush(m){Stretch=Stretch.None},null,new(x,16,m.ActualWidth,m.ActualHeight));x+=m.ActualWidth+16;}}
+  var b=new RenderTargetBitmap((int)(width*1.5),(int)(height*1.5),144,144,PixelFormats.Pbgra32);b.Render(v);var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);
+ }
  internal static void SaveWindow(Window window,string file)
  {
   var body=(FrameworkElement)window.Content;body.UpdateLayout();var bitmap=new RenderTargetBitmap((int)Math.Ceiling(body.ActualWidth),(int)Math.Ceiling(body.ActualHeight),96,96,PixelFormats.Pbgra32);var visual=new DrawingVisual();

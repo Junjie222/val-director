@@ -69,7 +69,10 @@ static class DollyVerification
    await Task.Delay(400);w.HeldForChecks=a=>a==KeyAction.MoveUp;var z=w.FreePose.Z;for(var i=0;i<12;i++)w.FlyStep(.05);Require(w.FreePose.Z>z+50&&w.IsPlaying,"Holding Move up (Space) raises the free camera while the replay plays");
    w.HeldForChecks=a=>a==KeyAction.RollRight;var roll=w.FreePose.Roll;for(var i=0;i<12;i++)w.FlyStep(.05);Require(w.FreePose.Roll>roll+5,"Tilt right (C / E) rolls the camera");
    w.HeldForChecks=_=>false;for(var i=0;i<30;i++)w.FlyStep(.05);w.HeldForChecks=null;w.StopFly();
-   w.LookBy(120,0);Middle(w);var keys=w.Editor.Active.Keys;Require(keys.Count==2&&keys[1].TimeMs>keys[0].TimeMs&&w.IsPlaying&&Math.Abs(keys[1].Roll-keys[0].Roll)>5,"Mouse 3 again drops key 2 later in replay time with the new tilted view, playback still running");
+   var first=w.Editor.Active.Keys[0].TimeMs;var started=System.Diagnostics.Stopwatch.StartNew();while(w.TimeMs<=first&&started.ElapsedMilliseconds<3000)await Task.Delay(20);
+   Require(w.IsPlaying&&w.TimeMs>first,$"Playback moves on within three seconds of N (at {w.TimeMs} ms, from {first} ms, after another {started.ElapsedMilliseconds} ms)");
+   w.LookBy(120,0);var viewRoll=w.FreePose.Roll;Middle(w);var keys=w.Editor.Active.Keys;var made=string.Join(", ",keys.Select(k=>$"{k.TimeMs} ms roll {k.Roll:0.0}"));if(!(keys.Count==2&&keys[1].TimeMs>keys[0].TimeMs&&w.IsPlaying&&Math.Abs(keys[1].Roll-keys[0].Roll)>5))throw new InvalidOperationException($"Second key: {made}; playing {w.IsPlaying}; view roll {viewRoll:0.0}");
+   Require(true,"Mouse 3 again drops key 2 later in replay time with the new tilted view, playback still running");
    Key(w,System.Windows.Input.Key.N);Require(!w.IsPlaying,"N pauses");stats["KeyTimes"]=keys.Select(k=>k.TimeMs).ToArray();stats["PlayStartMs"]=t0;
    var before=w.FreePose;Require(w.ReplayInfoText.Contains("your free camera (authored)",StringComparison.Ordinal),"The Replay panel calls the free camera authored, not recorded");
    w.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.XButton2){RoutedEvent=Mouse.PreviewMouseDownEvent});Require(w.IsPlaying&&w.FollowPath&&w.TimeMs>=keys[0].TimeMs,"Mouse 5 plays the cinematic from its first key");
@@ -105,6 +108,11 @@ static class DollyVerification
    w.HeldForChecks=_=>false;w.FlyStep(.05);w.HeldForChecks=null;w.StopFly();w.TogglePlay();stats["FlightFrames"]=frames;stats["FlightFramesStandingStill"]=still;
    Require(w.Editor.Active.Keys.Count==8&&atPress,"Eight presses in flight add eight keys, each at the camera's place at that moment, with playback still running");
    Require(frames>20&&still<=1,$"The camera keeps moving through the presses ({still} of {frames} drawn frames stood still)");
+   MenuItem Option(string name)=>w.RenderOptionItems().Single(i=>i.Name==name);void Pick(string name,string label)=>Option(name).Items.OfType<MenuItem>().Single(i=>(string)i.Header==label).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+   Pick("RenderMenuQuality","High");Pick("RenderMenuSize","2560 × 1440");Pick("RenderMenuRate","60 FPS");Pick("RenderMenuFormat","PNG sequence · 8-bit");Pick("RenderMenuStill","PNG · 16-bit");
+   Require(RenderSettings.Quality==2&&RenderSettings.ExportWidth==2560&&RenderSettings.FrameRate==VideoFrameRate.Parse("60")&&RenderSettings.Format==ExportFormat.Png8&&RenderSettings.StillFormat==ExportFormat.Png16&&w.Dirty,"The Render menu changes quality, size, frame rate and both formats");
+   Require(w.RenderOptionItems().All(i=>i.Items.OfType<MenuItem>().Count(c=>c.IsChecked)==1)&&Option("RenderMenuSize").InputGestureText=="2560 × 1440","Each render option shows the choice that is set");
+   Require(w.RenderMenuForChecks.Items.OfType<MenuItem>().Count(i=>i.Name.StartsWith("RenderMenu",StringComparison.Ordinal))==5,"The Render menu lists the five options once");
    Require(!w.KeyListsStaleForChecks&&w.KeyRowsForChecks.Children.Count==8&&w.Gpu.LastCampathLinesDrawn>0,"The key list and the path in the picture show the new keys");
   }
   finally{w.Close();}

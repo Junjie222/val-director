@@ -8,7 +8,7 @@ namespace ValorantMvm;
 // DurationMs (optional, recorded match length) bounds the campath and playhead times when the loader previews a project for this
 // demo, the same bound the caller passes to CineProjectStore.Open; 0 = the store's 24 h limit.
 sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(string Label,string Value)> Facts,bool Supported,string? UnsupportedReason)
-{public long DurationMs {get;init;} public string? Sha256 {get;init;} public bool InspectionPending {get;init;} public ReplayPreparationState? PreparationState {get;init;}
+{public long DurationMs {get;init;} public string? Sha256 {get;init;} public string? Map {get;init;} public bool InspectionPending {get;init;} public ReplayPreparationState? PreparationState {get;init;}
  // What a ready replay brings: movement, shots, abilities, deaths, sounds.
  public IReadOnlyList<(string Label,bool Present)> Layers {get;init;}=[];
  // What stands in for something this PC does not have, and what to do about it.

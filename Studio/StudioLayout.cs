@@ -5,8 +5,8 @@ namespace ValorantMvm;
 sealed partial class StudioWindow
 {
  internal const double LeftWidth=228,RightWidth=400;double leftWidth=LeftWidth,rightWidth=RightWidth;bool outlinerInPlayer=true,hintClean;Button undoButton=null!,redoButton=null!,leftPanelButton=null!,rightPanelButton=null!;SidePart playersPart=null!,campathsPart=null!,objectsPart=null!,keysPart=null!;internal SidePart PlayersPart=>playersPart;internal SidePart KeysPart=>keysPart;readonly SelectionTitle cameraOwner=new("CameraOwner");
- void ToggleOutliner(){if(tab==0)outlinerShown=!outlinerShown;else outlinerInPlayer=!outlinerInPlayer;SyncPanelSizes();}
- void ToggleSettings(){if(propertiesShown&&properties.Collapsed){properties.Collapsed=false;return;}propertiesShown=!propertiesShown;SyncPanelSizes();}
+ void ToggleOutliner(){if(tab==0)outlinerShown=!outlinerShown;else outlinerInPlayer=!outlinerInPlayer;FitPanels();}
+ void ToggleSettings(){if(propertiesShown&&properties.Collapsed){properties.Collapsed=false;return;}propertiesShown=!propertiesShown;FitPanels();}
  // Whose settings the Camera page shows: the active campath, or the player (or added actor) the Player camera is on.
  void SyncCameraOwner(MatchRound? round)
  {

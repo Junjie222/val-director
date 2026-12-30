@@ -336,7 +336,7 @@ static class ReplayPacks
  {
   lock(gate)
   {
-   if(discovered is not null)return;var replays=new List<ReplayPack>();var mapList=new List<MapPack>();var agentList=new List<AgentPack>();
+   if(discovered is not null)return;var replays=new List<ReplayPack>();var again=new List<ReplayPack>();var mapList=new List<MapPack>();var agentList=new List<AgentPack>();
    var options=new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=6,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.System};
    foreach(var root in Roots())
    {
@@ -345,13 +345,15 @@ static class ReplayPacks
      var cached=AutomaticReplayImport.IsCached(file);
      var bytes=cached?AutomaticReplayImport.ReadAcceptedPublication(file):null;
      if(cached&&bytes is null)continue;
-    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);var same=replays.FindIndex(x=>x.ReplaySha256==p.ReplaySha256);if(same>=0&&cached&&!AutomaticReplayImport.IsCached(replays[same].Root!)&&replays[same].ToolVersion!=p.ToolVersion){replays[same]=p;continue;}/* prepared again by this version */if(p.ReplaySha256==Pearl.ReplaySha256||same>=0){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
+    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);var same=replays.FindIndex(x=>x.ReplaySha256==p.ReplaySha256);if(same>=0&&cached&&!AutomaticReplayImport.IsCached(replays[same].Root!)&&replays[same].ToolVersion!=p.ToolVersion){replays[same]=p;continue;}/* prepared again by this version */if(same>=0&&cached&&!AutomaticReplayImport.IsCached(replays[same].Root!))again.Add(p);if(p.ReplaySha256==Pearl.ReplaySha256||same>=0){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
     foreach(var file in Directory.EnumerateFiles(root,"agents-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{agentList.Add(ReadAgents(file));}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
    }
+   // An installed match may name a map that is gone. The one read again on this PC takes its place.
+   foreach(var p in again)if(replays.FindIndex(x=>x.ReplaySha256==p.ReplaySha256) is >=0 and var at&&replays[at] is{MapPin:{ } pin}&&replays[at].MapCodename!=Pitt.Codename&&!mapList.Any(m=>!m.Placeholder&&m.ManifestSha256==pin.ManifestSha256&&(pin.ManifestPath is null||string.Equals(m.ManifestPath,pin.ManifestPath,StringComparison.OrdinalIgnoreCase))))replays[at]=p;
    discovered=replays;maps=mapList;agents=agentList;
   }
  }

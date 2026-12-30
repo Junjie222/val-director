@@ -6,7 +6,7 @@ using System.Windows.Media;
 namespace ValorantMvm;
 
 // The players of the match as a list in the left panel: team A, team B, then players without a known team, each team under its name and
-// what it does this round. A row shows the team colour, the agent label, a POV badge on the recording player and K/D; the eye at its end
+// what it does this round. A row shows the agent label, a POV badge on the recording player and K/D; the eye at its end
 // hides or shows that player in the picture. Click selects and raises PlayerSelected(index into the list given to SetPlayers). Labels are
 // agent + number only; no person names. The hover text says what is recorded vs inferred (TimelinePlayer flags); a player known only by its
 // agent codename gets a dim "codename" tag. Right-click a row: Show only this player / Hide or Show this player / Show all players
@@ -14,7 +14,7 @@ namespace ValorantMvm;
 // the selected player if that is one of them.
 sealed class PlayersList : FrameworkElement
 {
- public const double RowHeight=24,CaptionHeight=22,TeamGap=8,EyeWidth=24;const double Edge=4;
+ internal static readonly char[] Teams=['A','B'];public const double RowHeight=24,CaptionHeight=22,TeamGap=8,EyeWidth=24;const double Edge=4;
  const int None=-1;
  IReadOnlyList<TimelinePlayer> players=[];int selected=-1,hover=None,pressed=None;bool eyeHover,eyePressed;char? teamHover,teamPressed;readonly ToolTip tip=new();
  readonly Dictionary<(string,double,Brush,bool,double),FormattedText> texts=[];
@@ -109,7 +109,7 @@ sealed class PlayersList : FrameworkElement
  }
  void DrawPlayer(DrawingContext dc,TimelinePlayer p,Rect r,bool sel,double mid)
  {
-  dc.DrawRoundedRectangle(B(p.ColorArgb),null,new Rect(r.X+12,r.Y+4,3,r.Height-8),1.5,1.5);var dim=sel?LabelSelected:Label;
+  var dim=sel?LabelSelected:Label;
   var agent=TimelineInk.Agent(p.Label);var tag=TimelineInk.Tag(p.Label);var x=r.X+23;
   var kd=T(p.IsSceneActor&&p.Team=='?'?"actor":$"{p.Kills}/{p.Deaths}",11,sel?White:dim);var right=r.Right-EyeWidth-4-kd.Width;dc.DrawText(kd,new Point(right,Math.Round(mid-kd.Height/2)));var room=right-6;
   var name=new FormattedText(agent,TimelineInk.Inv,FlowDirection.LeftToRight,sel?TimelineInk.UiBold:TimelineInk.Ui,12,sel?White:Text,VisualTreeHelper.GetDpi(this).PixelsPerDip){MaxTextWidth=Math.Max(8,room-x),MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis};

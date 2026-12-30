@@ -30,6 +30,7 @@ static class StudioPolishVerification
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
    // ---- layout
+   Require(w.Properties.Selected=="look"&&Math.Abs(Find<FrameworkElement>(w).Single(e=>e.Name=="TimelinePanel").ActualHeight-StudioLayout.Default.Timeline)<1.5,"A new installation opens on the Look page with the default timeline height");w.ShowPropertySection("camera");w.UpdateLayout();
    var named=Find<FrameworkElement>(w).ToArray();
    Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="PropertiesPanel")&&named.Any(e=>e.Name=="TimelinePanel"),"Outliner, Properties and Timeline are fixed panels");
    Require(!named.OfType<TabItem>().Any(t=>t.Name.StartsWith("DockTab",StringComparison.Ordinal))&&!named.OfType<TextBlock>().Any(t=>t.Text.Contains("RMB + WASD flies",StringComparison.Ordinal)),"No movable dock tabs and no camera-controls explanation panel");
@@ -45,6 +46,27 @@ static class StudioPolishVerification
    w.Properties.Jump(w.Properties.SearchIndex().First(h=>h.Label=="Fly speed"));w.UpdateLayout();Require(!w.Properties.Collapsed&&outliner.IsVisible&&Shown("CameraNavigationSection"),"A search result opens its page and the camera it belongs to");w.SelectTab(0);
    var keysBefore=w.Editor.Active.Keys.Count;w.SelectTab(1);w.AddKey();Require(w.Tab==0&&w.Editor.Active.Keys.Count==keysBefore+1,"A key added in the Player camera starts a camera from that view in the Shot camera");w.Dispatch(KeyAction.DeleteKey);Require(w.Editor.Active.Keys.Count==keysBefore,"That key can be deleted again");
    await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-layout.png"));
+   // ---- layouts: arrange, save by name, change everything, come back
+   {
+    var picked=w.Properties.SearchBox;var frame=Find<Border>(picked).First();Require(frame.BorderThickness==new Thickness(0),"The settings search is one box: the text field inside draws no frame of its own");
+    var first=w.CurrentLayout();var mine=first with{Left=290,Right=440,Timeline=300,Page="scene",Folded=["PlayersPart"],Moments=true,PlayerRows=true};
+    w.ApplyLayout(mine);w.UpdateLayout();var panel=named.Single(e=>e.Name=="TimelinePanel");
+    Require(w.CurrentLayout().LooksLike(mine)&&Math.Abs(outliner.ActualWidth-290)<1.5&&Math.Abs(panel.ActualHeight-300)<1.5&&w.Properties.Selected=="scene"&&w.PlayersPart.Folded&&w.Timeline.PlayersExpanded,"A layout sets the panel sizes, the open page, what is folded and the timeline rows");
+    MenuItem Entry(string header){w.LayoutsMenuForChecks.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent,w.LayoutsMenuForChecks));return w.LayoutsMenuForChecks.Items.OfType<MenuItem>().Single(m=>(string)m.Header==header);}
+    void Choose(MenuItem item)=>item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item));
+    const string night="(Night) edit_2";var nightItem=night.Replace("_","__");string? asked=null;w.PromptForChecks=(title,label,value)=>{asked=value;return night;};Choose(Entry("Save layout as…"));w.PromptForChecks=null;
+    Require(asked=="My layout"&&StudioLayouts.Find(night)!.LooksLike(mine)&&Entry(nightItem).IsChecked&&!Entry(StudioLayouts.DefaultName).IsChecked,"View > Layouts > Save layout as… keeps the arrangement under the typed name and ticks it");
+    Choose(Entry(StudioLayouts.DefaultName));w.UpdateLayout();Require(w.CurrentLayout().LooksLike(StudioLayout.Default)&&Entry(StudioLayouts.DefaultName).IsChecked&&w.PlayerRows.IsVisible,"Default layout brings back the arrangement of a new installation");
+    w.Properties.Collapsed=true;w.UpdateLayout();Choose(Entry(nightItem));w.UpdateLayout();Require(w.CurrentLayout().LooksLike(mine),"The saved layout comes back, also from a folded settings page");
+    w.FindCommand();var search=w.CommandSearchForChecks!;search.Type(night);var hits=search.Results.Where(r=>r.Label==night).ToArray();search.Type("Save layout");var saves=search.Results.Count(r=>r.Label=="Save layout as");search.Close();Require(hits.Length==2&&saves==1,"Find a command lists a layout by its own name, whatever characters it has, and the other layout commands beside it");
+    w.ObjectPanel.ProjectChanged();Require(w.CurrentLayout().LooksLike(mine),"Another project in the same window leaves the open settings page as it is");
+    StudioLayouts.Save("Wide",mine with{Left=1200,Right=1600});Choose(Entry("Wide"));w.UpdateLayout();Require(Entry("Wide").IsChecked&&!Entry(nightItem).IsChecked,"A layout from a larger window is ticked after it was chosen, although its panels are narrower here");StudioLayouts.Delete("Wide");
+    w.ApplyLayout(mine with{Right=1400,PageFolded=true});w.UpdateLayout();w.Properties.Collapsed=false;w.UpdateLayout();Require(w.Gpu.ActualWidth>=100,"Unfolding a settings page that was arranged in a larger window leaves the picture its room");
+    w.ApplyLayout(mine with{Left=1200,Right=1600});w.UpdateLayout();Require(w.Gpu.ActualWidth>=100&&outliner.ActualWidth>=StudioLayout.MinLeft-1,"Side panels from a larger window leave the picture its room");
+    w.ApplyLayout(mine);w.SelectTab(1);w.SelectTab(0);w.UpdateLayout();Require(w.CurrentLayout().LooksLike(mine),"Changing the camera leaves the arrangement as it is");w.KeepLayout();StudioLayouts.Load();Require(StudioLayouts.Last.LooksLike(mine),"The arrangement is written and read back as it is");
+    Choose(Entry("Delete layout").Items.OfType<MenuItem>().Single(m=>(string)m.Header==nightItem));Require(StudioLayouts.Saved.Count==0,"A layout can be deleted from the menu");
+    w.ApplyLayout(first);w.KeepLayout();w.UpdateLayout();Require(w.CurrentLayout().LooksLike(first),"The first arrangement is back");
+   }
    // ---- timeline fill and work area slide
    w.UpdateLayout();var scroller=named.OfType<ScrollViewer>().Single(s=>s.Name=="TimelineScroller");Require(w.Timeline.ActualHeight>=scroller.ViewportHeight-1,"The timeline fills its panel down to the bottom edge");
    w.Timeline.Fit(440000,500000);w.Timeline.SetWorkArea(new ReplayWorkArea(450000,460000),true);w.SeekTo(480000);var dirtyBefore=w.Dirty;

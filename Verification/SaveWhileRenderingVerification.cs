@@ -82,9 +82,9 @@ static class SaveWhileRenderingVerification
    // ---- menus as found before any render
    var menu=Find<Menu>(w).First();MenuItem Top(string h)=>menu.Items.OfType<MenuItem>().Single(m=>Header(m)==h);var file=Top("File");
    MenuItem FileItem(string prefix)=>file.Items.OfType<MenuItem>().Single(m=>Header(m).StartsWith(prefix,StringComparison.Ordinal));
-   var save=file.Items.OfType<MenuItem>().Single(m=>Header(m)=="Save project");var saveAs=FileItem("Save project as");var sounds=FileItem("Replay sounds");var others=file.Items.OfType<MenuItem>().Where(m=>m!=save&&m!=saveAs&&m!=sounds).ToArray();
+   var save=file.Items.OfType<MenuItem>().Single(m=>Header(m)=="Save project");var saveAs=FileItem("Save project as");var sounds=FileItem("Replay sounds");var play=FileItem("Play yourself from here");var playEnabled=play.IsEnabled;var others=file.Items.OfType<MenuItem>().Where(m=>m!=save&&m!=saveAs&&m!=sounds&&m!=play).ToArray();
    var tops=menu.Items.OfType<MenuItem>().Where(m=>m!=file).ToArray();var soundsEnabled=sounds.IsEnabled;stats["FileItems"]=file.Items.OfType<MenuItem>().Select(Header).ToArray();stats["TopMenus"]=tops.Select(Header).ToArray();stats["SoundsItemEnabledIdle"]=soundsEnabled;
-   Require(menu.IsEnabled&&others.Length>=7&&others.All(m=>m.IsEnabled)&&tops.Length>=5&&tops.All(m=>m.IsEnabled)&&save.IsEnabled&&saveAs.IsEnabled,"Before a render every menu is usable");
+   Require(menu.IsEnabled&&others.Length>=7&&others.All(m=>m.IsEnabled)&&tops.Length>=5&&tops.All(m=>m.IsEnabled)&&save.IsEnabled&&saveAs.IsEnabled,"Before a render every menu is usable");Require(playEnabled==(PlayYourself.FindPlayer() is not null),"Play yourself from here is usable only when val-sim is there");
    // ---- render A: Ctrl+S, File › Save project and Save As while it runs
    var before=w.SnapshotForChecks();var keysBefore=Json(w.Editor.Active.Keys);
    var renderA=w.RenderSequenceAsync(true,false);Require(w.IsRendering,"The work-area render starts");
@@ -93,7 +93,7 @@ static class SaveWhileRenderingVerification
    w.AddKey();w.SeekTo(470000);w.SelectTab(1);w.Dispatch(Undo);w.Dispatch(DeleteKey);Keyboard.ClearFocus();w.KeyDownForChecks(Key.K,ModifierKeys.None);w.KeyDownForChecks(Key.Z,ModifierKeys.Control);w.KeyDownForChecks(Key.F12,ModifierKeys.None);
    Require(Json(w.Editor.Active.Keys)==keysBefore&&w.TimeMs==463000&&w.Tab==0&&w.IsRendering,"While rendering, add key, seek, tab switch, undo, delete key, K, Ctrl+Z and F12 change nothing");
    Require(menu.IsEnabled&&file.IsEnabled&&save.IsEnabled&&saveAs.IsEnabled,"While rendering the menu bar, File, Save project and Save project as stay usable");
-   var stillOpen=others.Where(m=>m.IsEnabled).Select(Header).Concat(tops.Where(m=>m.IsEnabled).Select(Header)).Concat(sounds.IsEnabled?[Header(sounds)]:[]).ToArray();
+   var stillOpen=others.Where(m=>m.IsEnabled).Select(Header).Concat(tops.Where(m=>m.IsEnabled).Select(Header)).Concat(sounds.IsEnabled?[Header(sounds)]:[]).Concat(play.IsEnabled?[Header(play)]:[]).ToArray();
    Require(stillOpen.Length==0,"While rendering every other File item (New, Open, Open recent, Import, Attach, Remove, Replay sounds, Close, Exit) and every other menu (Edit, View, Scene, Timeline, Render, Help) is disabled"+(stillOpen.Length>0?": "+string.Join(", ",stillOpen):""));
    Invoke(FileItem("New project"));Invoke(FileItem("Close project"));
    Require(w.IsRendering&&w.Session?.PathName==original&&!w.ReturnToStart,"A click forced on New project or Close project is still refused while rendering");
@@ -111,12 +111,12 @@ static class SaveWhileRenderingVerification
    var asDisk=CineProjectStore.Read(asPath,duration);Require(Norm(asDisk,true)==Norm(before,true),"The Save As copy holds the same visible state");
    Require(File.Exists(original)&&Norm(CineProjectStore.Read(original,duration))==Norm(before),"The original project file is left as saved");
    Require(!File.Exists(thumbAs),"No thumbnail is captured while the render owns the GPU");
-   Require(w.IsRendering&&menu.IsEnabled&&others.All(m=>!m.IsEnabled)&&tops.All(m=>!m.IsEnabled)&&!sounds.IsEnabled,"After the saves everything else is still locked");
+   Require(w.IsRendering&&menu.IsEnabled&&others.All(m=>!m.IsEnabled)&&tops.All(m=>!m.IsEnabled)&&!sounds.IsEnabled&&!play.IsEnabled,"After the saves everything else is still locked");
    var outA=await renderA.WaitAsync(TimeSpan.FromMinutes(5));
    Require(outA is not null&&Directory.Exists(outA)&&File.Exists(Path.Combine(outA,"proof.json")),"Render A completes after the saves: "+w.StatusText);
    var framesA=Directory.GetFiles(outA!,"frame-*.png").Order(StringComparer.Ordinal).ToArray();Require(framesA.Length==60,$"It wrote 60 frames (2 s at 30 fps): {framesA.Length}");
    Require(!w.IsRendering&&!w.Dirty&&w.Title=="Saved while rendering — Valorant Director","After the render the project is still saved: no * marker");
-   Require(others.All(m=>m.IsEnabled)&&tops.All(m=>m.IsEnabled)&&save.IsEnabled&&saveAs.IsEnabled&&sounds.IsEnabled==soundsEnabled,"After the render every menu item is back as before (Replay sounds keeps its own availability)");
+   Require(others.All(m=>m.IsEnabled)&&tops.All(m=>m.IsEnabled)&&save.IsEnabled&&saveAs.IsEnabled&&sounds.IsEnabled==soundsEnabled&&play.IsEnabled==playEnabled,"After the render every menu item is back as before (Replay sounds and Play yourself keep their own availability)");
    for(var i=0;i<200&&!File.Exists(thumbAs);i++)await Task.Delay(50);Require(File.Exists(thumbAs),"The deferred thumbnail of the Save As project is written once the render ends");
    var originalThumbAfter=File.Exists(thumbOriginal)?File.GetLastWriteTimeUtc(thumbOriginal):(DateTime?)null;stats["OriginalThumbnail"]=new{Before=originalThumbBefore,After=originalThumbAfter};
    Require(originalThumbAfter is { } after&&(originalThumbBefore is null||after>originalThumbBefore),"The original project saved during the render gets its thumbnail too (one readback serves both)");

@@ -34,25 +34,27 @@ static class ReplayPreparationCommand
   try
   {
    var sha = await ReplayPreparationPaths.HashAsync(source, CancellationToken.None); AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(source, sha);
+   // An installed match that lacks its map is read again, as Set up on the Demos page does.
+   static bool Opens(ReplayPack? p) => p is not null && ReplayPacks.MapFor(p) is not null; if (ReplayPacks.ForSha(sha) is { } installed && !Opens(installed)) AutomaticReplayImport.PrepareAgain(source, sha);
    for (var last = ""; clock.Elapsed < wait; await Task.Delay(250))
    {
     item = AutomaticReplayImport.Find(source); var line = item is null ? "waiting" : $"{item.State}: {item.Message}"; if (line != last) Say(last = line);
     pack = ReplayPacks.ForSha(sha);
-    if (pack is not null && (item is null or { State: ReplayPreparationState.Ready }) || item is null && !AutomaticReplayImport.Running ||
+    if (Opens(pack) && (item is null or { State: ReplayPreparationState.Ready }) || item is null && !AutomaticReplayImport.Running ||
         item?.State is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.Failed or ReplayPreparationState.Cancelled) break;
    }
-   var prepared = clock.Elapsed.TotalSeconds; if (pack is null) failure = item?.Message ?? AutomaticReplayImport.Details(source);
+   var prepared = clock.Elapsed.TotalSeconds; var ready = Opens(pack); if (!ready) failure = item?.Message ?? AutomaticReplayImport.Details(source);
    else if (open is not null)
    {
-    Say("Opening the match."); await StudioCapture.RunAsync(open, at ?? pack.DurationMs / 3, show, pack.ReplayPath); opened = true; openSeconds = clock.Elapsed.TotalSeconds - prepared;
+    Say("Opening the match."); await StudioCapture.RunAsync(open, at ?? pack!.DurationMs / 3, show, pack!.ReplayPath); opened = true; openSeconds = clock.Elapsed.TotalSeconds - prepared;
    }
    var card = pack is null ? null : StudioLauncher.Card(pack, source);
-   await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new { Ready = pack is not null, Opened = opened, State = item?.State.ToString(), Message = failure ?? item?.Message, item?.ErrorDetail, item?.DetailsDirectory, PrepareSeconds = Math.Round(prepared, 1), OpenSeconds = openSeconds is { } s ? Math.Round(s, 1) : (double?)null,
+   await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new { Ready = ready, Opened = opened, State = item?.State.ToString(), Message = failure ?? item?.Message, item?.ErrorDetail, item?.DetailsDirectory, PrepareSeconds = Math.Round(prepared, 1), OpenSeconds = openSeconds is { } s ? Math.Round(s, 1) : (double?)null,
     Card = card is null ? null : new { card.Title, card.Subtitle, card.Supported, card.UnsupportedReason, card.Note, Facts = card.Facts.ToDictionary(f => f.Label, f => f.Value) } }, new JsonSerializerOptions { WriteIndented = true }));
-   return pack is not null ? 0 : 1;
+   return ready ? 0 : 1;
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or JsonException or NotSupportedException)
-  { Say(error.ToString()); await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new { Ready = pack is not null, Opened = false, Message = error.Message }, new JsonSerializerOptions { WriteIndented = true })); return 1; }
+  { Say(error.ToString()); await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new { Ready = false, Opened = opened, Message = error.Message }, new JsonSerializerOptions { WriteIndented = true })); return 1; }
   finally { AutomaticReplayImport.Stop(); try { Directory.Delete(empty); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Say("The empty watch folder stays: " + error.Message); } }
  }
 }

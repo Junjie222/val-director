@@ -105,13 +105,16 @@ sealed partial class StudioWindow : Window
   // Save and Save As skip Act: they stay usable while a render runs (RenderLock).
   MenuItem SaveCommand(string header,string gesture,Func<bool> action){var m=new MenuItem{Header=header,InputGestureText=gesture};m.Click+=(s,e)=>{try{action();}catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.ToString();}};return m;}
   var saveItem=SaveCommand("Save project","Ctrl+S",()=>SaveProject());var saveAsItem=SaveCommand("Save project as…","",()=>SaveProjectAs());
-  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,earlier,new Separator(),Item("Play yourself from here","",PlayFromHere),new Separator(),
+  // Without val-sim this would only close the project.
+  var playHere=Item("Play yourself from here","",PlayFromHere);if(PlayYourself.FindPlayer() is null){playHere.IsEnabled=false;playHere.InputGestureText=PlayYourself.Released?"Needs val-sim":"Soon";}
+  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,earlier,new Separator(),playHere,new Separator(),
    Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
   Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),Item("Replace selected key with current view",G(KeyAction.ReplaceKey),ReplaceSelectedKey),Item("Apply selected key's view here",G(KeyAction.ApplyKeyView),ApplySelectedKeyView),Item("Copy selected keys","Ctrl+C",CopyCameraKeys),Item("Paste keys at playhead","Ctrl+V",PasteCameraKeys),
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New camera","",()=>editor.NewShot()),Item("Duplicate camera","",()=>editor.Duplicate()),Item("Rename camera…","",RenameCampath),Item("Delete camera","",()=>editor.DeleteActive()),
    new Separator(),Item("Key animated scene properties",G(KeyAction.KeyScene),KeyAllScene),Item("Remove all scene keys","",()=>{if(sceneKeys.Tracks.Count>0&&(NativePlacement.Offscreen||MessageBox.Show(this,$"Stop animating every Scene and Look property? This removes {sceneKeys.KeyCount} keys. Undo restores them.","Remove all scene keys",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK))sceneKeys.RemoveAll();}),
    new Separator(),Item("Controls & keybinds…","F1",ShowKeybinds));
-  Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),Item("Camera graph",G(KeyAction.ToggleGraph),ToggleGraph),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Players and shots panel","",ToggleOutliner),Item("Settings panel","",ToggleSettings));
+  Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),Item("Camera graph",G(KeyAction.ToggleGraph),ToggleGraph),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Players and shots panel","",ToggleOutliner),Item("Settings panel","",ToggleSettings),layoutsMenu);
+  layoutsMenu.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==layoutsMenu)FillLayouts();};
    var screens=new MenuItem{Header="Add screen"};foreach(var (label,model) in new[]{("CRT TV",ScreenSettings.Crt),("Flat screen",ScreenSettings.Flat),("Floating panel",ScreenSettings.Panel)})screens.Items.Add(Item(label,"",()=>{properties.Select("objects");objectPanel?.AddScreen(model);}));
    screens.Items.Add(Item("Screen from your model (.glb)…","",()=>{properties.Select("objects");objectPanel?.AddCustomScreenFromMenu();}));
    Top("Scene",Item("Add spotlight","",()=>{properties.Select("objects");objectPanel?.Add("spot");}),Item("Add downward spotlight","",()=>{properties.Select("objects");objectPanel?.AddDownwardSpotlight();}),screens,Item("Add actor","",()=>{properties.Select("objects");objectPanel?.AddActor();}),Item("Actor animations…","",OpenAnimations),new Separator(),Item("Paint tool",G(KeyAction.PaintTool),TogglePaintTool),Item("New spray group","",()=>{properties.Select("objects");objectPanel?.NewPaintGroup();}),Item("Image spray…","",()=>{properties.Select("objects");if(tab!=0)SetTab(0);objectPanel?.ChooseBrushImage();}),new Separator(),Item("Scene objects","",()=>{properties.Select("objects");objectPanel?.OpenEditor();}));
@@ -122,7 +125,7 @@ sealed partial class StudioWindow : Window
    Item("Previous kill (selected player)",G(KeyAction.PreviousKill),()=>StepEvent(true,-1)),Item("Next kill (selected player)",G(KeyAction.NextKill),()=>StepEvent(true,1)),Item("Previous match event",G(KeyAction.PreviousEvent),()=>StepEvent(false,-1)),Item("Next match event",G(KeyAction.NextEvent),()=>StepEvent(false,1)),new Separator(),
    Item("Work area start at playhead",G(KeyAction.SetWorkAreaStart),()=>seq.SetWorkAreaStart(time)),Item("Work area end at playhead",G(KeyAction.SetWorkAreaEnd),()=>seq.SetWorkAreaEnd(time)),Item("Work area: whole replay","",seq.ResetWorkArea),new Separator(),SlowKillsMenu());
   timelineMenu.SubmenuOpened+=(s,e)=>loopItem.IsChecked=seq.LoopEnabled;
-  Top("Render",Item("Render…","F12",()=>RenderAsync().Forget(this)),Item("Render current frame (last settings)","Ctrl+F12",()=>RenderStillAsync().Forget(this)),Item("Render clips…","",()=>RenderClipsAsync().Forget(this)),Item("Photographic still…","",()=>RenderPhotographicStillAsync().Forget(this)));
+  renderMenu=Top("Render",Item("Render…","F12",()=>RenderAsync().Forget(this)),Item("Render current frame (last settings)","Ctrl+F12",()=>RenderStillAsync().Forget(this)),Item("Render clips…","",()=>RenderClipsAsync().Forget(this)),Item("Photographic still…","",()=>RenderPhotographicStillAsync().Forget(this)),renderMenuLine=new Separator());renderMenu.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==renderMenu)FillRenderMenu();};FillRenderMenu();
   Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("What this match shows","",()=>MatchGapsWindow.Open(this)),Item("Replay info and limits","I",ShowInfo));
   // ---- top bar: menu, camera switch, search, view and Render in one row
   var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};
@@ -134,7 +137,7 @@ sealed partial class StudioWindow : Window
   undoButton=Tool(Glyph("\uE7A7",12),"Undo (Ctrl+Z)",UndoAny);undoButton.Name="ToolbarUndo";right.Children.Add(undoButton);redoButton=Tool(Glyph("\uE7A6",12),"Redo (Ctrl+Y)",RedoAny);redoButton.Name="ToolbarRedo";redoButton.Margin=new(0,0,10,0);right.Children.Add(redoButton);
   leftPanelButton=Tool(Glyph("\uE90C"),"Players and shots panel",ToggleOutliner);leftPanelButton.Name="ToggleLeftPanel";right.Children.Add(leftPanelButton);rightPanelButton=Tool(Glyph("\uE90D"),"Settings panel",ToggleSettings);rightPanelButton.Name="ToggleRightPanel";rightPanelButton.Margin=new(0,0,10,0);right.Children.Add(rightPanelButton);
   Button? shadingButton=null;shadingButton=Tool(shadingLabel,"How the viewer draws the match: Lit is the game look, Rendered is path traced",()=>ShowMenu(ShadingMenu(),shadingButton),null);shadingButton.Name="ViewportDisplayMode";shadingButton.Height=28;shadingButton.Padding=new(12,0,12,0);shadingButton.Margin=new(0,0,8,0);right.Children.Add(shadingButton);SyncShading();
-  renderButton=Tool(IconLabel("\uE714","Render…",Brushes.White),"Render a still or video (F12)",()=>RenderAsync().Forget(this),"Primary");renderButton.Height=28;renderButton.Padding=new(14,0,14,0);right.Children.Add(renderButton);
+  renderButton=Tool(IconLabel("\uE714","Render…",Brushes.White),"Render a still or video (F12)",()=>RenderAsync().Forget(this),"Primary");renderButton.Height=28;renderButton.Padding=new(14,0,14,0);right.Children.Add(renderButton);right.Children.Add(RenderOptionsButton());
   // The command box is one click away in the middle of the bar.
   var find=new Button{Name="ToolbarFind",Focusable=false,MaxWidth=220,Height=28,Margin=new(16,0,16,0),Padding=new(9,0,7,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalAlignment=HorizontalAlignment.Center,ToolTip="Find any command, setting, player, round or camera"};
   var findRow=new DockPanel{Width=200};var findKeys=new TextBlock{Text=G(KeyAction.FindCommand),FontSize=10.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(findKeys,Dock.Right);findRow.Children.Add(findKeys);var findGlass=Glyph("\uE721");findGlass.FontSize=11;findGlass.Margin=new(0,0,7,0);findRow.Children.Add(findGlass);findRow.Children.Add(new TextBlock{Text="Search",FontSize=11.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center});find.Content=findRow;find.Click+=(s,e)=>Act(FindCommand);toolbar.LastChildFill=true;toolbar.Children.Add(find);
@@ -164,7 +167,7 @@ sealed partial class StudioWindow : Window
   // A long list of keys scrolls by itself, so that the players stay near; a short one leaves the wheel to the whole panel.
   var keysScroller=new ScrollViewer{Content=keyPanel,MaxHeight=240,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};keysScroller.PreviewMouseWheel+=(s,e)=>{if(keysScroller.ScrollableHeight>0)return;e.Handled=true;parts.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta){RoutedEvent=UIElement.MouseWheelEvent});};
   keysPart=new("KeysPart","Camera keys",keysScroller,()=>Plural(editor.Active.Keys.Count,"key"),keyTools);Place(keysPart);Place(playersPart);parts.Children.Add(objectsOutliner);
-  momentsPanel.Height=220;var momentsSection=new Expander{Name="MomentsSection",Header="Moments",IsExpanded=false,Content=momentsPanel,Focusable=false};Grid.SetRow(momentsSection,1);outliner.Children.Add(momentsSection);
+  momentsPanel.Height=220;momentsSection=new Expander{Name="MomentsSection",Header="Moments",IsExpanded=false,Content=momentsPanel,Focusable=false};Grid.SetRow(momentsSection,1);outliner.Children.Add(momentsSection);
   viewportHost=new Grid{Background=new SolidColorBrush(Color.FromRgb(8,8,8)),ClipToBounds=true};Grid.SetColumn(viewportHost,2);main.Children.Add(viewportHost);
   viewport=new Grid{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,ClipToBounds=true};viewportHost.Children.Add(viewport);
   gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+LowMemory.Plain(error);status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+LowMemory.Plain(error);};
@@ -232,7 +235,7 @@ sealed partial class StudioWindow : Window
   BuildTitles(overlaysPage);
   var effectsBody=Props.Section(overlaysPage,"Effects",false,"EffectsSection",()=>effectsPanel.Summary,effectsPanel.Reset,()=>effectsPanel.Modified);effectsBody.Children.Add(effectsPanel);effectsPanel.Changed+=OnEffectsChanged;var soundPage=new StackPanel{Name="SoundPage"};var soundBody=Props.Section(soundPage,"Replay sounds",true,"SoundSection",()=>audioMixPanel.Modified?"Changed":"Normal",audioMixPanel.Reset,()=>audioMixPanel.Modified);soundBody.Children.Add(audioMixPanel);audioMixPanel.Changed+=OnAudioMixChanged;composition.FlarePinPoint=()=>{var pose=ShownCamera;var f=NativeStage.CameraBasis(pose).Forward;f.Normalize();return(pose.X+f.X*2000,pose.Y+f.Y*2000,pose.Z+f.Z*2000);};
   properties.Add("overlays","Overlays",overlaysPage,"What is drawn over the picture: camera paths, tags, crosshair, titles and effects");properties.Add("sound","Sound",soundPage,"How loud the replay's own sounds are");
-  properties.CollapsedChanged+=()=>SyncPanelSizes();properties.Revealing+=RevealSetting;
+  properties.CollapsedChanged+=()=>FitPanels();properties.Revealing+=RevealSetting;
   showTags.Checked+=(s,e)=>ChangeTags(true);showTags.Unchecked+=(s,e)=>ChangeTags(false);showCrosshair.Checked+=(s,e)=>ChangeCrosshair(true);showCrosshair.Unchecked+=(s,e)=>ChangeCrosshair(false);
   showCampaths.Checked+=(s,e)=>ChangeCampaths(true);showCampaths.Unchecked+=(s,e)=>ChangeCampaths(false);
   Props.AsSwitch(cleanPlaybackBox);cleanPlaybackBox.IsChecked=autoHideOverlays;cleanPlaybackBox.ToolTip=CleanPlaybackTip;overlayBody.Children.Add(cleanPlaybackBox);
@@ -276,7 +279,7 @@ sealed partial class StudioWindow : Window
   timelineScroller.SizeChanged+=(s,e)=>FitTimeline();timelineScroller.ScrollChanged+=(s,e)=>{seq.VerticalViewOffset=timelineScroller.VerticalOffset;if(e.ViewportHeightChange!=0)FitTimeline();};
   // ---- messages stand beside the time; there is no separate status bar
   readout.FontSize=11;readout.Foreground=muted;readout.TextTrimming=TextTrimming.CharacterEllipsis;readout.MaxWidth=760;readout.Visibility=Visibility.Collapsed;clock.Children.Add(readout);status.FontSize=11.5;status.Foreground=muted;status.VerticalAlignment=VerticalAlignment.Center;status.Margin=new(6,0,12,0);status.TextTrimming=TextTrimming.CharacterEllipsis;clock.Children.Add(status);
-  sidePanels=[leftPanel,ls,rightPanel,rs,tsplit,bottomPanel];lockable=[..RenderLock.MenuLocks(menu,saveItem,saveAsItem,nativeAudioMenu!),tabs,find,right,leftPanel,rightPanel,bottomPanel];outlinerParts=[leftPanel,ls];propertyParts=[rightPanel,rs];
+  sidePanels=[leftPanel,ls,rightPanel,rs,tsplit,bottomPanel];lockable=[..RenderLock.MenuLocks(menu,saveItem,saveAsItem,nativeAudioMenu!).Where(l=>l.IsEnabled),tabs,find,right,leftPanel,rightPanel,bottomPanel];outlinerParts=[leftPanel,ls];propertyParts=[rightPanel,rs];
   SyncPanelSizes();SyncCameraKind();
   // ---- timeline data
   seq.SetRange(0,match.DurationMs,true);project.WorkArea??=InitialWorkArea();seq.SetWorkArea(project.WorkArea);gpu.DisplayMode=project.ViewportMode;seq.WorkAreaChanged+=area=>{this.project.WorkArea=area;dirty=true;UpdateReadouts();};
@@ -293,7 +296,7 @@ sealed partial class StudioWindow : Window
   editor.Changed+=OnEditorChanged;keybindsChanged=()=>Dispatcher.BeginInvoke(()=>{SyncSpeed();UpdateReadouts();});Keybinds.Changed+=keybindsChanged;
   // ---- scene keys: panels key at the playhead; the timeline shows a Scene keys lane per animated property
   var keyBinding=new SceneKeyBinding(sceneKeys,()=>time,t=>Act(()=>SeekTo(t)));composition.Keys.Bind(keyBinding);sceneEnvironment.Keys.Bind(keyBinding);movementKeys.Bind(keyBinding);effectsPanel.Keys.Bind(keyBinding);effectsPanel.Keys.Failed+=m=>status.Text=m;composition.Keys.Failed+=m=>status.Text=m;sceneEnvironment.Keys.Failed+=m=>status.Text=m;movementKeys.Failed+=m=>status.Text=m;movementKeys.Edited+=OnMovementEdited;
-  objectPanel=new(keyBinding,ShownPose,match,scene,objectList);objectsPage.Children.Add(objectPanel);objectPanel.Message+=Note;objectPanel.Changed+=()=>{OnCompositionChanged(objectPanel,EventArgs.Empty);objectGizmo?.InvalidateVisual();};objectPanel.SelectionChanged+=()=>{properties.Select("objects");objectGizmo?.InvalidateVisual();};objectGizmo=new(objectPanel,()=>Current);viewport.Children.Add(objectGizmo);
+  objectPanel=new(keyBinding,ShownPose,match,scene,objectList);objectsPage.Children.Add(objectPanel);objectPanel.Message+=Note;objectPanel.Changed+=()=>{OnCompositionChanged(objectPanel,EventArgs.Empty);objectGizmo?.InvalidateVisual();};objectPanel.SelectionChanged+=()=>{if(objectPanel.Selected is not null)properties.Select("objects");objectGizmo?.InvalidateVisual();};objectGizmo=new(objectPanel,()=>Current);viewport.Children.Add(objectGizmo);
   objectPanel.AnimationsRequested+=OpenAnimations;foreach(var sync in new Action<Action>[]{a=>objectPanel.SelectionChanged+=a,a=>objectPanel.Changed+=a,a=>objectPanel.ActionChosen+=a})sync(()=>animations?.Sync());
   foreach(var rows in new[]{composition.Keys,sceneEnvironment.Keys,movementKeys,effectsPanel.Keys}){rows.GestureStarted+=()=>dirtyBeforeDrag=dirty;rows.GestureCancelled+=()=>{dirty=dirtyBeforeDrag;status.Text="Drag cancelled: nothing changed.";UpdateReadouts();};}
   objectPanel!.GestureStarted+=()=>dirtyBeforeDrag=dirty;objectPanel.GestureCancelled+=()=>{dirty=dirtyBeforeDrag;status.Text="Drag cancelled: nothing changed.";UpdateReadouts();};
@@ -318,6 +321,7 @@ sealed partial class StudioWindow : Window
   if(LookPresets.LastNewProjectNote is { } presetNote){status.Text=presetNote;LookPresets.LastNewProjectNote=null;}
   SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
    foreach(var page in new DependencyObject[]{cameraPage,sceneEnvironment,composition,overlaysPage})foreach(var section in Props.Logical(page).OfType<Expander>())section.IsExpanded=false;
+  ApplyLayout(StudioLayouts.Last,false);FillLayouts();Loaded+=(s,e)=>FitPanels();
   if(ProjectCheckpoints.ForApplication() is { } checkpointStore)checkpoints=new(Dispatcher,checkpointStore,()=>dirty&&!DragCancel.Active,CaptureCheckpoint,changes:()=>changes);
  }
  CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>WithWorldSkins(clip.SeekWorld(match,t)) with{MotionEvidence="authored camera over the recorded world (no player weapon layer)"});
@@ -592,7 +596,7 @@ sealed partial class StudioWindow : Window
   if(mode>0){focusAidNote=mode switch{1=>"Focus aid: green is sharp.",2=>"Blur map: red is in front of focus, teal behind; brighter is blurrier.",_=>"Light and dark bars mark what is sharp."}+" Viewport only.";status.Text=focusAidNote;}
   else if(focusAidNote is not null&&status.Text==focusAidNote){status.Text="Focus aid off.";focusAidNote=null;}
  }
- void SearchProperties(){if(looking||flyMode||flying)return;if(uiHidden)ToggleUi();if(!propertiesShown){propertiesShown=true;SyncPanelSizes();}properties.FocusSearch();}
+ void SearchProperties(){if(looking||flyMode||flying)return;if(uiHidden)ToggleUi();if(!propertiesShown){propertiesShown=true;FitPanels();}properties.FocusSearch();}
  internal void SearchPropertiesForChecks()=>SearchProperties();
  void UpdateTitle(){var title=$"{(dirty?"* ":"")}{project.Name} — Valorant Director";if(title!=lastTitle){Title=title;lastTitle=title;}}
  void UpdateReadouts()
@@ -1312,16 +1316,18 @@ sealed partial class StudioWindow : Window
   else{if(flyMode)EndLook(false);SetPanels(false);}
   UpdateReadouts();
  }
- void SyncPanelSizes()
+ void SyncPanelSizes(){ReadPanelWidths();ShowPanelSizes();}
+ void ReadPanelWidths(){if(leftColumn.ActualWidth>=StudioLayout.MinLeft)leftWidth=leftColumn.ActualWidth;if(rightColumn.ActualWidth>=StudioLayout.MinRight)rightWidth=rightColumn.ActualWidth;}
+ void ShowPanelSizes()
  {
   // The left panel is the same for both cameras. A key added in the Player camera starts from that player's view and goes on in the Shot camera.
   var showLeft=!uiHidden&&(tab==0?outlinerShown:outlinerInPlayer);var showRight=!uiHidden&&propertiesShown;var page=showRight&&!properties.Collapsed;
-  if(leftColumn.ActualWidth>=180)leftWidth=leftColumn.ActualWidth;if(rightColumn.ActualWidth>=330)rightWidth=rightColumn.ActualWidth;foreach(var p in outlinerParts)p.Visibility=showLeft?Visibility.Visible:Visibility.Collapsed;foreach(var p in propertyParts)p.Visibility=showRight?Visibility.Visible:Visibility.Collapsed;
+  foreach(var p in outlinerParts)p.Visibility=showLeft?Visibility.Visible:Visibility.Collapsed;foreach(var p in propertyParts)p.Visibility=showRight?Visibility.Visible:Visibility.Collapsed;
   if(propertyParts[1] is { } splitter&&showRight&&!page)splitter.Visibility=Visibility.Collapsed;
   leftColumn.MinWidth=showLeft?180:0;leftColumn.Width=new GridLength(showLeft?leftWidth:0);rightColumn.MinWidth=page?330:0;rightColumn.Width=new GridLength(page?rightWidth:showRight?PropertiesHost.RailWidth+1:0);
   leftPanelButton.Opacity=showLeft?1:.45;rightPanelButton.Opacity=page?1:.45;UpdateTimelineBounds();
  }
- const double TimelineRest=184;double timelinePanelHeight=TimelineRest;
+ const double TimelineRest=StudioLayout.MinTimeline;double timelinePanelHeight=TimelineRest;
  void UpdateTimelineBounds()
  {
   if(uiHidden){timelineRow.MinHeight=0;timelineRow.Height=new(0);return;}
@@ -1624,10 +1630,37 @@ sealed partial class StudioWindow : Window
  Task SaveThumbnailAsync(CineProjectSession s)=>SaveThumbnailsAsync([s]);
  // One readback for every project saved during a render: the viewport allows one pending readback at a time.
  async Task SaveThumbnailsAsync(CineProjectSession[] sessions){try{var visible=session;var (pixels,w,h)=await ReadThumbnailFrameAsync();if(!ReferenceEquals(session,visible))return;foreach(var s in sessions)try{s.SaveThumbnail(pixels,w,h);}catch(Exception){}}catch(Exception){}}
+ // The project's picture shows the view it was left in: every save takes one, and so does closing, unless the changes were thrown away.
+ bool discarded;internal static bool LeavePictureForChecks;
+ bool LeavesPicture=>session is not null&&!discarded&&!rendering&&GpuFailure is null&&IsVisible&&WindowState!=WindowState.Minimized&&(!NativePlacement.Offscreen||LeavePictureForChecks);
+ // The empty map from above, once per prepared map, for the start screen's Demos. It waits until nothing plays or renders.
+ bool mapPictureAsked;
+ internal async Task EnsureMapPictureAsync()
+ {
+  var map=gpu.SourceScene.SourceMap;if(mapPictureAsked||map is {Placeholder:true}||map?.Flat==true||replay.SourceMap is not null||MapPictures.PathOf(replay.MapName) is not { } path)return;mapPictureAsked=true;
+  try
+  {
+   if(!await Task.Run(()=>MapPictures.Missing(path)))return;
+   var roots=new List<Point3D>();for(var t=0L;t<match.DurationMs;t+=4000)for(var i=0;i<match.Players.Count;i++)if(match.Sample(i,t) is {Alive:true} at)roots.Add(at.NativeRootCm);
+   if(MapPictures.View(roots) is not { } pose)return;var everyone=PlayerVisibility.For([..Enumerable.Range(0,match.Players.Count)],match);
+   for(var attempt=0;attempt<60&&IsLoaded;attempt++)
+   {
+    await Task.Delay(NativePlacement.Offscreen?500:4000);if(!IsLoaded)return;if(rendering||playing||WindowState==WindowState.Minimized||LookShaders.Current is not null)continue;
+    try
+    {
+     using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+     var pixels=await gpu.CaptureMapPictureAsync(new ReplayFrame(0,pose,-1,-1,false,false,"Map picture",FirstPersonWeapon:false,Pov:PovKind.None){Hidden=everyone},MapPictures.Width,MapPictures.Height,limit.Token);
+     await Task.Run(()=>{Directory.CreateDirectory(Path.GetDirectoryName(path)!);var image=BitmapSource.Create(MapPictures.Width,MapPictures.Height,96,96,PixelFormats.Bgr32,null,pixels,MapPictures.Width*4);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));var temporary=path+"."+Guid.NewGuid().ToString("N")+".partial";try{using(var file=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))png.Save(file);File.Move(temporary,path,true);}finally{if(File.Exists(temporary))File.Delete(temporary);}});return;
+    }
+    catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}// the renderer was busy
+   }
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.ExternalException){System.Diagnostics.Trace.WriteLine("Map picture not saved: "+error.Message);}
+ }
  bool ConfirmDiscard()
  {
-  if(!dirty||NativePlacement.Offscreen)return true;var answer=MessageBox.Show(this,$"Save changes to {project.Name}?","Valorant Director",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
-  return answer==MessageBoxResult.No||answer==MessageBoxResult.Yes&&SaveProject();
+  discarded=false;if(!dirty||NativePlacement.Offscreen)return true;var answer=MessageBox.Show(this,$"Save changes to {project.Name}?","Valorant Director",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+  discarded=answer==MessageBoxResult.No;return discarded||answer==MessageBoxResult.Yes&&SaveProject();
  }
  internal void SwitchTo(CineProjectSession s)
  {
@@ -1693,7 +1726,7 @@ sealed partial class StudioWindow : Window
  }
  void CloseToStart(){if(rendering||!ConfirmDiscard())return;dirty=false;ReturnToStart=true;Close();}
  internal void CloseToStartForChecks()=>CloseToStart();
- internal void AbortOpen(){dirty=false;ReturnToStart=false;Close();}
+ internal void AbortOpen(){dirty=false;discarded=true;ReturnToStart=false;Close();}
  bool checkpointClosePending,checkpointCloseReady;
  void OnClosing(object? sender,System.ComponentModel.CancelEventArgs e)
  {
@@ -1701,7 +1734,7 @@ sealed partial class StudioWindow : Window
   if(checkpointClosePending){e.Cancel=true;return;}
   if(rendering){progressOverlay.RequestCancel();e.Cancel=true;status.Text="Cancelling the render. Close again once it stops.";return;}
   if(!ReturnToStart&&!ConfirmDiscard()){e.Cancel=true;return;}
-  if(checkpoints is null)return;
+  if(checkpoints is null&&!LeavesPicture)return;
   // The decision has been accepted. Keep this dispatcher alive for the durable retirement fence, then resume without prompting again.
   e.Cancel=true;checkpointClosePending=true;IsEnabled=false;_=FinishCheckpointCloseAsync();
  }
@@ -1710,7 +1743,8 @@ sealed partial class StudioWindow : Window
   await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);// let the cancelled Closing return even when there is nothing to drain
   try
   {
-   if(!await checkpoints!.DrainForCloseAsync(TimeSpan.FromSeconds(3)))
+   if(LeavesPicture&&session is { } left)await Task.WhenAny(SaveThumbnailAsync(left),Task.Delay(2000));
+   if(checkpoints is not null&&!await checkpoints.DrainForCloseAsync(TimeSpan.FromSeconds(3)))
     MessageBox.Show(this,"Recovery cleanup could not finish. An older checkpoint may be offered next time; your saved project is unchanged.\n\n"+checkpoints.LastError,"Valorant Director",MessageBoxButton.OK,MessageBoxImage.Warning);
   }
   finally{checkpointCloseReady=true;IsEnabled=true;Close();}
@@ -2160,15 +2194,15 @@ static class StudioLauncher
  internal static DemoInfo Card(ReplayPack pack,string? actualPath)
  {
   var path=actualPath??pack.ReplayPath;var exists=File.Exists(path);var size=exists?new FileInfo(path).Length:0;var c=pack.Counts;var map=ReplayPacks.MapFor(pack);
-  var title=map?.Describe??$"{pack.MapName} ({pack.MapCodename}) · map not built yet";var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
+  var hasMap=map is not null&&(!map.Placeholder||map.Flat);var title=hasMap?map!.Describe:pack.MapName;var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
   // Movement and shots are part of every accepted pack; the rest depends on what the replay recorded and what was prepared.
   IReadOnlyList<(string,bool)> layers=[("Movement",true),("Shots",true),("Abilities",pack.Abilities is not null),("Death animations",pack.Deaths is not null),("Game sounds",pack.NativeAudio is not null)];
   var automatic=pack.Root is { } root&&AutomaticReplayImport.IsCached(root);
   string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):
-   map is null||map.Placeholder&&!map.Flat?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
-   !File.Exists(map.ScenePath)?$"The {pack.MapName} map scene is missing from its map pack.":null;
-  var older=reason is null?AutomaticReplayImport.Older(pack):(null,false);var note=reason is null?string.Join(" ",new[]{StandInNote(pack,map!),older.Note}.OfType<string>()):"";
-  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=note.Length>0?note:null,CanPrepareAgain=older.CanPrepare,NeedsAssets=exists&&reason is not null};
+   !hasMap?(ReplayPacks.MapFor(pack.MapCodename) is {Placeholder:false}?"This match was read with other map files.":$"The {pack.MapName} map is not on this PC yet."):
+   !File.Exists(map!.ScenePath)?$"Files of the {pack.MapName} map are missing.":null;
+  var older=reason is null?AutomaticReplayImport.Older(pack):(null,false);if(exists&&!hasMap){var setUp=AutomaticReplayImport.SetUp(pack);reason+=setUp.Text;older=(null,setUp.CanPrepare);}var note=reason is null?string.Join(" ",new[]{StandInNote(pack,map!),older.Note}.OfType<string>()):"";
+  return new DemoInfo(path,title,$"Game version {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Map=pack.MapName,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=note.Length>0?note:null,CanPrepareAgain=older.CanPrepare,NeedsAssets=exists&&reason is not null};
  }
  // One short line per thing that is not the real one in this match, with what to do about it.
  internal static string? StandInNote(ReplayPack pack,MapPack map)
@@ -2339,7 +2373,7 @@ static class StudioStartup
     if(window.Gpu.RenderCallbacks<2)throw new TimeoutException("The renderer did not draw a first frame in 60 s.");
     await MemoryRelease.AfterOpeningAsync();
     InitProfile.Mark("first frame");if(session is not null){store.TryTouch(session.PathName,session.Project);window.EnsureProjectThumbnail();}
-    await LoaderLaunch.FinishAsync();if(opened is not null)await opened(window);
+    await LoaderLaunch.FinishAsync();window.TakeOverLayout();window.EnsureMapPictureAsync().Forget(window);if(opened is not null)await opened(window);
     await closed.Task;studioOpen=false;
     if(!window.ReturnToStart){exit(0);return;}
     if(window.OpenNext is { } next)

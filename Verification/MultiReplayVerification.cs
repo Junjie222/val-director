@@ -35,7 +35,7 @@ static class MultiReplayVerification
    Check(AbilityData.Available&&AbilityData.LoadBundled().WorldObjects.Count==518&&CosmeticData.LoadBundled().AssetTupleCount==62&&CosmeticData.LoadBundled().WeaponCount==257,"Pearl abilities (518 objects) and cosmetics (62 tuples, 257 weapons)");
    Check(RecordedWeaponState.Available&&RecordedInspections.Available&&RecordedMovementState.Available&&NativeMuzzleProfiles.Available,"Pearl keeps weapon state, inspections, movement modes and native muzzle profiles");
    var pearlCard=StudioLauncher.Bundled();
-   Check(pearlCard.Title=="Pearl"&&pearlCard.Subtitle=="Owned replay · build 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card uses the public map name and preserves the replay facts");
+   Check(pearlCard.Title=="Pearl"&&pearlCard.Subtitle=="Game version 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card uses the public map name and preserves the replay facts");
    var pearlSun=SceneKeyCatalog.RecordedSun();
    var pearlOwnerEffects=NativeVfxScene.OwnerEffects();var sharedVfx=NativeVfx.Available?NativeVfx.LoadBundled():null;
    // ---- Corrode through its pack

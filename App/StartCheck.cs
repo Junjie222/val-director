@@ -25,13 +25,14 @@ static class StartCheck
   var pages=new Dictionary<string,object>();
   await Shot("home");pages["home"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.ErrorText,NewProjectEnabled=w.Demos.Any(d=>d.Supported),Notices=w.NoticeIds.Select(id=>new{Id=id,Text=w.NoticeText(id)}).ToArray(),
    Demos=w.Demos.Select(d=>new{d.Title,d.Subtitle,d.Supported,State=d.PreparationState?.ToString(),d.UnsupportedReason}).ToArray()});
+  await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.PickDemo(w.Demos.FirstOrDefault(d=>!d.Supported)??w.Demos.FirstOrDefault());return 0;});await Task.Delay(700);await Shot("demos");
   await LoaderLaunch.OnLoaderAsync(async w=>{w.Press("play-yourself");await w.PlayLoading!;});await Task.Delay(1500);
   await Shot("play-yourself");pages["play-yourself"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.PlayStatusText});
-  await LoaderLaunch.OnLoaderAsync(w=>{w.Press("back");return 0;});await Task.Delay(600);
+  await LoaderLaunch.OnLoaderAsync(w=>{w.Press("setup");return 0;});await LoaderLaunch.OnLoaderAsync(w=>w.SetupChecking!);await Task.Delay(300);
+  await Shot("setup");
   await LoaderLaunch.OnLoaderAsync(async w=>
   {
-   var setup=new SetupWindow(w);Show(setup);while(setup.Checking is null)await Task.Delay(50);await setup.Checking;await Task.Delay(300);Save(setup,Path.Combine(output,"setup.png"));
-   pages["setup"]=setup.Shown!.Items.Select(i=>new{i.Feature,State=i.State.ToString(),i.Explanation,i.Diagnostics}).ToArray();var gone=new TaskCompletionSource();setup.Closed+=(_,_)=>gone.SetResult();setup.Close();await gone.Task;
+   pages["setup"]=w.SetupShown!.Items.Select(i=>new{i.Feature,State=i.State.ToString(),i.Explanation,i.Diagnostics}).ToArray();w.Press("tab-projects");
    var map=new MapPreparationWindow(w);Show(map);await Task.Delay(3000);Save(map,Path.Combine(output,"prepare-map.png"));map.Close();
   });
   using var me=Process.GetCurrentProcess();var probe=StartupChecks.LastProbe;

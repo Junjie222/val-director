@@ -207,7 +207,7 @@ sealed class ReplayPreparationService : IDisposable
      { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; job.Cancel.Cancel(); }
      else
      {
-      var resource = GetResources();
+      var resource = GetResources(options.RunningGate);
       if (!resource.CanRun) { job.ResourceInterrupted = true; job.Entry.State = ReplayPreparationState.WaitingForResources; job.Entry.Message = Limit(resource.Reason); job.Cancel.Cancel(); }
      }
     }
@@ -277,18 +277,19 @@ sealed class ReplayPreparationService : IDisposable
   if (entry is null) return;
   var source = observations.FirstOrDefault(o => o.Value.Key == entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp));
   if (source.Value is null) return;
-  var resources = GetResources();
+  // Checking a match that is already prepared takes little memory; it must not wait for the room a new one needs.
+  var republishesSource = string.Equals(source.Key, CachedSource(entry.Sha), StringComparison.OrdinalIgnoreCase);
+  var resources = GetResources(republishesSource ? options.RunningGate : null);
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
-  var republishesSource = string.Equals(source.Key, CachedSource(entry.Sha), StringComparison.OrdinalIgnoreCase);
   var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
   var job = active;
   // Earlier accepted jobs may still be in callbacks after active was cleared.
   pendingCompletion=pendingCompletion.IsCompleted?job.Completion.Task:Task.WhenAll(pendingCompletion,job.Completion.Task);
   _ = Task.Run(() => RunAsync(job));
  }
- ReplayPreparationResources GetResources()
- { try { return options.ResourceGate(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
+ ReplayPreparationResources GetResources(Func<ReplayPreparationResources>? gate = null)
+ { try { return (gate ?? options.ResourceGate)(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
  ReplayPreparationRequest Request(Job job, string attempt) => new("mvm-replay-preparation-request-1", job.Path, job.Entry.Sha, job.Stamp.Bytes, job.Stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), job.Inventory) { WorkspaceRoot = workspaceRoot, ReadOnlyRoots = [.. PreparationStorage.ConfiguredReadOnlyRoots(), pythonRoot] };
  async Task RunAsync(Job job)
  {

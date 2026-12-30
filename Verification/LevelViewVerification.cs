@@ -84,7 +84,7 @@ static class LevelViewVerification
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2&&w.GpuFailure is null,"Studio presents GPU frames off-screen");
-   var ed=w.Editor;w.SelectTab(0);w.SelectPlayer(w.MatchForChecks.RecordingPlayer>=0?w.MatchForChecks.RecordingPlayer:0);
+   var ed=w.Editor;w.SelectTab(0);w.ShowPropertySection("camera");w.SelectPlayer(w.MatchForChecks.RecordingPlayer>=0?w.MatchForChecks.RecordingPlayer:0);
    async Task Shot(string name,string label){w.Refresh();var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);var png=Path.Combine(root,name);await DollyVerification.CaptureAsync(w,png);images.Add(png);Require(File.Exists(png),label);}
    // a campath with two tilted, zoomed keys, so there is history and keys that must not change
    var k1=new CameraPose(-1450,2100,420,-60,-6,14,70);var k2=new CameraPose(-1200,2400,430,-40,-4,10,85);

@@ -29,6 +29,9 @@ sealed class MapPreparationOptions
  // Whether this version of the app can show the skin in a folder. Null: every finished one is taken, and one that is already here stays.
  internal Func<string, bool>? AcceptsSkin { get; init; }
  internal Action InventoryChanged { get; init; } = () => { };
+ // The game's own pictures of its maps, for the start screen: whether they are still wanted, and the folder they were exported to.
+ internal Func<bool> MapPicturesWanted { get; init; } = () => false;
+ internal Action<string> SaveMapPictures { get; init; } = _ => { };
  internal TimeSpan Timeout { get; init; } = TimeSpan.FromHours(4);
  // The last lighting check loads the finished atlas in a hidden graphics window. Off: that check is recorded as skipped.
  internal bool GraphicsCheck { get; init; } = true;
@@ -68,7 +71,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    attempt = owned.Folder; var run = owned.Run; owned.Begin();
    PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
    if (run > 1) progress(new("checking", stage, "Going on with the run that was stopped.", attempt));
-   var index = 0; var count = (assets is null ? 6 : 2) + (bundle.NeedsMappings ? 1 : 0);
+   var pictures = options.MapPicturesWanted(); var index = 0; var count = (assets is null ? 6 : 2) + (bundle.NeedsMappings ? 1 : 0) + (pictures ? 1 : 0);
    if (bundle.NeedsMappings)
    {
     await Step(MapPreparationPlan.Mappings(bundle, attempt)).ConfigureAwait(false);
@@ -88,6 +91,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    var steps = MapPreparationPlan.Create(bundle, selection, attempt, effects);
    await Step(steps[0]).ConfigureAwait(false);
    await bundle.UseBuildScanAsync(MapPreparationPlan.BuildScanFile(attempt), token).ConfigureAwait(false);
+   if (pictures) await Pictures().ConfigureAwait(false);
    foreach (var step in steps.Skip(1)) await Step(step).ConfigureAwait(false);
    stage = "Validate completed pack";
    progress(new("checking", stage, assets is null ? "Checking the finished map before it is added." : "Checking the finished files before they are added.", attempt));
@@ -116,6 +120,17 @@ sealed class MapPreparationService(MapPreparationOptions options)
    { return new(true, done + " Restart Director to see it in the list (" + error.Message + ").", published, attempt); }
    return new(true, done, published, attempt);
 
+   // Only for looks: a game version without them, or a picture that cannot be read, does not end the run.
+   async Task Pictures()
+   {
+    try
+    {
+     await File.WriteAllTextAsync(MapPreparationPlan.PicturesJobFile(attempt), MapPreparationPlan.PicturesJob(), token).ConfigureAwait(false);
+     await Step(MapPreparationPlan.Pictures(bundle, attempt)).ConfigureAwait(false); options.SaveMapPictures(Path.Combine(MapPreparationPlan.PicturesFolder(attempt), "export"));
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException)
+    { await File.WriteAllTextAsync(Path.Combine(attempt, "map-pictures-skipped.txt"), error.Message, token).ConfigureAwait(false); }
+   }
    async Task Step(MapPreparationStep step)
    {
     stage = step.Name; index++; if (owned!.Finished(step.Name)) return;

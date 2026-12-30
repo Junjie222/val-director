@@ -14,39 +14,47 @@ sealed record PlayStart(double X,double Y,double Z,double Yaw,double Pitch)
 sealed record TakeInfo(string Path,string Name,string MapId,double Seconds,DateTime ModifiedUtc)
 {internal string MapName=>MapId.Length>6?SourceTakeSession.MapLabel(MapId):"Unknown map";}
 
-// "Play yourself": Strafe Studio runs as its own program. Director writes a request, reads a small status file and picks up the
+// "Play yourself": val-sim runs as its own program. Director writes a request, reads a small status file and picks up the
 // takes left in the takes folder. Neither program reads the other's settings.
 static class PlayYourself
 {
- internal const string RequestSchema="director-play-request-1",StatusSchema="director-play-status-1",InstallSchema="director-install-1",PlayerExe="Strafe Studio.exe";
+ internal const string RequestSchema="director-play-request-1",StatusSchema="director-play-status-1",InstallSchema="director-install-1",PlayerExe="val-sim.exe",OldPlayerExe="Strafe Studio.exe";
+ // val-sim is announced until it is out; a copy that is already on the PC runs all the same.
+ internal static readonly bool Released=false;
  static string Local=>LinkPaths.Local;
  internal static string TakesFolder {get;set;}=Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Takes");
  internal static string DataFolder {get;set;}=Path.Combine(Local,"Valorant Director");
- internal static string PlayerRegistration {get;set;}=Path.Combine(Local,"Strafe Studio","install.json");
+ internal static string PlayerRegistration {get;set;}=Path.Combine(Local,"val-sim","install.json");
+ // The program had another name before; a copy from then still works.
+ internal static string OldPlayerRegistration {get;set;}=Path.Combine(Local,"Strafe Studio","install.json");
  static string SettingsFile=>Path.Combine(DataFolder,"play.json");
 
  // ---------- finding the player ----------
- // The copy shipped with this app, then the one the user picked, then the one Strafe Studio registered itself.
+ // The copy shipped with this app, then the one the user picked, then the one val-sim registered itself.
  internal static string? FindPlayer(string? appRoot=null)
  {
-  var bundled=Path.Combine(appRoot??AppContext.BaseDirectory,"play",PlayerExe);if(File.Exists(bundled))return bundled;
+  foreach(var name in new[]{PlayerExe,OldPlayerExe}){var bundled=Path.Combine(appRoot??AppContext.BaseDirectory,"play",name);if(File.Exists(bundled))return bundled;}
   if(Setting("player") is { } picked&&Usable(picked))return picked;
+  return Registered(PlayerRegistration)??Registered(OldPlayerRegistration);
+ }
+ static string? Registered(string file)
+ {
   try
   {
-   if(ReadSmall(PlayerRegistration) is not { } row||(string?)row["schema"]!=InstallSchema||(string?)row["exe"] is not { } exe||!Usable(exe))return null;
+   if(ReadSmall(file) is not { } row||(string?)row["schema"]!=InstallSchema||(string?)row["exe"] is not { } exe||!Usable(exe))return null;
    return row["protocols"] is JsonArray known&&known.Any(p=>p is JsonValue v&&v.TryGetValue<string>(out var s)&&s==RequestSchema)?exe:null;
   }
   catch(Exception e)when(e is InvalidOperationException or FormatException){return null;}
  }
  static bool Usable(string exe)=>Path.IsPathFullyQualified(exe)&&exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(exe);
- internal static void ChoosePlayer(string exe){if(!Usable(exe))throw new InvalidDataException("Choose Strafe Studio.exe.");Save("player",exe);}
+ internal static void ChoosePlayer(string exe){if(!Usable(exe))throw new InvalidDataException("Choose val-sim.exe.");Save("player",exe);}
  internal static string? Setting(string key){try{return ReadSmall(SettingsFile)?[key]?.GetValue<string>();}catch(Exception e)when(e is InvalidOperationException or FormatException){return null;}}
  internal static void Save(string key,string? value)
  {
   JsonObject row;try{row=ReadSmall(SettingsFile)??new();}catch(InvalidOperationException){row=new();}
   row[key]=value;WriteAtomic(SettingsFile,row);
  }
- // Lets Strafe Studio's "Open in Director" find this copy. A failed write only costs that shortcut.
+ // Lets val-sim's "Open in Director" find this copy. A failed write only costs that shortcut.
  internal static void RegisterThisApp(string? exe=null)
  {
   try{WriteAtomic(Path.Combine(DataFolder,"install.json"),new JsonObject{["schema"]=InstallSchema,["app"]="Valorant Director",["exe"]=exe??Environment.ProcessPath,["version"]=AppVersion.Text,["flavour"]="valorant",["protocols"]=new JsonArray("valorant-source-replay-1")});}
@@ -93,7 +101,7 @@ static class PlayYourself
   var status=Path.Combine(folder,id+"-status.json");var request=Path.Combine(folder,id+"-request.json");WriteAtomic(request,Request(id,map,start,agent,weapon,status));
   var info=new ProcessStartInfo(player){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(player)!};info.ArgumentList.Add("--director-play="+request);
   foreach(var key in info.Environment.Keys.Where(k=>k.StartsWith("MVM_",StringComparison.OrdinalIgnoreCase)||k.StartsWith("ELECTRON_",StringComparison.OrdinalIgnoreCase)).ToArray())info.Environment.Remove(key);
-  var process=Process.Start(info)??throw new IOException("Strafe Studio did not start.");return new(id,map,status,process);
+  var process=Process.Start(info)??throw new IOException("val-sim did not start.");return new(id,map,status,process);
  }
 
  // ---------- takes ----------
@@ -121,7 +129,7 @@ static class PlayYourself
 }
 
 enum PlayState{Starting,Playing,Closed,Failed}
-// Follows one Strafe Studio run through its status file and its process. Changed is raised on a thread-pool thread.
+// Follows one val-sim run through its status file and its process. Changed is raised on a thread-pool thread.
 sealed class PlaySession:IDisposable
 {
  readonly Process process;readonly string statusPath,id;readonly CancellationTokenSource stop=new();readonly DateTime started=DateTime.UtcNow;
@@ -138,7 +146,7 @@ sealed class PlaySession:IDisposable
     if(exited)
     {
      if(State is not (PlayState.Closed or PlayState.Failed))
-     {State=State==PlayState.Playing||NewTakes.Count>0?PlayState.Closed:PlayState.Failed;Message=State==PlayState.Failed?"Strafe Studio closed before the map was ready.":"";}
+     {State=State==PlayState.Playing||NewTakes.Count>0?PlayState.Closed:PlayState.Failed;Message=State==PlayState.Failed?"val-sim closed before the map was ready.":"";}
      Changed?.Invoke(this);return;
     }
     if(old!=(State,Message,NewTakes.Count))Changed?.Invoke(this);
@@ -164,6 +172,6 @@ sealed class PlaySession:IDisposable
   catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException){}
  }
  internal TimeSpan Running=>DateTime.UtcNow-started;
- // Leaves Strafe Studio running: closing Director must never close a game session with an unsaved take.
+ // Leaves val-sim running: closing Director must never close a game session with an unsaved take.
  public void Dispose(){stop.Cancel();Finished.ContinueWith(_=>{process.Dispose();stop.Dispose();},TaskScheduler.Default);}
 }

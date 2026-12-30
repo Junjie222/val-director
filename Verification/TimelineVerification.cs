@@ -297,6 +297,7 @@ static class TimelineVerification
   var irisRect=strip.RowRectForChecks(iris)!.Value;Move(strip,new Point(irisRect.X+30,irisRect.Y+12));var irisTip=strip.HoverText??"";
   Check(irisTip.Contains("Iris · B · #1646")&&irisTip.Contains("Iris: recorded agent codename; display name unknown offline")&&!irisTip.Contains("display name inferred"),"Iris's row hover: recorded codename, display name unknown",irisTip.Replace("\n"," / "));
   var recRect=strip.RowRectForChecks(rec)!.Value;Move(strip,new Point(recRect.X+30,recRect.Y+12));Check((strip.HoverText??"").Contains("recording player (POV)"),"Recording player's row says POV",strip.HoverText?.Replace("\n"," / ")??"");
+  Check(rects.All(c=>At(sp0,listWidth,c.r.X+13,c.r.Y+12)==At(sp0,listWidth,c.r.X+4,c.r.Y+12)),"Nothing is drawn in front of the names");
   Click(strip,new Point(reynaRect.X+40,reynaRect.Y+12));var sp1=Pixels(strip,listWidth);
   Check(picked.SequenceEqual([reyna])&&strip.Selected==reyna&&At(sp0,listWidth,reynaRect.X+4,reynaRect.Bottom-3)!=At(sp1,listWidth,reynaRect.X+4,reynaRect.Bottom-3),"Click on a row raises PlayerSelected(index) and highlights it",string.Join(",",picked));
   Render(strip,listWidth,"players-reyna760-selected.png","Reyna #760 selected");

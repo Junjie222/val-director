@@ -53,15 +53,15 @@ sealed partial class StudioWindow
  }
  IEnumerable<CommandSearch.Entry> Commands()
  {
-  // Menus that fill themselves when opened hold a "(loading…)" placeholder until then; their entries are files, not commands.
+  // Menus that fill themselves when opened hold a disabled "(loading…)" placeholder until then; their entries are files, not commands.
   static IEnumerable<CommandSearch.Entry> Walk(MenuItem item,string path)
   {
-   if(item.Header is not string name||!item.IsEnabled||name.StartsWith('('))yield break;var children=item.Items.OfType<MenuItem>().ToArray();
-   if(children.Length==0){yield return new(name.TrimEnd('…'),path,item.InputGestureText??"",()=>item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item)));yield break;}
-   if(children.Any(c=>c.Header is string h&&h.StartsWith('(')))yield break;foreach(var c in children)foreach(var e in Walk(c,path.Length==0?name:path+" › "+name))yield return e;
+   if(item.Header is not string name||!item.IsEnabled)yield break;var children=item.Items.OfType<MenuItem>().ToArray();
+   if(children.Length==0){yield return new(name.Replace("__","_").TrimEnd('…'),path,item.InputGestureText??"",()=>item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item)));yield break;}
+   if(children.Any(c=>!c.IsEnabled&&c.Header is string h&&h.StartsWith('(')))yield break;foreach(var c in children)foreach(var e in Walk(c,path.Length==0?name:path+" › "+name))yield return e;
   }
   foreach(var top in menu.Items.OfType<MenuItem>())foreach(var e in Walk(top,""))if(e.Label!=FindCommandLabel)yield return e;
-  foreach(var hit in properties.SearchIndex().DistinctBy(h=>(h.PageId,h.Label,h.Section)).ToArray())yield return new(hit.Label,hit.Path,"",()=>Act(()=>{if(!propertiesShown){propertiesShown=true;SyncPanelSizes();}properties.Jump(hit);}));
+  foreach(var hit in properties.SearchIndex().DistinctBy(h=>(h.PageId,h.Label,h.Section)).ToArray())yield return new(hit.Label,hit.Path,"",()=>Act(()=>{if(!propertiesShown){propertiesShown=true;FitPanels();}properties.Jump(hit);}));
   if(sandboxFeed is null)foreach(var p in match.Players)yield return new(MatchMoments.Name(match,p.Index),"Player","",()=>Act(()=>SelectPlayer(p.Index)));
   else for(var i=0;i<sandboxFeed.Actors.Count;i++){var index=i;yield return new(sandboxFeed.Name(i),"Actor","",()=>Act(()=>SelectSandboxActor(index)));}
   foreach(var r in match.Rounds)yield return new("Round "+r.Number,"Go to",TimelineInk.Clock(r.StartMs),()=>Act(()=>SeekTo(r.StartMs)));

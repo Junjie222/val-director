@@ -29,6 +29,35 @@ static class StudioLayoutVerification
   Require(!field.TypeForChecks("12")&&field.IsEditing&&field.Value==4.26&&!field.CommitPending(),"Out-of-range text stays as a highlighted draft and is never applied");field.Cancel();
   Require(!field.IsEditing&&field.CommitPending(),"Cancel discards the draft");
 
+  // Layouts: what is kept on disk, and what a damaged or hand-edited file can do.
+  var keysFolder=Path.Combine(root,"keys");var before=Keybinds.StorageFolder;Keybinds.StorageFolder=keysFolder;
+  try
+  {
+   Require(StudioLayouts.Last==StudioLayout.Default&&StudioLayouts.Saved.Count==0&&!Directory.Exists(keysFolder),"Without a file the default layout is in use and nothing is written");
+   var mine=StudioLayout.Default with{Left=301,Right=455,Timeline=320,Page="camera",Folded=["TeamB","KeysPart"],MomentsRow=true,Maximized=true};
+   Require(StudioLayouts.KeepLast(mine) is null&&StudioLayouts.Save("  My layout ",mine) is null&&StudioLayouts.Save("Wide_picture",mine with{RightShown=false}) is null,"The last arrangement and two named layouts are written");
+   StudioLayouts.Load();Require(StudioLayouts.Last.LooksLike(mine)&&StudioLayouts.Last.Maximized&&StudioLayouts.Saved.Select(s=>s.Name).SequenceEqual(new[]{"My layout","Wide_picture"})&&StudioLayouts.Find("my LAYOUT")!.LooksLike(mine)&&!StudioLayouts.Find("My layout")!.Maximized,"Both come back exactly after reading the file again, and a named layout says nothing about the window's own size");
+   Require(!StudioLayouts.Find("Wide_picture")!.LooksLike(mine)&&!mine.LooksLike(mine with{Left=310})&&!mine.LooksLike(mine with{Folded=["TeamB"]})&&mine.LooksLike(mine with{Left=301.4,Folded=["KeysPart","TeamB"],Maximized=false}),"Layouts are told apart by their panels, not by rounding, order or the window's size");
+   Require(StudioLayouts.Save("MY LAYOUT",mine with{Left=222}) is null&&StudioLayouts.Saved.Count==2&&StudioLayouts.Find("My layout")!.Left==222,"Saving under a name that exists replaces that layout");
+   foreach(var bad in new[]{""," ","default LAYOUT","two\nlines",new string('x',StudioLayouts.MaxName+1)})Require(StudioLayouts.Save(bad,mine) is not null&&StudioLayouts.Saved.Count==2,"A layout cannot be called: "+JsonSerializer.Serialize(bad));
+   Require(StudioLayouts.Delete("wide_PICTURE") is null&&StudioLayouts.Delete("not there") is null&&StudioLayouts.Saved.Count==1,"A deleted layout is gone; deleting one that is not there does nothing");
+   var onDisk=File.ReadAllText(StudioLayouts.FilePath);
+   using(File.Open(StudioLayouts.FilePath,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+   {
+    Require(StudioLayouts.KeepLast(mine with{Left=350}) is not null&&StudioLayouts.Save("Another",mine) is not null&&StudioLayouts.Delete("My layout") is not null&&StudioLayouts.Find("My layout") is not null,"While another program holds the file every change is refused and what was read before stays");
+    Keybinds.StorageFolder=Path.Combine(root,"elsewhere");_=StudioLayouts.Last;Keybinds.StorageFolder=keysFolder;Require(StudioLayouts.Last==StudioLayout.Default&&StudioLayouts.Saved.Count==0&&StudioLayouts.KeepLast(mine with{Left=350}) is not null,"A start while the file is held opens with the default layout and writes nothing");
+   }
+   Require(File.ReadAllText(StudioLayouts.FilePath)==onDisk&&Directory.GetFiles(keysFolder).Length==1&&StudioLayouts.Find("My layout")!.Left==222,"Once the file is free again the saved layouts are back and the file was never touched");
+   var secondFile=JsonNode.Parse(onDisk)!;var added=secondFile["saved"]![0]!.DeepClone();added["name"]="From the other copy";secondFile["saved"]!.AsArray().Add(added);File.WriteAllText(StudioLayouts.FilePath,secondFile.ToJsonString());
+   Require(StudioLayouts.KeepLast(mine with{Left=350}) is null&&StudioLayouts.Save("Mine too",mine) is null&&StudioLayouts.Saved.Select(s=>s.Name).SequenceEqual(new[]{"MY LAYOUT","From the other copy","Mine too"}),"What a second running copy saved in the meantime is kept");
+   for(var i=0;StudioLayouts.Saved.Count<StudioLayouts.MaxSaved;i++)Require(StudioLayouts.Save("Layout "+i,mine) is null,"Layout "+i+" is saved");Require(StudioLayouts.Save("One more",mine) is not null&&StudioLayouts.Save("Layout 0",mine with{Left=300}) is null,"The list stops at a length the menu can show; replacing one still works");
+   File.WriteAllText(StudioLayouts.FilePath,"{\"format\":\"mvm-studio-layouts\",\"version\":1,\"last\":{\"left\":-5,\"right\":99999,\"timeline\":1,\"page\":null,\"folded\":[null,\"TeamA\",\"TeamA\"]},\"saved\":[null,{\"name\":null,\"layout\":{}},{\"name\":\"Short\",\"layout\":{}},{\"name\":\"short\",\"layout\":{\"left\":500}},{\"name\":\"None\"}]}");StudioLayouts.Load();
+   Require(StudioLayouts.Last is {Left:StudioLayout.MinLeft,Right:<=1600,Timeline:StudioLayout.MinTimeline,Page:"look",Folded:["TeamA"]}&&StudioLayouts.Saved.Count==1&&StudioLayouts.Find("Short")!.LooksLike(StudioLayout.Default),"Impossible sizes are brought into range, missing values take their default and entries without a name or layout are left out");
+   File.WriteAllText(StudioLayouts.FilePath,"{ not json");StudioLayouts.Load();Require(StudioLayouts.Last==StudioLayout.Default&&StudioLayouts.Saved.Count==0&&File.ReadAllText(StudioLayouts.FilePath)=="{ not json","A damaged file means the default layout and is left alone while nothing is saved");
+   Require(StudioLayouts.KeepLast(StudioLayout.Default) is null&&Directory.GetFiles(keysFolder,"*.invalid").Length==1&&File.ReadAllText(StudioLayouts.FilePath).Contains(StudioLayouts.Format,StringComparison.Ordinal)&&Directory.GetFiles(keysFolder,"*.tmp").Length==0,"Saving over a damaged file keeps the damaged one beside it");
+  }
+  finally{Keybinds.StorageFolder=before;}
+
   var match=MatchData.LoadBundled();var selected=match.RecordingPlayer;var seq=new SequencerTimeline();seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),selected);seq.SetKeys([],"Camera 1",-1);seq.SetCoverage([..match.PovBands(selected).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))],"Player POV");
   // Work area lives on the ruler: the bar body slides both ends together, keeping the duration.
   seq.Measure(new Size(1200,1000));seq.Arrange(new Rect(0,0,1200,400));seq.UpdateLayout();seq.Fit(400000,500000);seq.Playhead=10;seq.SetWorkArea(new ReplayWorkArea(440000,450000));

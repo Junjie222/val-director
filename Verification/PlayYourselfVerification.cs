@@ -11,24 +11,28 @@ static class PlayYourselfVerification
  {
   var checks=new List<string>();void Require(bool okay,string name){if(!okay)throw new InvalidOperationException(name);checks.Add(name);}
   var root=Path.Combine(Path.GetTempPath(),"play-yourself-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-  var old=(PlayYourself.TakesFolder,PlayYourself.DataFolder,PlayYourself.PlayerRegistration);
+  var old=(PlayYourself.TakesFolder,PlayYourself.DataFolder,PlayYourself.PlayerRegistration,PlayYourself.OldPlayerRegistration);
   try
   {
-   PlayYourself.TakesFolder=Path.Combine(root,"Tåkes folder");PlayYourself.DataFolder=Path.Combine(root,"data");PlayYourself.PlayerRegistration=Path.Combine(root,"strafe","install.json");
+   PlayYourself.TakesFolder=Path.Combine(root,"Tåkes folder");PlayYourself.DataFolder=Path.Combine(root,"data");PlayYourself.PlayerRegistration=Path.Combine(root,"player","install.json");PlayYourself.OldPlayerRegistration=Path.Combine(root,"older","install.json");
    // finding the player
    var app=Path.Combine(root,"app");Directory.CreateDirectory(Path.Combine(app,"play"));
-   Require(PlayYourself.FindPlayer(app) is null,"Without Strafe Studio nothing is offered");
-   var installed=Path.Combine(root,"strafe","Strafe Studio.exe");Directory.CreateDirectory(Path.GetDirectoryName(installed)!);File.WriteAllText(installed,"x");
+   Require(PlayYourself.FindPlayer(app) is null,"Without val-sim nothing is offered");
+   var installed=Path.Combine(root,"player",PlayYourself.PlayerExe);Directory.CreateDirectory(Path.GetDirectoryName(installed)!);File.WriteAllText(installed,"x");
    void Register(string schema,params string[] protocols)=>File.WriteAllText(PlayYourself.PlayerRegistration,new JsonObject{["schema"]=schema,["exe"]=installed,["protocols"]=new JsonArray([..protocols.Select(p=>(JsonNode)p)])}.ToJsonString());
    Register("other-1",PlayYourself.RequestSchema);Require(PlayYourself.FindPlayer(app) is null,"An unknown registration is ignored");
    Register(PlayYourself.InstallSchema,"director-play-request-0");Require(PlayYourself.FindPlayer(app) is null,"A player that can't read the request is not offered");
    Register(PlayYourself.InstallSchema,PlayYourself.RequestSchema);Require(PlayYourself.FindPlayer(app)==installed,"The registered player is found");
-   var picked=Path.Combine(root,"picked","Strafe Studio.exe");Directory.CreateDirectory(Path.GetDirectoryName(picked)!);File.WriteAllText(picked,"x");PlayYourself.ChoosePlayer(picked);
+   var picked=Path.Combine(root,"picked",PlayYourself.PlayerExe);Directory.CreateDirectory(Path.GetDirectoryName(picked)!);File.WriteAllText(picked,"x");PlayYourself.ChoosePlayer(picked);
    PlayYourself.Save("map","Triad");Require(PlayYourself.FindPlayer(app)==picked&&PlayYourself.Setting("map")=="Triad","A located player wins over the registration and settings are kept side by side");
    File.Delete(picked);Require(PlayYourself.FindPlayer(app)==installed,"A located player that is gone falls back to the registration");
    File.WriteAllText(PlayYourself.PlayerRegistration,"{broken");Require(PlayYourself.FindPlayer(app) is null,"A damaged registration is ignored");
+   var older=Path.Combine(root,"older",PlayYourself.OldPlayerExe);Directory.CreateDirectory(Path.GetDirectoryName(older)!);File.WriteAllText(older,"x");
+   File.WriteAllText(PlayYourself.OldPlayerRegistration,new JsonObject{["schema"]=PlayYourself.InstallSchema,["exe"]=older,["protocols"]=new JsonArray(PlayYourself.RequestSchema)}.ToJsonString());Require(PlayYourself.FindPlayer(app)==older,"A copy registered under the old name is still found");
+   Register(PlayYourself.InstallSchema,PlayYourself.RequestSchema);Require(PlayYourself.FindPlayer(app)==installed,"The registration under the new name comes first");
+   var oldBundled=Path.Combine(app,"play",PlayYourself.OldPlayerExe);File.WriteAllText(oldBundled,"x");Require(PlayYourself.FindPlayer(app)==oldBundled,"A shipped copy with the old name is still found");
    var bundled=Path.Combine(app,"play",PlayYourself.PlayerExe);File.WriteAllText(bundled,"x");Require(PlayYourself.FindPlayer(app)==bundled,"The player shipped with the app comes first");
-   PlayYourself.RegisterThisApp(@"C:\Director\Valorant-Director.exe");using(var mine=JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"data","install.json"))))Require(mine.RootElement.GetProperty("schema").GetString()==PlayYourself.InstallSchema&&mine.RootElement.GetProperty("exe").GetString()==@"C:\Director\Valorant-Director.exe","This app registers itself for Strafe Studio");
+   PlayYourself.RegisterThisApp(@"C:\Director\Valorant-Director.exe");using(var mine=JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"data","install.json"))))Require(mine.RootElement.GetProperty("schema").GetString()==PlayYourself.InstallSchema&&mine.RootElement.GetProperty("exe").GetString()==@"C:\Director\Valorant-Director.exe","This app registers itself for val-sim");
    // the request
    var start=PlayStart.FromCamera(new CameraPose(1200,-300,540,0,10,0,90));Require(Math.Abs(start.Yaw-90)<1e-9&&Math.Abs(start.Z-378)<1e-9&&start is {X:1200,Y:-300,Pitch:10},"A camera facing +Y starts a player facing +Y, with the feet below the lens");
    var turned=PlayStart.FromCamera(new CameraPose(0,0,0,-90,-89,0,90));Require(Math.Abs(Math.Abs(turned.Yaw)-180)<1e-9&&turned.Pitch==-87,"Turning the camera left turns the player left, and a view straight down stays playable");
@@ -62,7 +66,7 @@ static class PlayYourselfVerification
    using(var silent=SingleInstance.Claim(null,name+"b")!){using var next=SingleInstance.Claim(null,name+"b",400);Require(next is not null,"A first copy that does not answer never blocks a new start");}
    return checks;
   }
-  finally{(PlayYourself.TakesFolder,PlayYourself.DataFolder,PlayYourself.PlayerRegistration)=old;try{Directory.Delete(root,true);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}}
+  finally{(PlayYourself.TakesFolder,PlayYourself.DataFolder,PlayYourself.PlayerRegistration,PlayYourself.OldPlayerRegistration)=old;try{Directory.Delete(root,true);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}}
  }
  // Off-screen pictures of Home and the Play page with generated takes and this PC's installed maps.
  internal static async Task CaptureAsync(string folder)

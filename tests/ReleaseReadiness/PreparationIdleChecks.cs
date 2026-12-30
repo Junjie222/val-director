@@ -44,6 +44,17 @@ static class PreparationIdleChecks
     }
     check(cancel?"Cancellation releases the render reservation":"Timeout releases the render reservation",!Paused());
    }
+   // Reading a match uses memory itself: less room than a start needs must not stop it, a render or a PC that stays full must.
+   {
+    var room=true;options=Options("running-memory");
+    options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,ResourceGate=()=>new(room),RunningGate=()=>new(!Paused()),InventoryProvider=()=>new([],[])};
+    worker=new DelayedWorker();using var service=new ReplayPreparationService(options,worker);serviceField.SetValue(null,service);await Start(service,options);await worker.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    room=false;await service.RefreshAsync();await service.RefreshAsync();check("A match being read goes on with less memory than a start needs",!worker.Cancelled.Task.IsCompleted);
+    using(var pause=AutomaticReplayImport.PauseForRender()){await worker.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));worker.Release.SetResult();await Idle(service,TimeSpan.FromSeconds(3));}
+    ulong? free=100UL<<20;var now=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);var gate=AutomaticReplayImport.RunningResources(()=>free,()=>now);
+    var first=gate().CanRun;now=now.AddSeconds(20);var dip=gate().CanRun;free=900UL<<20;var back=gate().CanRun;free=100UL<<20;now=now.AddSeconds(20);var again=gate().CanRun;now=now.AddSeconds(31);
+    check("Only a PC that stays full for half a minute pauses a match being read",first&&dip&&back&&again&&!gate().CanRun);
+   }
    // A real accepted publication, followed by a deliberately delayed final callback.
    options=Options("idle-accepted");var assetRoot=Directory.CreateDirectory(Path.Combine(root,"idle-assets")).FullName;var map=Path.Combine(assetRoot,"idle-map.json");File.WriteAllText(map,"{}");var inventory=new ReplayPreparationInventory([new("Pitt",map,Hash(map),false,"/Game/Maps/Pitt/Pitt",["++Ares-Core+release-13.08"])],[]);
    options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,ResourceGate=()=>new(!Paused()),InventoryProvider=()=>inventory};

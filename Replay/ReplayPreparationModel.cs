@@ -46,6 +46,8 @@ sealed class ReplayPreparationOptions
   TimeSpan.FromSeconds(2 * (600 + 30 * Math.Ceiling(bytes / 1048576d)) + 5400 * Math.Max(1, bytes / 16777216d) + 600);
  internal Func<ReplayPreparationInventory> InventoryProvider { get; init; } = () => new([], []);
  internal Func<ReplayPreparationResources> ResourceGate { get; init; } = () => new(true);
+ // Asked while a match is being read. Reading uses memory itself, and a stop starts the match over, so this one is more patient than the start.
+ internal Func<ReplayPreparationResources>? RunningGate { get; init; }
  // Host may recognize an already validated installed exact-SHA pack and avoid replacing richer manual layers.
  internal Func<string, bool> IsInstalledReplaySha { get; init; } = _ => false;
  internal Func<string, byte[], Task> ValidatePublishedPackAsync { get; init; } = (_, _) => Task.CompletedTask;

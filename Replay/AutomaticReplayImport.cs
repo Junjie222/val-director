@@ -36,7 +36,7 @@ static class AutomaticReplayImport
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
     ValidatePublishedPackAsync=ValidatePackBytesAsync,
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)&&!PreparedByThisVersion(sha)),
-    ResourceGate=Resources
+    ResourceGate=Resources,RunningGate=RunningResources(()=>HostMemory.Read()?.Available,()=>DateTime.UtcNow)
    });
    worker.Changed+=_=>
    {
@@ -100,9 +100,24 @@ static class AutomaticReplayImport
   {
    if(IsCurrentRunAcceptedSha(source.Sha256))continue;
    var item=Find(source.SourcePath);
-   yield return new(source.SourcePath,"Saved replay copy","Checking prepared replay",[("SHA-256",source.Sha256[..12]+"…")],false,item?.Message??"Queued to validate the saved replay copy.")
-    {Sha256=source.Sha256,PreparationState=item?.State??ReplayPreparationState.Queued};
+   yield return CheckingCard(source.SourcePath,source.Sha256,item);
   }
+ }
+ // What the prepared match says about itself, for the list only; it opens once the check has accepted it.
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,(string Title,string Subtitle,string? Map,(string Label,string Value)[] Facts)> described=new(StringComparer.OrdinalIgnoreCase);
+ internal static DemoInfo CheckingCard(string source,string sha,ReplayPreparationItem? item)
+ {
+  var (title,subtitle,map,facts)=described.GetOrAdd(source,_=>
+  {
+   try
+   {
+    var pack=ReplayPacks.ReadReplay(Path.Combine(Path.GetDirectoryName(source)!,"replay-manifest.json"));var card=StudioLauncher.Card(pack,source);return (pack.MapName,card.Subtitle,pack.MapName,card.Facts.ToArray());
+   }
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+   {return ("Saved replay copy","Checking the prepared match",null,[("SHA-256",sha[..12]+"…")]);}
+  });
+  return new(source,title,subtitle,facts,false,item is {State:ReplayPreparationState.WaitingForResources or ReplayPreparationState.Failed}?item.Message:"Director checks a prepared match each time it starts. It opens when that is done.")
+   {Sha256=sha,Map=map,PreparationState=item?.State??ReplayPreparationState.Queued};
  }
  internal static Task<string?> ResolveSavedReplayAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)=>
   Task.Run(()=>ResolveSavedReplayCoreAsync(sha,pathHint,progress,cancellationToken),cancellationToken);
@@ -242,6 +257,18 @@ static class AutomaticReplayImport
   ReplayPreparationState.Ready=>(null,false),
   _=>("It could not be prepared again, so the older data stays in use. "+message,true)
  };
+ // A read match whose map is not here: what its card says, and whether it can be set up now.
+ internal static (string Text,bool CanPrepare) SetUp(ReplayPack pack)
+ {
+  if(service is not { } worker||pack.BuiltIn)return("",false);
+  var item=worker.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.Sha256,pack.ReplaySha256,StringComparison.OrdinalIgnoreCase)&&x.Stage!="installed");return SetUpNote(item?.State,item?.Message);
+ }
+ internal static (string Text,bool CanPrepare) SetUpNote(ReplayPreparationState? state,string? message)=>state switch
+ {
+  null or ReplayPreparationState.WaitingForFile or ReplayPreparationState.Cancelled or ReplayPreparationState.Ready=>(" Set up reads the match again and makes it ready to open.",true),
+  ReplayPreparationState.Queued or ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources=>(" Setting up now. "+message,false),
+  _=>(" Setup did not finish. "+message,true)
+ };
  internal static void PrepareAgain(string path,string sha){service?.PrepareAgain(path,sha);Interlocked.Increment(ref revision);}
  internal static void Cancel(string path){service?.Cancel(path);Interlocked.Increment(ref revision);}
  internal static string Details(string path)
@@ -261,6 +288,18 @@ static class AutomaticReplayImport
  internal static IDisposable PauseForRender(){Interlocked.Increment(ref pauses);service?.Refresh();return new Pause();}
  internal static Task WaitForRenderPreparationIdleAsync(CancellationToken cancellation)=>service?.WaitForIdleAsync(TimeSpan.FromSeconds(30),cancellation)??Task.CompletedTask;
  sealed class Pause:IDisposable{bool disposed;public void Dispose(){if(disposed)return;disposed=true;Interlocked.Decrement(ref pauses);service?.Refresh();}}
+ // A match that is being read goes on until the PC stays nearly full; free memory dips while reading, and stopping would start the match over.
+ internal static Func<ReplayPreparationResources> RunningResources(Func<ulong?> available,Func<DateTime> now)
+ {
+  DateTime? low=null;
+  return ()=>
+  {
+   if(Rendering)return new(false,"Paused while rendering. Preparation resumes automatically.");
+   if(available() is not { } free||free>=256UL*1024*1024){low=null;return new(true);}
+   low??=now();if(now()-low<TimeSpan.FromSeconds(30))return new(true);
+   low=null;return new(false,"Waiting for more free memory. Preparation resumes automatically.");
+  };
+ }
  internal static ReplayPreparationResources Resources()
  {
   if(Rendering)return new(false,"Paused while rendering. Preparation resumes automatically.");

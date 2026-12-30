@@ -80,7 +80,7 @@ try
  Check (!$report.Pages.home.NewProjectEnabled) 'New project waits for a replay that is ready'
  if($Replay){Check (@($report.Pages.home.Demos).Count -eq 1 -and $report.Pages.home.Demos[0].UnsupportedReason) "The replay in the Demos folder is listed and says what it needs: $($report.Pages.home.Demos[0].UnsupportedReason)"}
  else{Check (@($report.Pages.home.Demos).Count -eq 0) 'No demo is listed that is not there'}
- Check ($report.Pages.'play-yourself'.PlayStatusText -match 'not included') 'Play yourself says that Strafe Studio is not included'
+ Check ($report.Pages.'play-yourself'.PlayStatusText -match 'not out yet') 'Play yourself says that val-sim is not out yet'
  $notices=@($report.Pages.home.Notices|ForEach-Object{$_.Id});Check ($notices -notcontains 'files' -and $notices -notcontains 'folder' -and $notices -notcontains 'output') "Home reports nothing wrong with the copy itself (notices: $(if($notices){$notices -join ', '}else{'none'}))"
  if($NeedsGraphics -or $report.Graphics.Supported){Check ($report.Graphics.Supported -and $notices -notcontains 'opengl') "OpenGL works: $($report.Graphics.Renderer)"}else{Check ($notices -contains 'opengl') 'Without OpenGL 4.6, Home says so'}
  $ready=@{};foreach($item in $report.Pages.setup){$ready[$item.Feature]=$item.State};Check ($ready['Replay preparation'] -eq 'Ready' -and $ready['Preparation workspace'] -eq 'Ready') 'Setup finds the replay tools and a place to work'

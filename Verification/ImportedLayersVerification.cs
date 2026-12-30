@@ -78,12 +78,15 @@ static class ImportedLayersVerification
   require(offered?.Name==MapPreparationPlan.CharactersName&&unread is not null&&unread.Contains("was not read",StringComparison.Ordinal)&&!unread.Contains("Prepare them first",StringComparison.Ordinal),"A match that was not read for want of agents and guns says so and offers to make them");
   var (read,_)=LoaderWindow.Needs(Agents("Real agent assets are required: Alpha, Beta"));
   require(read is not null&&read.StartsWith("The match is read.",StringComparison.Ordinal)&&read.Contains("Alpha",StringComparison.Ordinal)&&read.Contains("Beta",StringComparison.Ordinal),"A match that was read names its missing agents");
+  require(AutomaticReplayImport.SetUpNote(null,null) is {CanPrepare:true}&&AutomaticReplayImport.SetUpNote(ReplayPreparationState.Failed,"Because.") is {CanPrepare:true,Text:{} why}&&why.EndsWith("Because.",StringComparison.Ordinal)&&AutomaticReplayImport.SetUpNote(ReplayPreparationState.Preparing,"x") is {CanPrepare:false},"A match without its map can be set up, also after a failure, and not twice at once");
+  require(AutomaticReplayImport.CheckingCard(Path.Combine(Path.GetTempPath(),"mvm-no-such-pack","replay.vrf"),new string('a',64),null) is {Supported:false,Map:null,PreparationState:ReplayPreparationState.Queued,Title:"Saved replay copy"},"A saved match that cannot be read is still listed while it is checked");
   require(AutomaticReplayImport.OlderNote(null,null) is {CanPrepare:true,Note:{} offer}&&offer.Contains("older Valorant Director",StringComparison.Ordinal),"Older data is offered to be prepared again");
   require(AutomaticReplayImport.OlderNote(ReplayPreparationState.Preparing,"x") is {CanPrepare:false,Note:not null}&&AutomaticReplayImport.OlderNote(ReplayPreparationState.Failed,"Because.") is {CanPrepare:true,Note:{} failed}&&failed.EndsWith("Because.",StringComparison.Ordinal),"Preparing again says so, and a failure keeps the older data and gives the reason");
  }
  static void RealPack(string manifest,Action<bool,string> require)
  {
   var pack=ReplayPacks.ReadReplay(manifest);var match=MatchData.Load(pack.MatchDirectory,pack);
+  require(AutomaticReplayImport.CheckingCard(Path.Combine(Path.GetDirectoryName(manifest)!,"replay.vrf"),pack.ReplaySha256,null) is {Supported:false} checking&&checking.Title==pack.MapName&&checking.Map==pack.MapName&&checking.Facts.Any(f=>f.Label=="Length"),"A saved match is listed by its map while it is checked, and does not open yet");
   void Layer(PackLayer? layer,string name,Action<PackLayer> load){if(layer is null){require(pack.Absent.ContainsKey(name),name+" is absent and named");return;}load(layer);require(true,name+" loads");}
   Layer(pack.AbilityMotion,"ability_motion",l=>HavenSovaMotion.Read(File.ReadAllBytes(l.Path),l.Sha256,pack.ReplaySha256,pack.DurationMs,l.Count("tracks"),l.Count("samples")));
   Layer(pack.Inspections,"inspections",l=>RecordedInspections.Load(l,pack));Layer(pack.WeaponState,"weapon_state",l=>RecordedWeaponState.Load(l,pack));

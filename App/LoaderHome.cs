@@ -1,0 +1,253 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using static ValorantMvm.LoaderTheme;
+namespace ValorantMvm;
+
+// The start screen's Projects and Demos: one list each, with the chosen line's details and actions on the right.
+sealed partial class LoaderWindow
+{
+ sealed record Column<T>(string Title,double Width,Func<T,string> Text,Func<T,IComparable> Order,Func<T,Brush>? Ink=null,bool MostFirst=false,Func<T,string?>? Note=null);
+ // Headings sort, a click chooses, a double-click opens. Lines keep the number they have in the unsorted list as their control name.
+ sealed class Table<T>(LoaderWindow owner,string id,Func<T,string> key,Action<T> open,Column<T>[] columns) where T:class
+ {
+  readonly List<(T Item,Pressable Row,Action Mark)> shown=[];
+  TextBlock[] arrows=[];StackPanel rows=new();IReadOnlyList<T> items=[];Func<FrameworkElement>? blank;int sort=-1;bool down;string? chosen;
+  internal Func<T,bool> Match=_=>true;internal Action? Changed;
+  internal int Shown=>shown.Count;internal bool Focused=>shown.Any(s=>s.Row.IsKeyboardFocused);
+  internal T? Chosen=>shown.FirstOrDefault(s=>key(s.Item)==chosen).Item;
+  Grid Cells(){var grid=new Grid();foreach(var c in columns)grid.ColumnDefinitions.Add(new(){Width=new(c.Width,GridUnitType.Star)});return grid;}
+  internal FrameworkElement Build()
+  {
+   rows=new();shown.Clear();arrows=new TextBlock[columns.Length];var head=Cells();
+   for(var i=0;i<columns.Length;i++)
+   {
+    var at=i;var text=owner.Txt(columns[i].Title,11.5,MutedB);var arrow=arrows[i]=owner.Glyph("",8,MutedB);arrow.Margin=new(6,2,0,0);text.VerticalAlignment=VerticalAlignment.Center;
+    var cell=new Pressable{Child=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(12,0,12,0),Children={text,arrow}}};cell.Restyle=s=>text.Foreground=arrow.Foreground=s.Hot||s.IsKeyboardFocused?TextB:MutedB;
+    cell.Click+=()=>SortBy(at);Grid.SetColumn(cell,i);head.Children.Add(owner.Reg(cell,$"{id}-sort-{i}"));
+   }
+   Arrows();var bar=new Border{Height=29,Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=head};DockPanel.SetDock(bar,Dock.Top);
+   var scroll=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};
+   // The headings stay over their columns when a scroll bar takes its share of the width.
+   scroll.ScrollChanged+=(_,_)=>head.Margin=new(0,0,scroll.ComputedVerticalScrollBarVisibility==Visibility.Visible?8:0,0);
+   return new DockPanel{Children={bar,scroll}};
+  }
+  void Arrows(){for(var i=0;i<arrows.Length;i++)arrows[i].Text=i!=sort?"":down?"\uE70D":"\uE70E";}
+  void SortBy(int at){down=sort==at?!down:columns[at].MostFirst;sort=at;Arrows();if(blank is not null)Show(items,blank);}
+  internal void Show(IReadOnlyList<T> list,Func<FrameworkElement> empty)
+  {
+   var focused=Focused;for(var i=0;i<items.Count;i++)owner.named.Remove($"{id}-{i}");
+   items=list;blank=empty;rows.Children.Clear();shown.Clear();
+   var picked=items.Select((item,index)=>(Item:item,Index:index)).Where(p=>Match(p.Item));if(sort>=0){var by=columns[sort].Order;picked=down?picked.OrderByDescending(p=>by(p.Item)):picked.OrderBy(p=>by(p.Item));}
+   foreach(var (item,index) in picked.ToArray())rows.Children.Add(Line(item,index));
+   if(shown.Count==0)rows.Children.Add(new Border{Padding=new(12,10,12,0),Child=items.Count==0?empty():owner.Empty("Nothing found","No line in this list contains that text.")});
+   else if(Chosen is null)chosen=key(shown[0].Item);
+   foreach(var s in shown)s.Mark();if(focused)shown.FirstOrDefault(s=>key(s.Item)==chosen).Row?.Focus();Changed?.Invoke();
+  }
+  Pressable Line(T item,int index)
+  {
+   var cells=Cells();var bg=Live(Header,0);var texts=new List<(TextBlock Text,Brush Ink)>();
+   for(var i=0;i<columns.Length;i++)
+   {
+    var c=columns[i];var ink=c.Ink?.Invoke(item)??TextB;var text=owner.Txt(c.Text(item),12,ink);text.VerticalAlignment=VerticalAlignment.Center;texts.Add((text,ink));FrameworkElement cell=text;
+    if(c.Note?.Invoke(item) is { } note){var more=owner.Txt(note,11.5,AmberB);more.VerticalAlignment=VerticalAlignment.Center;more.Margin=new(8,0,0,0);DockPanel.SetDock(more,Dock.Right);cell=new DockPanel{HorizontalAlignment=HorizontalAlignment.Left,Children={more,text}};}
+    cell.Margin=new(12,0,12,0);Grid.SetColumn(cell,i);cells.Children.Add(cell);
+   }
+   var row=new Pressable{Height=32,Background=bg,BorderBrush=RowLineB,BorderThickness=new(0,0,0,1),Child=cells,Cursor=Cursors.Arrow};
+   void Mark()
+   {
+    var on=key(item)==chosen;bg.Color=on?Rgb(Picked):row.Hot||row.IsKeyboardFocused?Rgb(Header):Rgb(Header,0);
+    texts[0].Text.FontWeight=on?FontWeights.SemiBold:FontWeights.Normal;foreach(var (text,ink) in texts)text.Foreground=on?TextB:ink;
+   }
+   row.Restyle=_=>Mark();row.Click+=()=>Choose(item);row.DoubleClick+=()=>{Choose(item);open(item);};shown.Add((item,row,Mark));return owner.Reg(row,$"{id}-{index}");
+  }
+  internal void Choose(T item){chosen=key(item);foreach(var s in shown)s.Mark();Changed?.Invoke();}
+  internal void Move(int step)
+  {
+   if(shown.Count==0)return;var at=shown.FindIndex(s=>key(s.Item)==chosen);var next=shown[Math.Clamp(at+step,0,shown.Count-1)];var focus=Focused;
+   Choose(next.Item);next.Row.BringIntoView();if(focus)next.Row.Focus();
+  }
+  internal void OpenChosen(){if(Chosen is { } item)open(item);}
+ }
+ static readonly SolidColorBrush AmberB=Solid(0xE0A84F),RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
+ Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";
+ FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
+ Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
+ [
+  new("Name",2.06,p=>p.Name,p=>p.Name,Note:p=>p.IsRecovery?"Recovered copy":null),
+  new("Map",1,p=>MapOf(DemoOf(p)),p=>MapOf(DemoOf(p))),
+  new("Cameras",1,p=>p.Campaths.ToString(CultureInfo.InvariantCulture),p=>p.Campaths,MostFirst:true),
+  new("Match length",1,p=>LengthOf(DemoOf(p)),p=>LengthOrder(DemoOf(p)),MostFirst:true),
+  new("Edited",1,p=>Ago(p.ModifiedUtc),p=>p.ModifiedUtc,MostFirst:true)
+ ]);
+ internal void PickDemo(DemoInfo? demo){if(demo is not null)DemoTable.Choose(demo);}
+ Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.Supported)StartFrom(d);},
+ [
+  new("Map",1.1,MapOf,MapOf),
+  new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
+  new("Rounds",0.8,d=>FactOf(d,"Rounds")??"–",d=>int.TryParse(FactOf(d,"Rounds"),out var n)?n:-1,MostFirst:true),
+  new("File",2,d=>Path.GetFileName(d.Path),d=>Path.GetFileName(d.Path),_=>MutedB),
+  new("Status",1.3,StatusOf,StatusOf,StatusInk)
+ ]);
+ DemoInfo? DemoOf(RecentProject p)=>demos.FirstOrDefault(d=>Same(d.Path,p.DemoPath));
+ static string? FactOf(DemoInfo? demo,string label)=>demo?.Facts.Where(f=>f.Label==label).Select(f=>f.Value).FirstOrDefault();
+ static string MapOf(DemoInfo? demo)=>demo is null?"–":demo.Map??FactOf(demo,"Map")??(demo.PreparationState==ReplayPreparationState.NeedsMapAssets?Needs(demo).Map?.Name:null)??"–";
+ static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
+ static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
+ static string StatusOf(DemoInfo demo)=>demo.InspectionPending?"Checking":demo.Supported?"Ready":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
+ static Brush StatusInk(DemoInfo demo)=>demo.Supported?ReadyB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
+ bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
+ internal string HomeTab=>homeTab;
+ internal void ShowTab(string tab)
+ {
+  if(busy)return;homeTab=tab;if(PageName!="home"){GoHome();return;}
+  if(homeSearchBox is { } box)box.Text="";ApplyTab();
+ }
+ void ApplyTab()
+ {
+  MarkTabs();if(projectView is null||demoView is null||homePanel is null)return;var (view,other)=homeTab=="demos"?(demoView,projectView):(projectView,demoView);var change=view.Visibility!=Visibility.Visible;
+  other.Visibility=Visibility.Collapsed;view.Visibility=Visibility.Visible;FillPanel();if(!change)return;var from=homeTab=="demos"?PageShift:-PageShift;Motion.Enter(view,from);Motion.Enter(homePanel,from);
+ }
+ FrameworkElement BuildHome()
+ {
+  named.Clear();homeSearch="";homePicture=mapPicture=null;
+  var root=new Grid{Background=ContentB};root.ColumnDefinitions.Add(new());root.ColumnDefinitions.Add(new(){Width=new(320)});
+  var main=new Grid();foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),new GridLength(28)})main.RowDefinitions.Add(new(){Height=height});root.Children.Add(main);
+  noticeHost=new Border();main.Children.Add(new ScrollViewer{Content=noticeHost,MaxHeight=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});NoticesLoading=FillNoticesAsync(noticeHost);
+  var tools=new DockPanel{Margin=new(12,9,12,9)};homeSearchBox=Reg(new TextBox{Style=textBox,Padding=new(29,0,8,0),ToolTip="Ctrl+F"},"search");
+  var icon=Glyph("\uE721",12,MutedB);icon.Margin=new(10,0,0,0);icon.IsHitTestVisible=false;icon.HorizontalAlignment=HorizontalAlignment.Left;var word=At(Txt("Search",12,DimB),32,0);word.VerticalAlignment=VerticalAlignment.Center;word.IsHitTestVisible=false;
+  homeSearchBox.TextChanged+=(_,_)=>{homeSearch=homeSearchBox.Text.Trim();word.Visibility=homeSearchBox.Text.Length==0?Visibility.Visible:Visibility.Collapsed;FillDemos();};
+  var search=new Grid{Width=220,Children={homeSearchBox,icon,word}};DockPanel.SetDock(search,Dock.Right);tools.Children.Add(search);
+  var create=Primary("New project","new-project");create.ToolTip="Ctrl+N. Needs a demo that is ready.";ToolTipService.SetShowOnDisabled(create,true);create.Click+=()=>ShowNewProject(homeTab=="demos"&&DemoTable.Chosen is {Supported:true} demo?demo:null);createButton=create;
+  var open=Secondary("Open project",null,"open-project");open.ToolTip="Ctrl+O";open.Click+=()=>OpenProject(null);
+  var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
+  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
+  var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
+  ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),Path.GetFileName(d.Path),StatusOf(d));
+  ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};
+  projectView=ProjectTable.Build();demoView=DemoTable.Build();(homeTab=="demos"?projectView:demoView).Visibility=Visibility.Collapsed;var lists=new Grid{Children={projectView,demoView}};Grid.SetRow(lists,2);main.Children.Add(lists);
+  homeCount=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);homeCount.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);
+  var foot=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Margin=new(12,0,12,0),Children={version,homeCount}}};Grid.SetRow(foot,3);main.Children.Add(foot);
+  homePanel=new StackPanel();var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=homePanel,Padding=new(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
+  RecentShown=[];recentsRead=false;homeToken=root;FillDemos();ApplyTab();LoadRecents(root);return root;
+ }
+ string DemoCount()=>DemoInfo.Count(demos);
+ void FillDemos()
+ {
+  if(homePanel is null)return;DemoTable.Show(demos,()=>Empty("No demos yet","Download a match replay in VALORANT and it appears here by itself. Browse demo opens a .vrf file from another folder."));
+  FillProjects();if(createButton is not null)createButton.IsEnabled=demos.Any(d=>d.Supported);
+ }
+ // A project's map and length come from its demo, so its line is written again when the demos change.
+ void FillProjects()=>ProjectTable.Show(RecentShown,()=>!recentsRead?new Border():Empty("No projects yet","Choose a match under Demos and press New project. Projects are saved in Documents\\VALORANT Movie Maker\\Projects."));
+ void FillPanel()
+ {
+  if(homePanel is not { } panel)return;panel.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("chosen-",StringComparison.Ordinal)).ToArray())named.Remove(key);
+  if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);
+  if(homeCount is null)return;var total=RecentShown.Count;
+  homeCount.Text=homeTab=="demos"?string.Join("  ·  ",new[]{DemoCount(),discoveryStatus}.Where(t=>t.Length>0)):homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
+ }
+ void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts)
+ {
+  foreach(var (label,value,ink) in facts)
+  {
+   var name=Txt(label,12,MutedB);var text=Txt(value,12,ink);name.VerticalAlignment=text.VerticalAlignment=VerticalAlignment.Center;name.Margin=new(0,0,12,0);text.HorizontalAlignment=HorizontalAlignment.Right;
+   panel.Children.Add(new Border{Height=28,BorderBrush=LineB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Children={name,text}}});
+  }
+  panel.Children.Add(new Border{Height=1,Background=LineB});
+ }
+ Pressable Wide(Pressable button,double top,Action click){((FrameworkElement)button.Child).HorizontalAlignment=HorizontalAlignment.Center;button.Margin=new(0,top,0,0);button.Click+=click;return button;}
+ AspectBox Picture(string note,params string?[] paths)=>new(16/9.0){Child=Thumbnail(note,paths),Margin=new(0,0,0,11)};
+ // The map this match was played on. The same view is used again while only the match's details change.
+ FrameworkElement MapPicture(DemoInfo demo)
+ {
+  var map=MapOf(demo);if(map=="–")map="";if(mapPicture is { } kept&&kept.Key==map){(VisualTreeHelper.GetParent(kept.View) as Panel)?.Children.Remove(kept.View);return kept.View;}
+  var view=Picture(map.Length==0?"The map is not known yet":map+"\nIts picture appears once a match on it has been opened",MapPictures.PathOf(map));mapPicture=(map,view);return view;
+ }
+ void ProjectDetails(StackPanel panel)
+ {
+  if(ProjectTable.Chosen is not { } project){if(RecentShown.Count>0)panel.Children.Add(Txt("No project selected",12,MutedB));return;}
+  var map=MapPictures.PathOf(MapOf(DemoOf(project)));var picture=project.ThumbnailPath+"|"+project.ModifiedUtc.UtcTicks+"|"+map;if(homePicture?.Key!=picture)homePicture=(picture,Picture("The picture appears after the first save",project.ThumbnailPath,map));
+  panel.Children.Add(homePicture!.Value.View);panel.Children.Add(Txt(project.Name,13,TextB,FontWeights.SemiBold));
+  // A recovery copy (written when a save failed) is opened like any project, but must never pass for the original.
+  if(project.IsRecovery)panel.Children.Add(At(Txt("Recovered copy. The original file is kept as it was.",12,AmberB,null,double.PositiveInfinity,true),0,2));
+  panel.Children.Add(new Border{Height=9});var demo=DemoOf(project);
+  var match=OpenableFiles.Kind(project.DemoPath)==OpenableKind.Take?("Recording",TextB):demo is null?("Not in Demos",MutedB):(StatusOf(demo),StatusInk(demo));
+  Facts(panel,[("Map",MapOf(demo),TextB),("Match length",LengthOf(demo),TextB),("Cameras",project.Campaths.ToString(CultureInfo.InvariantCulture),TextB),("Edited",Ago(project.ModifiedUtc),TextB),("Match",match.Item1,match.Item2)]);
+  panel.Children.Add(Wide(Primary("Open","chosen-open"),12,()=>_=OpenProjectAsync(project.Path)));
+  panel.Children.Add(Wide(Secondary("Open file location",null,"chosen-location"),8,()=>_=RevealAsync(project.Path)));
+  var remove=Wide(Secondary("Remove from list",null,"chosen-remove"),8,()=>RemoveRecent(project));remove.ToolTip="The project file stays on this PC";panel.Children.Add(remove);
+ }
+ void DemoDetails(StackPanel panel)
+ {
+  if(DemoTable.Chosen is not { } demo){if(demos.Count>0)panel.Children.Add(Txt("No demo selected",12,MutedB));return;}
+  var ok=demo.Supported;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
+  Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
+  if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
+  if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
+  if(ok&&demo.Layers.Count>0)
+  {
+   var layers=new WrapPanel{Margin=new(0,10,0,0)};
+   foreach(var (label,present) in demo.Layers){var mark=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,0,14,3),ToolTip=present?null:"Not recorded or not prepared for this replay"};var g=Glyph(present?"\uE73E":"\uE738",9,present?ReadyB:DimB);g.Margin=new(0,1,5,0);mark.Children.Add(g);mark.Children.Add(Txt(label,11.5,present?MutedB:DimB));layers.Children.Add(mark);}
+   panel.Children.Add(layers);
+  }
+  var top=12d;void Add(Pressable button,Action click){panel.Children.Add(Wide(button,top,click));top=8;}
+  if(ok)Add(Primary("New project","chosen-new"),()=>StartFrom(demo));
+  if(demo.PreparationState is { } preparation)
+  {
+   var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>new MatchPreparationWindow(this,demo).ShowDialog();
+   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(ok)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
+   if(!ok)
+   {
+    var ended=needs||preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion;
+    Add(Secondary(ended?"Retry":"Cancel",null,"chosen-retry"),()=>{if(ended)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);});
+   }
+  }
+  if((ok||demo.NeedsAssets)&&demo.CanPrepareAgain&&demo.Sha256 is { } again)Add(ok?Secondary("Prepare again",null,"chosen-again"):Primary("Set up","chosen-again"),()=>AutomaticReplayImport.PrepareAgain(demo.Path,again));
+  Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));
+  if(demo.PreparationState is not null)Add(Secondary("Copy details",null,"chosen-details"),()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(ExternalException){}});
+ }
+ void StartFrom(DemoInfo demo){if(busy)return;selectionAnchor=selected=demo;ShowNewProject(demo);}
+ // Shows the file in Explorer, or its folder when the file itself is gone. The disk is asked off the UI thread, as a share may be slow.
+ internal static Action<string>? RevealForChecks {get;set;}
+ async Task RevealAsync(string path)
+ {
+  var folder=Path.GetDirectoryName(path)??"";
+  var target=await ExistsAsync(()=>File.Exists(path)) is true?path:await ExistsAsync(()=>Directory.Exists(folder)) is true?folder:null;if(closed)return;
+  if(target is null){if(homeCount is not null)homeCount.Text="This file and its folder are no longer there.";return;}
+  if(RevealForChecks is { } seen){seen(target);return;}if(NativePlacement.Offscreen)return;
+  try{Process.Start(new ProcessStartInfo("explorer.exe",target==path?$"/select,\"{path}\"":$"\"{folder}\""){UseShellExecute=true})?.Dispose();}
+  catch(Exception error)when(error is IOException or System.ComponentModel.Win32Exception){if(homeCount is not null)homeCount.Text="Explorer could not open the folder. "+error.Message;}
+ }
+ // ---------- recent projects ----------
+ // The list is read (and pruned) off the UI thread: File.Exists on a slow or offline share must never freeze the screen.
+ internal Task? RecentsLoading {get;private set;}
+ internal IReadOnlyList<RecentProject> RecentShown {get;private set;}=[];
+ Task LoadRecents(object token)
+ {
+  var store=LoaderLaunch.Store;
+  async Task<IReadOnlyList<RecentProject>?> Read()
+  {
+   IReadOnlyList<RecentProject> list;string? suggestion=null;
+   try{(list,suggestion)=await Task.Run(()=>(store.Recent(),(string?)store.SuggestName()));}catch(Exception error)when(error is IOException or UnauthorizedAccessException){list=[];}
+   if(suggestion is not null)suggestedName=suggestion;return homeToken==token&&!closed?list:null;
+  }
+  async Task Run(){if(await Read() is { } list){RecentShown=list;recentsRead=true;FillProjects();if(homeTab!="demos")FillPanel();}}
+  var run=Run();return RecentsLoading=run;
+ }
+ async void RemoveRecent(RecentProject recent)
+ {
+  var store=LoaderLaunch.Store;if(named.TryGetValue("chosen-remove",out var button))button.IsEnabled=false;await Task.Run(()=>{try{store.Forget(recent.Path);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}});
+  if(!closed&&PageName=="home"&&homeToken is { } token)await LoadRecents(token);
+ }
+ static string Ago(DateTimeOffset time)
+ {
+  var d=DateTimeOffset.UtcNow-time;if(d.TotalMinutes<1)return "Just now";if(d.TotalMinutes<60)return $"{(int)d.TotalMinutes} min ago";
+  if(d.TotalHours<24)return (int)d.TotalHours==1?"1 hour ago":$"{(int)d.TotalHours} hours ago";if(d.TotalDays<2)return "Yesterday";if(d.TotalDays<7)return $"{(int)d.TotalDays} days ago";
+  var day=time.ToLocalTime();return day.ToString(day.Year==DateTimeOffset.Now.Year?"d MMM":"d MMM yyyy",CultureInfo.InvariantCulture);
+ }
+}

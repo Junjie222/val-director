@@ -52,7 +52,7 @@ sealed partial class StudioWindow
    await AutomaticReplayImport.WaitForRenderPreparationIdleAsync(cancellation);
    Stage("preflight");progressOverlay.Hint="Checking Blender and GPU";
    var preflight=await ReleaseReadiness.Default().PhotographicAsync(cancellation);
-   if(!preflight.Ready){diagnostics=preflight.Status.Diagnostics;throw new InvalidOperationException(preflight.Status.Explanation+" Check Setup on Home.");}
+   if(!preflight.Ready){diagnostics=preflight.Status.Diagnostics;throw new InvalidOperationException(preflight.Status.Explanation+" Check Setup on the start screen.");}
    work=PhotographicStorage.Shared.CreateJob();var scene=work.SceneDirectory;
    log=RenderLog.Start(file+".render.json",new{Job=new{Kind=selected.IsProof?"photographic_proof":"photographic_still",Attempt=attempt,Output=file,Frame=frame,SoftCameraFill=selected.SoftFill},Project=snapshot,Renderer=new{Name="Cycles materials with MVM native scene and effects",Samples=selected.Samples,Width=selected.Width,Height=selected.Height,Materials="authored photographic reinterpretation",Finish="native sky, coatings, VFX, fog, lens, exposure, Look and film"},Sources=new{ReplaySha256=request.ReplaySha,SceneSha256=request.SceneSha},Composition=RenderCompositionLog(evaluated),Effects=snapshot.Effects??EffectSwitches.Default,Limitations="Still only. Native-only props and effects do not contribute to Cycles shadows or reflections."});
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();Stage("exporting");progressOverlay.Hint="Preparing the photographic scene";

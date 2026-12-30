@@ -122,7 +122,7 @@ sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayP
 // the installed game could not give whole says why and can be tried again.
 sealed class MatchPreparationWindow : Window
 {
- readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly Tracked runLabel;
+ readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly TextBlock runLabel;
  readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause;
  readonly Dictionary<string, (TextBlock Name, TextBlock Text, System.Windows.Shapes.Rectangle Bar, Border Track)> shown = [];
 
@@ -131,9 +131,9 @@ sealed class MatchPreparationWindow : Window
  internal MatchPreparationWindow(Window? owner, string match, Func<GameInstall?, string?, MatchFacts> read, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
  {
   this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-  Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
+  Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   var page = new StackPanel { Margin = new Thickness(28) };
-  page.Children.Add(new TextBlock { Text = "Prepare this match", FontFamily = Display, FontSize = 28, Foreground = TextB, Margin = new Thickness(0, 0, 0, 6) }); var name = MapPreparationWindow.Note(match); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
+  page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(match); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
   page.Children.Add(rows); status.Margin = new Thickness(0, 18, 0, 18); page.Children.Add(status);
   run = MapPreparationWindow.Push("Prepare", true, out runLabel); close = MapPreparationWindow.Push("Close", false, out _); run.IsEnabled = false; page.Children.Add(new WrapPanel { Children = { run, close } });
   run.Click += async () => { if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; } else await RunAsync(); };

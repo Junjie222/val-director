@@ -52,7 +52,7 @@ static class SourceTakeSession
   throw new InvalidDataException("The original .take.json is missing or changed. Keep the recorded take beside the Director project.");
  }
 
- // The map library Strafe Studio and this app share.
+ // The map library val-sim and this app share.
  internal static string SharedMapFolder {get;set;}=Path.Combine(LinkPaths.Documents,"Valorant-Source","maps");
  internal static MapPack? ReadPack(string manifest)
  {

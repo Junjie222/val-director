@@ -173,14 +173,14 @@ internal sealed class ProjectCheckpoints
  }
  Envelope RequireRecoverable(CheckpointSummary summary)
  {
-  var read=Read(summary.FilePath);if(read is null||read.Hash!=summary.FileHash||read.Value.Generation!=summary.Generation||read.Value.Identity!=summary.Identity||alive(read.Value.Identity)!=false||IsRetired(read.Value))throw new InvalidOperationException("This checkpoint changed or its session is still running. Refresh Home before recovering it.");
+  var read=Read(summary.FilePath);if(read is null||read.Hash!=summary.FileHash||read.Value.Generation!=summary.Generation||read.Value.Identity!=summary.Identity||alive(read.Value.Identity)!=false||IsRetired(read.Value))throw new InvalidOperationException("This checkpoint changed or its session is still running. Open the start screen again before recovering it.");
   return read.Value;
  }
  internal void Discard(CheckpointSummary summary)
  {
   RequireRecoverable(summary);var outcome=DeleteOwned(summary.FilePath,summary.FileHash);
   if(outcome==DeleteOutcome.Failed)throw new IOException(LastDiagnostic??"The checkpoint could not be discarded.");
-  if(outcome==DeleteOutcome.Changed)throw new InvalidOperationException("The checkpoint changed and was preserved. Refresh Home before discarding it.");
+  if(outcome==DeleteOutcome.Changed)throw new InvalidOperationException("The checkpoint changed and was preserved. Open the start screen again before discarding it.");
  }
  internal string Recover(CheckpointSummary summary)
  {

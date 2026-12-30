@@ -38,8 +38,8 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 - How players move between recorded positions is partly guessed: run cycles, some reloads and some weapon states.
 - Materials and light come close to the game but do not match it.
 - H.265, ProRes and videos on in-world screens need your own `ffmpeg.exe`. MP4 (H.264), PNG and EXR do not.
-- **Play yourself** needs Strafe Studio, which is not in this download. [TO CONFIRM, package]
-- There is no automatic update. **Updates** on the start screen opens the release page.
+- **Play yourself** needs val-sim, which is not out yet. [TO CONFIRM, package]
+- There is no automatic update. **Setup > Updates** on the start screen opens the release page.
 
 ## If something goes wrong
 

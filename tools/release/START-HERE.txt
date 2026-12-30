@@ -20,7 +20,7 @@ WHAT YOU NEED
 
 - Windows 10 or 11, 64-bit.
 - A graphics card with OpenGL 4.6 and a current driver from NVIDIA, AMD or
-  Intel. Home tells you if yours cannot draw replays.
+  Intel. Director tells you if yours cannot draw replays.
 - VALORANT installed on this PC, to build maps and agents from. Close
   the game first.
 - 16 GB of memory and 15 GB of free disk space for building a map.
@@ -28,13 +28,13 @@ WHAT YOU NEED
 
 FROM A REPLAY TO A CLIP
 
-1. In VALORANT, download a match replay. Director's Home lists it under Demos.
-2. Home > Prepare map: choose "Agents and guns" first, then the map of that
-   replay. Agents and guns are made once, a map once per map. Each can take
-   hours. You can stop it; it goes on where it was.
-3. Director prepares the replay by itself. Its card on Home says when it is
+1. In VALORANT, download a match replay. Director lists it under Demos.
+2. On that replay's row, choose "Prepare this match". It makes the map, the
+   agents and guns, skins, abilities and sounds this PC still lacks. That can
+   take hours. You can stop it; it goes on where it was.
+3. Director prepares the replay by itself. Demos says when it is
    ready, or what is still missing.
-4. Home > New project: choose the replay.
+4. Choose it under Demos and press New project.
 5. Move the camera, and press the middle mouse button to add a camera key. Two
    or more keys make a camera path. F1 lists all keys.
 6. Render: choose a format and a folder.
@@ -42,14 +42,14 @@ FROM A REPLAY TO A CLIP
 
 NOT IN THIS VERSION
 
-- "Play yourself" needs Strafe Studio, a separate program that is not included.
+- "Play yourself" needs val-sim, a separate program that is coming soon.
 - H.265 and ProRes movies need your own ffmpeg (Setup > Locate ffmpeg).
   MP4 works without it.
 
 
 IF SOMETHING GOES WRONG
 
-- Home shows what it found. Setup > Copy diagnostics copies the details.
+- The start screen shows what it found. Setup > Copy details copies it.
 - Projects are in Documents\VALORANT Movie Maker. Maps and prepared replays are
   in %LOCALAPPDATA%\VALORANT Movie Maker. Deleting the app folder keeps both.
 

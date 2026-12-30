@@ -39,7 +39,7 @@ static class PlayerVisibilityVerification
   var stats=new Dictionary<string,object>();
   try
   {
-   await Settle(w);await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-details.png"));
+   w.ShowPropertySection("camera");await Settle(w);await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-details.png"));
    var sections=Descendants(w).OfType<Expander>().Select(e=>e.Header?.ToString()).ToArray();
    Require(!sections.Intersect(new[]{"Replay","Player","Render"}).Any(),"Details must omit Replay, Player and Render.");
    Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
