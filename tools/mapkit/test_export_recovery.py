@@ -5,6 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import threading
+import time
+
+import mk_common
 from mk_common import Stopped, run_locked
 from mk_export import export, index_exports
 
@@ -21,6 +25,14 @@ class ExportRecoveryTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / 'plan' / 'jobs').mkdir(parents=True)
         (self.root / 'export').mkdir()
+        self.at_once(1)
+
+    def at_once(self, count, free=1 << 40):
+        """Never the real mutex: a map may be made on this PC while the tests run."""
+        for name, value in (('AT_ONCE', count), ('free_memory', lambda: free), ('SECONDS_BETWEEN_STARTS', 0.0), ('TURN', f'Local\\mvm-test-{id(self)}')):
+            change = patch.object(mk_common, name, value)
+            change.start()
+            self.addCleanup(change.stop)
 
     def plan(self, name, package):
         (self.root / 'plan' / 'jobs' / f'{name}.json').write_text(
@@ -116,3 +128,85 @@ class ExportRecoveryTests(unittest.TestCase):
         native.assert_called_once()
         self.assertFalse((self.root / 'export' / self.second).exists())
         self.assertNotIn(self.stem, index_exports(self.root)['glb'])
+
+    def test_parts_run_at_the_same_time_and_each_is_made_once(self):
+        self.at_once(3)
+        names = [f'map-test-{n:03}' for n in range(9)]
+        for name in names:
+            self.plan(name, self.package.replace('mesh', name))
+        lock, now, most, held, said = threading.Lock(), [0], [0], set(), []
+
+        def run(_, args, timeout):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+                held.add(mk_common.os.environ.get('MVM_GUARD_TURN'))
+            time.sleep(0.05)
+            self.receipt(args[1], True, self.package.replace('mesh', args[1].name))
+            with lock:
+                now[0] -= 1
+            return 0, []
+
+        with patch('mk_export.run_native', side_effect=run) as native, patch('mk_export.progress', side_effect=said.append):
+            self.assertTrue(export(self.root))
+            self.assertTrue(export(self.root))
+        self.assertEqual((native.call_count, most[0], held), (9, 3, {'held'}))
+        self.assertEqual(said, [f'Exporting part {n} of 9' for n in (*range(1, 10), 9)])
+        self.assertEqual(index_exports(self.root)['jobs'], names)
+        self.assertNotIn('MVM_GUARD_TURN', mk_common.os.environ)
+
+    def test_a_full_pc_makes_one_part_at_a_time(self):
+        self.at_once(4, free=mk_common.FREE_FOR_ANOTHER - 1)
+        now, most = [0], [0]
+        for n in range(4):
+            self.plan(f'map-test-{n:03}', self.package.replace('mesh', str(n)))
+
+        def run(_, args, timeout):
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+            time.sleep(0.02)
+            self.receipt(args[1], True, self.package.replace('mesh', str(int(args[1].name[-3:]))))
+            now[0] -= 1
+            return 0, []
+
+        with patch('mk_export.run_native', side_effect=run):
+            self.assertTrue(export(self.root))
+        self.assertEqual(most[0], 1)
+
+    def test_a_failure_lets_the_parts_under_way_end_and_starts_no_more(self):
+        self.at_once(2)
+        for n in range(6):
+            self.plan(f'map-test-{n:03}', self.package.replace('mesh', str(n)))
+
+        def run(_, args, timeout):
+            n = int(args[1].name[-3:])
+            time.sleep(0.02 if n == 0 else 0.2)
+            self.receipt(args[1], n != 0, self.package.replace('mesh', str(n)))
+            return int(n == 0), []
+
+        with patch('mk_export.run_native', side_effect=run) as native, self.assertRaisesRegex(SystemExit, 'map-test-000'):
+            export(self.root)
+        self.assertEqual(native.call_count, 2)
+        self.assertEqual(index_exports(self.root)['jobs'], ['map-test-001'])
+
+    def test_a_started_game_stops_every_part_and_the_run_goes_on_later(self):
+        self.at_once(3)
+        for n in range(5):
+            self.plan(f'map-test-{n:03}', self.package.replace('mesh', str(n)))
+        with patch('mk_export.run_native', side_effect=Stopped('VALORANT is running. Close the game first.')), self.assertRaisesRegex(Stopped, 'Close the game'):
+            export(self.root)
+
+    def test_only_one_run_has_its_turn(self):
+        self.at_once(2)
+        order = []
+
+        def other():
+            with mk_common.Turn(5):
+                order.append('other')
+        with patch('mk_common.valorant_running', return_value=False), mk_common.Turn():
+            thread = threading.Thread(target=other)
+            thread.start()
+            time.sleep(0.2)
+            order.append('first')
+        thread.join(10)
+        self.assertEqual(order, ['first', 'other'])

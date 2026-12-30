@@ -3,12 +3,16 @@
 Native stages require MVM_PAKS and a build-matched MVM_USMAP. Support files default inside the workspace and can be
 overridden by the existing environment settings. MVM_TASK5 remains the artifact-root override. Native reads always run
 under run-locked.ps1 (machine-wide mutex, refuses while VALORANT runs)."""
+import ctypes
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import time
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 
@@ -143,6 +147,75 @@ def run_locked(exe, arguments, timeout_minutes=60):
         if text in said:
             raise Stopped(reason)
     return code, lines  # None: run-locked.ps1 printed no exit code (read the tool's own provenance instead)
+
+
+# One export needs about half a gigabyte and one or two cores. The next one is started only while this much memory is free, so a PC
+# that is used for something else meanwhile falls back to one at a time.
+AT_ONCE = max(1, min(4, (os.cpu_count() or 1) // 3))
+FREE_FOR_ANOTHER = 2_200_000_000
+SECONDS_BETWEEN_STARTS = 1.0
+TURN = 'Global\\MVM-Dolly-Pass-GPU'  # the mutex of run-locked.ps1
+
+
+def free_memory():
+    if os.name != 'nt':
+        return 0
+    class Status(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32)] + [(name, ctypes.c_uint64) for name in ('total', 'free', 'page', 'free_page', 'virtual', 'free_virtual', 'extended')]
+    status = Status(length=ctypes.sizeof(Status))
+    return status.free if ctypes.WinDLL('kernel32').GlobalMemoryStatusEx(ctypes.byref(status)) else 0
+
+
+class Turn:
+    """Holds the guard's machine-wide mutex for a group of programs of this run. Each still runs under the guard, with its own limits."""
+    def __init__(self, seconds=900):
+        self.seconds, self.api, self.lock = seconds, None, None
+
+    def __enter__(self):
+        if os.name == 'nt':
+            api = ctypes.WinDLL('kernel32', use_last_error=True)
+            api.CreateMutexW.restype = ctypes.c_void_p
+            api.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
+            api.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+            api.ReleaseMutex.argtypes = api.CloseHandle.argtypes = (ctypes.c_void_p,)
+            lock, until = api.CreateMutexW(None, 0, TURN), time.monotonic() + self.seconds
+            while api.WaitForSingleObject(lock, 2000) not in (0, 0x80):  # 0x80: the program that held it was ended
+                if valorant_running() or time.monotonic() > until:
+                    api.CloseHandle(lock)
+                    raise Stopped(OUTSIDE[0][1] if valorant_running() else OUTSIDE[2][1])
+            self.api, self.lock = api, lock
+        os.environ['MVM_GUARD_TURN'] = 'held'
+        return self
+
+    def __exit__(self, *_):
+        os.environ.pop('MVM_GUARD_TURN', None)
+        if self.lock:
+            self.api.ReleaseMutex(self.lock)
+            self.api.CloseHandle(self.lock)
+
+
+def side_by_side(items, work, done):
+    """work(item) for every item, several at once while the PC has room; done(item, result) here in the calling thread, as each one ends.
+    After the first exception nothing new is started; it is raised once those under way have ended."""
+    waiting, running, problem, last = deque(items), {}, None, 0.0
+    if AT_ONCE == 1 or len(waiting) < 2:
+        for item in waiting:
+            done(item, work(item))
+        return
+    with Turn(), ThreadPoolExecutor(AT_ONCE) as pool:
+        while running or (waiting and not problem):
+            while waiting and not problem and (not running or len(running) < AT_ONCE and time.monotonic() - last >= SECONDS_BETWEEN_STARTS
+                                               and free_memory() >= FREE_FOR_ANOTHER):
+                item, last = waiting.popleft(), time.monotonic()
+                running[pool.submit(work, item)] = item
+            for future in wait(running, timeout=0.5, return_when=FIRST_COMPLETED).done:
+                item = running.pop(future)
+                try:
+                    done(item, future.result())
+                except BaseException as error:  # SystemExit is how the stages say that something failed
+                    problem = problem or error
+    if problem:
+        raise problem
 
 
 def run_native(exe, arguments, timeout_minutes=60):

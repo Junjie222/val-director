@@ -2,7 +2,7 @@
 
   prepare_effects.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--agents Smonk,Hunter]
 
-One listing of the installed packages; then for each agent two exports through the map kit's guard (its classes with everything they
+One listing of the installed packages; then for each agent (several at once while there is memory for it) two exports through the map kit's guard (its classes with everything they
 draw, then the animations of its abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last _Common/, the
 flashes, hits and wall impacts of the default guns, the effects of the spike and the ultimate orbs. Classes come from the installed game's own
 package list, never from a replay, so no bundle holds recorded data. effects-manifest.json (mvm-effects-set-1) names the game version,
@@ -25,7 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 for kit in ('vfxkit', 'agentkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
 import gun_effects  # noqa: E402
-from mk_common import Stopped, log, long_path, plain_path, progress, read_json, sha256, write_json  # noqa: E402
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, sha256, side_by_side, write_json  # noqa: E402
 from prepare_characters import AGENT, Run, game_version, link, move_aside, tool  # noqa: E402
 
 SCHEMA, JOB, CHARACTERS = 'mvm-effects-set-1', 'effect-export-job/1', 'ShooterGame/Content/Characters/'
@@ -121,17 +121,25 @@ def prepare(run, pack, version, animation, effect, wanted=None):
     run.need(animation, run.job(out / 'listing.job.json', listing_job()), out / 'listing', 'The game files could not be listed')
     codes, unknown = chosen(agent_codes(read_json(out / 'listing' / 'listing.json')['Paths']), wanted); left = [{'agent': name, 'class': None, 'reason': 'The installed game has no agent of this name'} for name in unknown]
     if not codes: raise SystemExit('The installed game holds no agent this tool knows how to read.')
-    done, again = [], []
+    done = []
 
-    def make(code, what):
-        progress(what); started = time.monotonic(); problem, still = agent(run, code, version, effect)
-        if problem: left.append({'agent': code, 'class': None, 'reason': problem}); log(f'agent {code} left out: {problem}')
-        else: done.append(code); log(f'agent {code}: {time.monotonic() - started:.0f} s')
-        return still
-    for n, code in enumerate(codes, 1):
-        if make(code, f'Preparing the abilities, agent {n} of {len(codes)}'): again.append(code)
-    for n, code in enumerate(again, 1): done.remove(code); make(code, f'Trying the ability animations again, agent {n} of {len(again)}')
-    done.sort(key=codes.index)
+    def make(code): started = time.monotonic(); return (*agent(run, code, version, effect), time.monotonic() - started)
+    def pass_over(codes, what):
+        """Several agents at once while there is memory for it."""
+        ended = 0; again = []
+        def show(): progress(f'{what}, agent {min(ended + 1, len(codes))} of {len(codes)}')
+        def take(code, result):
+            nonlocal ended
+            problem, still, seconds = result
+            if problem: left.append({'agent': code, 'class': None, 'reason': problem}); log(f'agent {code} left out: {problem}')
+            else: done.append(code); log(f'agent {code}: {seconds:.0f} s')
+            if still: again.append(code)
+            ended += 1; show()
+        show(); side_by_side(codes, make, take); return again
+    if again := pass_over(codes, 'Preparing the abilities'):
+        for code in again: done.remove(code)
+        pass_over(again, 'Trying the ability animations again')
+    done.sort(key=codes.index); left.sort(key=lambda row: codes.index(row['agent']) if row['agent'] in codes else -1)
     if not done: raise SystemExit('No agent could be made: ' + left[0]['reason'])
     progress('Preparing muzzle flashes, hits and impacts'); problem = common(run, version, effect)
     if problem: left.append({'agent': COMMON, 'class': None, 'reason': problem}); log(f'the guns are left out: {problem}')

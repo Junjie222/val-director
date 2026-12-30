@@ -3,7 +3,7 @@
   prepare_characters.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--effects <folder>]
 
 One listing of the installed packages, then the animation kit (body/), the first-person kit (guns/) and the agent kit (agents/<Code>/),
-each through the map kit's guard: one export at a time, with its limits on memory and time. The finished pack holds the three parts and
+each through the map kit's guard with its limits on memory and time. The agents are made several at once while there is memory for it. The finished pack holds the three parts and
 characters-manifest.json (mvm-characters-1), which names every file with its size and SHA-256.
 
 The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
@@ -23,7 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 for kit in ('agentkit', 'animkit', 'povkit', 'spikekit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
 import agentkit, animkit, povkit, spikekit, stage_creatures
-from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
 
 SCHEMA = 'mvm-characters-1'
 AGENT = re.compile(r'ShooterGame/Content/Characters/([A-Za-z0-9]{1,32})/\1_UIData\.uasset\Z')
@@ -136,10 +136,14 @@ def prepare(run, pack, version, character, animation, effects=None):
     parts_left = [{'part': 'weapon sight', 'reason': sight}] if sight else []
     if problem := spike(run, paths, body / 'library', character, animation): parts_left.append({'part': 'spike', 'reason': problem}); log(f'spike left out: {problem}')
 
-    left_out = []
-    for n, (code, meshes) in enumerate(codes.items(), 1):
-        progress(f'Exporting agent {n} of {len(codes)}')
-        if problem := agent(run, code, meshes, character) if meshes else 'Its default body and arms were not found under a known name': left_out.append({'code': code, 'reason': problem}); log(f'agent {code} left out: {problem}')
+    problems = {}
+    def ended(code, problem):
+        problems[code] = problem
+        if problem: log(f'agent {code} left out: {problem}')
+        if len(problems) < len(codes): progress(f'Exporting agent {len(problems) + 1} of {len(codes)}')
+    progress(f'Exporting agent 1 of {len(codes)}')
+    side_by_side(codes, lambda code: agent(run, code, codes[code], character) if codes[code] else 'Its default body and arms were not found under a known name', ended)
+    left_out = [{'code': code, 'reason': problems[code]} for code in codes if problems[code]]
     done = [code for code in codes if code not in {row['code'] for row in left_out}]
     if not done: raise SystemExit('No agent could be exported: ' + left_out[0]['reason'])
 

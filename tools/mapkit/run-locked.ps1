@@ -14,7 +14,7 @@ public static class MemStatus { [StructLayout(LayoutKind.Sequential)] public cla
 $recordRoot=if($env:MVM_TASK5){$env:MVM_TASK5}else{Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) '.local\mapkit'}
 New-Item -ItemType Directory -Path $recordRoot -Force | Out-Null
 $records=Join-Path $recordRoot 'run-records'; New-Item -ItemType Directory -Path $records -Force | Out-Null
-$id=(Split-Path -Leaf $Exe)+'-'+(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfff')
+$id=(Split-Path -Leaf $Exe)+'-'+(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfff')+'-'+$PID
 $stdout=Join-Path $records ($id+'.stdout.log'); $stderr=Join-Path $records ($id+'.stderr.log')
 $drive=New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot($recordRoot))
 $timeout=if($env:MVM_TIMEOUT_SECONDS){[int]$env:MVM_TIMEOUT_SECONDS}else{$TimeoutMinutes*60}
@@ -30,11 +30,11 @@ try {
   if([MemStatus]::Available() -lt 1073741824){throw 'available physical RAM below 1.0GiB start threshold'}
   if($drive.AvailableFreeSpace -lt $diskFloor){throw "REFUSED: free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
   if(GameRunning) { throw 'REFUSED: VALORANT game running' }
-  # A render or another map tool may hold it for minutes.
-  $waited=Get-Date
-  do {try {$held=$mutex.WaitOne([TimeSpan]::FromSeconds(5))} catch [System.Threading.AbandonedMutexException] {$held=$true}} while(-not $held -and ((Get-Date)-$waited).TotalSeconds -lt $wait -and -not (GameRunning))
+  # A render or another map tool may hold it for minutes. With MVM_GUARD_TURN the run that started this one holds it for all its exports.
+  $turn=$env:MVM_GUARD_TURN -eq 'held';$waited=Get-Date
+  if(-not $turn){do {try {$held=$mutex.WaitOne([TimeSpan]::FromSeconds(5))} catch [System.Threading.AbandonedMutexException] {$held=$true}} while(-not $held -and ((Get-Date)-$waited).TotalSeconds -lt $wait -and -not (GameRunning))}
   if(GameRunning) { throw 'REFUSED: VALORANT game started while waiting' }
-  if(-not $held) { throw 'TIMEOUT waiting for offline/GPU mutex' }
+  if(-not $held -and -not $turn) { throw 'TIMEOUT waiting for offline/GPU mutex' }
   $quoted=($Arguments | ForEach-Object { QuoteArgument $_ }) -join ' '
   $started=Get-Date
   $proc=Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr

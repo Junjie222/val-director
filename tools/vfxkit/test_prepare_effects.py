@@ -6,6 +6,7 @@ from unittest import mock
 
 import png_pixels
 import prepare_effects as kit
+import mk_common
 from ability_creatures import states_of
 from effect_bundle import Bundle
 from effect_source import Source, package_of
@@ -146,6 +147,8 @@ class PrepareEffectsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | bodies() | guns(); self.agents = ('Alpha', 'Beta')
         for name in ('progress', 'log'): patch = mock.patch.object(kit, name, lambda text: None); patch.start(); self.addCleanup(patch.stop)
+        for name, value in (('AT_ONCE', 1), ('free_memory', lambda: 1 << 40), ('SECONDS_BETWEEN_STARTS', 0.0), ('TURN', f'Local\\mvm-test-{id(self)}')):  # never the real mutex
+            patch = mock.patch.object(mk_common, name, value); patch.start(); self.addCleanup(patch.stop)
 
     def native(self, tool, arguments, minutes):
         job, folder = json.loads(Path(arguments[0]).read_text(encoding='utf-8')), Path(arguments[1]); name = '/'.join(folder.parts[-2:]); self.calls.append((str(tool), name))
@@ -183,6 +186,11 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name not in ('manifest.json', 'native-vfx.json')))
         for file in pinned['files']: self.assertEqual(file['sha256'], hashlib.sha256((folder / file['file']).read_bytes()).hexdigest())
         self.assertIn({'agent': 'Alpha', 'class': 'Buff_Alpha_Broken', 'reason': 'ParserException: made up', 'part': 'Alpha Buff_Alpha_Broken'}, manifest['left_out'])
+
+    def test_agents_made_at_the_same_time_give_the_same_set(self):
+        self.agents = [*self.agents, 'Beta', 'Gamma']; self.failing = {'Beta/classes': 'No classes', 'Gamma/classes': 'No classes either'}
+        with mock.patch.object(mk_common, 'AT_ONCE', 3): manifest = self.run_kit('Alpha,Beta,Gamma')
+        self.assertEqual(manifest['made'], ['Alpha', '_Common']); self.assertEqual([row['agent'] for row in manifest['left_out'] if row['agent'] != 'Alpha'][:2], ['Beta', 'Gamma']); self.assertEqual(len(self.calls), len(set(self.calls)))
 
     def test_the_manifest_names_every_file_of_the_set(self):
         manifest = self.run_kit(); root = self.root / 'pack'; self.assertEqual((manifest['game_version'], manifest['made']), (VERSION, ['Alpha', '_Common']))

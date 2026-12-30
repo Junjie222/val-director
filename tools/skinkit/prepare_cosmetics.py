@@ -26,7 +26,7 @@ for kit in ('agentkit', 'skinkit'):
     if str(HERE.parent / kit) not in sys.path: sys.path.insert(0, str(HERE.parent / kit))
 import prepare_characters as base
 import skinkit, stage_skin
-from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
 
 SCHEMA = 'mvm-cosmetics-report-1'
 CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 40, 1500  # the metadata exporter takes 256; the others keep one export short
@@ -159,16 +159,21 @@ def export_clips(run, plans, animation):
 
 
 def batch(run, folder, prefix, names, size, failed, lost, tool, what, document, results):
-    count = (len(names) + size - 1) // size
-    for part in range(count):
-        progress(f'Exporting the skins\' {what}, part {part + 1} of {count}'); at = 1 + sum(1 for path in folder.glob(prefix + '???.job.json'))
-        job, target = folder / f'{prefix}{at:03}.job.json', folder / f'{prefix}{at:03}'; wanted = document(names[part * size:(part + 1) * size])
-        for known in sorted(folder.glob(prefix + '???.job.json')):  # stopped in this one
-            if read_json(known) == wanted: job, target = known, folder / known.name[:-len('.job.json')]
-        failed.update((package_name(path), reason) for path, reason in run.split(tool, job, target, wanted).items())
-        for root in finished(folder, target.name):
+    """Exports the names in parts, several at once while there is memory for it. A part this run was stopped in goes on under its own number."""
+    known = {path: read_json(path) for path in sorted(folder.glob(prefix + '???.job.json'))}; at, parts = len(known), []
+    for start in range(0, len(names), size):
+        wanted = document(names[start:start + size]); job = next((path for path, held in known.items() if held == wanted), None)
+        if job is None: at += 1; job = folder / f'{prefix}{at:03}.job.json'
+        parts.append((job, folder / job.name[:-len('.job.json')], wanted))
+    done = 0
+    def show(): progress(f'Exporting the skins\' {what}, part {min(done + 1, len(parts))} of {len(parts)}')
+    def ended(part, problems):
+        nonlocal done
+        failed.update((package_name(path), reason) for path, reason in problems.items())
+        for root in finished(folder, part[1].name):
             failed.update((package_name(row['Path']), said(row['Error'])) for row in read_json(root / 'export-results.json')[results] if row.get('Error'))
-        write_json(lost, failed, overwrite=True)
+        write_json(lost, failed, overwrite=True); done += 1; show()
+    if parts: show(); side_by_side(parts, lambda part: run.split(tool, *part), ended)
 
 
 def prepare(run, pack, version, skins, buddies, character, animation):

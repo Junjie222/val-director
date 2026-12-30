@@ -7,6 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prepare_cosmetics, skinkit, stage_skin, stage_sight
+import mk_common
 
 C = 'ShooterGame/Content/'
 GUN, SKINS, CORE = 'Equippables/Guns/Rifles/AK', 'Equippables/Guns/Rifles/AK/Gold', 'Equippables/Guns/_Core'
@@ -251,6 +252,8 @@ class PlanTests(unittest.TestCase):
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup); self.root = Path(self.folder.name); self.game = made_up_game()
+        for name, value in (('AT_ONCE', 1), ('free_memory', lambda: 1 << 40), ('SECONDS_BETWEEN_STARTS', 0.0), ('TURN', f'Local\\mvm-test-{id(self)}')):  # never the real mutex
+            patch = mock.patch.object(mk_common, name, value); patch.start(); self.addCleanup(patch.stop)
 
     def prepare(self, *layers, version='release-1'):
         skins, buddies = skinkit.wanted(layers)
@@ -330,6 +333,14 @@ class RunTests(unittest.TestCase):
         report = self.prepare(first); self.assertEqual((len(report['kept']), len(report['made']), len(self.game.jobs)), (2, 0, jobs)); self.assertEqual((skin / 'skin.json').stat().st_mtime_ns, before)
         report = self.prepare(first, layer(2, chroma='Gold_Standard')); self.assertEqual((len(report['kept']), len(report['made'])), (2, 1)); self.assertTrue(all('Gold_Cosmetic' not in name for _, names in self.game.jobs[jobs:] for name in names))  # its mesh is already exported
         report = self.prepare(first, version='release-2'); self.assertEqual((len(report['kept']), len(report['made'])), (0, 2)); self.assertFalse(list((self.root / 'pack').glob('*.before')))
+
+    def test_parts_exported_at_the_same_time_give_the_same_skins(self):
+        def files(): return {path.relative_to(self.root / 'pack').as_posix(): path.read_bytes() for path in sorted((self.root / 'pack').glob('*/**/*')) if path.is_file()}
+        document = layer(2, 1); self.game.dies_on = {SKINS + '/Materials/GoldBlue'}
+        with mock.patch.object(prepare_cosmetics, 'ASSETS_PER_JOB', 2): self.prepare(document); one = files(); jobs = len(self.game.jobs)
+        for name in ('pack', 'work'): (self.root / name).rename(self.root / (name + '-one'))
+        with mock.patch.object(prepare_cosmetics, 'ASSETS_PER_JOB', 2), mock.patch.object(mk_common, 'AT_ONCE', 4): report = self.prepare(document)
+        self.assertEqual((files(), len(self.game.jobs)), (one, 2 * jobs)); self.assertEqual(report['left_out'], []); names = sorted(path.name for path in (self.root / 'work' / 'assets').glob('batch-???.job.json')); self.assertEqual(names, [f'batch-{n:03}.job.json' for n in range(1, len(names) + 1)]); self.assertGreater(len(names), 3)
 
     def test_what_the_game_lacks_is_left_out_and_named(self):
         del self.game.objects[SKINS + '/Models/TP_AK_Gold'], self.game.objects[SKINS + '/Anims/GN_Gold_Reload'], self.game.clips[SKINS + '/Anims/GN_Gold_Reload']; document = layer(2); report = self.prepare(document); self.assertEqual(report['left_out'], [])

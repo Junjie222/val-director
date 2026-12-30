@@ -1,4 +1,4 @@
-"""mapkit export: run the planned AgentAssetExport jobs one at a time under run-locked.ps1 (stdlib only).
+"""mapkit export: run the planned AgentAssetExport jobs under run-locked.ps1, several at once while there is memory for it (stdlib only).
 
 Resumable: successful provenance is skipped. A failed or interrupted attempt is kept as <name>.incomplete-<n> and retried.
 Exit 3 (a game process was running): when the game itself runs, the stage stops so it can be resumed later; when the game has just exited and another guarded operation runs (the Studio app under another stream's checks), it waits for it to exit and retries."""
@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, Stopped, log, progress, read_json, run_native, valorant_named_processes, valorant_running, write_json
+from mk_common import AGENT_EXPORT, Stopped, log, progress, read_json, run_native, side_by_side, valorant_named_processes, valorant_running, write_json
 
 
 def read_provenance(folder):
@@ -26,6 +26,52 @@ def completed(prov):
                     and item.get('Passed') is True for item in items))
 
 
+class Refused(Exception):
+    """The game was started: the stage stops and goes on later."""
+
+
+def set_aside(target, folder):
+    n = 1
+    while (target / f'{folder.name}.incomplete-{n}').exists():
+        n += 1
+    aside = target / f'{folder.name}.incomplete-{n}'
+    folder.rename(aside)
+    return aside.name
+
+
+def run_job(target, job, timeout_minutes, refusal_retries):
+    """One planned job in its own folder. Several of these run at once (side_by_side). Returns (exit code, output lines, refused)."""
+    folder = target / job.stem
+    if folder.exists():
+        log('preserved failed or interrupted output in', set_aside(target, folder))
+    for attempt in range(refusal_retries + 1):
+        started = time.time()
+        try:
+            code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)
+        except Stopped as stop:
+            if 'memory' not in str(stop) or attempt >= min(refusal_retries, 3):
+                raise
+            if folder.exists():
+                set_aside(target, folder)
+            log(f'{job.stem}: {stop} Trying again.')  # the guard waits for free memory before it starts
+            continue
+        tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
+        log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
+        refused = any('REFUSED' in l for l in lines)
+        if not refused or valorant_running() or attempt == refusal_retries:
+            break
+        # The exporter refuses any process named *VALORANT*, which includes the Studio app (VALORANT-MVM-*.exe) while
+        # another stream runs checks. The game itself is not running: wait for those processes to exit and retry.
+        if folder.exists() and not (folder / 'provenance.json').exists() and not any(folder.iterdir()):
+            folder.rmdir()  # the refused run's own empty output folder
+        waited = 0
+        while valorant_named_processes() and waited < 1800:
+            time.sleep(30)
+            waited += 30
+        log(f'retrying {job.stem} after a non-game VALORANT* process ({waited} s wait)')
+    return code, lines, refused
+
+
 def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6):
     out = Path(out)
     jobs = sorted((out / 'plan' / 'jobs').glob('*.json'))
@@ -33,67 +79,35 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
         jobs = [j for j in jobs if any(j.stem.startswith(o) for o in only)]
     target = out / 'export'
     target.mkdir(exist_ok=True)
-    ran = 0
-    failed_attempt = False
-    status_path = out / 'export' / 'export-status.json'
+    if target.resolve().parent != out.resolve():
+        raise ValueError(f'export attempts are outside their output folder: {target}')
+    status_path = target / 'export-status.json'
     status = read_json(status_path) if status_path.exists() else {}
     prefix = '-'.join(jobs[0].stem.split('-')[:2]) + '-' if jobs else ''
-    for number, job in enumerate(jobs, 1):
-        folder = target / job.stem
-        items = read_json(job)['items']
-        prov = read_provenance(folder)
+    passed = index_exports(out, prefix)['passed']
+    todo = []
+    for job in jobs:
+        prov = read_provenance(target / job.stem)
         if completed(prov):
             status[job.stem] = dict(exit=prov.get('ExitCode'), passed=prov.get('ItemsPassed'), items=prov.get('ItemCount'),
                                     seconds=prov.get('Seconds'), bytes=prov.get('OutputBytes'))
-            continue
-        passed = index_exports(out, prefix)['passed']
-        if all(i['path'] in passed for i in items):
+        elif all(i['path'] in passed for i in read_json(job)['items']):
             status[job.stem] = dict(skipped='every item already exported by successful jobs')
-            continue
-        if max_jobs is not None and ran >= max_jobs:
-            break
-        if folder.exists():
-            if target.resolve().parent != out.resolve() or folder.resolve().parent != target.resolve():
-                raise ValueError(f'export attempt is outside its output folder: {folder}')
-            n = 1
-            while (target / f'{job.stem}.incomplete-{n}').exists():
-                n += 1
-            folder.rename(target / f'{job.stem}.incomplete-{n}')
-            log('preserved failed or interrupted output in', f'{job.stem}.incomplete-{n}')
-        progress(f'Exporting part {number} of {len(jobs)}')
-        for attempt in range(refusal_retries + 1):
-            started = time.time()
-            try:
-                code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)
-            except Stopped as stop:
-                if 'memory' not in str(stop) or attempt >= min(refusal_retries, 3):
-                    raise
-                if folder.exists():
-                    n = 1
-                    while (target / f'{job.stem}.incomplete-{n}').exists():
-                        n += 1
-                    folder.rename(target / f'{job.stem}.incomplete-{n}')
-                log(f'{job.stem}: {stop} Trying again.')  # the guard waits for free memory before it starts
-                continue
-            tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
-            log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
-            refused = any('REFUSED' in l for l in lines)
-            if not refused or valorant_running() or attempt == refusal_retries:
-                break
-            # The exporter refuses any process named *VALORANT*, which includes the Studio app (VALORANT-MVM-*.exe) while
-            # another stream runs checks. The game itself is not running: wait for those processes to exit and retry.
-            if folder.exists() and not (folder / 'provenance.json').exists() and not any(folder.iterdir()):
-                folder.rmdir()  # the refused run's own empty output folder
-            waited = 0
-            while valorant_named_processes() and waited < 1800:
-                time.sleep(30)
-                waited += 30
-            log(f'retrying {job.stem} after a non-game VALORANT* process ({waited} s wait)')
-        ran += 1
+        else:
+            todo.append(job)
+    finished = len(jobs) - len(todo)
+    if max_jobs is not None:
+        todo = todo[:max_jobs]
+
+    def show():
+        progress(f'Exporting part {min(finished + 1, len(jobs))} of {len(jobs)}')
+
+    def ended(job, result):
+        nonlocal finished
+        code, lines, refused = result
         if refused:
-            log('a VALORANT process is running; stopping the export stage (resume later)')
-            failed_attempt = True
-            break
+            raise Refused
+        folder = target / job.stem
         prov = read_provenance(folder)
         if prov:
             items = prov.get('Items')
@@ -107,12 +121,23 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
         write_json(status_path, status, overwrite=True)
         if code != 0 or not completed(prov):
             raise SystemExit(f'export failed at {job.stem}; output preserved at {folder} for diagnosis and retry')
+        finished += 1
+        show()
+
+    refused = False
+    if todo:
+        show()
+        try:
+            side_by_side(todo, lambda job: run_job(target, job, timeout_minutes, refusal_retries), ended)
+        except Refused:
+            log('a VALORANT process is running; stopping the export stage (resume later)')
+            refused = True
     write_json(status_path, status, overwrite=True)
     index = index_exports(out, prefix)
     pending = [j.stem for j in jobs if j.stem not in index['jobs']
                and not all(i['path'] in index['passed'] for i in read_json(j)['items'])]
     log(f'export: {len(jobs) - len(pending)}/{len(jobs)} jobs succeeded or are covered')
-    return not pending and not failed_attempt
+    return not pending and not refused
 
 
 def index_exports(out, prefix=''):

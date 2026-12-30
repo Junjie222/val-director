@@ -105,7 +105,7 @@ sealed class MapPreparationJob : IDisposable
   var job = new MapPreparationJob(handle);
   try
   {
-   var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 | 0x200 | 0x8, ActiveProcessLimit = 32 }, JobMemoryLimit = (nuint)(3L * 1024 * 1024 * 1024) };
+   var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 | 0x200 | 0x8, ActiveProcessLimit = 32 }, JobMemoryLimit = unchecked((nuint)(5L * 1024 * 1024 * 1024)) };
    if (!SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>())) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot set map preparation memory/termination limits.");
    return job;
   }

@@ -4,6 +4,8 @@ from pathlib import Path
 from unittest import mock
 
 import prepare_characters as kit
+import mk_common
+kit.mk_common = mk_common
 
 VERSION = '++Ares-Core+release-13.10'
 LISTED = [f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{short}_{code}_S0_Skelmesh.uasset' for code in ('Alpha', 'Beta') for view, short in (('3P', 'TP'), ('1P', 'FP'))] + [f'ShooterGame/Content/Characters/{code}/{code}_UIData.uasset' for code in ('Alpha', 'Beta', 'Draft')]
@@ -14,6 +16,8 @@ class PrepareCharactersTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.root = Path(folder.name); self.calls = []; self.fail = {}; self.stop_at = None
+        for name, value in (('AT_ONCE', 1), ('free_memory', lambda: 1 << 40), ('SECONDS_BETWEEN_STARTS', 0.0), ('TURN', f'Local\\mvm-test-{id(self)}')):  # never the real mutex
+            patch = mock.patch.object(kit.mk_common, name, value); patch.start(); self.addCleanup(patch.stop)
         for target, name, value in ((kit.animkit, 'export_job', lambda paths: {'items': len(paths)}), (kit.povkit, 'job_documents', lambda paths: JOBS), (kit.spikekit, 'prepare', self.spike), (kit, 'progress', lambda text: None), (kit, 'log', lambda text: None)):
             patch = mock.patch.object(target, name, value); patch.start(); self.addCleanup(patch.stop)
 
@@ -50,6 +54,12 @@ class PrepareCharactersTests(unittest.TestCase):
         self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json', 'guns/pov-validation.json', 'guns/sights/library/a.png', 'guns/sights/sight-manifest.json', 'spike/made.json'])
         self.assertEqual(manifest['guns_left_out'], [])
         for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((pack / row['path']).stat().st_size, kit.sha256(pack / row['path'])))
+
+    def test_agents_made_at_the_same_time_give_the_same_pack(self):
+        self.fail = {'Alpha/export-arms': 'No skeleton', 'Alpha/export-arms-sibling': 'Still no skeleton'}
+        with mock.patch.object(kit.mk_common, 'AT_ONCE', 3): manifest = self.run_kit()
+        self.assertEqual((manifest['agents'], manifest['left_out']), (['Beta'], [{'code': 'Alpha', 'reason': 'Still no skeleton'}]))
+        self.assertEqual(len(self.calls), len(set(self.calls)))
 
     def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
         self.run_kit(); used = dict((name, tool) for tool, name in self.calls)
