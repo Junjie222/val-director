@@ -193,6 +193,9 @@ class PrepareTests(unittest.TestCase):
         heard = lambda event, name='FXC_X', kind=BASIC: kit.Effects([part(name + '.uasset', ('Sound', kind, START, event))]).heard(name + '.uasset'); both = lambda *sides: ({'start': dict(zip(('first', 'third'), sides))}, [])
         self.assertEqual(heard('Play_X_Cast'), both(['Play_X_Cast'], ['Play_X_Cast'])); self.assertEqual(heard('Play_X_StartCaster'), both(['Play_X_StartCaster'], [])); self.assertEqual(heard('Play_X', 'FXC_X_Audio_3P'), both([], ['Play_X']))
         self.assertEqual(heard('Play_X_Enemy'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_FXC_AudioBasic_Alliance_C'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_New_C'), ({}, [kit.UNKNOWN_PART]))
+        # The effect's own class names the same sound once more: heard already, so nothing is missing. Another sound there still is.
+        twice = lambda other: kit.Effects([part('FXC_X.uasset', ('Default', 'FXC_X_C', 'Properties.Grab.ObjectName', other), ('Sound', BASIC, START, 'Play_X'))]).heard('FXC_X.uasset')
+        self.assertEqual(twice('Play_X'), both(['Play_X'], ['Play_X'])); self.assertEqual(twice('Play_X_B')[1], [kit.UNKNOWN_PART])
 
     def test_sounds_of_the_native_part_and_of_the_effect_itself(self):
         def heard(*rows): return kit.Effects([part('FXC_X.uasset', *rows)]).heard('FXC_X.uasset')

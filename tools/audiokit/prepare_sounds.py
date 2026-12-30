@@ -142,7 +142,7 @@ class Effects:
     def heard(self, path):
         """What one effect plays: ({'start'/'end': {'first'/'third': [sound events]}}, the reasons for sounds that are left out). A part that an effect
         does not set itself is the one of the effect it is made from."""
-        moments, reasons, taken, name = {}, [], set(), path.rsplit('/', 1)[-1].removesuffix('.uasset')
+        moments, reasons, taken, known, unknown, name = {}, [], set(), set(), set(), path.rsplit('/', 1)[-1].removesuffix('.uasset')
         for depth in range(MAX_PARENTS):
             row = self.packages.get(path)
             # What the effect itself is made from could hold its sound, so an effect whose base was not read is not a silent one.
@@ -153,11 +153,12 @@ class Effects:
                 if key in taken: continue
                 own.add(key)
                 if not said.lower().startswith('play') or said.lower() == 'play_silence' or 'Gun_Firing_Audio' in kind: continue
-                if SOME_HEAR.search(kind) or SOME_NAMES.search(name) or SOME_NAMES.search(said): reasons.append(SOME); continue
+                if SOME_HEAR.search(kind) or SOME_NAMES.search(name) or SOME_NAMES.search(said): reasons.append(SOME); known.add(said); continue
                 # A sound the effect's own class names as the usual one; the "Fast" one beside it belongs to other game modes.
                 own_word = re.search(r"\['(Default|Fast) [^']*Audio Event'\]", field)
                 if own_word and own_word[1] == 'Fast': continue
-                if not own_word and not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio', 'EffectAudioComponent')) or re.search('Switch|SurfaceType|Sequence', kind): reasons.append(UNKNOWN_PART); continue
+                if not own_word and not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio', 'EffectAudioComponent')) or re.search('Switch|SurfaceType|Sequence', kind): unknown.add(said); continue
+                known.add(said)
                 # Which moment and which view a field stands for is in its name: PlayOnStart, PlayOnStop, FirstPersonEvent.
                 last = field.split('.')[1] if field.count('.') else field; moment = 'end' if re.search('Stop|End|Finish|Exit', last) else 'start'
                 first = bool(re.search('First|1P|Self|Owner|Local', last)) or bool(OWN_NAMES.search(name) or OWN_NAMES.search(said)); third = bool(re.search('Third|3P|Other', last)) or bool(OTHER_NAMES.search(name) or OTHER_NAMES.search(said))
@@ -166,7 +167,8 @@ class Effects:
             taken |= own; parent = re.match(r'/Game/([A-Za-z0-9_/\-]+)\.', row.get('Parent') or '')
             if not parent: break
             path = f'ShooterGame/Content/{parent[1]}.uasset'
-        return moments, sorted(set(reasons))
+        # A class often names once more what one of its parts plays: nothing is missing then.
+        return moments, sorted({*reasons, *([UNKNOWN_PART] if unknown - known else [])})
 
     def chain(self, game):
         """The rows of a package and of what it is made from."""
