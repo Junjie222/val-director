@@ -103,6 +103,17 @@ static class AutomaticReplayImport
    yield return CheckingCard(source.SourcePath,source.Sha256,item);
   }
  }
+ // The saved copy inside a prepared match is called replay.vrf; the list shows the name the file had.
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> originalNames=new(StringComparer.OrdinalIgnoreCase);
+ internal static string FileName(string path)=>!string.Equals(Path.GetFileName(path),"replay.vrf",StringComparison.OrdinalIgnoreCase)?Path.GetFileName(path):originalNames.GetOrAdd(path,_=>
+ {
+  try
+  {
+   using var manifest=ReplayPreparationPaths.ReadJson(Path.Combine(Path.GetDirectoryName(path)!,"replay-manifest.json"),4*1024*1024);
+   return manifest.RootElement.GetProperty("replay").TryGetProperty("source",out var source)&&source.ValueKind==JsonValueKind.String&&Path.GetFileName(source.GetString()) is {Length:>0} name?name:Path.GetFileName(path);
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException){return Path.GetFileName(path);}
+ });
  // What the prepared match says about itself, for the list only; it opens once the check has accepted it.
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,(string Title,string Subtitle,string? Map,(string Label,string Value)[] Facts)> described=new(StringComparer.OrdinalIgnoreCase);
  internal static DemoInfo CheckingCard(string source,string sha,ReplayPreparationItem? item)

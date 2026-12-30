@@ -21,6 +21,7 @@ sealed class ReplayPreparationService : IDisposable
  bool disposed;
  ReplayPreparationSnapshot? notified;
  string inventoryIdentity = "";
+ bool restored;
  string status = "Watching for stable replay files";
  readonly record struct Stamp(long Bytes, long Modified, long Created);
  sealed class Observation(Stamp stamp, DateTime since)
@@ -197,6 +198,7 @@ sealed class ReplayPreparationService : IDisposable
     }
    }
    if (inventoryChanged) { try { InventoryChanged?.Invoke(); } catch { } }
+   if (!restored) { restored = true; RestoreUnchanged(); }
    await ScanAsync().ConfigureAwait(false);
    lock (sync)
    {
@@ -218,6 +220,59 @@ sealed class ReplayPreparationService : IDisposable
   catch (Exception error)
   { lock (sync) status = "Replay folder or preparation cache is temporarily unavailable: " + Limit(error.Message); }
   finally { scanGate.Release(); Notify(); }
+ }
+ // What an accepted match was made with: the app's maps and agents, and every file of the pack by size and time. While none of it has changed,
+ // the match is ready at once on the next start; anything else goes through the worker and the loaders again.
+ sealed record PackFile(string File, long Bytes, long Modified, long Created);
+ sealed record Unchanged(string Schema, string ManifestSha256, string Assets, PackFile[] Files);
+ const string UnchangedSchema = "mvm-replay-unchanged-1";
+ string UnchangedPath(string sha) => ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + version + ".unchanged.json");
+ static string AssetsIdentity(string inventory) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(inventory)));
+ static PackFile[] PackFiles(string pack) => new DirectoryInfo(pack).EnumerateFiles("*", SearchOption.AllDirectories)
+  .Select(f => new PackFile(Path.GetRelativePath(pack, f.FullName).Replace('\\', '/'), f.Length, f.LastWriteTimeUtc.Ticks, f.CreationTimeUtc.Ticks)).OrderBy(f => f.File, StringComparer.Ordinal).ToArray();
+ void RememberUnchanged(string sha, string pin, string inventory)
+ {
+  try
+  {
+   var path = PreparationStorage.Output(workspaceRoot, UnchangedPath(sha)); var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+   File.WriteAllText(temporary, JsonSerializer.Serialize(new Unchanged(UnchangedSchema, pin, AssetsIdentity(inventory), PackFiles(Path.Combine(publishRoot, sha))))); File.Move(temporary, path, true);
+  }
+  // Without this note the match is only checked again on the next start.
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+ }
+ void RestoreUnchanged()
+ {
+  string assets; lock (sync) assets = AssetsIdentity(inventoryIdentity);
+  var ready = new List<(string Path, string Sha256)>();
+  foreach (var pack in Directory.EnumerateDirectories(publishRoot).Take(128))
+  {
+   var sha = Path.GetFileName(pack);
+   try
+   {
+    if (!ReplayPreparationPaths.IsSha(sha) || !File.Exists(UnchangedPath(sha)) || options.IsInstalledReplaySha(sha)) continue;
+    ReplayPreparationPaths.NoReparse(pack); var manifest = Path.Combine(pack, "replay-manifest.json");
+    using var note = ReplayPreparationPaths.ReadJson(UnchangedPath(sha), 4 * 1024 * 1024);
+    using var receipt = ReplayPreparationPaths.ReadJson(ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + version + ".json"), 128 * 1024);
+    if (note.RootElement.Deserialize<Unchanged>() is not { Schema: UnchangedSchema, Files: { Length: > 0 } files } unchanged || unchanged.Assets != assets) continue;
+    if (receipt.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options) is not { Status: "ready", ParserCompleted: true, ParserDiagnostics: 0 } result ||
+        result.SourceSha256 != sha || result.ToolVersion != version || result.PublishedManifestSha256 != unchanged.ManifestSha256 ||
+        !string.Equals(Path.GetFullPath(result.PublishedManifestPath ?? ""), manifest, StringComparison.OrdinalIgnoreCase)) continue;
+    if (!files.SequenceEqual(PackFiles(pack)) || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(ReplayPreparationPaths.ReadBytes(manifest, 4 * 1024 * 1024))) != unchanged.ManifestSha256) continue;
+    var source = CachedSource(sha); if (TryReadStamp(source) is not { } stamp || stamp.Bytes != result.SourceBytes) continue;
+    lock (sync)
+    {
+     if (disposed) return;
+     var key = sha + "-" + version; if (entries.ContainsKey(key)) continue;
+     var entry = new Entry(sha, stamp.Bytes); Apply(entry, result); entry.PublishedPin = result.PublishedManifestSha256; entry.HasCachedSource = true;
+     entries[key] = entry; observations[source] = new(stamp, options.UtcNow()) { Key = key };
+    }
+    ready.Add((manifest, unchanged.ManifestSha256));
+   }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or System.Security.SecurityException) { }
+  }
+  if (ready.Count == 0) return;
+  Notify();
+  foreach (var item in ready) if (IsCurrentPublication(item.Path, item.Sha256)) { try { Published?.Invoke(item.Path, item.Sha256); } catch { } }
  }
  async Task ScanAsync()
  {
@@ -267,8 +322,8 @@ sealed class ReplayPreparationService : IDisposable
     else if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
    }
    if (added && options.IsInstalledReplaySha(sha)) lock (sync) if (!again.Contains(sha)) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
-   // On restart, let the pinned worker's cheap existing-pack branch re-resolve current map/agent assets.
-   // Its returned publication is independently verified below; a C# receipt alone never makes Ready.
+   // A match whose files or assets changed since it was accepted: the pinned worker's cheap existing-pack branch re-resolves current
+   // map/agent assets, and its publication is verified below. A receipt alone never makes Ready (RestoreUnchanged compares every file).
   }
  }
  void StartNext(ReplayPreparationInventory inventory)
@@ -354,7 +409,7 @@ sealed class ReplayPreparationService : IDisposable
    // Disk deletion and even metadata reads can block in antivirus/filesystem filters. The actual
    // loaders and atomic Ready receipt have succeeded; prune optional streams without holding sync,
    // so Snapshot/Find remain responsive, then publish the completion callback in finally.
-   if (cleanupReceipt is not null) RecordAcceptedCleanup(request, result, cleanupReceipt);
+   if (cleanupReceipt is not null) { RememberUnchanged(job.Entry.Sha, result.PublishedManifestSha256!, job.InventoryIdentity); RecordAcceptedCleanup(request, result, cleanupReceipt); }
   }
   catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested)
   { lock (sync) { job.Entry.State = ReplayPreparationState.Failed; job.Entry.Stage = "timeout"; job.Entry.Message = "Preparation exceeded its time budget; Retry starts a new attempt"; } }

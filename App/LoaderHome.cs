@@ -91,7 +91,7 @@ sealed partial class LoaderWindow
   new("Map",1.1,MapOf,MapOf),
   new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
   new("Rounds",0.8,d=>FactOf(d,"Rounds")??"–",d=>int.TryParse(FactOf(d,"Rounds"),out var n)?n:-1,MostFirst:true),
-  new("File",2,d=>Path.GetFileName(d.Path),d=>Path.GetFileName(d.Path),_=>MutedB),
+  new("File",2,d=>AutomaticReplayImport.FileName(d.Path),d=>AutomaticReplayImport.FileName(d.Path),_=>MutedB),
   new("Status",1.3,StatusOf,StatusOf,StatusInk)
  ]);
  DemoInfo? DemoOf(RecentProject p)=>demos.FirstOrDefault(d=>Same(d.Path,p.DemoPath));
@@ -128,7 +128,7 @@ sealed partial class LoaderWindow
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
   var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
   var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
-  ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),Path.GetFileName(d.Path),StatusOf(d));
+  ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),AutomaticReplayImport.FileName(d.Path),StatusOf(d));
   ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};
   projectView=ProjectTable.Build();demoView=DemoTable.Build();(homeTab=="demos"?projectView:demoView).Visibility=Visibility.Collapsed;var lists=new Grid{Children={projectView,demoView}};Grid.SetRow(lists,2);main.Children.Add(lists);
   homeCount=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);homeCount.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);

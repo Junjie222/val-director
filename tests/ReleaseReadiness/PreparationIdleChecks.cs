@@ -93,6 +93,23 @@ static class PreparationIdleChecks
     service.PrepareAgain(item.SourcePath,item.Sha256!);await published.Task.WaitAsync(TimeSpan.FromSeconds(3));
     check("Prepare again prepares an installed replay with this version",service.Snapshot.Items.Single() is{State:ReplayPreparationState.Ready,Stage:not "installed"}&&File.Exists(Path.Combine(options.WorkspaceRoot!,"prepared-replays","records",item.Sha256+"-"+service.ToolVersion+".json")));
    }
+   // A prepared match nobody touched is ready at once on the next start; a changed file or other assets are checked again.
+   ReplayPreparationOptions Next(string demos,ReplayPreparationInventory assets)=>new(){AppRoot=app,WorkspaceRoot=Path.Combine(root,"next-start","work"),SourceFolder=Directory.CreateDirectory(Path.Combine(root,"next-start",demos)).FullName,CacheRoot="prepared-replays",BundleManifestPath="replay-tools/preparation-tools.json",StableFor=TimeSpan.Zero,InventoryProvider=()=>assets};
+   options=Next("demos",inventory);string pack;
+   using(var service=new ReplayPreparationService(options,new ReadyWorker()))
+   {
+    var published=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);service.Published+=(_,_)=>published.TrySetResult();await Start(service,options);await published.Task.WaitAsync(TimeSpan.FromSeconds(3));await Idle(service,TimeSpan.FromSeconds(3));
+    pack=Path.GetDirectoryName(service.Snapshot.Items.First(i=>i.State==ReplayPreparationState.Ready).ManifestPath)!;
+   }
+   async Task<(ReplayPreparationState State,int Published,int Calls)> NextStart(ReplayPreparationInventory assets)
+   {
+    var worker=new CountingWorker();using var service=new ReplayPreparationService(Next("empty",assets),worker);var announced=0;service.Published+=(_,_)=>Interlocked.Increment(ref announced);
+    await service.RefreshAsync();var first=service.Snapshot.Items.FirstOrDefault()?.State??ReplayPreparationState.WaitingForFile;service.Enqueue(Path.Combine(pack,"replay.vrf"));for(var i=0;i<4;i++)await service.RefreshAsync();await Idle(service,TimeSpan.FromSeconds(3));return (first,announced,worker.Calls);
+   }
+   check("A prepared match that did not change is ready at once on the next start",await NextStart(inventory) is(ReplayPreparationState.Ready,1,0));
+   check("Other maps or agents make the next start check it again",await NextStart(new(inventory.Maps,[]){AssetRevision="other"}) is(not ReplayPreparationState.Ready,0,>0));
+   var kept=Path.Combine(pack,"replay.vrf");File.SetLastWriteTimeUtc(kept,File.GetLastWriteTimeUtc(kept).AddSeconds(5));
+   check("A changed file in the prepared match makes the next start check it again",await NextStart(inventory) is(not ReplayPreparationState.Ready,0,>0));
   }
   finally{serviceField.SetValue(null,previous);}
  }
@@ -104,6 +121,11 @@ static class PreparationIdleChecks
   {
    Interlocked.Increment(ref Calls);Entered.TrySetResult();try{await Task.Delay(60000,token);}catch(OperationCanceledException){Cancelled.TrySetResult();await Release.Task;throw;}finally{Finalized=true;}throw new InvalidOperationException();
   }
+ }
+ sealed class CountingWorker : IReplayPreparationWorker
+ {
+  internal int Calls;
+  public Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request,Action<string,string> status,CancellationToken token){Interlocked.Increment(ref Calls);throw new InvalidDataException("asked to check again");}
  }
  sealed class ReadyWorker : IReplayPreparationWorker
  {
