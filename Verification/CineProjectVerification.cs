@@ -449,6 +449,7 @@ static class CineProjectVerification
    await Task.Delay(900);await Shot("02-new-project.png");
    await LoaderLaunch.OnLoaderAsync(w=>{w.PressKey(System.Windows.Input.Key.Escape);return 0;});await Task.Delay(500);page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="home","Esc on New project goes back Home",page);
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.Press("demo-1");return 0;});await Task.Delay(300);await Shot("01d-demos-not-ready.png");
+   AutomaticReplayImport.ProgressForChecks=_=>(.62,"Building weapons and shots");await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");w.Press("demo-1");return 0;});await Task.Delay(700);await Shot("01f-demos-reading.png");AutomaticReplayImport.ProgressForChecks=null;
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});await Task.Delay(300);await Shot("01e-demos.png");page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName+" "+w.HomeTab);log.Check(page=="home demos","clicking a demo shows its details and stays on the list",page);
    var revealed=new List<string>();LoaderWindow.RevealForChecks=revealed.Add;await LoaderLaunch.OnLoaderAsync(w=>{w.Press("chosen-location");return 0;});await Task.Delay(400);LoaderWindow.RevealForChecks=null;log.Check(revealed.SequenceEqual([bundled]),"Open file location shows the demo's own file",revealed);
    // the change from one tab to the next, part of the way and settled

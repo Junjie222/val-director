@@ -207,6 +207,12 @@ static class AutomaticReplayImport
    Basis="Actual desktop CPU loaders; no pack activation, window, map upload or GPU rendering"};
  });
  internal static ReplayPreparationItem? Find(string path)=>service?.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.SourcePath,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
+ internal static Func<string,(double Done,string Step)?>? ProgressForChecks {get;set;}
+ internal static (double Done,string Step)? Progress(string path)
+ {
+  if(ProgressForChecks is { } fixture)return fixture(path);
+  return service?.Progress(Path.GetFullPath(path)) is { } done?(done,ReplayPreparationProgress.WithoutPercent(Find(path)?.Message??"")):null;
+ }
  internal static DemoInfo Update(DemoInfo demo)
  {
   var item=Find(demo.Path);if(item is null)return demo;

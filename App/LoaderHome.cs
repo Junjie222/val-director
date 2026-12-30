@@ -187,7 +187,8 @@ sealed partial class LoaderWindow
   if(DemoTable.Chosen is not { } demo){if(demos.Count>0)panel.Children.Add(Txt("No demo selected",12,MutedB));return;}
   var ok=demo.Supported;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
   Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
-  if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
+  if(!ok&&AutomaticReplayImport.Progress(demo.Path) is { } progress)panel.Children.Add(ReadingBar(demo.Path,progress));
+  else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(ok&&demo.Layers.Count>0)
   {
@@ -210,6 +211,17 @@ sealed partial class LoaderWindow
   if((ok||demo.NeedsAssets)&&demo.CanPrepareAgain&&demo.Sha256 is { } again)Add(ok?Secondary("Prepare again",null,"chosen-again"):Primary("Set up","chosen-again"),()=>AutomaticReplayImport.PrepareAgain(demo.Path,again));
   Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));
   if(demo.PreparationState is not null)Add(Secondary("Copy details",null,"chosen-details"),()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(ExternalException){}});
+ }
+ // How far the reading of this match is. It moves by itself; the rest of the panel stays as it is.
+ FrameworkElement ReadingBar(string path,(double Done,string Step) now)
+ {
+  var percent=Txt("",12,TextB,FontWeights.SemiBold);var step=Txt("",12,MutedB);DockPanel.SetDock(percent,Dock.Right);var fill=new Border{HorizontalAlignment=HorizontalAlignment.Left,Background=AccentB,CornerRadius=new(2)};
+  var track=new Border{Height=4,Background=RaisedB,CornerRadius=new(2),Margin=new(0,6,0,0),Child=fill};
+  void Show((double Done,string Step) p){now=p;step.Text=p.Step;percent.Text=$"{Math.Floor(p.Done*100+1e-6):0}%";fill.Width=Math.Max(0,p.Done*track.ActualWidth);}
+  Show(now);track.SizeChanged+=(_,_)=>Show(now);
+  var view=new StackPanel{Margin=new(0,10,0,2),Children={new DockPanel{Children={percent,step}},track}};
+  var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(500)};
+  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Progress(path) is { } p)Show(p);};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
  }
  void StartFrom(DemoInfo demo){if(busy)return;selectionAnchor=selected=demo;ShowNewProject(demo);}
  // Shows the file in Explorer, or its folder when the file itself is gone. The disk is asked off the UI thread, as a share may be slow.

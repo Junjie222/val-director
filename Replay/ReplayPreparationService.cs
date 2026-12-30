@@ -40,6 +40,7 @@ sealed class ReplayPreparationService : IDisposable
   internal string? DetailsDirectory;
   internal bool MatchPrepared;
   internal string? ErrorDetail;
+  internal ReplayPreparationProgress? Progress;
   internal bool RestartAfterSourceChange;
   internal bool Installed;
   internal DateTime RetryAfter;
@@ -88,6 +89,13 @@ sealed class ReplayPreparationService : IDisposable
   x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
    ? new ReplayPreparationItem(x.Key, entry.Sha, entry.State, entry.Stage, entry.Message, entry.Manifest, entry.Unavailable, entry.Logs, entry.DetailsDirectory, entry.MatchPrepared, entry.ErrorDetail)
    : new ReplayPreparationItem(x.Key, null, ReplayPreparationState.WaitingForFile, "stability", x.Value.Message)).ToArray(), status);
+ // 0 to 1 while this file is being read for the first time.
+ internal double? Progress(string path)
+ {
+  lock (sync)
+   return observations.FirstOrDefault(x => string.Equals(x.Key, path, StringComparison.OrdinalIgnoreCase)).Value?.Key is { } key && entries.TryGetValue(key, out var entry) && entry.State == ReplayPreparationState.Preparing
+    ? entry.Progress?.At(options.UtcNow()) : null;
+ }
  internal void Start()
  {
   lock (sync)
@@ -337,6 +345,8 @@ sealed class ReplayPreparationService : IDisposable
   var resources = GetResources(republishesSource ? options.RunningGate : null);
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
+  // A match that is only checked again takes seconds and has no steps to count.
+  entry.Progress = republishesSource ? null : new(entry.Bytes, options.UtcNow());
   var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
   var job = active;
   // Earlier accepted jobs may still be in callbacks after active was cleared.
@@ -362,7 +372,7 @@ sealed class ReplayPreparationService : IDisposable
    lock (sync) job.Entry.DetailsDirectory = attempt;
    request = Request(job, attempt);
    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout(job.Stamp.Bytes));
-   try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); } Notify(); }, deadline.Token).ConfigureAwait(false); }
+   try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); job.Entry.Progress?.Report(stage, message, options.UtcNow()); } Notify(); }, deadline.Token).ConfigureAwait(false); }
    catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested) { throw new InvalidDataException("Preparation exceeded its time budget; Retry starts a new attempt"); }
    job.Cancel.Token.ThrowIfCancellationRequested();
    var replacesSource = job.RepublishesSource && result.Status == "ready";
