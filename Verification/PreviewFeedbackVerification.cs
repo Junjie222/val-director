@@ -77,6 +77,15 @@ static class PreviewFeedbackVerification
     Fill(true,true);var hiddenLook=Render(off with{DepthOfField=true,PreviewEnabled=false});Require(hiddenLook.SequenceEqual(sharp),"Hiding the Look preview disables lens blur.");
     Fill(true,true);var stopped=Render(off with{DepthOfField=true,ApertureFStop=32});Require(Contrast(stopped,465,600)>farOn*1.3,"Stopping down the physical aperture reduces the Lit blur.");
     Fill(true,true);var automatic=Render(off with{DepthOfField=true,AutoFocus=true,FocusDistanceCm=1500});Require(Difference(blurred,automatic).Mean<1,"Raster autofocus uses the centre world depth, matching manual focus at that plane.");
+    // Live motion blur: a turn smears everything along its movement, a sideways step only what is near, and the depth stays as it was.
+    byte[] Smear(CameraPose from,double strength=1){Fill(true,true);renderer.DrawLiveMotionBlur(Width,Height,new(from,camera,1/60d,[]),strength);GL.BindFramebuffer(FramebufferTarget.Framebuffer,framebuffer);return renderer.ReadbackBgra(Width,Height);}
+    var turned=Smear(camera with{Yaw=-1.5});Require(DepthPixels().SequenceEqual(worldDepth),"Live motion blur leaves the world depth alone.");var (_,sideways,_)=LiveMotion.Axes(camera);
+    var stepped=Smear(camera with{X=-sideways.X*1.2,Y=-sideways.Y*1.2,Z=-sideways.Z*1.2});var faint=Smear(camera with{Yaw=-1.5},.25);Save(Path.Combine(root,"motion-turn.png"),turned);Save(Path.Combine(root,"motion-step.png"),stepped);Save(Path.Combine(root,"motion-turn-quarter.png"),faint);
+    stats["LiveMotion"]=new{NearOff=nearOff,NearTurn=Contrast(turned,40,175),FarTurn=Contrast(turned,465,600),NearStep=Contrast(stepped,40,175),FarStep=Contrast(stepped,465,600),FarQuarter=Contrast(faint,465,600)};
+    Require(Contrast(turned,40,175)<nearOff*.5&&Contrast(turned,465,600)<farOff*.5,"A turning camera blurs near and far alike.");
+    Require(Contrast(stepped,40,175)<nearOff*.5&&Contrast(stepped,465,600)>farOff*.9,"A camera moving sideways blurs what is near and leaves the distance sharp.");
+    Require(Contrast(faint,465,600)>Contrast(turned,465,600)*1.2,"A lower strength blurs less.");
+    Fill(true,true);renderer.ResetLiveMotion();var stillFrame=renderer.ReadbackBgra(Width,Height);renderer.DrawLiveMotionBlur(Width,Height,new(camera,camera,1/60d,[]),1);GL.BindFramebuffer(FramebufferTarget.Framebuffer,framebuffer);Require(renderer.ReadbackBgra(Width,Height).SequenceEqual(stillFrame),"Without movement every pixel stays the same.");
     byte[] GunPass(bool autoFocus,out byte[] before,double worldFov=50,double aperture=.4,double focusCm=100,double gunCm=24)
     {
      var setting=off with{DepthOfField=true,AutoFocus=autoFocus,ApertureFStop=aperture,FocusDistanceCm=autoFocus?1500:focusCm};var gunCamera=camera with{Fov=worldFov};Fill(true,true);renderer.ApplyRasterLens(Width,Height,gunCamera,setting,1000);

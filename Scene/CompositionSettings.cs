@@ -114,6 +114,8 @@ sealed record CompositionSettings
  public int MinimumSamples {get;init;}=16;
  // Low-noise sampling: stratified (Owen-scrambled Sobol) samples for the camera-visible dimensions. Off renders exactly as before.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool LowNoiseSampling {get;init;}
+ // Motion blur of the live picture only (LiveMotion.cs): 0 = off, 1 = a shutter open for a sixtieth of a second. Renders have their own.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double LiveMotionBlur {get;init;}
  // Auto exposure (eye adaptation). Off by default: Pearl and Corrode pin exposure (post-process
  // AutoExposureMin = Max brightness 1). While on, the metered exposure plus compensation replaces the manual Exposure value.
  public bool AutoExposure {get;init;}
@@ -203,7 +205,7 @@ sealed record CompositionSettings
  {
   static void Range(double v,double min,double max,string name){if(!double.IsFinite(v)||v<min||v>max)throw new InvalidDataException("Invalid composition "+name+".");}
   Range(ExposureEv,-4,4,nameof(ExposureEv));Range(Temperature,-1,1,nameof(Temperature));Range(Tint,-1,1,nameof(Tint));Range(Contrast,0,2,nameof(Contrast));Range(Saturation,0,2,nameof(Saturation));Range(Bloom,0,2,nameof(Bloom));Range(Vignette,0,1,nameof(Vignette));
-  Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));
+  Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));Range(LiveMotionBlur,0,1.5,nameof(LiveMotionBlur));
   Range(WhiteWorldShadowDepthOffset,-1,1,nameof(WhiteWorldShadowDepthOffset));
   Range(WhiteWorldReflectionAmount,0,1,nameof(WhiteWorldReflectionAmount));Range(WhiteWorldReflectionSoftness,0,1,nameof(WhiteWorldReflectionSoftness));
   if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));if(FocusTarget<0)throw new InvalidDataException("Invalid composition "+nameof(FocusTarget)+".");Range(FocusPullSeconds,0,5,nameof(FocusPull));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
@@ -238,7 +240,7 @@ sealed record CompositionSettings
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
   nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection),nameof(RainLens),nameof(RainLensAmount),nameof(RainLensDropSize)];
  internal static readonly string[] BloodLookFields=[nameof(BloodPoolSize),nameof(BloodSplatterSize),nameof(BloodSplatterDensity),nameof(BloodDropletSize),nameof(BloodSplatterReachM),nameof(BloodSeed),nameof(BloodRed),nameof(BloodGreen),nameof(BloodBlue)];
- internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(PlayerOverlap),nameof(BloodAmount),nameof(BloodHoldS),..BloodLookFields,nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+ internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(PlayerOverlap),nameof(BloodAmount),nameof(BloodHoldS),..BloodLookFields,nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(LiveMotionBlur),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.

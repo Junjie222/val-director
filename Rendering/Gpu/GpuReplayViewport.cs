@@ -627,6 +627,13 @@ sealed partial class GpuReplayViewport : Grid
   catch(Exception error){Fail(error);}
  }
  public void Invalidate(){if(!stopped&&!failed)gl.InvalidateVisual();}
+ // The view draws only when something changed, so the last blurred picture of a movement is drawn once more, sharp.
+ System.Windows.Threading.DispatcherTimer? sharpen;
+ void SharpenWhenStill()
+ {
+  if(sharpen is null){sharpen=new(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(90)};sharpen.Tick+=(_,_)=>{sharpen.Stop();Invalidate();};}
+  sharpen.Stop();sharpen.Start();
+ }
  // A screen prop's background preview decode finished: show the new frame.
  void OnScreenDecoded()=>Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
   // A free-camera edit changes only the view over the same recorded frame; keep sampled world/weapon state intact.
@@ -668,6 +675,7 @@ sealed partial class GpuReplayViewport : Grid
     var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;var look=RenderSettings.CompositionAt(current.TimeMs);
      var shaderShown=lookShown&&look.PreviewEnabled&&!profileSkipWorld;if(shaderShown)renderer.ApplyLookWorld(width,height,current);
      if(lookShown)renderer.ApplyRasterLens(width,height,current.Camera,look,current.TimeMs);
+     renderer.ApplyLiveMotionBlur(width,height,current,lookShown&&look.PreviewEnabled&&!profileSkipWorld?look.LiveMotionBlur:0,nowMs);if(renderer.LastLiveMotionBlur)SharpenWhenStill();
      if(lookShown&&!authoredCamera)renderer.ApplyNearsight(current,width,height);
      var liveSun=lookShown&&look.PreviewEnabled?(InteractionActive?renderer.ProbeWorldSunInteractive(current.Camera,look,width,height):renderer.ProbeWorldSun(current.Camera,look,width,height)):null;if(lookShown)renderer.CaptureFocusDepth(width,height,FocusAid,look);
      var gunDrawn=profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon&&renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
