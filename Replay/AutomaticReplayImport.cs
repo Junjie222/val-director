@@ -127,8 +127,8 @@ static class AutomaticReplayImport
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
    {return ("Saved replay copy","Checking the prepared match",null,[("SHA-256",sha[..12]+"…")]);}
   });
-  return new(source,title,subtitle,facts,false,item is {State:ReplayPreparationState.WaitingForResources or ReplayPreparationState.Failed}?item.Message:"Director checks a prepared match each time it starts. It opens when that is done.")
-   {Sha256=sha,Map=map,PreparationState=item?.State??ReplayPreparationState.Queued};
+  return new(source,title,subtitle,facts,false,item is {State:ReplayPreparationState.WaitingForResources or ReplayPreparationState.Failed}?item.Message:"This match was read before. Director looks at it once more, which takes a few seconds.")
+   {Sha256=sha,Map=map,Rechecked=true,PreparationState=item?.State??ReplayPreparationState.Queued};
  }
  internal static Task<string?> ResolveSavedReplayAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)=>
   Task.Run(()=>ResolveSavedReplayCoreAsync(sha,pathHint,progress,cancellationToken),cancellationToken);

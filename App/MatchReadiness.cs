@@ -70,10 +70,13 @@ sealed class MatchReadiness(string? file,Func<string,(MatchReady State,string Te
  static (MatchReady,string) Look(string sha)
  {
   if(ReplayPacks.ForSha(sha) is not { } pack)return(MatchReady.Unknown,"");if(pack.BuiltIn)return(MatchReady.Complete,"");
+  // A match that came with its own files, map and agents opens as it always did. A newer game version could only add to it.
+  if(OpensAsItIs(pack.Root is { } root&&AutomaticReplayImport.IsCached(root),ReplayPacks.MapFor(pack),pack.StandIns?.Agents is {Count:>0}))return(MatchReady.Allowed,"");
   // Without VALORANT nothing can be made, so the match opens with what is here.
   if(GameInstallFinder.Find() is not { } game)return(MatchReady.Allowed,"");
   return Of(MapPreparationMatch.Steps(MatchNeeds.Of(pack,null,false,game.Folder,BuildOf(game.Executable),true)));
  }
+ internal static bool OpensAsItIs(bool madeHere,MapPack? map,bool standIns)=>!madeHere&&!standIns&&map is {Placeholder:false,Flat:false};
  // The version is searched for in the whole program file, so it is asked once for each file.
  static readonly object buildGate=new();static (string Path,long Length,DateTime Written,string? Build)? lastBuild;
  internal static string? BuildOf(string executable)

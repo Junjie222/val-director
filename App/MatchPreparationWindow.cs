@@ -13,7 +13,7 @@ static class MatchNeeds
  internal static MatchFacts Of(ReplayPack? pack, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound, bool unread = false)
  {
   var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing && !unread, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
-  bool? effectsReady = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
+  bool? effectsReady = null; IReadOnlyCollection<string>? effectsWanted = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
   if (pack is not null)
   {
    var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Package.EndsWith("/" + pack.MapCodename, StringComparison.OrdinalIgnoreCase)); if (known.Package is not null) map = known;
@@ -25,7 +25,7 @@ static class MatchNeeds
    {
     var without = EffectSets.Lacking(pack, roster, build); effectsReady = without.Count == 0;
     if (without.Count > 0 && build is not null && !EffectSets.Fits(pack.Build, build)) obstacles[MapPreparationAssets.Effects.Word] = new($"Abilities of game version {EffectSets.VersionName(build)} do not fit this match ({EffectSets.VersionName(pack.Build)}).", false);
-    else Complete(MapPreparationAssets.Effects, without);
+    else if (!Complete(MapPreparationAssets.Effects, without)) effectsWanted = EffectSets.HasCommon(roots, build) ? without : [.. without.Append(EffectSets.Common).Distinct(StringComparer.Ordinal)];
    }
   }
   // Without the match's list of players only that there are some can be said.
@@ -33,7 +33,7 @@ static class MatchNeeds
   // A set that was never asked for the effects and skins of this match is made again, for them and for everything it already holds.
   var soundsReady = GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds); string? soundsList = null;
   if (pack is not null) { var used = SoundWishes.OfSet(GunSoundBank.Find(roots, app)); var wanted = SoundWishes.Of(pack); soundsReady &= used.Covers(wanted); if (!soundsReady) soundsList = wanted.With(used).Json(wanted); }
-  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [], Unread = unread && pack is null };
+  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { EffectsList = effectsWanted is null ? null : EffectSets.List(effectsWanted), EffectsCount = effectsWanted?.Count ?? 0, SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [], Unread = unread && pack is null };
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
   {

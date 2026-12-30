@@ -103,8 +103,9 @@ static class MapPreparationAssetFiles
  internal static string FirstReason(string list) { using var document = JsonDocument.Parse(File.ReadAllBytes(list)); return Reason(document.RootElement.GetProperty("left_out")[0]); }
  static string Reason(JsonElement row) => row.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String && reason.GetString() is { Length: > 0 } said ? said : "it could not be made";
  // One finished set of agents and guns or of abilities. Made: the agents in it. Unmade: the agents and shared parts this run could not make, with
- // the reason; a class of an agent that is missing alone is not one of them.
- internal sealed record PreparedSet(string Version, DateTime Written, IReadOnlySet<string> Made, IReadOnlyDictionary<string, string> Unmade, int Kit = 0);
+ // the reason; a class of an agent that is missing alone is not one of them. Whole = false: made for the agents of one match, so it says nothing about
+ // the others.
+ internal sealed record PreparedSet(string Version, DateTime Written, IReadOnlySet<string> Made, IReadOnlyDictionary<string, string> Unmade, int Kit = 0, bool Whole = true);
  // The sets in <pack root>/<folder>/generated-*, the newest first. One that cannot be read counts as not there.
  internal static IReadOnlyList<PreparedSet> Sets(MapPreparationAssets assets, IEnumerable<string> packRoots)
  {
@@ -123,7 +124,7 @@ static class MapPreparationAssetFiles
      // An agent whose animations are missing is not finished: another try can still make them.
      foreach (var row in Rows(m, "left_out")) if (Word(row, "class") == "animations" && Word(row, "agent") is { } still) { made.Remove(still); unmade[still] = Reason(row); }
      foreach (var row in Rows(m, "guns_left_out")) if (Word(row, "part") is { } part) unmade[part] = Reason(row);
-     found.Add(new(version, file.LastWriteTimeUtc, made, unmade, m.TryGetProperty("kit", out var kit) && kit.ValueKind == JsonValueKind.Number ? kit.GetInt32() : 0));
+     found.Add(new(version, file.LastWriteTimeUtc, made, unmade, m.TryGetProperty("kit", out var kit) && kit.ValueKind == JsonValueKind.Number ? kit.GetInt32() : 0, !m.TryGetProperty("asked", out _)));
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
   }

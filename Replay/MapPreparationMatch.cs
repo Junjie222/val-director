@@ -12,6 +12,9 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
 {
  // By the word of the part. A part that is not ready and has no obstacle can simply be made.
  internal IReadOnlyDictionary<string, MatchObstacle> Obstacles { get; init; } = new Dictionary<string, MatchObstacle>();
+ // The agents whose abilities are still to make, as the tool reads them; null = every agent of the game.
+ internal string? EffectsList { get; init; }
+ internal int EffectsCount { get; init; }
  // Which effects and skins the sounds are made for; null = only those of the plain guns and the steps.
  internal string? SoundsList { get; init; }
  // The skins the installed game could not give, each with the reason.
@@ -26,7 +29,7 @@ static class MapPreparationMatch
 {
  // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 0.5 GB, sounds 0.25 GB. With the effects
  // and skins of a match the sounds are larger; that size is an estimate.
- const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500, SoundsSize = 250, MatchSoundsSize = 800;
+ const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500, AgentEffectsSize = 17, SoundsSize = 250, MatchSoundsSize = 800;
  // The spike, as the finished set of agents and guns names it when it is left out.
  internal const string Spike = "spike";
  internal static IReadOnlyList<MatchStep> Steps(MatchFacts facts)
@@ -36,7 +39,7 @@ static class MapPreparationMatch
    facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : facts.Unread ? "The map is known once the match is read." : "The map of this match is not known to this version."),
    Assets(MapPreparationAssets.Characters, facts.AgentsReady, AgentsSize),
    Skins(),
-   Assets(MapPreparationAssets.Effects, facts.EffectsReady, EffectsSize), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList)
+   Assets(MapPreparationAssets.Effects, facts.EffectsReady, facts.EffectsList is null ? EffectsSize : AgentEffectsSize * Math.Max(1, facts.EffectsCount), facts.EffectsList), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList)
   ];
   MatchStep Skins()
   {
@@ -59,6 +62,8 @@ static class MapPreparationMatch
   foreach (var part in lacking)
   {
    var set = part == Spike ? sets[0] : sets.FirstOrDefault(s => s.Made.Contains(part) || s.Unmade.ContainsKey(part));
+   // Sets made for other matches were never asked for it.
+   if (set is null && !sets.Any(s => s.Whole)) return null;
    if (set is null) reasons.Add("Not found in the installed game"); else if (!set.Made.Contains(part) && set.Unmade.TryGetValue(part, out var reason)) reasons.Add(reason); else return null;
   }
   return Without([.. lacking.Select(part => part == Spike ? "the spike" : name(part))], reasons);

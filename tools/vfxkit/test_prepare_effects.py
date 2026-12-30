@@ -192,6 +192,17 @@ class PrepareEffectsTests(unittest.TestCase):
         with mock.patch.object(mk_common, 'AT_ONCE', 3): manifest = self.run_kit('Alpha,Beta,Gamma')
         self.assertEqual(manifest['made'], ['Alpha', '_Common']); self.assertEqual([row['agent'] for row in manifest['left_out'] if row['agent'] != 'Alpha'][:2], ['Beta', 'Gamma']); self.assertEqual(len(self.calls), len(set(self.calls)))
 
+    def test_a_match_asks_only_for_what_it_lacks(self):
+        self.agents = [*self.agents, 'Beta']; wanted = self.root / 'wanted.json'
+        def asked(*names): wanted.write_text(json.dumps({'schema': kit.WANTED, 'agents': names}), encoding='utf-8'); return kit.read_wanted(wanted)
+        def made(*names): kit.prepare(kit.Run(self.root / 'work', self.native), self.root / 'pack', VERSION, 'animation', 'effect', asked=asked(*names)); return json.loads((self.root / 'pack' / 'effects-manifest.json').read_text(encoding='utf-8'))
+        first = made('Alpha', 'Alpha'); self.assertEqual((first['asked'], first['made'], (self.root / 'pack' / '_Common').exists()), (['Alpha'], ['Alpha'], False)); self.assertFalse([name for _, name in self.calls if 'Beta' in name or '_Common' in name])
+        self.assertEqual((made('_Common')['made'], made('Alpha', '_Common', 'Nobody')['made']), (['_Common'], ['Alpha', '_Common'])); self.assertIn({'agent': 'Nobody', 'class': None, 'reason': 'The installed game has no agent of this name', 'part': 'Nobody'}, made('Alpha', 'Nobody')['left_out'])
+        self.assertNotIn('asked', self.run_kit())
+        for bad in ({'schema': 'other', 'agents': ['Alpha']}, {'schema': kit.WANTED, 'agents': []}, {'schema': kit.WANTED, 'agents': ['../Alpha']}, [], {'schema': kit.WANTED, 'agents': [1]}):
+            wanted.write_text(json.dumps(bad), encoding='utf-8')
+            with self.assertRaises(SystemExit): kit.read_wanted(wanted)
+
     def test_the_manifest_names_every_file_of_the_set(self):
         manifest = self.run_kit(); root = self.root / 'pack'; self.assertEqual((manifest['game_version'], manifest['made']), (VERSION, ['Alpha', '_Common']))
         self.assertEqual({f['path'] for f in manifest['files']} | {'effects-manifest.json'}, {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()})
@@ -439,7 +450,7 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_a_stopped_run_goes_on_without_repeating_finished_parts(self):
         self.stop_at = 'Alpha/clips'
         with self.assertRaises(kit.Stopped): self.run_kit()
-        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', '_Common/classes'])
+        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips'])
         before = len(self.calls); self.run_kit(); self.assertEqual(self.calls[before:], []); self.assertTrue((self.root / 'pack.incomplete-1').is_dir())
 
     def test_what_another_version_of_the_tool_made_is_made_again(self):
@@ -447,7 +458,7 @@ class PrepareEffectsTests(unittest.TestCase):
         with mock.patch.object(kit, 'scripts', lambda: 'newer'): self.run_kit()
         self.assertEqual(self.calls[before:], []); self.assertTrue((folder / 'bundle.incomplete-1').is_dir()); self.assertEqual((folder / 'finished').read_text(), 'newer')  # same exports, new bundle
         write = lambda text: ((self.root / 'EffectAssetExport.exe').write_text(text), kit.prepare(kit.Run(self.root / 'work', self.native), self.root / 'pack', VERSION, 'animation', self.root / 'EffectAssetExport.exe', 'Alpha'))
-        write('one'); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/classes', 'Alpha/clips', '_Common/classes']); before = len(self.calls); write('one'); self.assertEqual(self.calls[before:], [])
+        write('one'); self.assertEqual([name for _, name in self.calls[before:]], ['_Common/classes', 'Alpha/classes', 'Alpha/clips']); before = len(self.calls); write('one'); self.assertEqual(self.calls[before:], [])
         job = json.loads((folder / 'clips.job.json').read_text(encoding='utf-8')); job['roots'].pop(); (folder / 'clips.job.json').write_text(json.dumps(job), encoding='utf-8'); (folder / 'finished').unlink(); write('one'); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips'])
 
     def test_classes_are_listed_from_the_game_and_other_platforms_are_left_out(self):

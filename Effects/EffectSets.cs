@@ -145,12 +145,17 @@ static class EffectSets
   all=[..all.Where(s=>s.Agents is null||s.Kit>=Kit)];var without=Incomplete(Choose(build,roster,all,installed is not null));
   return without.Count==0||installed is null||installed==build||!Fits(build,installed)?without:Incomplete(Choose(installed,without.ToHashSet(StringComparer.OrdinalIgnoreCase),all,true));
  }
- // The agents no set holds, those it holds without their animations, and Common when the best set says it could not be made.
+ // What prepare_effects.py is asked for: the agents of one match no set holds yet, and Common when it is still missing. Every set adds to those before it.
+ internal const string Wanted="mvm-effects-wanted-1";
+ internal static string List(IEnumerable<string> agents)=>JsonSerializer.Serialize(new{schema=Wanted,agents=agents.Order(StringComparer.Ordinal)});
+ // Whether a set of this kit made from this game version holds the effects of guns, spike and orbs.
+ internal static bool HasCommon(IEnumerable<string> roots,string? build)=>MapPreparationAssetFiles.Sets(MapPreparationAssets.Effects,roots).Any(s=>s.Kit>=Kit&&s.Version==build&&s.Made.Contains(Common));
+ // The agents no set holds, those it holds without their animations, and Common when the best set says it could not be made and no other has it.
  static IReadOnlyCollection<string> Incomplete(Choice choice)
  {
   bool Lost(Usable set,string agent,string part)=>set.Set.Left.Any(l=>l.Class==part&&string.Equals(l.Agent,agent,StringComparison.OrdinalIgnoreCase));
   var still=choice.Sources.Where(s=>s.Agent is { } agent&&choice.Sets.Any(u=>u.Set.Root==s.Folder&&Lost(u,agent,Animations))).Select(s=>s.Agent!);
-  return [..choice.Without.Concat(still).Concat(choice.Sets is [var best,..]&&Lost(best,Common,"")?[Common]:[]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
+  return [..choice.Without.Concat(still).Concat(choice.Sets is [var best,..]&&Lost(best,Common,"")||choice.Sets.Any(s=>Lost(s,Common,""))&&!choice.Sources.Any(s=>s.Agent is Common or null)?[Common]:[]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
  }
  // Whether effects made from this game version are used for a match.
  internal static bool Fits(string build,string made)=>ChooseBuild(build,[made]) is not null;

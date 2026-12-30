@@ -20,10 +20,13 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  // Nothing of this match is left to prepare. null = being looked at. ToPrepare says how much is left (MatchReadiness.cs).
  public bool? Prepared {get;init;}=true;public string? ToPrepare {get;init;}
  public bool CanStart=>Supported&&Prepared==true;
+ // A match that was read before and is only checked again, for example after new skins were made. Nothing about it is waiting for the user.
+ public bool Rechecked {get;init;}
+ public bool IsChecking=>InspectionPending||Rechecked&&PreparationState is ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued or ReplayPreparationState.Preparing;
  internal static string Count(IReadOnlyCollection<DemoInfo> demos)
  {
   if(demos.Count==0)return"";
-  static string Kind(DemoInfo d)=>d.Supported?d.Prepared switch{true=>"ready",false=>"unprepared",_=>"checking"}:d.InspectionPending?"checking":d.NeedsAssets?"map":d.PreparationState switch
+  static string Kind(DemoInfo d)=>d.Supported?d.Prepared switch{true=>"ready",false=>"unprepared",_=>"checking"}:d.IsChecking?"checking":d.NeedsAssets?"map":d.PreparationState switch
   {
    ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets=>"map",
    ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued or ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources=>"preparing",
