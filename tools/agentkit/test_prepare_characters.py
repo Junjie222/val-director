@@ -61,6 +61,15 @@ class PrepareCharactersTests(unittest.TestCase):
         self.assertEqual((manifest['agents'], manifest['left_out']), (['Beta'], [{'code': 'Alpha', 'reason': 'Still no skeleton'}]))
         self.assertEqual(len(self.calls), len(set(self.calls)))
 
+    def test_guns_made_at_the_same_time_still_stop_on_the_one_that_fails_but_not_on_the_sight(self):
+        with mock.patch.object(kit.mk_common, 'AT_ONCE', 4):
+            gun = next(name[:-len('.job.json')] for name in JOBS if name.endswith('.job.json') and name not in kit.povkit.SIGHT_JOBS)
+            self.fail = {f'guns/{gun}': 'No mesh', 'guns/sight': 'No lens'}
+            with self.assertRaisesRegex(SystemExit, 'No mesh'): self.run_kit()
+            self.fail = {'guns/sight': 'No lens', 'spike/classes-1': 'No spike'}; self.calls.clear(); manifest = self.run_kit()
+        self.assertEqual([row['part'] for row in manifest['guns_left_out']], ['weapon sight', 'spike']); self.assertEqual(manifest['agents'], ['Alpha', 'Beta'])
+        self.assertNotIn('guns/sight-clips', [name for _, name in self.calls])
+
     def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
         self.run_kit(); used = dict((name, tool) for tool, name in self.calls)
         self.assertEqual((used['guns/rigs'], used['guns/idle-clips'], used['Alpha/export-body'], used['body/export']), ('character', 'animation', 'character', 'animation'))

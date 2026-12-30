@@ -3,7 +3,7 @@
   prepare_characters.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--effects <folder>]
 
 One listing of the installed packages, then the animation kit (body/), the first-person kit (guns/) and the agent kit (agents/<Code>/),
-each through the map kit's guard with its limits on memory and time. The agents are made several at once while there is memory for it. The finished pack holds the three parts and
+each through the map kit's guard with its limits on memory and time. The guns and the agents are made several at once while there is memory for it. The finished pack holds the three parts and
 characters-manifest.json (mvm-characters-1), which names every file with its size and SHA-256.
 
 The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
@@ -121,28 +121,37 @@ def prepare(run, pack, version, character, animation, effects=None):
     guns, documents = out / 'guns', povkit.job_documents([path for path in paths if path.startswith(tuple(povkit.LISTING_PREFIXES))])
     jobs = [name for name in documents if name.endswith('.job.json')]
     for name, document in documents.items(): run.job(guns / 'jobs' / name, document)
-    sight = None
-    for n, name in enumerate(jobs, 1):
-        progress(f'Exporting the guns, part {n} of {len(jobs)}')
-        if name in povkit.SIGHT_JOBS:  # the guns are made without it
-            if not sight and not (guns / 'library.finished').is_file(): sight = run.export(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')])
-            continue
-        run.need(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')], f'The guns could not be exported ({name[:-len(".job.json")]})')
+    sight, finished = None, 0
+    def gun(name): return run.export(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')])
+    def sights(names): return None if (guns / 'library.finished').is_file() else next((problem for name in names if (problem := gun(name))), None)
+    def gun_ended(names, problem):
+        nonlocal sight, finished
+        if names[0] in povkit.SIGHT_JOBS: sight = problem  # the guns are made without it
+        elif problem: raise SystemExit(f'The guns could not be exported ({names[0][:-len(".job.json")]}): {problem}')
+        finished += len(names); progress(f'Exporting the guns, part {min(finished + 1, len(jobs))} of {len(jobs)}')
+    progress(f'Exporting the guns, part 1 of {len(jobs)}')
+    ordered = tuple(name for name in jobs if name in povkit.SIGHT_JOBS)  # the sight's own exports follow each other: after a failed one the rest is of no use
+    side_by_side([*((name,) for name in jobs if name not in povkit.SIGHT_JOBS), *([ordered] if ordered else [])], lambda names: sights(names) if names == ordered else gun(names[0]), gun_ended)
     run.build(HERE.parent / 'povkit' / 'stage_pov.py', [guns, guns / 'library'], guns / 'library', 'The guns did not pass their checks')
     left = read_json(guns / 'library' / 'pov-validation.json')['sight']['left_out']; sight = left and (sight or left)
     if sight: log(f'weapon sight left out: {sight}')
 
     made, creatures_left = creatures(run, paths, animation, effects)
     parts_left = [{'part': 'weapon sight', 'reason': sight}] if sight else []
-    if problem := spike(run, paths, body / 'library', character, animation): parts_left.append({'part': 'spike', 'reason': problem}); log(f'spike left out: {problem}')
 
     problems = {}
     def ended(code, problem):
+        if code is None:  # the spike, made beside the agents
+            if problem: parts_left.append({'part': 'spike', 'reason': problem}); log(f'spike left out: {problem}')
+            return
         problems[code] = problem
         if problem: log(f'agent {code} left out: {problem}')
         if len(problems) < len(codes): progress(f'Exporting agent {len(problems) + 1} of {len(codes)}')
+    def make(code):
+        if code is None: return spike(run, paths, body / 'library', character, animation)
+        return agent(run, code, codes[code], character) if codes[code] else 'Its default body and arms were not found under a known name'
     progress(f'Exporting agent 1 of {len(codes)}')
-    side_by_side(codes, lambda code: agent(run, code, codes[code], character) if codes[code] else 'Its default body and arms were not found under a known name', ended)
+    side_by_side([None, *codes], make, ended)
     left_out = [{'code': code, 'reason': problems[code]} for code in codes if problems[code]]
     done = [code for code in codes if code not in {row['code'] for row in left_out}]
     if not done: raise SystemExit('No agent could be exported: ' + left_out[0]['reason'])
@@ -179,7 +188,6 @@ def spike(run, paths, body, character, animation):
     """The spike, the defuser and what empty hands hold: None when they were made, else why not. The agents and guns do without them."""
     folder = run.out / 'spike'
     if (folder / 'library.finished').is_file(): return None
-    progress('Exporting the spike')
     def export(kind, document, name): return run.export(animation if kind == 'clip' else character, run.job(folder / 'jobs' / name, document), folder / name[:-len('.job.json')])
     try: problem = spikekit.prepare(folder, paths, export)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error: return f'Its classes could not be read: {error}'[:300]
