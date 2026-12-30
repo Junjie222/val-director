@@ -12,7 +12,7 @@ static class TimelineFeed
 {
  public static TimelinePlayer[] Players(MatchData m)=>[..m.Players.Select(p=>new TimelinePlayer(p.Label,TimelineInk.TeamColor(p.Team),p.Team,m.Kills.Count(k=>k.Killer==p.Index),m.Deaths.Count(k=>k.Victim==p.Index),m.AliveIntervals(p.Index),p.IsRecordingPlayer,
   p.AgentNameInferred,p.TeamInferred,p.AgentCodename){TeamName=m.TeamNameRecorded(p.Team)})];
- public static TimelineRound[] Rounds(MatchData m)=>[..m.Rounds.Select(r=>new TimelineRound(r.Number,r.StartMs,r.EndMs){WinnerArgb=MatchTeams.Known(r.Winner)?TimelineInk.TeamColor(r.Winner):0,Score=r.Score is { } s?$"{s.A}–{s.B}":"",Facts=RoundFacts(m,r)})];
+ public static TimelineRound[] Rounds(MatchData m)=>[..m.Rounds.Select(r=>new TimelineRound(r.Number,r.StartMs,r.EndMs){Score=r.Score is { } s?$"{s.A}–{s.B}":"",Facts=RoundFacts(m,r)})];
  // Hover lines of a round: who attacks, who won and why, the score after it.
  static string[] RoundFacts(MatchData m,MatchRound r)
  {

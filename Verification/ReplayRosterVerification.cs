@@ -148,7 +148,7 @@ static class ReplayRosterVerification
    Require(TimelineFeed.RoundText(match,100)=="Round 1 of 4 · Red 0–0 Blue · Red attacks"&&TimelineFeed.RoundText(match,4999)=="Round 1 of 4 · Red 0–1 Blue · Red attacks"&&TimelineFeed.RoundText(match,10100)=="Round 3 of 4 · Red 1–1 Blue · Blue attacks","The round line gives the score so far and the attacking side by the recorded names");
    Require(TimelineFeed.RoundText(match,14999)=="Round 3 of 4 · Blue attacks"&&TimelineFeed.RoundText(match,19999)=="Round 4 of 4 · Blue attacks","No score is shown after a round whose winner is unknown");
    var rounds=TimelineFeed.Rounds(match);
-   Require(rounds.Select(r=>r.WinnerArgb).SequenceEqual([TimelineInk.TeamB,TimelineInk.TeamA,0u,TimelineInk.TeamA])&&rounds.Select(r=>r.Score).SequenceEqual(["0–1","1–1","",""])&&rounds[0].Facts.SequenceEqual(["Red attacks","Blue won · defuse","Score Red 0–1 Blue"])&&rounds[2].Facts.SequenceEqual(["Blue attacks","Winner unknown"]),"The round bars carry the winner's colour, the score and the reason");
+   Require(rounds.Select(r=>r.Score).SequenceEqual(["0–1","1–1","",""])&&rounds[0].Facts.SequenceEqual(["Red attacks","Blue won · defuse","Score Red 0–1 Blue"])&&rounds[2].Facts.SequenceEqual(["Blue attacks","Winner unknown"]),"The round bars carry the score, and hovering one says who won and why");
    var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.SetTeams(("Red","attacks"),("Blue","defends"));Lay(strip);var shown=strip.CaptionsForChecks();
    Require(shown.Count==2&&shown[0] is{Team:'A',Name:"Red",Side:"attacks"}&&shown[0].Rect.Bottom<=strip.RowRectForChecks(0)!.Value.Y&&shown[1] is{Team:'B',Side:"defends"}&&shown[1].Rect.Y>=strip.RowRectForChecks(1)!.Value.Bottom&&shown[1].Rect.Bottom<=strip.RowRectForChecks(2)!.Value.Y,"Each team's rows stand under its name and side");
    Require(TimelineInk.TeamNote(TimelineFeed.Players(match)[0])=="Team Red: recorded","The hover note names a recorded team");
@@ -162,7 +162,7 @@ static class ReplayRosterVerification
   using(var unknown=new Sample("???",[]).Evidence("unavailable",reason:"No round start shows two separate groups of players."))
   {
    var match=unknown.Load();var strip=new PlayersList();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);Lay(strip);
-   Require(TimelineFeed.RoundText(match,100)=="Round 1 of 1 · Teams unknown"&&match.ScoreAt(19000)is null&&strip.DividersForChecks==0&&TimelineFeed.Rounds(match)[0] is{WinnerArgb:0,Score:""}&&TimelineFeed.Rounds(match)[0].Facts.Contains(match.TeamsUnknownReason),"Unknown teams show no side, score or split, and give the reason");
+   Require(TimelineFeed.RoundText(match,100)=="Round 1 of 1 · Teams unknown"&&match.ScoreAt(19000)is null&&strip.DividersForChecks==0&&TimelineFeed.Rounds(match)[0] is{Score:""}&&TimelineFeed.Rounds(match)[0].Facts.Contains(match.TeamsUnknownReason),"Unknown teams show no side, score or split, and give the reason");
    unknown.SetRounds(Round(null,"A","inferred","elimination",(1,0)));Refused(()=>unknown.Load(),"A winner without teams is refused");
   }
   foreach(var (teams,listed,expected) in new[]{("AAB",Array.Empty<int>(),1),("AAB?",new[]{3},0)})using(var last=new Sample(teams,[(2,0)]).Evidence("recorded",listed))

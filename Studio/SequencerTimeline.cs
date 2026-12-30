@@ -15,7 +15,7 @@ namespace ValorantMvm;
 // (optional, default inferred) say whether the label's agent and team are recorded; Codename is the recorded agent codename. A player whose
 // label is the bare codename (no display name known) is CodenameOnly. Labels that carry TimelineInk.InferredFlag keep it as a flag.
 sealed record TimelineRound(int Number,long StartMs,long EndMs)
-{public uint WinnerArgb {get;init;} public string Score {get;init;}="";public IReadOnlyList<string> Facts {get;init;}=[];}
+{public string Score {get;init;}="";public IReadOnlyList<string> Facts {get;init;}=[];}
 sealed record TimelinePlayer(string Label,uint ColorArgb,char Team,int Kills,int Deaths,IReadOnlyList<(long Start,long End)> Alive,bool IsRecording=false,bool AgentInferred=true,bool TeamInferred=true,string Codename="")
 {public bool IsSceneActor {get;init;} public string TeamName {get;init;}="";public bool CodenameOnly=>!AgentInferred&&Codename.Length>0&&TimelineInk.Agent(Label)==Codename;}
 sealed record TimelineMarker(long TimeMs,int Player,int OtherPlayer,MatchEventKind Kind,string Label);
@@ -468,7 +468,6 @@ sealed partial class SequencerTimeline : FrameworkElement
   foreach(var r in rounds)
   {
    var x0=X(r.StartMs);var x1=X(r.EndMs);if(x1<HeaderWidth||x0>w)continue;dc.DrawRoundedRectangle(r.Number%2==1?RoundOdd:RoundEven,RoundPen,new Rect(x0,y,Math.Max(1,x1-x0),hh),2,2);
-   if(r.WinnerArgb!=0)dc.DrawRectangle(B(r.WinnerArgb),null,new Rect(x0+1,y+hh-3,Math.Max(1,x1-x0-2),2.5));
    var t=T($"R{r.Number}",10.5,Text,true);var lx=Math.Max(x0,HeaderWidth)+5;if(lx+t.Width+3<x1)Mid(dc,t,lx,y+hh/2);
    if(r.Score.Length>0){var s=T(r.Score,10,Label);lx+=t.Width+6;if(lx+s.Width+3<x1)Mid(dc,s,lx,y+hh/2);}
   }
@@ -682,7 +681,7 @@ sealed partial class SequencerTimeline : FrameworkElement
   if(p.X<HeaderWidth)return row.Kind switch
   {
    Lane.Moments=>[..new[]{"Moments",$"{moments.Length} highlights from the recorded kills, ultimates and spike events","Multi-kills, first bloods, clutches (derived), ult + kill (derived), headshot streaks, plants and defuses",selectedPlayer>=0?"Dimmed: other players' moments":"","Click a label to jump 2 s before it"}.Where(x=>x.Length>0)],
-   Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused",..(rounds.Any(r=>r.WinnerArgb!=0)?new[]{"Bar colour: team that won the round"}:[])],
+   Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused"],
    Lane.Kills=>[SelectedHeaderForChecks,"Only this player's kills and deaths","Teal: kill · red: death",..(selectedPlayer>=0&&selectedPlayer<players.Count&&TimelineInk.Basis([players[selectedPlayer]]) is { } basis?new[]{basis,"Person names are not decoded"}:[])],
    Lane.MatchEvents=>["Match events",$"All {kills.Count(k=>k.Marker.Kind==MatchEventKind.Kill)} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
    Lane.Player=>[players[row.Player].Label,$"{players[row.Player].Kills} kills · {players[row.Player].Deaths} deaths (whole match)",TimelineInk.AgentNote(players[row.Player]),TimelineInk.TeamNote(players[row.Player]),"Person names are not decoded","Click to select this player"],
