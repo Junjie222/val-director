@@ -1,3 +1,6 @@
+> [!CAUTION]
+> **Not ready for everyday use.** This is an early test version. Expect bugs, missing abilities and slow moments.
+
 <h1 align="center">Valorant Director</h1>
 
 <p align="center"><b>A cinematic studio for your own VALORANT replays.</b><br>
@@ -99,6 +102,8 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 **Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split, Summit and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
 
 ## Status
+
+<img src="assets/status/what-works.png" width="100%" alt="8 of 13 maps are tested with a full match, Bind and Breeze are partly done, and Ascent, Fracture and Icebox are not tested. All 30 agents load; 12 of them show every ability object.">
 
 | | |
 |---|---|
