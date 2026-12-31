@@ -127,7 +127,7 @@ Valorant Director works offline on local files. It never launches the game, neve
 
 ## Blender
 
-If you'd rather work in Blender, Valorant Blender is in progress. It will load a replay there with the players already moving. It isn't ready yet. For now the Director can export its camera as a Blender script.
+If you'd rather work in Blender, see the sister project [Valorant Blender](https://github.com/Junjie222/val-blender) — it imports replays into Blender with moving players, cameras, skins, abilities, and map lighting using data prepared by Valorant Director. Valorant Director can also export its camera as a Blender script.
 
 ## Building
 
