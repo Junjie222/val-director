@@ -45,10 +45,10 @@ For stills, **Render > Quality > Photographic / realistic still** combines rewor
 ## The Studio
 
 <p align="center">
-  <img src="assets/screenshots/studio.png" width="100%" alt="The Valorant Director Studio: campath keys on the left, the shot camera viewport in the middle, Scene properties on the right, and the match timeline with every player, rounds, kills and deaths along the bottom">
+  <img src="assets/screenshots/studio.png" width="100%" alt="The Valorant Director Studio: cameras, keys and players on the left, the viewport in the middle, tabbed properties on the right, and the match timeline with rounds, kills and deaths along the bottom">
 </p>
 
-Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and the properties on the right, under Camera, Look, World, Objects, Skins and Overlays. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
+Everything happens in one window. Cameras, keys, players and scene objects sit on the left, the viewport in the middle, and the properties on the right, under Camera, Look, World, Objects, Skins, Overlays and Sound. The top bar holds search, camera playback, the viewport shading modes (Wireframe, Solid, Material, Lit and Rendered) and Render. Along the bottom, the timeline shows rounds, kills, deaths and camera keys so you can find a moment and frame it without leaving the Studio.
 
 <table>
   <tr>
