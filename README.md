@@ -1,5 +1,5 @@
 > [!CAUTION]
-> **Not ready for everyday use.** This is an early test version. Expect bugs, missing abilities and slow moments.
+> **Not ready for everyday use.** This is an early test version. Expect bugs, missing abilities and slow moments. [Read more](#status)
 
 <h1 align="center">Valorant Director</h1>
 
