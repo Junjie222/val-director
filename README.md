@@ -107,7 +107,7 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 
 | | |
 |---|---|
-| **Works today** | The Studio, campaths, free and player cameras, scene and look settings, raster preview, path tracing, every export format above. |
+| **Works today** | The Studio, cameras (camera paths), free and player cameras, scene and look settings, raster preview, path tracing, every export format above. |
 | **Partial** | Animation phases, some visual states and effect placements are inferred rather than recorded. Some moving glows of skins and some ability objects are left out; **What this match shows** names them. |
 | **In progress** | Replay preparation: the tools that turn your install and your replays into the data the Studio opens. They run from the start screen and are tested with patch 13.11. |
 
@@ -115,7 +115,7 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 
 - Replays are read up to patch 13.11. After a game update, replays from the new patch stay unsupported until the decoder is updated. Not every older patch has been tried with a whole match.
 - Matches with more than ten players and deathmatch cannot be prepared.
-- Shots, hits, reloads, drawn guns, footsteps, skins, abilities and the spike get the game's own sounds, made on your PC for the matches you prepare. A sound that only some players hear is left out. Voices, the announcer, spike beeps and the sounds of kills have none, and the mix is close to the game's, not the same.
+- Shots, hits, reloads, drawn guns, footsteps, skins, abilities, the spike (including beep and charge), kill sounds, agent/ability voice lines and the watched side's announcer get the game's own sounds, made on your PC for the matches you prepare. Matches imported before voice lines were added need to be imported again. Sounds only some players hear and unfound events are left out, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
 - Player names are not read. Players are shown by agent.
 
