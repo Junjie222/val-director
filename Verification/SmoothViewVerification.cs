@@ -88,7 +88,7 @@ static class SmoothViewVerification
     }
    }
    stats["Spans"]=spanRows;stats["SpanStartReasons"]=reasons;stats["SpanModel"]=new{PovProbes=povProbes,Uncovered=uncovered,MaxAngleErrorDeg=maxAng,MaxPositionErrorCm=maxPos};
-   Require(spanWithoutPov==0,"A span only exists where the Player camera has a recorded POV");
+   Require(spanWithoutPov==0,"A span only exists where the Player view has a recorded POV");
    Require(maxAng<1e-6&&maxPos<1e-6,$"Span nodes reproduce ReplayClip.SeekPov's recorded camera exactly at 4,000 random probes (max {maxAng:E1}°, {maxPos:E1} cm)");
    Require(povProbes>1000&&uncovered<=povProbes/200,$"Spans cover the recorded POV ({uncovered} of {povProbes} POV probes outside a span: isolated samples and one-sample pieces)");
    // resets
@@ -197,10 +197,10 @@ static class SmoothViewVerification
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
    w.ShowPropertySection("camera");w.UpdateLayout();var named=Find<FrameworkElement>(w).ToArray();
    var toggle=named.OfType<CheckBox>().Single(c=>c.Name=="SmoothViewEnabled");var aimBox=named.OfType<CheckBox>().Single(c=>c.Name=="SmoothViewTrueAim");var fields=named.OfType<ValueField>().Where(f=>f.Name.StartsWith("SmoothView",StringComparison.Ordinal)).ToDictionary(f=>f.Name);
-   Require(named.OfType<Expander>().Any(e=>e.Name=="SmoothViewSection"&&e.Header?.ToString()=="Smooth View")&&fields.Keys.Order().SequenceEqual(new[]{"SmoothViewStabilization","SmoothViewStrafeTilt","SmoothViewTightness"})&&named.Any(e=>e.Name=="SmoothViewReadout"),"The Camera page has a Smooth View section: toggle, Aim tightness, Stabilization, Strafe tilt, Crosshair on true aim and a live readout");
+   Require(named.OfType<Expander>().Any(e=>e.Name=="SmoothViewSection"&&e.Header?.ToString()=="Aim smoothing")&&fields.Keys.Order().SequenceEqual(new[]{"SmoothViewStabilization","SmoothViewStrafeTilt","SmoothViewTightness"})&&named.Any(e=>e.Name=="SmoothViewReadout"),"The Camera page has a Smooth View section: toggle, Aim tightness, Stabilization, Strafe tilt, Crosshair on true aim and a live readout");
    Require(w.Project.SmoothView is null&&toggle.IsChecked==false&&!fields["SmoothViewTightness"].IsEnabled&&w.SmoothReadoutText.StartsWith("Off",StringComparison.Ordinal),"A new project starts with Smooth View off (no project field) and its value fields disabled");
    var (fp,ft,_)=flicks[0];w.SelectTab(1);w.SelectPlayer(fp);w.SeekTo(ft);await Settle();
-   var raw=w.Current!;Require(raw.AimCamera is null&&!w.ModeChipText.Contains("SMOOTHED",StringComparison.Ordinal)&&w.CrosshairOffset==(0,0),"Off: the Player camera is the recorded presentation and the crosshair is centred");
+   var raw=w.Current!;Require(raw.AimCamera is null&&!w.ModeChipText.Contains("SMOOTHED",StringComparison.Ordinal)&&w.CrosshairOffset==(0,0),"Off: the Player view is the recorded presentation and the crosshair is centred");
    toggle.IsChecked=true;await Settle();var smoothFrame=w.Current!;
    Require(w.Project.SmoothView is {Enabled:true}&&w.Dirty&&smoothFrame.AimCamera==raw.Camera&&smoothFrame.Camera!=raw.Camera&&w.ModeChipText.EndsWith("· SMOOTHED",StringComparison.Ordinal)&&w.ReplayInfoText.Contains("Smooth View: smoothed presentation of the recorded view angles",StringComparison.Ordinal),"The toggle turns Smooth View on: the view is smoothed, the recorded camera is kept as the aim, and the viewport and camera note say SMOOTHED");
    Require(fields["SmoothViewTightness"].IsEnabled&&w.SmoothReadoutText.Contains("recorded aim",StringComparison.Ordinal)&&w.SmoothReadoutText.Contains("° away",StringComparison.Ordinal),"With it on the controls enable and the readout reports the live distance to the recorded aim ("+w.SmoothReadoutText+")");
@@ -212,7 +212,7 @@ static class SmoothViewVerification
    // scrub = render
    var mismatches=0;foreach(var dt in new long[]{-1500,-700,-120,-33,0,17,250,900,1600}){w.SeekTo(ft+dt);if(!(w.Current==w.PovFrame(fp,ft+dt)))mismatches++;}
    w.SeekTo(ft-800);w.TogglePlay();await Task.Delay(500);w.StopPlayback();if(!(w.Current==w.PovFrame(fp,w.TimeMs)))mismatches++;
-   Require(mismatches==0,"Scrubbing, playback and the render path give the same Player camera frame at every tested time");
+   Require(mismatches==0,"Scrubbing, playback and the render path give the same Player view frame at every tested time");
    // crosshair raster / WPF parity with an offset (and clipping)
    var parity=new List<object>();
    foreach(var (dyaw,dpitch) in new[]{(2.0,-1.0),(-25.0,8.0),(51.2,-3.0),(-60.0,0.0)})
@@ -278,7 +278,7 @@ static class SmoothViewVerification
    await ReviewSheetAsync(root,w,show.P,show.T,match);w.SelectPlayer(fp);w.SeekTo(ft);
    w.SetSmoothViewForChecks(SmoothViewSettings.Default);await Settle();var offPov=await w.RenderPovAsync(ft-50,ft+50,true);
    using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(offPov!,"proof.json"))))Require(!proof.RootElement.TryGetProperty("SmoothView",out _)&&!proof.RootElement.GetProperty("Frames")[0].TryGetProperty("AimOffsetPx",out _),"With Smooth View off the POV proof keeps its previous fields exactly (no Smooth View entries)");
-   Require(w.Current==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,fp,ft,w.PlayerCameraFov)),"With Smooth View off the Player camera is the unchanged recorded presentation");
+   Require(w.Current==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,fp,ft,w.PlayerCameraFov)),"With Smooth View off the Player view is the unchanged recorded presentation");
   }
   finally{w.AbortOpen();}
  }

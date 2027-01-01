@@ -10,7 +10,7 @@ sealed record PlayerViewOffsets(double DistanceCm,double HeightCm,double SideCm,
  internal static PlayerViewOffsets DefaultOf(PlayerView view)=>view==PlayerView.Wide?Wide:Follow;
  [JsonIgnore] internal bool Valid=>DistanceCm is >=60 and <=1500&&HeightCm is >=-100 and <=600&&SideCm is >=-300 and <=300&&AngleDeg is >=-180 and <=180;
 }
-// The project's Player camera view; absent = first person. Each outside view keeps its own offsets, absent = that view's defaults.
+// The project's Player view; absent = first person. Each outside view keeps its own offsets, absent = that view's defaults.
 sealed record CinePlayerView
 {
  [JsonRequired] public string Mode {get;init;}="first";
@@ -24,12 +24,12 @@ sealed record CinePlayerView
  internal static CinePlayerView? Store(CinePlayerView value)=>value==new CinePlayerView()?null:value;
  internal void Validate()
  {
-  if(Mode is not ("first" or "follow" or "wide"))throw new InvalidDataException("The player camera view must be \"first\", \"follow\" or \"wide\".");
-  if(Follow is {Valid:false}||Wide is {Valid:false})throw new InvalidDataException("A player camera view's position is out of range.");
+  if(Mode is not ("first" or "follow" or "wide"))throw new InvalidDataException("The player view view must be \"first\", \"follow\" or \"wide\".");
+  if(Follow is {Valid:false}||Wide is {Valid:false})throw new InvalidDataException("A player view view's position is out of range.");
  }
 }
 
-// The Player camera seen from outside. Follow stands behind the player, turns with the recorded aim and looks where they aim; Wide keeps
+// The Player view seen from outside. Follow stands behind the player, turns with the recorded aim and looks where they aim; Wide keeps
 // one map direction and looks at the player. The camera is a pure function of the recording and the replay time, so scrubbing, stills
 // and renders show the same picture as playback: aim and position are averaged over a short window around the time asked for, and the
 // distance to a wall is read ahead, so the camera has moved in before the wall arrives instead of jumping.

@@ -25,7 +25,7 @@ internal static partial class NativeVfxScene
    double radius=0;var team=default(System.Numerics.Vector4);var scale=loop is not null&&vfx.ActorFor(loop.Fxc)?.Spawners?.FirstOrDefault() is { } s?Math.Max(s.Scale.X,Math.Max(s.Scale.Y,s.Scale.Z)):1;
    if(system is not null)foreach(var age in new[]{.5,1.5,3})foreach(var p in vfx.Evaluate(system,age,1,double.PositiveInfinity))
    {
-    if(p.Team.W>0)team=p.Team;if(p.Emitter.Kind!="mesh"||vfx.Mesh(p.Emitter.Mesh) is not { } mesh)continue;var r=Math.Max(p.Size.X,Math.Max(p.Size.Y,p.Size.Z))*scale*MeshRadius(mesh);if(r is >100 and <2000)radius=Math.Max(radius,r);
+    if(p.Team.W>0)team=p.Team;if(p.Emitter.Kind!="mesh"||p.Emitter.Decal||vfx.Mesh(p.Emitter.Mesh) is not { } mesh)continue;var r=Math.Max(p.Size.X,Math.Max(p.Size.Y,p.Size.Z))*scale*MeshRadius(mesh);if(r is >100 and <2000)radius=Math.Max(radius,r);
    }
    var basis="widest mesh of the smoke's own effect";
    if(radius==0){radius=phases.Select(p=>vfx.ActorFor(p.Fxc)?.Scalars.GetValueOrDefault("Extra Triangle Radius")??0).Max();basis="radius of the smoke's end warning";}

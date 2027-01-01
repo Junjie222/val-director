@@ -141,7 +141,7 @@ static class ReynaKitVerification
    w.SetFreePoseForChecks(best!);w.SeekTo(time);
   }
   async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
-  // Same shot camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer, read when the owner layer
+  // Same free camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer, read when the owner layer
   // is evaluated for each draw, so nothing is re-sampled and nothing moves): the team-variant templates differ.
   async Task ViewerPair(string name,int owner,string foeSystem,string label)
   {
@@ -154,7 +154,7 @@ static class ReynaKitVerification
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
-   // Dismiss body from a shot camera 3.5 m away
+   // Dismiss body from a free camera 3.5 m away
    w.SelectTab(0);w.SeekTo(t);var root3=match.Sample(mid.Player,t)!.Value.NativeRootCm;var body=new Point3D(root3.X,root3.Y,root3.Z+20);var from=new Point3D(root3.X+250,root3.Y+250,root3.Z+120);w.SetFreePoseForChecks(LookAt(from,body));
    var ghost=await Toggle("MVM_AGENT_STATES_OFF");Save(ghost.On,ghost.W,ghost.H,Path.Combine(root,"dismiss-body-on.png"));Save(ghost.Off,ghost.W,ghost.H,Path.Combine(root,"dismiss-body-off.png"));
    Require(Changed(ghost.On,ghost.Off)>300,"The Dismiss body is drawn with the native material translation over the recorded window");stats["DismissBody"]=new{TimeMs=t,mid.Player,Changed=Changed(ghost.On,ghost.Off)};

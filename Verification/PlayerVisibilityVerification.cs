@@ -42,7 +42,7 @@ static class PlayerVisibilityVerification
    w.ShowPropertySection("camera");await Settle(w);await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-details.png"));
    var sections=Descendants(w).OfType<Expander>().Select(e=>e.Header?.ToString()).ToArray();
    Require(!sections.Intersect(new[]{"Replay","Player","Render"}).Any(),"Details must omit Replay, Player and Render.");
-   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"})&&sections.Contains("Position")&&sections.Contains("Lens"),"Properties shows the camera position and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
    Require(Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="Outliner")&&Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="CampathList"),"The Outliner lists cameras and keys on the left.");
    var match=MatchData.LoadBundled();var source=w.Gpu.PlayerSource;var startingPose=w.FreePose;
    Require(w.Gpu.PlayersEnabled&&source is {AgentCount:>=8,WeaponCount:>=15},"The recorded agents and every weapon class are loaded.");

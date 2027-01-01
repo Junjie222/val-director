@@ -64,7 +64,7 @@ static class CinematicWorkflowVerification
    var opened=viewer.ActiveTake;
    Require(opened is not null&&opened.IsCinematicReplay&&opened.IsEmbedded&&ReferenceEquals(viewer.Content is Grid host?host.Children[^1]:null,opened.EmbeddedRootForChecks)&&!Application.Current.Windows.OfType<NativeStageWindow>().Any(w=>w!=viewer&&w.IsVisible&&w.IsCinematicReplay),"Camera tools opens a replay-bound camera take inside the same window, not a second window");
    var authoredWindow=opened!;await Ready(authoredWindow);var authoredGpu=authoredWindow.GpuViewport!;
-   Require(ReferenceEquals(authoredGpu,viewer.GpuViewport)&&viewer.LastShotOpenMs<2000,FormattableString.Invariant($"Shot camera reuses the open GPU renderer instead of building a second one (opened in {viewer.LastShotOpenMs:0} ms)"));
+   Require(ReferenceEquals(authoredGpu,viewer.GpuViewport)&&viewer.LastShotOpenMs<2000,FormattableString.Invariant($"Free camera reuses the open GPU renderer instead of building a second one (opened in {viewer.LastShotOpenMs:0} ms)"));
    Require(!authoredGpu.FirstPersonOverlayEnabled&&authoredGpu.ViewmodelContent is null&&
     authoredGpu.ViewmodelAssetSequence is null&&!authoredWindow.Stage.HasViewmodel,
     "Independent camera preview and WPF fallback contain no player POV weapon layer");

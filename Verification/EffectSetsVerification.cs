@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // Ability effects for any match from sets prepared on this PC: which set and game version is used, what happens to a changed file, the
@@ -70,6 +71,7 @@ public static class EffectSetsVerification
    Require(data.WorldObjects[0].OrientationEvidence=="rotation omitted: zero"&&data.WorldObjects[1].OrientationEvidence=="recorded rotation","A rotation the network left out is zero and is marked as such");
    var fuse=new NativeVfx([new EffectSets.Source(folder,"fuse.json",Fuse(folder,out var pull,out var ring,out var patch),"Testagent",made)]);string? Left(string path,long life=1305)=>NativeVfxScene.WhyNotDrawn(fuse,data,data.WorldObjects[0] with{ClassPath=path,StartMs=0,EndMsExclusive=life});
    Require(Left(pull) is null&&Left(pull,500)=="not_translated"&&Left(ring)=="not_translated"&&Left(patch)=="not_translated","What the class shows but this app cannot draw is told apart from a class that shows nothing");
+   Things(folder,made,data.WorldObjects[0],Require);
    Require(Left(ring+"Burst") is null&&Left(patch+"Burst")=="not_translated","A ground patch of which only the burst can be drawn is not counted as drawn");
    string? Kept(double x,double z)=>NativeVfxScene.WhyNotDrawn(fuse,data,data.WorldObjects[0] with{ClassPath=ring+"Burst",LocationCm=new(x,0,z)});
    Require(Kept(0,-10000)=="not_translated"&&Kept(50000,-50000) is null&&Kept(0,-500) is null,"An object the game keeps far under the map until it bends it into place is not drawn there");
@@ -121,6 +123,57 @@ public static class EffectSetsVerification
   var burst=new[]{new{name="Burst",type="ParticleSystemComponent",particle=Puff}};row[ring+"Burst"]=new{components=burst};row[patch+"Burst"]=new{components=burst,other_components=new[]{new{name="Volume",type="GroundVolumeComponent"}}};
   var root=System.Text.Json.Nodes.JsonNode.Parse(Effects([..row.Select(r=>(r.Key,r.Value))]))!.AsObject();var spawners=new[]{new{component="Puff",type="ParticleSystemComponent",ally=Puff,enemy=Puff}};
   root["fxc_spawns"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{[windup]=new{spawners},[explode]=new{spawners}});var json=JsonSerializer.SerializeToUtf8Bytes(root);File.WriteAllBytes(Path.Combine(folder,"fuse.json"),json);return Sha(json);
+ }
+ // Effects the match says a thing played, and effects whose systems only the script names.
+ static void Things(string folder,string made,AbilityData.Object thing,Action<bool,string> require)
+ {
+  string wall=Class("Testagent","GameObject_Testagent_E_Wall"),spawned=Class("Testagent","FXC_Testagent_Spawned"),broken=Class("Testagent","FXC_Testagent_Destroyed"),own=Class("Testagent","FXC_Testagent_Own"),off=Class("Testagent","FXC_Testagent_Disabled"),parts=Class("Testagent","FXC_Testagent_Loop");
+  var row=new Dictionary<string,object>{[wall]=new{fxc=new Dictionary<string,object>{["FXC_WallDestroyed"]=broken,["WallSpawnFXC"]=spawned,["Handler.FXC_Disabled"]=off}},[broken]=new{script=new{particles=new[]{Puff}}},[own]=new{spawners=new[]{new{component="Puff",type="Comp_FXC_SpawnParticle_Team_C",ally=Puff,enemy=Puff,scale=new{X=0,Y=0,Z=0}}}},[off]=new{templates=new{FriendlyEmitter=Puff,EnemyEmitter=Puff}},[parts]=new{components=new[]{new{name="Loop",type="ParticleSystemComponent",particle=Puff}}}};
+  var root=System.Text.Json.Nodes.JsonNode.Parse(Effects([..row.Select(r=>(r.Key,r.Value))]))!.AsObject();root["fxc_spawns"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{[spawned]=new{spawners=new[]{new{component="Puff",type="ParticleSystemComponent",ally=Puff,enemy=Puff}}}});
+  var json=JsonSerializer.SerializeToUtf8Bytes(root);File.WriteAllBytes(Path.Combine(folder,"things.json"),json);var vfx=new NativeVfx([new EffectSets.Source(folder,"things.json",Sha(json),"Testagent",made)]);
+  var o=thing with{ActorGuid=7,ClassPath=wall,StartMs=1000,EndMsExclusive=5000,EndRecorded=true};var before=ThingEffects.CheckRows;
+  object Played(string effect,long start,long? end=null,int guid=7,string? owner=null)=>new{actor_guid=guid,effect,play=end is null?"one_shot":"continuous",start_ms=start,end_ms=end,class_path=owner??wall};
+  ThingEffects Said(params object[] effects)=>ThingEffects.Read(JsonSerializer.SerializeToUtf8Bytes(new{schema=ThingEffects.Schema,source_replay_sha256="a",effects}),"a");
+  string[] At(long time){var found=new List<NativeVfxScene.Part>();NativeVfxScene.AddWorldFx(found,vfx,vfx.ActorFor(wall)!,o,_=>Matrix3D.Identity,(time-o.StartMs)/1000d,4,true,new(500,0,0),null);return [..found.Select(p=>p.Source.Split(" / ")[1]).Distinct(StringComparer.Ordinal)];}
+  try
+  {
+   ThingEffects.CheckRows=Said();require(At(1050) is ["WallSpawnFXC"]&&At(3000).Length==0&&At(5050) is ["FXC_WallDestroyed"],"Without a word from the match an effect starts when its property's name says, also when only its script names the system");
+   ThingEffects.CheckRows=Said(Played(spawned,2000),Played(off,3000,3500));require(At(1050).Length==0&&At(2050) is ["recorded effect"]&&At(3050) is ["recorded effect"]&&At(5050) is ["FXC_WallDestroyed"],"An effect the match records starts at its recorded time only, also one no name gives a time for");
+   ThingEffects.CheckRows=Said(Played(broken,9000,null,8),Played(spawned,9000,null,8),Played(parts,3000,3500));require(At(5050).Length==0&&At(3050) is ["FXC_Testagent_Loop"],"A thing the match does not say broke does not break, and an effect made of fixed parts shows them");
+   ThingEffects.CheckRows=Said(Played(off,20000,21000),Played(off,2000,2500,7,Class("Testagent","GameObject_Testagent_Q_Ring")));require(!ThingEffects.CheckRows.For(o).Any(),"An actor number used again by another thing or later in the match is not mixed up");
+   ThingEffects.CheckRows=Said(Played(off,2000,1000),Played(off,-5),new{effect=off});require(ThingEffects.CheckRows is{Rows.Count:0,Skipped:3},"Rows that make no sense are left out");
+  }
+  finally{ThingEffects.CheckRows=before;}
+  var burst=vfx.ActorFor(wall)! with{Scalars=new Dictionary<string,double>{["ConcussDelay"]=1},Templates=new Dictionary<string,string>{["ConcussHitEmitterTemplate"]="/P/Snap"},ScriptParticles=["/P/Windup_RW","/P/Windup_1"]};
+  require(NativeVfxScene.ScriptStates(burst,2).SequenceEqual(new[]{("/P/Windup_1",0d,1d),("/P/Snap",1d,2d)})&&!NativeVfxScene.ScriptStates(vfx.ActorFor(wall)!,2).Any(),"A stun builds up and goes off at the time of its class");
+  // Two properties of one class name the same effect; a thrown thing carries it as well.
+  var doubled=vfx.ActorFor(wall)! with{Path="",Fxc=new Dictionary<string,string>{["EffectClass:Comp_Trail"]=parts}};var twice=vfx.ActorFor(wall)!;
+  ThingEffects.CheckRows=Said(Played(parts,4000,4500));
+  try
+  {
+   int Count(NativeVfx.Actor actor,string kind){var found=new List<NativeVfxScene.Part>();NativeVfxScene.AddWorldFx(found,vfx,actor,o with{Kind=kind},_=>Matrix3D.Identity,3.2,4,true,new(500,0,0),null);return found.Count;}
+   require(Count(twice,"world_object")==1&&Count(doubled,"projectile")==0,"What rides a thrown thing is not drawn a second time");
+  }
+  finally{ThingEffects.CheckRows=before;}
+  NativeVfx.Component Part(string name,string particle)=>new(name+"_GEN_VARIABLE","ParticleSystemComponent",null,null,default,default,new(1,1,1),true,"/Game/P/"+particle,null,[]);
+  string Seen(bool? ally,params NativeVfx.Component[] all)=>string.Join(",",all.Where(c=>!NativeVfx.OtherSide(all,c,ally)).Select(c=>c.Particle![8..]));
+  var twins=new[]{Part("Body","Proj"),Part("BodyFOE","Proj_FOE"),Part("Doloran","Door"),Part("Dolorean_Foe","Door_Foe"),Part("Lock","LockEnemy")};
+  require(Seen(true,twins)=="Proj,Door,LockEnemy"&&Seen(null,twins)=="Proj,Door,LockEnemy"&&Seen(false,twins)=="Proj_FOE,Door_Foe,LockEnemy","Of two versions side by side only the one for the viewer's team is drawn, and one that stands alone stays");
+  string Starts(string thing,params string[] effects)=>string.Join(",",NativeVfx.ScriptStarts("/Game/Characters/T/"+thing,effects.Select(e=>"/Game/Characters/T/"+e)).Select(s=>s.Effect[19..]+(s.AtEnd?" end":"")));
+  require(Starts("Projectile_T_Q_Flash","FXC_T_Q_Flash_Projectile","FXC_T_Q_Flash_Bounce","FXC_T_Q_Explosion_Production","FXC_T_Q_PreExplo","FXC_T_Q_ProjectileTargeting","FXC_T_Q_Windup")=="FXC_T_Q_Flash_Projectile,FXC_T_Q_Explosion_Production end"&&
+   Starts("GameObject_T_X_ResTarget","FXC_T_X_ResTarget","FXC_T_X_Destroyed","FXC_T_X_InWorldLoop","FXC_T_X_Explosion","FXC_T_X_TimerLoop")=="FXC_T_X_ResTarget,FXC_T_X_InWorldLoop"&&Starts("Ability_T_Q","FXC_T_Q_Projectile")=="","What only the script starts plays when its name leaves no doubt: in flight, at the end, or all along");
+  doubled=vfx.ActorFor(wall)! with{Path="",ScriptEffects=[(parts,false)]};ThingEffects.CheckRows=Said();
+  try
+  {
+   string Played2(){var found=new List<NativeVfxScene.Part>();NativeVfxScene.AddWorldFx(found,vfx,doubled,o,_=>Matrix3D.Identity,1,4,true,new(500,0,0),null);return string.Join(",",found.Select(p=>p.Source.Split(" / ")[1]));}
+   var unsaid=Played2();ThingEffects.CheckRows=Said(Played(parts,90000,null,8));require(unsaid=="FXC_Testagent_Loop"&&Played2()=="","An effect only the script starts gives way to what the match records of it");
+   doubled=doubled with{ScriptEffects=[(own,false)]};require(Played2()=="script effect"&&vfx.Fxc(own)!.Spawners is [{Scale:{X:1,Y:1,Z:1}}],"An effect class that lists its own systems plays them, and one that grows from nothing is shown grown");
+  }
+  finally{ThingEffects.CheckRows=before;}
+  NativeVfx.FxcSpawner[] Named(string effect,params string[] script)=>NativeVfx.NamedStarts("/Game/Characters/T/"+effect,[],script.Select(s=>"/Game/P/"+s));
+  require(Named("FXC_T_Bomb","dome_01","dome_foe_02","core_01","core_01_Foe") is [{Ally:"/Game/P/dome_01",Enemy:"/Game/P/dome_foe_02"},{Ally:"/Game/P/core_01",Enemy:"/Game/P/core_01_Foe"}]&&Named("FXC_T_Tether","Seize_Outro_Core","Seize_Outro_Core_Ally") is [{Type:NativeVfx.NamedOutro,Ally:"/Game/P/Seize_Outro_Core_Ally",Enemy:"/Game/P/Seize_Outro_Core"}],"The two teams' versions of a system are found by name");
+  require(Named("FXC_T_Wall","Form_2","Form_3L","Form_3R","Form_Full") is [{Ally:"/Game/P/Form_Full"}]&&Named("FXC_T_Equip","Glow").Length==0&&Named("FXC_T_Cast","Cast_1P","Cast_HUD").Length==0,"Choices the script makes, and what only the player himself sees, are not started");
+  require(NativeVfx.Side(Named("FXC_T_Cast","Cast_FOE")[0],true) is null&&NativeVfx.Side(Named("FXC_T_Cast","Cast_FOE")[0],false) is not null,"A friend's effect is not shown in the enemy's colours");
  }
  // A material that plays its own picture sheet: the right picture, or nothing, never the whole sheet.
  static void Sheets(NativeVfx vfx,Action<bool,string> require)

@@ -71,7 +71,7 @@ Keep a change small and say what you tested. Do not commit game files, replays, 
 
 ## Licence
 
-By contributing you agree that your contribution is licensed under GPL-3.0-or-later, the same as the rest of the project.
+By contributing you agree that your contribution is licensed under the MIT License, the same as the rest of the project.
 
 ## Release zip
 

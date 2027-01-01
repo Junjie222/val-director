@@ -5,7 +5,7 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // Spray paint in Properties > Scene: the Paint section (tool, brush, image) and the rows of a selected spray group or image spray. The
-// tool paints in the Shot camera viewport (StudioWindow forwards left-drags): spray and eraser strokes follow the surfaces under the
+// tool paints in the Free camera viewport (StudioWindow forwards left-drags): spray and eraser strokes follow the surfaces under the
 // pointer, Image places the chosen PNG on the clicked surface. A stroke previews live and lands as one undo step when the button is released.
 sealed partial class SceneObjectsPanel
 {
@@ -31,7 +31,7 @@ sealed partial class SceneObjectsPanel
  {
   var body=Props.Section(this,"Paint",false,"PaintSection",()=>Tool==PaintTool.Off?"Tool off":Tool.ToString());
   toolChoice=Props.Choice("PaintToolChoice",["Off","Spray","Eraser","Image","Text"],i=>{if(!updating)SetPaintTool((PaintTool)i);});var wasUpdating=updating;updating=true;toolChoice.SelectedIndex=(int)Tool;updating=wasUpdating;
-  Props.Row(body,"Tool",toolChoice,$"{Keybinds.Describe(KeyAction.PaintTool)} turns the tool on and off. Left-drag in the Shot camera to spray or erase, or click a surface to place the image or the typed text; right-drag still flies.");
+  Props.Row(body,"Tool",toolChoice,$"{Keybinds.Describe(KeyAction.PaintTool)} turns the tool on and off. Left-drag in the Free camera to spray or erase, or click a surface to place the image or the typed text; right-drag still flies.");
   var colour=new ColorField("PaintColour",[("Pink",Color.FromRgb(245,46,133)),("Red",Color.FromRgb(220,30,30)),("Yellow",Color.FromRgb(250,210,30)),("Teal",Color.FromRgb(20,200,180)),("Black",Color.FromRgb(15,15,15)),("White",Colors.White)]);
   colour.SetValue(Color.FromRgb((byte)Math.Round(Brush.Red*255),(byte)Math.Round(Brush.Green*255),(byte)Math.Round(Brush.Blue*255)));colour.ColorChanged+=c=>Brush=Brush with{Red=c.R/255d,Green=c.G/255d,Blue=c.B/255d};Props.Row(body,"Colour",colour);
   ValueField Num(string name,string label,double min,double max,double step,int decimals,string unit,double value,Action<double> set,string? tip=null){var f=new ValueField(name,min,max,step,decimals,unit);f.SetValue(value);f.ValueChanged+=set;Props.Row(body,label,f,tip);return f;}
@@ -82,7 +82,7 @@ sealed partial class SceneObjectsPanel
   try{var (rel,sha)=SprayPaint.ImportImage(file,folder);var layer=SprayPaint.Image(rel,sha,folder);var name=Path.GetFileName(file);BrushImage=(rel,sha,name.Length>200?name[^200..]:name,layer.Aspect);ShowBrushImage();return true;}
   catch(Exception e)when(e is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or FileFormatException or ArgumentException){Message?.Invoke("Image not added: "+e.Message);return false;}
  }
- // ---- viewport input (Shot camera): eye and pointer ray from StudioWindow.
+ // ---- viewport input (Free camera): eye and pointer ray from StudioWindow.
  internal bool PaintPress(Point3D eye,Vector3D ray,Vector3D cameraUp)
  {
   if(Tool==PaintTool.Off)return false;PaintCancel();ray.Normalize();

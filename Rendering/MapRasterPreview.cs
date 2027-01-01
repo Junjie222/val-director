@@ -14,8 +14,9 @@ static class MapRasterPreview
  internal static async Task RunAsync(string[] args)
  {
   if(args.Length is not (3 or 5))
-   throw new ArgumentException("Usage: --render-map <map-manifest.json> <new-output-dir> <x,y,z,yaw,pitch,fov> [width height]");
-  var camera=ReadCamera(args[2]);
+   throw new ArgumentException("Usage: --render-map <map-manifest.json> <new-output-dir> <x,y,z,yaw,pitch,fov>[;more places] [width height]");
+  // More places are drawn as map-02.png and on, each also without the map's own water and light (-plain).
+  var places=args[2].Split(';').Select(ReadCamera).ToArray();var camera=places[0];if(places.Length>32)throw new ArgumentException("At most 32 places.");
   var width=320;
   var height=180;
   if(args.Length==5&&(!int.TryParse(args[3],NumberStyles.Integer,CultureInfo.InvariantCulture,out width)||
@@ -28,14 +29,15 @@ static class MapRasterPreview
   if(map.Placeholder)throw new InvalidDataException("A placeholder does not supply native world geometry.");
   var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);
   var renderer=GpuWorldRenderer.ForMapPreview(scene);
-  using var context=new NativeWindow(new NativeWindowSettings
-  {
-   StartVisible=false,StartFocused=false,ClientSize=new Vector2i(16,16),
-   API=ContextAPI.OpenGL,APIVersion=new Version(4,1),Profile=ContextProfile.Core,Flags=ContextFlags.ForwardCompatible
-  });
+  using var context=Window();
   context.MakeCurrent();
   renderer.Initialize();
-  var pixels=Draw(renderer,camera,width,height);
+  var pixels=Draw(renderer,camera,width,height);var drawn=renderer.LastMapSurfacesDrawn;var more=new List<(string Name,byte[] Pixels)>();var sheets=new List<int>{drawn};
+  for(var i=0;places.Length>1&&i<places.Length;i++)
+  {
+   if(i>0){more.Add(($"map-{i+1:00}.png",Draw(renderer,places[i],width,height)));sheets.Add(renderer.LastMapSurfacesDrawn);}
+   Environment.SetEnvironmentVariable("MVM_MAP_SURFACES_OFF","1");try{more.Add(($"map-{i+1:00}-plain.png",Draw(renderer,places[i],width,height)));}finally{Environment.SetEnvironmentVariable("MVM_MAP_SURFACES_OFF",null);}
+  }
 
   var parent=Path.GetDirectoryName(output)!;
   Directory.CreateDirectory(parent);
@@ -45,17 +47,18 @@ static class MapRasterPreview
   var report=Path.Combine(temporary,"preview.json");
   try
   {
-   var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);
-   var encoder=new PngBitmapEncoder();
-   encoder.Frames.Add(BitmapFrame.Create(bitmap));
-   NativeStage.WriteAtomicFile(image,encoder.Save);
+   foreach(var (name,data) in more.Prepend(("map.png",pixels)))
+   {
+    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,data,width*4)));
+    NativeStage.WriteAtomicFile(Path.Combine(temporary,name),encoder.Save);
+   }
    var receipt=new
    {
     Schema="mvm-map-raster-preview-1",Status="passed",MapCodename=map.Codename,MapManifestSha256=map.ManifestSha256,
     SceneSha256=scene.SourceSha256,Camera=camera,Width=width,Height=height,
     WorldModelsDrawn=renderer.LastWorldModelsDrawn,TrianglesDrawn=renderer.LastTrianglesDrawn,
     LightmappedModelsDrawn=renderer.LastLightmappedModelsDrawn,FarVistaModelsDrawn=renderer.LastFarVistaModelsDrawn,
-    FogEnabled=renderer.SourceFogEnabled,SkyDomeDrawn=renderer.LastSkyDomeDrawn,
+    FogEnabled=renderer.SourceFogEnabled,SkyDomeDrawn=renderer.LastSkyDomeDrawn,MapSurfaces=renderer.MapSurfaceCount,MapSurfacesDrawn=drawn,MapSurfacesByPlace=sheets,MapSurfaceProblem=renderer.MapSurfaceProblem,
     PlayerBodiesDrawn=renderer.LastPlayerBodiesDrawn,PngSha256=ProjectSession.Hash(image)
    };
    NativeStage.WriteAtomicFile(report,stream=>JsonSerializer.Serialize(stream,receipt,new JsonSerializerOptions{WriteIndented=true}));
@@ -65,11 +68,22 @@ static class MapRasterPreview
   {
    if(Directory.Exists(temporary))
    {
-    File.Delete(image);
+    File.Delete(image);foreach(var (name,_) in more)File.Delete(Path.Combine(temporary,name));
     File.Delete(report);
     Directory.Delete(temporary);
    }
   }
+ }
+
+ // Water and light sheets need OpenGL 4.3; an older graphics driver still shows the map without them.
+ static NativeWindow Window()
+ {
+  NativeWindow Make(Version version)=>new(new NativeWindowSettings
+  {
+   StartVisible=false,StartFocused=false,ClientSize=new Vector2i(16,16),
+   API=ContextAPI.OpenGL,APIVersion=version,Profile=ContextProfile.Core,Flags=ContextFlags.ForwardCompatible
+  });
+  try{return Make(new(4,6));}catch(Exception e)when(e is not OutOfMemoryException){return Make(new(4,1));}
  }
 
  static CameraPose ReadCamera(string value)
@@ -86,7 +100,7 @@ static class MapRasterPreview
   return new(numbers[0],numbers[1],numbers[2],numbers[3]%360,numbers[4],0,numbers[5]);
  }
 
- static byte[] Draw(GpuWorldRenderer renderer,CameraPose camera,int width,int height)
+ internal static byte[] Draw(GpuWorldRenderer renderer,CameraPose camera,int width,int height,long timeMs=0,Action<ReplayFrame>? after=null)
  {
   var target=GL.GenFramebuffer();
   var color=GL.GenRenderbuffer();
@@ -104,8 +118,8 @@ static class MapRasterPreview
     throw new InvalidOperationException("Map preview render target is incomplete.");
    GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
    GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
-   var frame=new ReplayFrame(0,camera,-1,-1,false,false,"Map preview",FirstPersonWeapon:false,Pov:PovKind.None);
-   renderer.Draw(frame,width,height,new CompositionSettings());
+   var frame=new ReplayFrame(timeMs,camera,-1,-1,false,false,"Map preview",FirstPersonWeapon:false,Pov:PovKind.None);
+   renderer.Draw(frame,width,height,new CompositionSettings());after?.Invoke(frame);
    var pixels=renderer.ReadbackBgra(width,height);
    var error=GL.GetError();
    if(error!=ErrorCode.NoError)throw new InvalidOperationException("Map preview OpenGL error: "+error);

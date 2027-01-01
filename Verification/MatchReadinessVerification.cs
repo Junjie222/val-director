@@ -40,6 +40,19 @@ public static class MatchReadinessVerification
    Settle(()=>next.Mark(Card('c')).Prepared==false,"One that was only let through is looked at again");
    next.Remember(Sha('c'));Require(next.Mark(Card('c')).CanStart&&new MatchReadiness(file,_=>(MatchReady.Needed,"")).Mark(Card('c')).CanStart,"A preparation that tried every part is not asked for again");
    File.WriteAllText(file,"{broken");Require(new MatchReadiness(file,_=>(MatchReady.Allowed,"")).Mark(Card('a')).Prepared is null,"A damaged list of matches is started over");
+   var usual=FirstStart.Folder;
+   try
+   {
+    FirstStart.Folder=Path.Combine(folder,"new-pc");Require(FirstStart.Take()&&!FirstStart.Take(),"Setup opens by itself on the first start and only then");
+    foreach(var known2 in new[]{"recent-projects.json","setup-checks.json"}){FirstStart.Folder=Path.Combine(folder,known2+"-pc");Directory.CreateDirectory(FirstStart.Folder);File.WriteAllText(Path.Combine(FirstStart.Folder,known2),"{}");Require(!FirstStart.Take(),"A PC that was used before does not get it: "+known2);}
+    FirstStart.Folder=file;Require(!FirstStart.Take(),"A folder that cannot be written keeps the normal start");FirstStart.Folder=null;Require(!FirstStart.Take(),"Checks without a folder keep the normal start");
+   }
+   finally{FirstStart.Folder=usual;}
+   // A picture run names a match by the start of its replay's hash.
+   var packs=Path.Combine(folder,"space","packs");foreach(var name in new[]{"abcdef"+new string('1',58),"abcd99"+new string('1',58),"ffff00"+new string('1',58)})Directory.CreateDirectory(Path.Combine(packs,name));
+   foreach(var name in Directory.GetDirectories(packs).Where(d=>!d.Contains("ffff00")))File.WriteAllText(Path.Combine(name,"replay-manifest.json"),"{}");string? Named(string start)=>PreparedMatch.Prepared(start,[Path.Combine(folder,"space"),Path.Combine(folder,"nowhere")]);
+   Require(Named("ABCDEF")=="abcdef"+new string('1',58)&&Named("abcd99")=="abcd99"+new string('1',58),"The start of a hash finds its prepared match");
+   Require(Named("abcd")is null&&Named("ffff00")is null&&Named("../../")is null&&Named("123456")is null,"One that is too short, unfinished, no hash or not there finds none");
    return checks;
   }
   finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}

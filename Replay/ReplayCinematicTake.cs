@@ -110,7 +110,7 @@ sealed class ReplayCinematicTake
    CameraMath.ValidatePose(new(key.X,key.Y,key.Z,key.Yaw,key.Pitch,key.Roll,key.Fov));previous=key.TimeMs;
   }
  }
- const string WholeMatchRefusal="This is a whole-match camera (format 2). Open it with the Shot camera; the camera take window edits one replay window only.";
+ const string WholeMatchRefusal="This is a whole-match camera (format 2). Open it with the Free camera; the camera take window edits one replay window only.";
  public PreviewBridge CreateBridge()=>wholeMatch?throw new InvalidDataException(WholeMatchRefusal):new()
  {
   Refresh=()=>Shot,

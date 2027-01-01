@@ -33,7 +33,7 @@ static class NativeVfxShots
  public static async Task RunAsync(string root,string specFile,string? replay=null)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Shots output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
-  if(replay is not null)ReplayPacks.Activate(ReplayPacks.All.FirstOrDefault(p=>p.Id==replay||p.ReplaySha256.StartsWith(replay,StringComparison.OrdinalIgnoreCase))??throw new InvalidDataException("No replay pack "+replay));
+  using var match=replay is null?null:await PreparedMatch.OpenAsync(replay);
   var source=replay is null?ReplayViewerLauncher.BundledReplay:ReplayPacks.Active.ReplayPath;using var spec=JsonDocument.Parse(File.ReadAllBytes(specFile));Directory.CreateDirectory(root);var data=AbilityData.LoadBundled();var vfx=NativeVfx.LoadBundled();var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:48;
   var shots=new List<Shot>();
   foreach(var x in spec.RootElement.EnumerateArray())

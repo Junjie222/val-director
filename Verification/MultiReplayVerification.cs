@@ -35,7 +35,7 @@ static class MultiReplayVerification
    Check(AbilityData.Available&&AbilityData.LoadBundled().WorldObjects.Count==518&&CosmeticData.LoadBundled().AssetTupleCount==62&&CosmeticData.LoadBundled().WeaponCount==257,"Pearl abilities (518 objects) and cosmetics (62 tuples, 257 weapons)");
    Check(RecordedWeaponState.Available&&RecordedInspections.Available&&RecordedMovementState.Available&&NativeMuzzleProfiles.Available,"Pearl keeps weapon state, inspections, movement modes and native muzzle profiles");
    var pearlCard=StudioLauncher.Bundled();
-   Check(pearlCard.Title=="Pearl"&&pearlCard.Subtitle=="Game version 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card uses the public map name and preserves the replay facts");
+   Check(pearlCard.Title=="Pearl"&&pearlCard.Subtitle=="Game version 13.08"&&pearlCard.Facts.Take(4).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70")])&&pearlCard.DurationMs==0,"Pearl start-screen card uses the public map name and preserves the replay facts");
    var pearlSun=SceneKeyCatalog.RecordedSun();
    var pearlOwnerEffects=NativeVfxScene.OwnerEffects();var sharedVfx=NativeVfx.Available?NativeVfx.LoadBundled():null;
    // ---- Corrode through its pack
@@ -75,7 +75,7 @@ static class MultiReplayVerification
    var players=RecordedPlayers.LoadBundled();Check(players.AgentCount==13,"Body rigs follow the roster: 8 bundled agents plus 5 from the agent pack");
    var pov=PovRigAnimation.LoadBundled();Check(pov.AgentCount==13&&m.Players.All(p=>pov.AgentCodes.Contains(p.AgentCodename)),"1P arms exist for every Corrode roster agent");
    var corrodeCard=StudioLauncher.Card(corrode);
-   Check(corrodeCard.Supported&&corrodeCard.Title.StartsWith("Corrode (Rook)",StringComparison.Ordinal)&&corrodeCard.Facts.Take(5).SequenceEqual([("Length","10:08"),("Rounds","7"),("Players","10"),("Kills","49"),("First-person spans","none (no owned clip)")])&&corrodeCard.DurationMs==608669,"Corrode start-screen card is derived from its pack");
+   Check(corrodeCard.Supported&&corrodeCard.Title=="Corrode"&&corrodeCard.Facts.Take(4).SequenceEqual([("Length","10:08"),("Rounds","7"),("Players","10"),("Kills","49")])&&corrodeCard.DurationMs==608669,"Corrode start-screen card is derived from its pack");
    facts["CorrodeCard"]=new{corrodeCard.Title,corrodeCard.Subtitle,Facts=corrodeCard.Facts.Select(f=>f.Label+": "+f.Value).ToArray()};
    // ---- generic map-layer routing (CPU): a pack that is NOT built in, whose layers name the very files of the built-in Pitt table, must
    // decode exactly the data the built-in loaders decode. This exercises the code path any future map pack uses (Rook has no layers yet).
@@ -131,14 +131,15 @@ static class MultiReplayVerification
    var listed=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Select(d=>d.Title+" | "+string.Join(", ",d.Facts.Select(f=>f.Label+" "+f.Value))+(d.Supported?"":" | unsupported: "+d.UnsupportedReason)).ToArray());
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("new-project");return 0;});await Task.Delay(900);
    var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);var created=Path.Combine(root,"start-screen-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(created);return 0;});
-   Check(listed.Length==cards.Count&&cards.Count>=2&&listed.Any(t=>t=="Pearl")&&listed.Any(t=>t.StartsWith("Corrode",StringComparison.Ordinal))&&cards.All(c=>c.Supported)&&page=="new","The start screen lists both replays by public map name with facts derived from their packs, both openable");
+   Check(listed.Length>=cards.Count&&cards.Count>=2&&new[]{"Pearl | Length 16:56, Rounds 9, Players 10, Kills 70","Corrode | Length 10:08, Rounds 7, Players 10, Kills 49"}.All(want=>listed.Any(t=>t.StartsWith(want,StringComparison.Ordinal)&&!t.Contains("unsupported",StringComparison.Ordinal)))&&page=="new","The start screen lists both replays by public map name with facts derived from their packs, both openable (page "+page+"; "+string.Join(" / ",listed)+")");
    // choose the Corrode demo, name the project and create it
-   var row=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Where(d=>d.Supported).Select((d,i)=>(d,i)).First(x=>string.Equals(Path.GetFullPath(x.d.Path),Path.GetFullPath(corrode.ReplayPath),StringComparison.OrdinalIgnoreCase)).i);
+   // (the same match in VALORANT's Demos folder replaces the pack's own row, so it is found by its content)
+   var (row,demoPath)=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Where(d=>d.Supported).Select((d,i)=>(d,i)).Where(x=>string.Equals(x.d.Sha256,corrode.ReplaySha256,StringComparison.OrdinalIgnoreCase)).Select(x=>(x.i,x.d.Path)).First());
    const string name="Corrode start-screen check";
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-row-"+row);w.SetField("name",name);return 0;});await Task.Delay(700);
    var chosen=Path.Combine(root,"start-screen-corrode-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(chosen);return 0;});
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("create");return 0;});var choice=await shown.WaitAsync(TimeSpan.FromSeconds(10));
-   Check(choice is {ProjectPath:null,NewProjectName:name}&&string.Equals(Path.GetFullPath(choice.DemoPath),Path.GetFullPath(corrode.ReplayPath),StringComparison.OrdinalIgnoreCase)&&choice.NewProjectFolder==store.ProjectsFolder,"New project on the start screen: choosing the Corrode demo and pressing Create returns that demo, name and folder");
+   Check(choice is {ProjectPath:null,NewProjectName:name}&&string.Equals(Path.GetFullPath(choice.DemoPath),Path.GetFullPath(demoPath),StringComparison.OrdinalIgnoreCase)&&choice.NewProjectFolder==store.ProjectsFolder,"New project on the start screen: choosing the Corrode demo and pressing Create returns that demo, name and folder");
    LoaderLaunch.BeginLoading(name);await Task.Delay(600);var loading=Path.Combine(root,"start-screen-loading.png");var loadingPage=await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(loading);return w.PageName;});
    Check(loadingPage=="loading","The start screen shows the loading page while the Corrode studio opens");finished=true;
    return (new{Listed=listed,ChosenRow=row,Choice=new{choice!.DemoPath,choice.NewProjectName,choice.NewProjectFolder},Shots=new[]{Path.GetFileName(home),Path.GetFileName(created),Path.GetFileName(chosen),Path.GetFileName(loading)}},choice);
@@ -188,7 +189,7 @@ static class MultiReplayVerification
   RecordingGuid=p.RecordingGuid,RecordingBasis=p.RecordingBasis,EyeOffsetCm=eye==-1?p.EyeOffsetCm:eye,PovFov=p.PovFov,ConventionBasis=p.ConventionBasis,MatchDirectory=p.MatchDirectory,MatchDataSha256=matchSha??p.MatchDataSha256,
   TracksSha256=p.TracksSha256,GunfireSha256=p.GunfireSha256,ManifestSha256=p.ManifestSha256,Counts=kills is { } k?p.Counts with{Kills=k}:p.Counts,Abilities=p.Abilities,Cosmetics=p.Cosmetics,WeaponState=p.WeaponState,Absent=p.Absent
  };
- // Opens the studio for one replay off-screen, draws the shot camera over the most crowded alive moment and the recording player's POV.
+ // Opens the studio for one replay off-screen, draws the free camera over the most crowded alive moment and the recording player's POV.
  static async Task<object> StudioPass(string root,string name,CineProjectStore store,CineProjectSession session,string replayPath,Action<bool,string> Check,Func<Task>? opened)
  {
   var openClock=System.Diagnostics.Stopwatch.StartNew();var w=await StudioLauncher.CreateAsync(replayPath,store,session);
@@ -207,13 +208,13 @@ static class MultiReplayVerification
    Check(w.Gpu.PlayersEnabled,name+": recorded players are enabled on this map");
    if(w.Replay.BuiltIn)Check(!ReplayPacks.MapFor(w.Replay)!.Has("sky_dome")&&!w.Gpu.SkyDomeLoaded&&!w.Gpu.LastSkyDomeDrawn,name+": no sky dome layer; the sky stays the flat background (the recovered cubemap only lights)");
    var mapPack=ReplayPacks.MapFor(w.Replay)!;Check(w.Gpu.SourceScene.TriangleCount<=mapPack.TriangleCap&&(w.Replay.BuiltIn?mapPack.TriangleCap==GltfScene.DefaultTriangleCap:true),$"{name}: the scene ({w.Gpu.SourceScene.TriangleCount:N0} triangles) fits its map's importer cap ({mapPack.TriangleCap:N0}; Pitt keeps 3,200,000)");Check(w.Gpu.SourceScene.SourceSha256==mapPack.SceneSha256&&w.Gpu.WorldModels==(mapPack.Leaves??w.Gpu.WorldModels),$"{name}: the studio draws the replay's map pack scene ({mapPack.Name}, {w.Gpu.WorldModels} world models)");
-   // the moment (1 s grid) with the most alive players, then a shot camera 9 m above their centroid looking down at them
+   // the moment (1 s grid) with the most alive players, then a free camera 9 m above their centroid looking down at them
    var (time,alive)=Enumerable.Range(1,(int)(match.DurationMs/1000)-1).Select(s=>(T:(long)s*1000,A:Enumerable.Range(0,10).Select(p=>match.Sample(p,(long)s*1000)).Where(x=>x is {Alive:true}&&!MatchData.OutsidePlayArea(x.Value.NativeRootCm)).Select(x=>x!.Value.NativeRootCm).ToArray())).Where(x=>x.A.Length>0).OrderByDescending(x=>x.A.Length).ThenBy(x=>x.T).First();
    var cx=alive.Average(p=>p.X);var cy=alive.Average(p=>p.Y);var cz=alive.Average(p=>p.Z);var near=alive.OrderBy(p=>Math.Pow(p.X-cx,2)+Math.Pow(p.Y-cy,2)).First();
    var camera=new CameraPose(near.X-650,near.Y-650,near.Z+420,Math.Atan2(650,650)*180/Math.PI,-24,0,75);
    w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(camera);await Settle(w);
    var shot=Path.Combine(root,name+"-shot-camera.png");await DollyVerification.CaptureAsync(w,shot);var bodies=w.Gpu.LastPlayerBodiesDrawn;
-   Check(File.Exists(shot)&&bodies>0,name+": shot camera over recorded players draws player bodies");
+   Check(File.Exists(shot)&&bodies>0,name+": free camera over recorded players draws player bodies");
    // a lit map: the same view's layer shares (mean sRGB with the sky-cubemap reflections, MRA or lightmaps off, and the Material view)
    Dictionary<string,double[]>? viewMeans=null;
    if(!w.Replay.BuiltIn&&!mapPack.Placeholder&&mapPack.HasSourceLighting)
@@ -340,7 +341,7 @@ static class MultiReplayVerification
  // --capture-map-views <new-dir> <replay pack id or SHA-256 prefix> <ms> [x,y,z,yaw,pitch,fov ...] (visual review of a map pack): opens the
  // studio off-screen on that replay in a sandbox project and writes, per camera, the Lit viewport, Lit with MVM_SKY_DOME_OFF, the Material
  // view and the raster export (1280x720); with MVM_CAPTURE_TRACED_SPP=<n> also a path-traced export (960x540, n samples). The first
- // camera is captured with the whole studio window too. Without cameras: the opening shot camera. views.json lists every file and mean.
+ // camera is captured with the whole studio window too. Without cameras: the opening free camera. views.json lists every file and mean.
  public static async Task CaptureViewsAsync(string root,string replay,long timeMs,IReadOnlyList<string> poses)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Map view capture output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");

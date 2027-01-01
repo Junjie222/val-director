@@ -61,11 +61,11 @@ internal static partial class NativeVfxScene
  // null = something of this recorded actor is drawn from this data at some time; else the reason code. The same rules as AddSharedWorld.
  internal static string? WhyNotDrawn(NativeVfx vfx,AbilityData data,AbilityData.Object o)
  {
-  if(NativeVfx.SmokesOn&&NeedsBall(vfx,o))return null;if(vfx.ActorFor(o.ClassPath) is not { } actor)return EffectCoverage.NotInData;if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
+  if(NativeVfx.SmokesOn&&NeedsBall(vfx,o))return null;if(vfx.ActorFor(o.ClassPath) is not { } actor)return EffectCoverage.NotInData;if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)&&GroundPatches.LoadBundled().For(o) is null&&actor.Wall is null)return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
   if(o.Kind=="projectile"&&RecordedPath(vfx,o) is null&&ImpactFor(data,o) is null&&StraightFlight(vfx,o) is null)return EffectCoverage.NoFlightPath;
   if(o.Kind!="projectile"&&Parked(o)&&RecordedPath(vfx,o) is null)return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
-  // Of a ground patch only its burst can be drawn; the patch itself (its cells are worked out at run time) is what counts.
-  return Drawable(vfx,actor,o)&&!Patch(actor)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
+  // Of a ground patch the patch itself counts, not its burst: it needs its recorded tiles and the game's own shader.
+  if(actor.Wall is not null&&DrawsWall(vfx,actor,o)||DrawsLine(vfx,actor))return null;if(Patch(actor)&&GroundPatches.LoadBundled().For(o) is { } laid&&(laid.Cells?CellSystem(vfx,actor,true) is not null:DrawsGround(vfx,actor)))return null;return Drawable(vfx,actor,o)&&!Patch(actor)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
  }
  // Kept on the world's own axis, a hundred metres or more under the map: the game bends such an object along a line it works out itself (the
  // warning along the way of Deadlock's Annihilation), and the replay does not hold that line. Drawn where it is kept it is a tube in the void.
@@ -85,6 +85,9 @@ internal static partial class NativeVfxScene
   if(actor.Components.Any(c=>(c.Visible||HiddenBody(actor,c,AbilityCreatures.Has))&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Type=="ParticleSystemComponent"&&Draws(c.Particle)||vfx.HasMesh(c.Mesh)&&(c.Materials.Length>0?c.Materials:vfx.MeshSlots(c.Mesh)).Concat(vfx.MeshSlots(c.Mesh)).Any(m=>vfx.HasSurface(m,audit)))))return true;
   if(NativeVfx.SmokesOn&&o.Kind=="projectile"&&actor.Fxc?.Any(f=>f.Key.StartsWith("EffectClass:",StringComparison.Ordinal)&&vfx.ActorFor(f.Value) is { } fxc&&fxc.Components.Any(c=>c.Type=="ParticleSystemComponent"&&c.Visible&&Draws(c.Particle)))==true)return true;
   if(!audit)return false;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
+  if(ScriptStates(actor,stop).Any(s=>Draws(s.System)))return true;
+  bool Plays(string effect)=>vfx.Fxc(effect)?.Spawners.Any(s=>Draws(s.Ally)||Draws(s.Enemy))==true||vfx.ActorFor(effect)?.Components.Any(c=>KitComponent(c)&&c.Socket is not {Length:>0}&&Draws(c.Particle))==true;
+  if(ThingEffects.LoadBundled().For(o).Any(e=>Plays(e.Path))||actor.ScriptEffects.Any(e=>Plays(e.Effect)))return true;
   return AttachedTemplates.Any(k=>actor.Templates.TryGetValue(k,out var t)&&Draws(t))||vfx.ActorFxc(actor.Path).Any(f=>When(f.Property) switch{FxcWhen.None=>false,FxcWhen.Windup=>WindupWindows(actor,stop).Count>0,FxcWhen.Explode=>ExplodeAt(actor,stop) is not null,FxcWhen.End=>o.EndRecorded,_=>true}&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>Draws(s.Ally)||Draws(s.Enemy))==true);
  }
 }

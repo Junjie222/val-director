@@ -101,7 +101,7 @@ static class TimelineVerification
   seq.Scrub+=ms=>log.Add($"Scrub:{ms}");seq.KeyClicked+=i=>log.Add($"KeyClicked:{i}");seq.KeyMoved+=(i,ms)=>log.Add($"KeyMoved:{i}:{ms}");seq.KeyContext+=i=>log.Add($"KeyContext:{i}");
   TimelineMarker? clicked=null;seq.MarkerClicked+=m=>{clicked=m;log.Add($"MarkerClicked:{m.TimeMs}");};seq.PlayerSelected+=i=>log.Add($"PlayerSelected:{i}");
   long[] keyTimes=[459000,461500,463000,465200,467000,469500];var keys=keyTimes.Select((t,i)=>Key(t,90+i*2)).ToList();
-  seq.SetRange(0,1016006,true);seq.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq.SetCoverage(f.Coverage,"POV · Gekko #1510");seq.SetKeys(keys,"Shot camera",1);seq.Playhead=462000;
+  seq.SetRange(0,1016006,true);seq.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq.SetCoverage(f.Coverage,"POV · Gekko #1510");seq.SetKeys(keys,"Free camera",1);seq.Playhead=462000;
   Lay(seq,1600);double Lane(string kind,int player=-1){var l=seq.LaneForChecks(kind,player)??throw new InvalidOperationException("Missing lane "+kind);return l.Top+l.Height/2;}
   const double collapsed=SequencerTimeline.RulerHeight+SequencerTimeline.RoundsHeight+SequencerTimeline.KillsHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad;
   Check(Math.Abs(seq.DesiredSize.Height-collapsed)<.01,"MeasureOverride returns the needed height (ruler + Rounds + Kills + coverage + keys)",$"{seq.DesiredSize.Height} vs {collapsed}");
@@ -193,18 +193,18 @@ static class TimelineVerification
   Wobble(2);Wobble(3);Wobble(4);var w4=(long)Math.Round(seq.MsForChecks(bx+4));
   Check(log.SequenceEqual(["KeyClicked:2","KeyClicked:2",$"KeyMoved:2:{w4}"]),"A key press that moves up to 3 px (2 px, 3 px) is a click; 4 px moves the key",string.Join(",",log));
   // the key list changes while a key is pressed (AddKey / delete / undo mid-drag): the gesture follows the pressed key by its id
-  log.Clear();var moving=keys.Select(Copy).ToList();seq.SetKeys(moving,"Shot camera",1);from=seq.XForChecks(465200);to=from+90;want=(long)Math.Round(seq.MsForChecks(to));
-  Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));seq.SetKeys([Key(457000),..moving],"Shot camera",2);Up(seq,MouseButton.Left,new Point(to,ky));
+  log.Clear();var moving=keys.Select(Copy).ToList();seq.SetKeys(moving,"Free camera",1);from=seq.XForChecks(465200);to=from+90;want=(long)Math.Round(seq.MsForChecks(to));
+  Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));seq.SetKeys([Key(457000),..moving],"Free camera",2);Up(seq,MouseButton.Left,new Point(to,ky));
   Check(log.SequenceEqual([$"KeyMoved:4:{want}"]),"A key inserted before the dragged key mid-drag (SetKeys): KeyMoved names the dragged key's new index 4, not its old index 3",string.Join(",",log)+$" expected KeyMoved:4:{want}");
-  log.Clear();var live=keys.Select(Copy).ToList();seq.SetKeys(live,"Shot camera",1);Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));live.Insert(0,Key(456500));live.Insert(0,Key(456000));Up(seq,MouseButton.Left,new Point(to,ky));
+  log.Clear();var live=keys.Select(Copy).ToList();seq.SetKeys(live,"Free camera",1);Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));live.Insert(0,Key(456500));live.Insert(0,Key(456000));Up(seq,MouseButton.Left,new Point(to,ky));
   Check(log.SequenceEqual([$"KeyMoved:5:{want}"]),"The caller's key list mutated in place mid-drag, before any SetKeys: KeyMoved still names the dragged key (index 5)",string.Join(",",log)+$" expected KeyMoved:5:{want}");
-  log.Clear();var gone=keys.Select(Copy).ToList();seq.SetKeys(gone,"Shot camera",1);Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));seq.SetKeys([..gone.Where(k=>k.TimeMs!=465200)],"Shot camera",1);
+  log.Clear();var gone=keys.Select(Copy).ToList();seq.SetKeys(gone,"Free camera",1);Down(seq,MouseButton.Left,new Point(from,ky));Move(seq,new Point(to,ky));seq.SetKeys([..gone.Where(k=>k.TimeMs!=465200)],"Free camera",1);
   Move(seq,new Point(to+20,ky));Up(seq,MouseButton.Left,new Point(to+20,ky));
   Check(log.Count==0,"The dragged key deleted mid-drag: the drag ends with no KeyMoved, KeyClicked or Scrub",string.Join(",",log));
-  log.Clear();var ctx=keys.Select(Copy).ToList();seq.SetKeys(ctx,"Shot camera",1);var cx=seq.XForChecks(463000);Down(seq,MouseButton.Right,new Point(cx,ky));seq.SetKeys([Key(457000),..ctx],"Shot camera",1);Up(seq,MouseButton.Right,new Point(cx,ky));
-  seq.SetKeys(ctx,"Shot camera",1);Down(seq,MouseButton.Right,new Point(cx,ky));seq.SetKeys([..ctx.Where(k=>k.TimeMs!=463000)],"Shot camera",1);Up(seq,MouseButton.Right,new Point(cx,ky));
+  log.Clear();var ctx=keys.Select(Copy).ToList();seq.SetKeys(ctx,"Free camera",1);var cx=seq.XForChecks(463000);Down(seq,MouseButton.Right,new Point(cx,ky));seq.SetKeys([Key(457000),..ctx],"Free camera",1);Up(seq,MouseButton.Right,new Point(cx,ky));
+  seq.SetKeys(ctx,"Free camera",1);Down(seq,MouseButton.Right,new Point(cx,ky));seq.SetKeys([..ctx.Where(k=>k.TimeMs!=463000)],"Free camera",1);Up(seq,MouseButton.Right,new Point(cx,ky));
   Check(log.SequenceEqual(["KeyContext:3"]),"Right-click on a key while a key is inserted before it raises KeyContext with its new index 3; a deleted key raises nothing",string.Join(",",log));
-  seq.SetKeys(keys,"Shot camera",1);Lay(seq,1600);
+  seq.SetKeys(keys,"Free camera",1);Lay(seq,1600);
   log.Clear();var v0=(seq.ViewStart,seq.ViewEnd);Click(seq,new Point(seq.XForChecks(463000)-2,ky),MouseButton.Right);
   Check(log.SequenceEqual(["KeyContext:2"])&&(seq.ViewStart,seq.ViewEnd)==v0,"Right-click on a key raises KeyContext(index) and does not pan",string.Join(",",log));
   // right-drag pans
@@ -241,8 +241,8 @@ static class TimelineVerification
   // playhead moves only redraw the overlay
   seq.Fit(440000,480000);Lay(seq,1600);var renders0=seq.RenderCount;var pxA=Pixels(seq,1600);var renders1=seq.RenderCount;seq.Playhead=470000;var pxB=Pixels(seq,1600);
   var at=(int)Math.Round(seq.XForChecks(470000));Check(seq.RenderCount==renders1&&At(pxA,1600,at,Lane("Rounds")+5)!=At(pxB,1600,at,Lane("Rounds")+5),"Moving the playhead redraws only the overlay (no OnRender) and the new playhead is drawn",$"OnRender calls {renders0}->{renders1}->{seq.RenderCount}");
-  Lay(seq,1600);var rc=seq.RenderCount;seq.SetKeys(keys,"Shot camera",1);seq.SetKeys([..keys.Select(Copy)],"Shot camera",1);seq.SetRange(0,1016006,false);Lay(seq,1600);var sameRenders=seq.RenderCount-rc;
-  keys[5].TimeMs+=250;seq.SetKeys(keys,"Shot camera",1);Lay(seq,1600);var changedRenders=seq.RenderCount-rc;keys[5].TimeMs-=250;seq.SetKeys(keys,"Shot camera",1);Lay(seq,1600);
+  Lay(seq,1600);var rc=seq.RenderCount;seq.SetKeys(keys,"Free camera",1);seq.SetKeys([..keys.Select(Copy)],"Free camera",1);seq.SetRange(0,1016006,false);Lay(seq,1600);var sameRenders=seq.RenderCount-rc;
+  keys[5].TimeMs+=250;seq.SetKeys(keys,"Free camera",1);Lay(seq,1600);var changedRenders=seq.RenderCount-rc;keys[5].TimeMs-=250;seq.SetKeys(keys,"Free camera",1);Lay(seq,1600);
   Check(sameRenders==0&&changedRenders==1,"SetKeys/SetRange with unchanged contents (same list, or an equal copy) do not re-render; an in-place key time change re-renders once",$"unchanged {sameRenders}, changed {changedRenders}");
   Lay(seq,1600);Render(seq,1600,"timeline-keys-window5.png","440–480 s: coverage (POV + weapon / camera only), 6 shot keys, playhead");
   // coverage hovers: both POV kinds are a camera rebuilt from recorded position + view angles with an assumed eye height, never "recorded camera"
@@ -255,11 +255,11 @@ static class TimelineVerification
   var toggles=0;seq.PlayersExpandedChanged+=_=>toggles++;var kh=Lane("Kills");Down(seq,MouseButton.Left,new Point(40,kh),1);Up(seq,MouseButton.Left,new Point(40,kh));Down(seq,MouseButton.Left,new Point(40,kh),2);Up(seq,MouseButton.Left,new Point(40,kh));
   Check(toggles==0&&!seq.PlayersExpanded,"Double-clicking the selected-player header never reveals all-player rows",$"{toggles} toggle(s), expanded {seq.PlayersExpanded}");seq.PlayersExpanded=false;
   // pre-dolly API keeps working until integration replaces it
-  var legacy=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};legacy.SetRange(458000,472000,true);legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,null);Lay(legacy,1600);
+  var legacy=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};legacy.SetRange(458000,472000,true);legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Free camera",2,null);Lay(legacy,1600);
   Check(Math.Abs(legacy.DesiredSize.Height-(SequencerTimeline.RulerHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad))<.01&&legacy.LaneForChecks("Coverage") is not null&&legacy.LaneForChecks("Keys") is not null,"Old SetTracks API still renders (work area, windows as POV + weapon coverage, keys row)");
   Render(legacy,1600,"timeline-legacy-settracks.png","Old SetTracks call (current NativeStageWindow) on the new control");
-  var lc=legacy.RenderCount;legacy.SetTracks([new ReplaySegment(458759,470228)],[..keys.Select(Copy)],"Shot camera",2,null);Lay(legacy,1600);var legacySame=legacy.RenderCount-lc;
-  legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,(460000,466000));Lay(legacy,1600);var legacyRange=legacy.RenderCount-lc;
+  var lc=legacy.RenderCount;legacy.SetTracks([new ReplaySegment(458759,470228)],[..keys.Select(Copy)],"Free camera",2,null);Lay(legacy,1600);var legacySame=legacy.RenderCount-lc;
+  legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Free camera",2,(460000,466000));Lay(legacy,1600);var legacyRange=legacy.RenderCount-lc;
   Check(legacySame==0&&legacyRange==1,"Per-frame SetTracks with new but equal arrays does not re-render; a changed editable range does",$"unchanged {legacySame}, changed {legacyRange}");
   // keyframe lanes first: campath and Scene keys sit under Rounds; Scene property lanes open while they fit the panel, fold when they would not
   var auto=new SequencerTimeline();auto.SetRange(0,1016006,false);auto.Fit(455000,475000);auto.SetMatch(f.Rounds,f.Players,f.Markers,rec);auto.SetKeys([Key(461000),Key(468000)],"Camera",-1);auto.Playhead=464000;
@@ -278,12 +278,12 @@ static class TimelineVerification
    var bare=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PointerForChecks=()=>cursor};Lay(bare,1600);Wheel(bare,new Point(800,20),120);Wheel(bare,new Point(800,20),-120);Pixels(bare,1600);bare.Fit(0,1);
    bare.SetRange(0,50,true);Wheel(bare,new Point(800,20),120);Pixels(bare,1600);bare.Fit(10,20);Down(bare,MouseButton.Left,new Point(800,40),2);Up(bare,MouseButton.Left,new Point(800,40));
    var thin=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true,PointerForChecks=()=>cursor};thin.SetRange(0,1016006,true);thin.SetMatch(f.Rounds,f.Players,f.Markers,rec);thin.SetCoverage(f.Coverage,"POV · Gekko #1510");
-   thin.SetTracks([],keys,"Shot camera",1,(460000,466000));thin.SetCoverage(f.Coverage,"POV · Gekko #1510");Pixels(thin,120);Wheel(thin,new Point(60,40),120);Pixels(thin,60);
+   thin.SetTracks([],keys,"Free camera",1,(460000,466000));thin.SetCoverage(f.Coverage,"POV · Gekko #1510");Pixels(thin,120);Wheel(thin,new Point(60,40),120);Pixels(thin,60);
    var tinyStrip=new PlayersList();tinyStrip.SetPlayers(f.Players,rec);Pixels(tinyStrip,200);
   }
   catch(Exception error){threw=error.GetType().Name+": "+error.Message;}
   Check(threw.Length==0,"No exception before SetRange, with a range under 100 ms, or narrower than the 168 px header (wheel, fit, double-click, render)",threw);
-  var narrow=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};narrow.SetRange(0,1016006,true);narrow.SetMatch(f.Rounds,f.Players,f.Markers,rec);narrow.SetCoverage(f.Coverage,"POV · Gekko #1510");narrow.SetKeys(keys,"Shot camera",-1);narrow.Playhead=462000;
+  var narrow=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};narrow.SetRange(0,1016006,true);narrow.SetMatch(f.Rounds,f.Players,f.Markers,rec);narrow.SetCoverage(f.Coverage,"POV · Gekko #1510");narrow.SetKeys(keys,"Free camera",-1);narrow.Playhead=462000;
   Render(narrow,1100,"timeline-match-expanded-1100.png","Minimum window width (1100 px)");
   // ---- players list
   const int listWidth=228;var strip=new PlayersList{PointerForChecks=()=>cursor};var picked=new List<int>();strip.PlayerSelected+=i=>picked.Add(i);strip.SetPlayers(f.Players,rec);strip.SetTeams(("Team A","attacks"),("Team B","defends"));Lay(strip,listWidth);

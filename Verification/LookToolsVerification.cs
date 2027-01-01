@@ -461,11 +461,11 @@ static class LookToolsVerification
    SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-on-enabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-manual-focus-enabled.png"));
    stats["DisabledFields"]=new{DisabledValueBrightest=disabledLook.Value,EnabledValueBrightest=enabledLook.Value,DisabledLabelOpacity=disabledLook.Label,EnabledLabelOpacity=enabledLook.Label};
    Require(!disabledLook.Enabled&&enabledLook.Enabled&&disabledLook.Value<140&&enabledLook.Value>200&&disabledLook.Label<.6&&enabledLook.Label==1,$"Disabled fields are greyed out: value text {disabledLook.Value:0} vs {enabledLook.Value:0} levels, label opacity {disabledLook.Label:0.00} vs {enabledLook.Label:0.00}");
-   // ---- Player camera (POV). The first-person viewmodel pass clears depth for the gun, so the sun probe and the raster focus aid read the
+   // ---- Player view (POV). The first-person viewmodel pass clears depth for the gun, so the sun probe and the raster focus aid read the
    // world depth captured right before it. A sun behind opaque world geometry must not flare, live or exported, and must agree with the traced
    // frame (which records its own sky hits); a sun in open sky still flares.
    win.SetCompositionForChecks(d);win.SelectTab(1);win.SeekTo(462000);await Settle();var pov=win.Current!;
-   Require(win.Tab==1&&pov.FirstPersonWeapon&&!win.Gpu.AuthoredCamera,"Player camera at 7:42 shows the recorded POV with the first-person weapon");
+   Require(win.Tab==1&&pov.FirstPersonWeapon&&!win.Gpu.AuthoredCamera,"Player view at 7:42 shows the recorded POV with the first-person weapon");
    var povTried=new List<object>();(CompositionSettings S,LookSun Sun)? sunBlocked=null,sunOpen=null;var gunCovered=0;
    foreach(var el in new[]{-6.0,2,10,20,32})foreach(var yaw in new[]{-40.0,-25,-10,10,25,40})
    {
@@ -475,8 +475,8 @@ static class LookToolsVerification
     if(sunBlocked is null&&wv.Visibility<.02f)sunBlocked=(s,v);else if(sunOpen is null&&v.Visibility>.6f)sunOpen=(s,v);
    }
    stats["PovSunSearch"]=povTried;
-   Require(sunBlocked is not null,"Player camera: a sun placed on screen behind opaque world geometry reads as blocked live (the probe reads the world depth, not the depth the gun pass clears)");
-   Require(sunOpen is not null,"Player camera: a sun placed in open sky reads as visible live");
+   Require(sunBlocked is not null,"Player view: a sun placed on screen behind opaque world geometry reads as blocked live (the probe reads the world depth, not the depth the gun pass clears)");
+   Require(sunOpen is not null,"Player view: a sun placed in open sky reads as visible live");
    var (bs,bsun)=sunBlocked!.Value;var (os,osun)=sunOpen!.Value;
    win.SetCompositionForChecks(bs);await Settle();var bLive=await win.Gpu.CaptureGpuPixelsAsync();Save(bLive.Pixels,bLive.Width,bLive.Height,Path.Combine(shots,"pov-sun-blocked-live.png"));
    var bExport=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:bs);var bExportSun=win.Gpu.LastExportSun;
@@ -517,12 +517,12 @@ static class LookToolsVerification
     if(gunSettings is null&&world is {Visibility:>.6f}&&past is {Visibility:<.2f}){gunSettings=s;gunWorld=world;gunPast=past;}
    }
    stats["PovGunSearch"]=gunTried;
-   Require(gunSettings is not null,"Player camera pitched into the sky: a sun behind the first-person gun is seen by the world probe and removed by the probe after the viewmodel pass");
+   Require(gunSettings is not null,"Player view pitched into the sky: a sun behind the first-person gun is seen by the world probe and removed by the probe after the viewmodel pass");
    var gunTrace=await win.Gpu.CapturePathTracedFrameAsync(skyward,640,360,16,viewmodel:true,composition:gunSettings);var gunTraced=win.Gpu.LastTracedSun;var gunExport=await win.Gpu.CaptureExportFrameAsync(skyward,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:gunSettings);
    Save(gunExport,960,540,Path.Combine(shots,"pov-sun-behind-gun-export.png"));Save(gunTrace,640,360,Path.Combine(shots,"pov-sun-behind-gun-traced.png"));
    stats["PovSunBehindGun"]=new{World=gunWorld?.Visibility,PastGun=gunPast?.Visibility,Traced=gunTraced?.Visibility,gunPast?.U,gunPast?.V};
    Require(gunTraced is {Visibility:<.3f},$"The traced frame, which traces the gun, agrees the gun covers the sun (raster {gunPast?.Visibility:0.000} past the gun of {gunWorld?.Visibility:0.000} in the world, traced {gunTraced?.Visibility:0.000})");
-   // The raster focus aid in the Player camera reads the same world depth: the crosshair distance and the share of open sky match the traced
+   // The raster focus aid in the Player view reads the same world depth: the crosshair distance and the share of open sky match the traced
    // frame, not a buffer cleared to the far plane everywhere but the gun.
    win.SeekTo(462000);// the exports above left the live viewport on the skyward camera
    var povDof=d with{DepthOfField=true,AutoFocus=true};win.SetCompositionForChecks(povDof);win.Composition.FocusAid=2;await Settle();
@@ -530,8 +530,8 @@ static class LookToolsVerification
    Save(povAid.Pixels,povAid.Width,povAid.Height,Path.Combine(shots,"pov-focus-blur-map.png"));win.Composition.FocusAid=0;await Settle();
    await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,8,viewmodel:true,composition:povDof);var (tracedFocus,tracedSky)=await win.Gpu.RunOnGlForChecksAsync(r=>(r.TraceFocusCm,r.TracedSkyFractionForChecks()));
    stats["PovFocusAid"]=new{RasterFocusCm=aidFocus,TracedFocusCm=tracedFocus,RasterSkyFraction=rasterSky,TracedSkyFraction=tracedSky};
-   Require(aidProblem is null&&aidFocus is not null&&tracedFocus>0&&Math.Abs(aidFocus.Value-tracedFocus)<=.15*tracedFocus,$"Player camera: the raster focus aid focuses on the world at the crosshair, like the tracer ({aidFocus:0} vs {tracedFocus:0} cm)");
-   Require(Math.Abs(rasterSky-tracedSky)<.08,$"Player camera: the raster focus aid's depth has the traced frame's share of open sky ({rasterSky:0.000} vs {tracedSky:0.000}), not a buffer cleared everywhere but the gun");
+   Require(aidProblem is null&&aidFocus is not null&&tracedFocus>0&&Math.Abs(aidFocus.Value-tracedFocus)<=.15*tracedFocus,$"Player view: the raster focus aid focuses on the world at the crosshair, like the tracer ({aidFocus:0} vs {tracedFocus:0} cm)");
+   Require(Math.Abs(rasterSky-tracedSky)<.08,$"Player view: the raster focus aid's depth has the traced frame's share of open sky ({rasterSky:0.000} vs {tracedSky:0.000}), not a buffer cleared everywhere but the gun");
    win.SetCompositionForChecks(d);win.SelectTab(0);await Settle();
    win.SetCompositionForChecks(d);win.SetFreePoseForChecks(basePose);passed=true;
   }

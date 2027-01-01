@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 namespace ValorantMvm;
 
 // --verify-studio <new-dir>: the studio editor's own controls on the bundled replay, off-screen. Gap scrubbing, the
-// window-fitted timeline, right-click-to-fly into a shot camera that reuses the live renderer, K / Delete keys, Esc back,
+// window-fitted timeline, right-click-to-fly into a free camera that reuses the live renderer, K / Delete keys, Esc back,
 // panel hiding, still renders (draft and path traced) into the chosen folder, and a capture of the Render window.
 static class StudioVerification
 {
@@ -61,25 +61,25 @@ static class StudioVerification
    var traced=Png(tracedPath!);Require(traced.Width==1280&&traced.Height==720&&Changed(traced.Pixels,draft.Pixels)>10000,"Path-traced still differs from the draft (different renderer)");stats["TracedStillSeconds"]=traceWatch.Elapsed.TotalSeconds;
    RenderSettings.Quality=0;
    Require(RenderSettings.QualityDisplayOrder.Select(i=>RenderSettings.Qualities[i].Samples).SequenceEqual(new[]{0,16,64,256,1024}),"Render quality display rows rank sample budgets while project IDs remain stable");
-   // Right mouse in the player view: opens a shot camera at this exact view, in this window, on the same renderer.
+   // Right mouse in the player view: opens a free camera at this exact view, in this window, on the same renderer.
    var surface=viewer.GpuViewport.RenderSurface;var down=new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.MouseRightButtonDownEvent};surface.RaiseEvent(down);
    var take=viewer.ActiveTake;
-   Require(take is not null&&ReferenceEquals(take.GpuViewport,viewer.GpuViewport)&&take.CurrentReplayFrame?.TimeMs==462000&&take.CurrentReplayFrame.Camera==frame.Camera,FormattableString.Invariant($"Right-click in the player view opens a shot camera at the same time and view, reusing the renderer ({viewer.LastShotOpenMs:0} ms)"));
+   Require(take is not null&&ReferenceEquals(take.GpuViewport,viewer.GpuViewport)&&take.CurrentReplayFrame?.TimeMs==462000&&take.CurrentReplayFrame.Camera==frame.Camera,FormattableString.Invariant($"Right-click in the player view opens a free camera at the same time and view, reusing the renderer ({viewer.LastShotOpenMs:0} ms)"));
    stats["ShotCameraOpenMs"]=viewer.LastShotOpenMs;
    var takeTimeline=(Slider)take!.FindName("SceneTimeline");await Ready(take);
-   Require(take.SequencerForChecks.Min<=take.CurrentReplayFrame!.TimeMs&&take.SequencerForChecks.Max>=take.CurrentReplayFrame.TimeMs+2000,"Shot camera timeline covers its editable range");
-   takeTimeline.Value=463000;take.LookCamera(90,-20);Require(take.HasUncapturedView,"Mouse look moves the shot camera (not keyed yet)");
+   Require(take.SequencerForChecks.Min<=take.CurrentReplayFrame!.TimeMs&&take.SequencerForChecks.Max>=take.CurrentReplayFrame.TimeMs+2000,"Free camera timeline covers its editable range");
+   takeTimeline.Value=463000;take.LookCamera(90,-20);Require(take.HasUncapturedView,"Mouse look moves the free camera (not keyed yet)");
    var before=take.CurrentReplayFrame!.Camera;Key(viewer,System.Windows.Input.Key.K);
    Require(!take.HasUncapturedView&&take.CurrentReplayFrame!.TimeMs==463000&&take.CurrentReplayFrame.Camera==before,"K adds a key at the playhead with the current view");
    await UiCapture.CompositeAsync(viewer,Path.Combine(root,"studio-shot-camera.png"));
    Key(viewer,System.Windows.Input.Key.Delete);Require(take.CurrentReplayFrame!.Camera!=before,"Delete removes the key at the playhead (camera returns to the path)");
    Key(viewer,System.Windows.Input.Key.Tab);Require(take.PanelsHidden,"Tab hides the panels for a clean viewport");Key(viewer,System.Windows.Input.Key.Tab);Require(!take.PanelsHidden,"Tab brings the panels back");
    RenderSettings.Quality=0;await take.RenderStillAsync();var takeStill=take.LastStillPath;
-   Require(takeStill is not null&&File.Exists(takeStill),"Still render works from the shot camera");
+   Require(takeStill is not null&&File.Exists(takeStill),"Still render works from the free camera");
    var takeExpected=await take.GpuViewport!.CaptureExportFrameAsync(take.CurrentReplayFrame!,1280,720,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
-   Require(Png(takeStill!).Pixels.SequenceEqual(takeExpected)&&Changed(takeExpected,expected)>1000,"Shot camera still is the clean camera frame (no player weapon layer)");
+   Require(Png(takeStill!).Pixels.SequenceEqual(takeExpected)&&Changed(takeExpected,expected)>1000,"Free camera still is the clean camera frame (no player weapon layer)");
    Key(viewer,System.Windows.Input.Key.Escape);Require(viewer.ActiveTake is null&&viewer.GpuViewport.FirstPersonOverlayEnabled,"Esc returns to the player view and restores its weapon layer");
-   var back=await viewer.GpuViewport.CaptureExportFrameAsync(frame,1280,720,CancellationToken.None,includeFirstPersonOverlay:true).WaitAsync(TimeSpan.FromSeconds(20));Require(back.SequenceEqual(expected),"Player view frame after leaving the shot camera is pixel-identical to before");
+   var back=await viewer.GpuViewport.CaptureExportFrameAsync(frame,1280,720,CancellationToken.None,includeFirstPersonOverlay:true).WaitAsync(TimeSpan.FromSeconds(20));Require(back.SequenceEqual(expected),"Player view frame after leaving the free camera is pixel-identical to before");
    // Render window capture.
    var dialog=new RenderDialog(viewer,"462.000–464.000 s",2000,FormattableString.Invariant($"window 5 ({w5.StartMs/1000d:0.0}–{w5.EndMs/1000d:0.0} s)"),w5.EndMs-w5.StartMs);
    dialog.ShowActivated=false;dialog.WindowStartupLocation=WindowStartupLocation.Manual;dialog.Left=NativePlacement.Left;dialog.Top=NativePlacement.Top;dialog.Show();

@@ -18,6 +18,8 @@ internal static partial class NativeVfxScene
   // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails and swirls).
   internal System.Numerics.Vector3 ParticleColor {get;init;}=System.Numerics.Vector3.One;
   internal string? RecordedAssetPin {get;init;}
+  // Drawn with the game's own shader instead (NativeVfxGame.cs); Vertices then only hold the two corners of the space it fills.
+  internal GamePart? Game {get;init;}
   // Translucency order: a particle system is one primitive, sorted against others by the distance of its bounds' centre (GroupDepth,
   // as UE sorts translucent primitives; Group keeps one system's parts together on ties); inside it the emitters draw in their Cascade
   // list order (Order), so a later emitter (e.g. the soul orb's energy core) draws over an earlier one (its tar). NaN = a part of its
@@ -119,7 +121,7 @@ internal static partial class NativeVfxScene
    if(SmokesByNameOn&&NeedsBall(vfx,o))continue;// AddSmokesByName draws it
    if(skipClass?.Invoke(o.ClassPath)==true)continue;if(scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_cleared_for_version",null);continue;}
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
-   if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}var ground=GroundPatches.LoadBundled().For(o);if(actor.Components.Length==0&&ground is null&&actor.Wall is null&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
    actor=WithoutStiffBodies(vfx,o,actor);
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(RecordedPath(vfx,o) is { } path)
@@ -143,6 +145,9 @@ internal static partial class NativeVfxScene
    notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
    var zone=IsSmokeZone(actor);var audited=InAuditScope(o.ClassPath);relation=audited?ally:null;killOnDeactivate=audited&&o.Kind=="projectile";using var auditScope=NativeVfx.EnterAudit(audited);
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,view,false,ally);
+   if(ground is not null)AddGroundPatch(parts,vfx,actor,ground,o,t,ally,eye,notes);
+   if(actor.Wall is not null)AddWalls(parts,vfx,actor,o,t,ally,eye,notes);
+   if(LineOf(actor) is { } line)AddLine(parts,vfx,actor,line,o,age,stop,ally,eye,notes);
    if(audited&&!zone)AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
    if(NativeVfx.SmokesOn&&(SmokeOnly==0||SmokeOnly==o.ActorGuid)){if(o.Kind=="projectile")AddProjectileEffects(parts,vfx,actor,at,age,stop,o.ActorGuid,o.ClassPath,eye,ally);else if(zone)AddSmokeZone(parts,vfx,actor,o,age,eye,ally,notes);}
    relation=null;killOnDeactivate=false;
@@ -230,7 +235,7 @@ internal static partial class NativeVfxScene
   var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
   Matrix3D Local(NativeVfx.Component c,int depth=0)
   {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
-  foreach(var c in actor.Components.Where(c=>(c.Visible||!pov&&HiddenBody(actor,c,AbilityCreatures.Has))&&(pov||!FirstPersonOnly(actor,c))&&!OwnerIndicator(c)&&AgentKitStates.LeerComponentVisible(actor.Path,c.Name,ally)))
+  foreach(var c in actor.Components.Where(c=>(c.Visible||!pov&&HiddenBody(actor,c,AbilityCreatures.Has))&&(pov||!FirstPersonOnly(actor,c))&&!OwnerIndicator(c)&&AgentKitStates.LeerComponentVisible(actor.Path,c.Name,ally)&&(pov||!NativeVfx.OtherSide(actor.Components,c,ally))))
   {
    var local=Local(c);
    // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
@@ -239,12 +244,16 @@ internal static partial class NativeVfxScene
    if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),view,pov,ally);continue;}
    if(!active||c.Mesh is null)continue;if(vfx.Mesh(c.Mesh) is not { } mesh){DropSink?.Invoke(owner.Seed,owner.Source,"mesh_missing",c.Mesh);continue;}if(DropSink is not null&&c.Type=="SkeletalMeshComponent"&&!AbilityCreatures.Has(c.Mesh))DropSink(owner.Seed,owner.Source,"bind_pose_mesh",c.Mesh);if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
+   // Sage's wall: the beams that break out of a piece that is nearly gone. The replay layer does not hold a piece's health, so it stands whole.
+   if(c.Mesh.EndsWith("/AB_Thorne_S0_E_beams",StringComparison.Ordinal))continue;
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
    world.Append(owner.At(owner.Age));
    foreach(var section in mesh.Sections)
    {
     var own=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over&&!(own is not null&&OverlayOverride(over))?over:own;
+    // A posed body gets new corners for every moment, so only a mesh that keeps its shape is drawn with the game's shader.
+    if(EffectLooks.On&&c.Type!="SkeletalMeshComponent"&&GamePlain(vfx,TeamVariant(vfx,material,ally),section,world,MeshRadius(mesh),view.Eye,owner.Source+" / "+c.Name) is { } plain){parts.Add(plain);continue;}
     if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface){DropSink?.Invoke(owner.Seed,owner.Source,"surface_missing",material);continue;}
     AddMesh(parts,section,world,surface,1,1,1,1,owner.Source+" / "+c.Name,view.Eye,pov,"component");
    }
@@ -280,18 +289,21 @@ internal static partial class NativeVfxScene
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false,Action<string>? omitMaterial=null,Func<string?,NativeVfx.MeshData?>? resolveMesh=null)
  {
   if(Translatable(system) is not { } drawn)return;system=drawn;
-  var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
+  var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale,Matrix3D Frame)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale,Matrix3D Frame)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
   var live=CameraParticles(vfx,system,owner,ally,now);
   var hidden=Undrawn(live);
   foreach(var raw in live)
   {
    var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;var particleSurface=p.Surface;
-   if(particleSurface is null&&omitMaterial is null||hidden.Contains(raw)||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;
+   if(particleSurface is null&&omitMaterial is null&&p.Emitter.Kind!="mesh"&&GameLook(vfx,p.Emitter,p.Emitter.Material,ally) is null||hidden.Contains(raw)||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;
    var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
-   if(e.Kind=="ribbon"){if(NativeVfx.InAuditContext&&vfx.AuditRibbonGradient(e.Material) is not null)continue;if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
-   if(e.Kind=="beam"){if(owner.Target is not null)beams.Add((p,center,scale));continue;}
-   if(p.A<=.001||NativeVfx.InAuditContext&&particleSurface is not null&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(particleSurface.Material) is not null)||vfx.GraphFlipbook(e,particleSurface)||vfx.GraphColour(e)))continue;
+   var game=omitMaterial is null&&e.Kind!="mesh"?GameLook(vfx,e,e.Material,ally):null;
+   if(e.Kind!="mesh"&&e.Material=="/Engine/EngineMaterials/DefaultParticle")continue;// the engine's stand-in: this emitter only leads others and has no look of its own
+   if(e.Kind=="ribbon"){if(game is null&&NativeVfx.InAuditContext&&vfx.AuditRibbonGradient(e.Material) is not null)continue;if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale,m));continue;}
+   if(e.Kind=="beam"){if(owner.Target is not null)beams.Add((p,center,scale,m));continue;}
+   if(game is not null){if(SpriteFrame(p,m,center,view,scale) is { } frame)parts.Add(GameSprite(game,p,m,frame,now,eye,owner.Source+" / "+system.Path+" / "+e.Name));continue;}
+   if(p.A<=.001&&!(e.Kind=="mesh"&&EffectLooks.On)||NativeVfx.InAuditContext&&particleSurface is not null&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(particleSurface.Material) is not null)||vfx.GraphFlipbook(e,particleSurface)||vfx.GraphColour(e)))continue;
    if(e.Kind=="mesh")
    {
     if((resolveMesh is null?vfx.Mesh(e.Mesh):resolveMesh(e.Mesh)) is not { } mesh)continue;
@@ -306,6 +318,12 @@ internal static partial class NativeVfxScene
      // module material when the mesh type data overrides materials, then the mesh's own slot material
      var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
      var slot=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;
+     if(omitMaterial is null&&GameLook(vfx,e,NativeVfx.MeshMaterialOverride(e,sectionIndex)??named??(overrideMaterial?e.Material:slot??e.Material),ally) is { } own&&(e.Decal||DrawnByGame(vfx,own)))
+     {
+      if(e.Decal){if(sectionIndex==0)parts.Add(GameMesh(own,MarkBox,p,MarkWorld(world),center,Math.Max(p.Size.X,Math.Max(p.Size.Y,p.Size.Z))*scale*Math.Sqrt(3),now,true,m,eye,owner.Source+" / "+system.Path+" / "+e.Name));continue;}
+      parts.Add(GameMesh(own,section,p,world,center,p.Size.X*scale*MeshRadius(mesh),now,false,m,eye,owner.Source+" / "+system.Path+" / "+e.Name));continue;
+     }
+     if(e.Decal||p.A<=.001||particleSurface is null&&omitMaterial is null)continue;
      NativeVfx.Surface surface;
      if(omitMaterial is not null)
      {
@@ -315,7 +333,7 @@ internal static partial class NativeVfxScene
       surface=pinned;
      }
      else surface=vfx.SurfaceFor(NativeVfx.MeshMaterialOverride(e,Array.IndexOf(mesh.Sections,section)))??
-      (named is not null?vfx.SurfaceFor(named)??particleSurface!:overrideMaterial?particleSurface!:vfx.SurfaceFor(slot)??particleSurface!);
+      (named is not null?vfx.SurfaceFor(named)??particleSurface!:overrideMaterial?particleSurface!:vfx.SurfaceFor(slot)??particleSurface!);if(surface is null)continue;
      var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      if(smoke&&DeferredDecal(surface))continue;
      if(smoke&&vfx.SmokeLookFor(named??(overrideMaterial?e.Material:slot??e.Material)) is { } look){AddSmokeMesh(parts,section,world,look,p,surface,center,p.Size.X*scale*MeshRadius(mesh),eye,owner.Source+" / "+system.Path+" / "+e.Name);continue;}
@@ -333,8 +351,8 @@ internal static partial class NativeVfxScene
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
-  foreach(var (e,points) in ribbons){var from=parts.Count;AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);Tag(from,e.Index);}
-  if(owner.Target is { } target)foreach(var (p,c,scale) in beams){var from=parts.Count;AddBeam(parts,p,c,target(owner.Age),scale,eye,owner.Source+" / "+system.Path+" / "+p.Emitter.Name);Tag(from,p.Emitter.Index);}
+  foreach(var (e,points) in ribbons){var from=parts.Count;AddRibbon(parts,e,points,active?head:null,eye,omitMaterial is null?GameLook(vfx,e,e.Material,ally):null,now,owner.Source+" / "+system.Path+" / "+e.Name);Tag(from,e.Index);}
+  if(owner.Target is { } target)foreach(var (p,c,scale,birth) in beams){var from=parts.Count;AddBeam(parts,p,birth,c,target(owner.Age),scale,eye,omitMaterial is null?GameLook(vfx,p.Emitter,p.Emitter.Material,ally):null,now,owner.Source+" / "+system.Path+" / "+p.Emitter.Name);Tag(from,p.Emitter.Index);}
   if(parts.Count==start)return;double x0=double.MaxValue,y0=x0,z0=x0,x1=double.MinValue,y1=x1,z1=x1;
   for(var k=start;k<parts.Count;k++){var v=parts[k].Vertices;for(var i=0;i+2<v.Length;i+=12){x0=Math.Min(x0,v[i]);x1=Math.Max(x1,v[i]);y0=Math.Min(y0,v[i+1]);y1=Math.Max(y1,v[i+1]);z0=Math.Min(z0,v[i+2]);z1=Math.Max(z1,v[i+2]);}}
   // vertices are in native space (Y flipped), the eye in UE space
@@ -342,10 +360,16 @@ internal static partial class NativeVfxScene
  }
  // Beam2 (noise-free, constant taper 1): a camera-facing strip from the emitter's source (the particle position) to the user-set
  // target, tessellated into InterpolationPoints segments; U = distance / TextureTileDistance, V across; width = particle size X.
- static void AddBeam(List<Part> parts,NativeVfx.Particle p,Point3D source,Point3D target,double scale,Point3D eye,string source2)
+ static void AddBeam(List<Part> parts,NativeVfx.Particle p,Matrix3D emitter,Point3D source,Point3D target,double scale,Point3D eye,EffectLooks.Look? game,Matrix3D owner,string source2)
  {
-  if(p.Surface is not { } surface||p.A<=.001)return;var td=NativeVfx.Field(p.Emitter.TypeData,"properties");var n=Math.Clamp((int)NativeVfx.Num(td,"InterpolationPoints",1),1,64);var tile=NativeVfx.Num(td,"TextureTileDistance",0);
-  var d=target-source;var length=d.Length;if(length<1e-3)return;var tangent=d/length;var width=p.Size.X*scale;var alpha=(float)Math.Clamp(p.A*surface.Opacity,0,1);
+  if(game is null&&(p.Surface is null||p.A<=.001))return;var td=NativeVfx.Field(p.Emitter.TypeData,"properties");var n=Math.Clamp((int)NativeVfx.Num(td,"InterpolationPoints",1),1,64);var tile=NativeVfx.Num(td,"TextureTileDistance",0);
+  var d=target-source;var length=d.Length;if(length<1e-3)return;var tangent=d/length;var width=p.Size.X*scale;
+  if(game is not null)
+  {
+   var line=new (Point3D C,double W,double R,double G,double B,double A)[n+1];var along=new double[n+1];for(var i=0;i<=n;i++){line[i]=(source+d*(i/(double)n),width,p.R,p.G,p.B,p.A);along[i]=tile>0?length*i/n/tile:i/(double)n;}
+   parts.Add(GameTrail(game,p,emitter,line,along,owner,eye,"beam",source2));return;
+  }
+  var surface=p.Surface!;var alpha=(float)Math.Clamp(p.A*surface.Opacity,0,1);
   var emission=new System.Numerics.Vector3((float)(p.R*surface.Emissive*surface.Tint.X),(float)(p.G*surface.Emissive*surface.Tint.Y),(float)(p.B*surface.Emissive*surface.Tint.Z));
   for(var i=0;i<n;i++)
   {
@@ -413,10 +437,10 @@ internal static partial class NativeVfxScene
  // Ribbon (ParticleModuleTypeDataRibbon): the live trail particles in birth order, joined to the emitter's current position while
  // it is active, as a camera-facing strip. Catmull-Rom tessellation between particles stands in for the native tangent spline;
  // U runs along the trail (TilingDistance), V across it. Colour and opacity interpolate per segment.
- static void AddRibbon(List<Part> parts,NativeVfx.Emitter e,List<(NativeVfx.Particle P,Point3D C,double Scale)> points,Point3D? head,Point3D eye,string source)
+ static void AddRibbon(List<Part> parts,NativeVfx.Emitter e,List<(NativeVfx.Particle P,Point3D C,double Scale,Matrix3D Frame)> points,Point3D? head,Point3D eye,EffectLooks.Look? game,Matrix3D owner,string source)
  {
-  var ordered=points.OrderByDescending(x=>x.P.Age).ToList();if(head is { } h&&ordered.Count>0)ordered.Add((ordered[^1].P,h,ordered[^1].Scale));if(ordered.Count<2)return;
-  var tiling=NativeVfx.Num(NativeVfx.Field(e.TypeData,"properties"),"TilingDistance",0);var surface=ordered[0].P.Surface!;var tf=TeamFactor(e,surface);
+  var ordered=points.OrderByDescending(x=>x.P.Age).ToList();if(head is { } h&&ordered.Count>0)ordered.Add((ordered[^1].P,h,ordered[^1].Scale,ordered[^1].Frame));if(ordered.Count<2)return;
+  var tiling=NativeVfx.Num(NativeVfx.Field(e.TypeData,"properties"),"TilingDistance",0);
   var samples=new List<(Point3D C,double W,double R,double G,double B,double A)>();
   Point3D At(int i)=>ordered[Math.Clamp(i,0,ordered.Count-1)].C;
   for(var i=0;i+1<ordered.Count;i++)
@@ -431,6 +455,8 @@ internal static partial class NativeVfxScene
    }
   }
   var distance=0.0;var previous=samples[0].C;var u=new double[samples.Count];for(var i=0;i<samples.Count;i++){distance+=(samples[i].C-previous).Length;previous=samples[i].C;u[i]=tiling>0?distance/tiling:i/(double)Math.Max(1,samples.Count-1);}
+  if(game is not null){parts.Add(GameTrail(game,ordered[^1].P,ordered[^1].Frame,[..samples],u,owner,eye,"ribbon",source));return;}
+  if(ordered[0].P.Surface is not { } surface)return;var tf=TeamFactor(e,surface);
   Vector3D Side(int i){var tangent=samples[Math.Min(i+1,samples.Count-1)].C-samples[Math.Max(i-1,0)].C;var side=Vector3D.CrossProduct(tangent,eye-samples[i].C);if(side.LengthSquared<1e-12)return default;side.Normalize();return side*(samples[i].W*.5);}
   for(var i=0;i+1<samples.Count;i++)
   {
@@ -443,12 +469,13 @@ internal static partial class NativeVfxScene
  }
  // A sprite quad spanned from the exported screen-alignment setting. Tangents by alignment:
  // PSA_Square/PSA_Rectangle use the camera's own right and up (view-plane facing); PSA_FacingCameraPosition turns toward the camera
- // position with world Z up; PSA_Velocity spans (direction to camera x velocity, velocity) with the velocity unprojected; axis locks
+ // position with world Z up; PSA_Velocity spans (direction to camera x velocity, velocity) with the velocity unprojected (`emitter` is the frame of the particle's birth for world-space emitters, which its velocity is kept in); axis locks
  // replace the camera axes with fixed emitter axes (EPAL_X: Y right, Z up; EPAL_Y: X, Z; EPAL_Z: X, Y; the negative locks negate
  // both) or, EPAL_ROTATE_*, take the axis as right and turn about it. The sprite rotation turns right toward screen-down (UE's sign).
  // Corners are pivot-relative (Particle.PivotU/V, the UV point at the particle), CameraOffset moves the particle along the direction to
  // the camera, PSA_Square/PSA_FacingCameraPosition use SizeX for both sides.
- internal static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,View view,double scale)
+ internal readonly record struct SpritePlace(Point3D Center,Vector3D U,Vector3D V,double Width,double Height);
+ static SpritePlace? SpriteFrame(NativeVfx.Particle p,Matrix3D emitter,Point3D center,View view,double scale)
  {
   var toCamera=view.Eye-center;if(toCamera.LengthSquared<1e-6)return null;toCamera.Normalize();if(p.CameraOffset!=0)center+=toCamera*p.CameraOffset;
   Vector3D right,up;var axisLock=p.AxisLock;
@@ -463,12 +490,16 @@ internal static partial class NativeVfxScene
   else if(axisLock.Contains("ROTATE_",StringComparison.Ordinal))
   {right=axisLock.EndsWith("_X",StringComparison.Ordinal)?Axis(new(1,0,0)):axisLock.EndsWith("_Y",StringComparison.Ordinal)?Axis(new(0,1,0)):Axis(new(0,0,1));up=Vector3D.CrossProduct(right,toCamera);if(up.LengthSquared<1e-9)return null;up.Normalize();}
   else if(p.Alignment.EndsWith("PSA_Velocity",StringComparison.Ordinal))
-  {var velocity=p.Emitter.LocalSpace?emitter.Transform(p.Velocity):p.Velocity;if(velocity.LengthSquared<1e-9)return null;velocity.Normalize();right=Vector3D.CrossProduct(toCamera,velocity);if(right.LengthSquared<1e-9)return null;right.Normalize();up=velocity;}
+  {var velocity=emitter.Transform(p.Velocity);if(velocity.LengthSquared<1e-9)return null;velocity.Normalize();right=Vector3D.CrossProduct(toCamera,velocity);if(right.LengthSquared<1e-9)return null;right.Normalize();up=velocity;}
   else if(p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal))
   {right=Vector3D.CrossProduct(toCamera,new(0,0,1));if(right.LengthSquared<1e-9)right=view.Right;right.Normalize();up=Vector3D.CrossProduct(right,toCamera);up.Normalize();}
   else{right=view.Right;up=view.Up;}
-  var c=Math.Cos(p.Rotation);var s=Math.Sin(p.Rotation);var u=right*c-up*s;var v=up*c+right*s;var normal=Vector3D.CrossProduct(v,u);if(normal.LengthSquared>1e-12)normal.Normalize();
-  var width=p.Size.X*scale;var height=(p.Alignment.EndsWith("PSA_Square",StringComparison.Ordinal)||p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?p.Size.X:p.Size.Y)*scale;
+  var c=Math.Cos(p.Rotation);var s=Math.Sin(p.Rotation);var u=right*c-up*s;var v=up*c+right*s;
+  var width=p.Size.X*scale;var height=(p.Alignment.EndsWith("PSA_Square",StringComparison.Ordinal)||p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?p.Size.X:p.Size.Y)*scale;return new(center,u,v,width,height);
+ }
+ internal static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,View view,double scale)
+ {
+  if(SpriteFrame(p,emitter,center,view,scale) is not { } place)return null;(center,var u,var v,var width,var height)=place;var normal=Vector3D.CrossProduct(v,u);if(normal.LengthSquared>1e-12)normal.Normalize();
   var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};
   // UV flips mirror the texture coordinates within the sub-image; the quad corners stay put (as UE's sprite vertex factory)
   (double U,double V) Uv(double x,double y,int image)=>(((p.FlipU?1-x:x)+image%p.Columns)/p.Columns,((p.FlipV?1-y:y)+image/p.Columns)/p.Rows);

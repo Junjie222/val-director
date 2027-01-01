@@ -59,7 +59,7 @@ static class AbilityPovVerification
    var fires=effects.Where(e=>Is(e,"FXC_Hunter_Q_SonarBoltFire")).ToArray();var launches=abilities.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Hunter_Q_RevealBolt",StringComparison.Ordinal)).ToArray();
    Require(fires.Length==11&&fires.All(f=>bolts.Any(b=>b.Active(f.PlayMs))&&launches.Any(o=>Math.Abs(o.StartMs-f.PlayMs)<=150)&&effects.Any(c=>Is(c,"FXC_Hunter_Q_BoltCharge")&&c.PlayMs<=f.PlayMs&&c.StopMs==f.PlayMs)),"Every recorded release (FXC_Hunter_Q_SonarBoltFire) lies in an equip interval, ends a recorded draw (FXC_Hunter_Q_BoltCharge stop) and matches a recorded projectile launch within 150 ms");
    stats["Timeline"]=new{Intervals=bolts.Length,Releases=fires.Length,Draws=effects.Count(e=>Is(e,"FXC_Hunter_Q_BoltCharge")),Launches=launches.Length};
-   // ---- the real studio window, Player camera
+   // ---- the real studio window, Player view
    w=await FidelityFrameVerification.Open(root);w.SelectTab(1);w.SetLens(103);
    ReplayFrame At(int player,long time)=>GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,player,time,103));
    var selected=0;var visible=0;var released=0;var releaseChecks=0;

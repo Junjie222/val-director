@@ -4,7 +4,7 @@ namespace ValorantMvm;
 // overlays: campath lines and key frames, player tags, the scene-object gizmo, the focus aid, the mode chip, the crosshair, the pivot
 // marker and a notification still fading from before Play. The overlay settings themselves never change, so a pause, Stop or the
 // campath's end shows exactly what the settings say, including a change made mid-cinematic. Exports never contain these overlays.
-// The side panels stay: the existing hide-UI mode (Tab) also enters fly mode in the Shot camera and resizes the viewport, which would
+// The side panels stay: the existing hide-UI mode (Tab) also enters fly mode in the Free camera and resizes the viewport, which would
 // change the playing view. MVM_CLEAN_PLAYBACK_OFF=1 keeps every overlay.
 static class CleanPlayback
 {

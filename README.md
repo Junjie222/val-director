@@ -11,7 +11,7 @@ Fly a camera through the match, key a path, set the light and the look, and rend
   <img src="https://img.shields.io/badge/platform-Windows_x64-blue.svg" alt="Platform: Windows x64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4.svg" alt=".NET 10">
   <img src="https://img.shields.io/badge/renderer-OpenGL_4.6_path_tracer-8A2BE2.svg" alt="Renderer: OpenGL 4.6 path tracer">
-  <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg" alt="License: GPL-3.0-or-later">
+  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT">
 </p>
 
 <p align="center">
@@ -143,7 +143,7 @@ Data layout, Python details and the test runners are in [CONTRIBUTING.md](CONTRI
 
 ## Licence
 
-Valorant Director is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Project-owned source is covered by this licence. Vendored dependencies retain their own licences and notices.
+Valorant Director is licensed under the MIT License. See [LICENSE](LICENSE). Copyright (c) 2026 Junjie222. Project-owned source is covered by this licence. Vendored dependencies retain their own licences and notices.
 
 Third-party packages and published methods are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

@@ -59,17 +59,17 @@ internal static partial class NativeVfxScene
  }
  // Projectile cosmetic effect (Comp_Projectile_CosmeticPlayEffectUntilTrigger's EffectClass, e.g. Jett's FXC_Wushu_4_SmokeProjectile): its
  // particle components ride the inferred flight from launch, deactivate at the recorded impact and stay for the FXC's EffectTailTime. Where
- // the FXC has a "Foe" component it is the enemy variant (inferred from the component names; the FXC script that picks it is not exported).
+ // the FXC has a component for each team, the viewer's is drawn (NativeVfxSides.cs; the FXC script that picks it is not exported).
  static void AddProjectileEffects(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,Func<double,Matrix3D> at,double age,double stop,int seed,string source,Point3D eye,bool? ally)
  {
   if(actor.Fxc is null)return;
   foreach(var (key,path) in actor.Fxc.Where(x=>x.Key.StartsWith("EffectClass:",StringComparison.Ordinal)).OrderBy(x=>x.Key,StringComparer.Ordinal))
   {
    if(vfx.ActorFor(path) is not { } fxc)continue;var tail=fxc.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:1.5;if(age>stop+tail)continue;
-   var pscs=fxc.Components.Where(c=>c.Type=="ParticleSystemComponent"&&c.Visible&&c.Particle is not null).ToArray();var hasFoe=pscs.Any(c=>c.Name.Contains("Foe",StringComparison.OrdinalIgnoreCase));
+   var pscs=fxc.Components.Where(c=>c.Type=="ParticleSystemComponent"&&c.Visible&&c.Particle is not null).ToArray();
    foreach(var c in pscs)
    {
-    if(hasFoe&&c.Name.Contains("Foe",StringComparison.OrdinalIgnoreCase)!=(ally==false)||vfx.System(c.Particle) is not { } system)continue;var local=Trs(c.Location,c.RotationDeg,c.Scale);
+    if(NativeVfx.OtherSide(fxc.Components,c,ally)||vfx.System(c.Particle) is not { } system)continue;var local=Trs(c.Location,c.RotationDeg,c.Scale);
     AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(at(s));return m;},age,stop,seed*31+c.Name.Length,source+" / "+key[12..]+" / "+c.Name),eye,false,ally,true);
    }
   }

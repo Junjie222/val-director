@@ -126,6 +126,27 @@ def is_stray_scenery(c, level_cls, meshes):
     return not all(effects) if effects and has_baked_light(c) else not any(effects) and bool(ROPE_MESH.search(c['Mesh'].rsplit('/', 1)[-1]))
 
 
+def is_effect_surface(c, cls, shown, level_cls, meshes):
+    """A sheet of light, mist or water: a placed mesh whose look is worked out by its shader."""
+    return cls == 'vfx-mesh' or level_cls == 'vfx' and shown and not is_stray_scenery(c, level_cls, meshes) and c.get('OwnerClass') in ('StaticMeshActor', 'Actor')
+
+
+def effect_surfaces(census, code):
+    """[(placement, how many, 'water' or 'glows')] of the levels every match loads."""
+    found, meshes = [], census['Meshes']
+    rows = {level['Package']: row for level, row in zip(census['Levels'], classify_levels(census, code))
+            if level.get('StreamingClass') in (None, 'LevelStreamingAlwaysLoaded') and not level.get('Error')}
+    for c in census['Components']:
+        if c['Level'] not in rows:
+            continue
+        level_cls = rows[c['Level']][1]
+        cls, shown, _ = classify_component(c, level_cls, meshes)
+        if is_effect_surface(c, cls, shown, level_cls, meshes):
+            names = [c['Mesh'].rsplit('/', 1)[-1], *((m or '').rsplit('/', 1)[-1] for m in effective_materials(c, meshes[c['Mesh']])[0])]
+            found.append((c, c['InstanceCount'] if c.get('InstanceCount') is not None else 1, 'water' if any(WATER.search(x) for x in names) else 'glows'))
+    return found
+
+
 def left_out(census, code):
     """{what: how many} of the things a player sees in the game that the map is built without. Counted from the levels every match loads,
     so that the app can name them instead of showing a map that only looks complete."""
@@ -142,13 +163,12 @@ def left_out(census, code):
         if c['Level'] not in rows:
             continue
         _, level_cls, include, _ = rows[c['Level']]
-        cls, shown, _ = classify_component(c, level_cls, meshes)
+        cls = classify_component(c, level_cls, meshes)[0]
         n = c['InstanceCount'] if c.get('InstanceCount') is not None else 1
         if include and (cls in ('bent-mesh', 'census-error') or cls == 'unresolved-mesh' and c.get('Mesh')):
             found['unreadable'] += n
-        elif cls == 'vfx-mesh' or level_cls == 'vfx' and shown and not is_stray_scenery(c, level_cls, meshes) and c.get('OwnerClass') in ('StaticMeshActor', 'Actor'):
-            names = [c['Mesh'].rsplit('/', 1)[-1], *((m or '').rsplit('/', 1)[-1] for m in effective_materials(c, meshes[c['Mesh']])[0])]
-            found['water' if any(WATER.search(x) for x in names) else 'glows'] += n
+    for _, n, kind in effect_surfaces(census, code):
+        found[kind] += n
     return {k: v for k, v in sorted(found.items()) if v}
 
 

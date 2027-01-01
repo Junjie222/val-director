@@ -221,7 +221,7 @@ internal sealed class NativeSourceSpritePresentation
  internal IReadOnlyList<ParticleSprite> Sample(NativeVfx.ParticleSystemData source,double age,int seed,Matrix3D sourceFrame,double scale,string keyPrefix,string attachPoint)
  {
   Need(double.IsFinite(scale)&&scale>0,"positive finite source scale");var simulation=WorldAcceleration(source,sourceFrame);var particles=new List<ParticleSprite>();
-  lock(sampleGate)using(NativeVfx.EnterAudit(false))foreach(var particle in vfx.Evaluate(simulation,age,seed,frame:_=>sourceFrame))
+  lock(sampleGate)using(NativeVfx.EnterAudit(false))using(EffectLooks.Classic())foreach(var particle in vfx.Evaluate(simulation,age,seed,frame:_=>sourceFrame))
   {
    if(particle.Surface is not { } s||particle.A<=.001)continue;var material=vfx.MaterialData(s.Material)!.Value;var key=keyPrefix+s.Material+"|"+s.Key;
    if(!surfaces.TryGetValue(key,out var surface))surfaces[key]=surface=new(key,s.Material,s.Blend,s.Width,s.Height,s.Bgra,s.Emissive,s.Opacity,material);

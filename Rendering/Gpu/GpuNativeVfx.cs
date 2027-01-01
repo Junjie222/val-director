@@ -75,24 +75,30 @@ sealed partial class GpuWorldRenderer
    ResetDrawState();
   }
  }
+ // Looks only: parts made elsewhere over the finished frame, by the same two ways as a match's own.
+ internal void DrawLoneVfx(ReplayFrame frame,int width,int height,IReadOnlyList<NativeVfxScene.Part> parts)
+ {
+  EffectLooksReady();LastEffectLookParts=LastEffectLookDraws=0;EffectLooksRun(parts);DrawWorldVfx(frame,width,height,parts);
+ }
+ void DrawWorldVfx(ReplayFrame frame,int width,int height,IReadOnlyList<NativeVfxScene.Part> parts)=>DrawVfxRuns(frame,width,height,parts,false,()=>{SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);});
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=NativeVfxScene.Joined(SwitchedVfx(NativeVfxScene.RasterWorld(frame)),WallHitParts(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
-  SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
+  EffectLooksReady();LastEffectLookParts=LastEffectLookDraws=0;using var older=EffectLooks.Classic(activeDisplayMode!=ViewportDisplayMode.Lit);LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;var parts=RunnableParts(()=>NativeVfxScene.Joined(NativeVfxScene.Joined(SwitchedVfx(NativeVfxScene.RasterWorld(frame)),WallHitParts(frame)),LevelParts(frame)));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  var size=new int[4];GL.GetInteger(GetPName.Viewport,size);DrawWorldVfx(frame,size[2],size[3],parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over
  // the frame, hands included, as camera-attached translucent particles do.
  internal void DrawPovNativeVfx(ReplayFrame frame,int width,int height)
  {
-  LastPovNativeVfxParts=0;if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.Pov(frame));LastPovNativeVfxParts=parts.Count;if(parts.Count==0)return;
+  LastPovNativeVfxParts=0;if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;using var older=EffectLooks.Classic(activeDisplayMode!=ViewportDisplayMode.Lit);var parts=RunnableParts(()=>SwitchedVfx(NativeVfxScene.Pov(frame)));LastPovNativeVfxParts=parts.Count;if(parts.Count==0)return;
   SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(frame.Camera.Fov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,10000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
-  GL.Disable(EnableCap.DepthTest);try{DrawNativeVfxParts(parts);}finally{GL.Enable(EnableCap.DepthTest);}
+  GL.Disable(EnableCap.DepthTest);try{DrawVfxRuns(frame,width,height,parts,true,()=>GL.Disable(EnableCap.DepthTest));}finally{GL.Enable(EnableCap.DepthTest);}
  }
  // Arm-attached first-person effects (Iso's ult hands): in the viewmodel's camera space and projection, after the arms, depth-tested
  // against the arms' depth (same near/far as DrawViewmodel) without writing it.
  internal int LastPovHandVfxParts {get;private set;}internal int LastHandNativeVfxParts=>LastPovHandVfxParts;
  static IReadOnlyList<NativeVfxScene.Part> PovHandParts(ReplayFrame frame,System.Windows.Media.Media3D.Model3D? root)
- {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return [];var rig=PovRigAnimation.LoadBundled();var equipped=NativeVfxScene.Hands(frame,root);var containers=AbilityViewmodels.HandsOf(root).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);return NativeVfxScene.FilterPovForChecks(SwitchedVfx(NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equipped).Concat(NativeVfxScene.HavenCloveNotifyHands(frame)).ToArray()));}
+ {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return [];using var older=EffectLooks.Classic();var rig=PovRigAnimation.LoadBundled();var equipped=NativeVfxScene.Hands(frame,root);var containers=AbilityViewmodels.HandsOf(root).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);return NativeVfxScene.FilterPovForChecks(SwitchedVfx(NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equipped).Concat(NativeVfxScene.HavenCloveNotifyHands(frame)).ToArray()));}
  internal void DrawPovHandVfx(ReplayFrame frame,double horizontalFov,int width,int height,System.Windows.Media.Media3D.Model3D? root)
  {
   LastPovHandVfxParts=0;var parts=PovHandParts(frame,root);LastPovHandVfxParts=parts.Count;if(parts.Count==0)return;
@@ -119,12 +125,16 @@ sealed partial class GpuWorldRenderer
  // Raster-only translations (Reyna's Dismiss HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material
  // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
  // traced surface (a bright stamp), which reads as the effect.
- internal static bool RasterOnly(NativeVfxScene.Part part)=>part.Smoke is null&&MatchEffects is { } v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
+ internal static bool RasterOnly(NativeVfxScene.Part part)=>part.Game is null&&part.Smoke is null&&MatchEffects is { } v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame,true);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
-  void Add(NativeVfxScene.Part part,bool pov)
+  EffectLooksReady();traceEffectParts=[];var hitSheets=new List<NativeVfxScene.Part>();var worldSheets=new List<NativeVfxScene.Part>();var povSheets=new List<NativeVfxScene.Part>();var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=RunnableParts(()=>NativeVfxScene.Joined(WallHitParts(frame,true),LevelParts(frame)));var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  // From far to near together, what is fixed to the camera last.
+  void Sheets()=>traceEffectParts=[..NativeVfxScene.Joined(hitSheets,worldSheets),..povSheets];
+  void Add(NativeVfxScene.Part part,bool pov,List<NativeVfxScene.Part> sheets)
   {
+   // Drawn once over the picture with the map's light sheets instead of being met by rays.
+   if(part.Game is not null){sheets.Add(pov?NativeVfxScene.BeforeCamera(part,frame.Camera):part);return;}
    var source=part.Vertices;var v=new float[source.Length];
    for(var k=0;k<v.Length;k+=12)
    {
@@ -134,19 +144,21 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,NativeVfxMaterial(part,true),true));
   }
-  foreach(var part in hits)Add(part,false);if(!abilities)return parts;
-  foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))if(!RasterOnly(part))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))if(!RasterOnly(part))Add(part,true);return parts;
+  foreach(var part in hits)Add(part,false,hitSheets);if(!abilities){Sheets();return parts;}
+  foreach(var part in RunnableParts(()=>SwitchedVfx(NativeVfxScene.World(frame))))if(!RasterOnly(part))Add(part,false,worldSheets);foreach(var part in RunnableParts(()=>SwitchedVfx(NativeVfxScene.Pov(frame))))if(!RasterOnly(part))Add(part,true,povSheets);Sheets();return parts;
  }
  // Abilities strength (EffectSwitches.cs): additive particles scale emission, alpha particles opacity (and emission above 100 %);
  // opaque lit native meshes are unchanged until the switch turns the family off.
  static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)=>VfxAtStrength(parts,EffectSwitches.Drawn.Abilities.Strength);
+ // What the map itself plays; not in Iso's arena, which has none of the map.
+ IReadOnlyList<NativeVfxScene.Part> LevelParts(ReplayFrame frame)=>realmLightingForFrame?[]:NativeVfxScene.LevelParts(frame);
  // Hits on walls belong to the Impacts switch.
  static IReadOnlyList<NativeVfxScene.Part> WallHitParts(ReplayFrame frame,bool all=false)=>ShotEffectsEnabled&&EffectSwitches.ImpactsOn?VfxAtStrength(NativeVfxScene.WallHits(frame,all),EffectSwitches.Drawn.Impacts.Strength):[];
  static IReadOnlyList<NativeVfxScene.Part> VfxAtStrength(IReadOnlyList<NativeVfxScene.Part> parts,double strength)
  {
   var s=(float)strength;if(s==1f)return parts;
-  return parts.Select(p=>p.Lit?p:p.Additive?p with{Emission=p.Emission*s}:p with{Alpha=Math.Clamp(p.Alpha*Math.Min(s,1f),0f,1f),Emission=p.Emission*Math.Max(s,1f)}).ToArray();
+  return parts.Select(p=>p.Game is not null?NativeVfxScene.AtStrength(p,s):p.Lit?p:p.Additive?p with{Emission=p.Emission*s}:p with{Alpha=Math.Clamp(p.Alpha*Math.Min(s,1f),0f,1f),Emission=p.Emission*Math.Max(s,1f)}).ToArray();
  }
  void DisposeNativeVfx()
- {if(nativeVfxMesh is { } mesh){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);nativeVfxMesh=null;}foreach(var texture in nativeVfxTextures.Values)GL.DeleteTexture(texture);nativeVfxTextures.Clear();}
+ {if(nativeVfxMesh is { } mesh){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);nativeVfxMesh=null;}foreach(var texture in nativeVfxTextures.Values)GL.DeleteTexture(texture);nativeVfxTextures.Clear();DisposeEffectLooks();}
 }

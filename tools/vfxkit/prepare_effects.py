@@ -31,7 +31,7 @@ from mk_common import Stopped, log, long_path, plain_path, progress, read_json, 
 from prepare_characters import AGENT, Run, game_version, link, move_aside, tool  # noqa: E402
 
 SCHEMA, WANTED, JOB, CHARACTERS = 'mvm-effects-set-1', 'mvm-effects-wanted-1', 'effect-export-job/1', 'ShooterGame/Content/Characters/'
-KIT = 2  # the same number as EffectSets.Kit in the app; raise both when older sets have to be made again
+KIT = 3  # the same number as EffectSets.Kit in the app; raise both when older sets have to be made again
 # Not part of an ability in a match: other platforms, menus, the agent's own body class and its body and arms (made with the characters).
 # What an effect, a material or a mesh draws with is read all the same.
 EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/Characters/\w+/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']

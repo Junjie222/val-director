@@ -222,7 +222,9 @@ static partial class NativeVfxScene
  // them a card that takes up a good part of the view is a flat picture hanging in the air (the bars of a rewind, a boost or a teleport,
  // the rings of a second life). Drawn are the reviewed screens, materials with a look of their own, and small sparks; the rest is named.
  internal const double ScreenCardShare=.25;// of its distance: about a tenth of the width of the view
- internal static bool FlatScreenCard(NativeVfx vfx,string container,Part p)=>!UntranslatedParticlesOn&&!DrawsOwnerCameraEffects(container)&&!p.Surface.Fades&&vfx.ScreenBuff(p.Surface.Material) is null&&vfx.Trail(p.Surface.Material) is null&&LargeOnScreen(p.Vertices);
+ internal static bool FlatScreenCard(NativeVfx vfx,string container,Part p)=>!UntranslatedParticlesOn&&!DrawsOwnerCameraEffects(container)&&!Fading(vfx,p)&&vfx.ScreenBuff(p.Surface.Material) is null&&vfx.Trail(p.Surface.Material) is null&&(p.Game is{Way:EffectLooks.Way.Sprite} g?Math.Max(Math.Abs(g.Particle[24]),Math.Abs(g.Particle[25]))>ScreenCardShare*Math.Max(g.Particle[20],1e-3):LargeOnScreen(p.Vertices));
+ // Whether the material has the two numbers a screen effect is faded in and out by.
+ static bool Fading(NativeVfx vfx,Part p)=>p.Game is null?p.Surface.Fades:(vfx.SpriteSurfaceFor(p.Surface.Material)??vfx.SurfaceFor(p.Surface.Material))?.Fades==true;
  // Vertices in the camera's own space: x forward, y and z across, twelve numbers each.
  internal static bool LargeOnScreen(float[] v)
  {
@@ -262,7 +264,7 @@ static partial class NativeVfxScene
    {
     if(vfx.System(hud.Particle) is not { } system)continue;var stop=(end-r.TimeMs)/1000d;if(hud.Duration is > 0 and var d)stop=Math.Min(stop,d);if(age>=stop+tail&&!double.IsNaN(stop))continue;
     var m=Trs(hud.Offset,default,new(1,1,1));var list=new List<Part>();AddSystem(list,vfx,system,new(_=>m,age,stop,(r.EffectId??(int)(r.TimeMs%100000))*31+hud.Component.Length,r.Path+" / "+hud.Component),new Point3D(0,0,0),true);
-    parts.AddRange((fade<1?list.Select(p=>p.Surface.Fades?p with{Alpha=(float)(p.Alpha*fade)}:p):list).Where(p=>p.Alpha>.001f&&!FlatScreenCard(vfx,r.Path!,p)));
+    parts.AddRange((fade<1?list.Select(p=>!Fading(vfx,p)?p:p.Game is null?p with{Alpha=(float)(p.Alpha*fade)}:AtStrength(p,(float)fade)):list).Where(p=>p.Alpha>.001f&&p.Game is not{Strength:<=.001f}&&!FlatScreenCard(vfx,r.Path!,p)));
    }
   }
  }

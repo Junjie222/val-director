@@ -261,11 +261,11 @@ static class CrashSafetyVerification
   finally{LoaderLaunch.Store=previousStore;StartupChecks.IssuesForChecks=null;CrashReporter.Previous=null;}
   // ---- the Studio error dialog and the crash dialog
   copied.Clear();opened.Clear();
-  var dialog=ErrorDialog.Show(null,"Could not import the shot camera","The shot file is not a camera take.",new InvalidDataException("inner detail for the report"));
+  var dialog=ErrorDialog.Show(null,"Could not import the camera","The shot file is not a camera take.",new InvalidDataException("inner detail for the report"));
   Require(dialog is not null&&dialog.IsVisible&&ErrorDialog.LastForChecks==dialog,"Off-screen the error dialog opens without blocking");
   await Task.Delay(300);var png=Path.Combine(root,"4-error-dialog.png");Capture(dialog!,png);images.Add(png);
   dialog!.CopyButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));var details=copied.SingleOrDefault()??"";stats["ErrorDialogDetails"]=details;
-  Require(details.StartsWith("Valorant Director · Could not import the shot camera"+Environment.NewLine+"The shot file is not a camera take.",StringComparison.Ordinal)&&details.Contains("Build: ",StringComparison.Ordinal)&&details.Contains("OS: ",StringComparison.Ordinal)&&details.Contains("GPU: ",StringComparison.Ordinal)&&details.Contains("Last action: ",StringComparison.Ordinal)&&details.Contains("System.IO.InvalidDataException: inner detail for the report",StringComparison.Ordinal),"Copy details: message, build, OS, GPU, last action and the error chain");
+  Require(details.StartsWith("Valorant Director · Could not import the camera"+Environment.NewLine+"The shot file is not a camera take.",StringComparison.Ordinal)&&details.Contains("Build: ",StringComparison.Ordinal)&&details.Contains("OS: ",StringComparison.Ordinal)&&details.Contains("GPU: ",StringComparison.Ordinal)&&details.Contains("Last action: ",StringComparison.Ordinal)&&details.Contains("System.IO.InvalidDataException: inner detail for the report",StringComparison.Ordinal),"Copy details: message, build, OS, GPU, last action and the error chain");
   Require((string)dialog.CopyButton.Content=="Copied"&&dialog.ReportButton is null&&(string)dialog.OkButton.Content=="OK","The button confirms the copy; a plain error has OK and no report button");
   dialog.OkButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));await Task.Delay(100);Require(!dialog.IsVisible,"OK closes it");
   copied.Clear();ErrorDialog.ShowCrash(notice.ReportPath,notice.Summary,notice.RecoveryPath);var crash=ErrorDialog.LastForChecks!;await Task.Delay(300);
@@ -287,7 +287,7 @@ static class CrashSafetyVerification
   var saved=CineProjectStore.Read(projectPath);var kept=CineProjectStore.Read(recovery);
   Require(H(projectPath)==ready.GetProperty("OriginalSha256").GetString()&&Keys(saved)==ready.GetProperty("SavedKeys").GetInt32(),"The saved project keeps its bytes");
   Require(Keys(kept)==ready.GetProperty("LiveKeys").GetInt32()&&Keys(kept)==Keys(saved)+2&&kept.PlayheadMs==ready.GetProperty("PlayheadMs").GetInt64(),$"The recovery copy holds the two unsaved keys and the playhead ({Keys(saved)} saved, {Keys(kept)} recovered)");
-  Require(ready.GetProperty("ImportDialog").GetString()=="Could not import the shot camera"&&ready.GetProperty("ImportDialogBlocking").GetBoolean()==false,"A shot that cannot be imported shows the Studio error dialog, not a blocking message box");
+  Require(ready.GetProperty("ImportDialog").GetString()=="Could not import the camera"&&ready.GetProperty("ImportDialogBlocking").GetBoolean()==false,"A shot that cannot be imported shows the Studio error dialog, not a blocking message box");
  }
  static void Capture(Window w,string path)
  {

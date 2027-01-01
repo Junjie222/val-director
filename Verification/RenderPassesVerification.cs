@@ -316,7 +316,7 @@ static class RenderPassesVerification
    // ---- effect switches in the viewport
    var panel=w.EffectsPanel;async Task<(byte[] Px,int W,int H,int M,int PM,int T,int I,int V)> View(){w.Refresh();await PlayerVisibilityVerification.Settle(w);var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height,w.Gpu.LastShotMuzzlesDrawn,w.Gpu.LastPovShotMuzzlesDrawn,w.Gpu.LastShotTracersDrawn,w.Gpu.LastShotImpactsDrawn,w.Gpu.LastNativeVfxParts+w.Gpu.LastPovNativeVfxParts);}
    {
-    // a third-person shot camera on the firing frame: tracers and impacts drawn in the world
+    // a third-person free camera on the firing frame: tracers and impacts drawn in the world
     w.SelectTab(0);w.SeekTo(chosen.TimeMs+20);var impact=chosen.Impacts.First(i=>i.VictimPlayer>=0).PointCm;var origin=chosen.OriginCm;var mid=new Point3D((origin.X+impact.X)/2,(origin.Y+impact.Y)/2,(origin.Z+impact.Z)/2);
     var side=Vector3D.CrossProduct(impact-origin,new(0,0,1));side.Normalize();w.SetFreePoseForChecks(ReynaKitVerification.LookAt(mid+side*350+new Vector3D(0,0,120),mid,80));
     var on=await View();panel.SetForChecks(1,false,1);var noMuzzle=await View();panel.SetForChecks(1,true,1);panel.SetForChecks(2,false,1);var noTracer=await View();panel.SetForChecks(2,true,1);panel.SetForChecks(3,false,1);var noImpact=await View();panel.SetForChecks(3,true,1);
@@ -336,7 +336,7 @@ static class RenderPassesVerification
     Require(on.V>0&&off.V==0&&changed>50,"The Abilities switch removes the native ability VFX");Require(weak.V==on.V&&weakChanged>0,"Abilities strength 30 % dims the same native parts");
     Png(on.Px,on.W,on.H,Path.Combine(root,"switch-ability-on.png"));Png(weak.Px,weak.W,weak.H,Path.Combine(root,"switch-ability-30.png"));Png(off.Px,off.W,off.H,Path.Combine(root,"switch-ability-off.png"));
     // the same bolt as render passes: its native lit meshes are opaque effect geometry in front of the map
-    var bf=w.Current!;var bp=await w.Gpu.CapturePassesAsync(bf,W,H,all,CancellationToken.None,false,null,look);var bh=Holdouts(bp);stats["BoltRasterHoldouts"]=bh;Sheet(bp,all,Path.Combine(root,"bolt-raster-passes-sheet.png"),$"Raster passes · Sova recon bolt · {bf.TimeMs/1000d:0.000} s · shot camera");
+    var bf=w.Current!;var bp=await w.Gpu.CapturePassesAsync(bf,W,H,all,CancellationToken.None,false,null,look);var bh=Holdouts(bp);stats["BoltRasterHoldouts"]=bh;Sheet(bp,all,Path.Combine(root,"bolt-raster-passes-sheet.png"),$"Raster passes · Sova recon bolt · {bf.TimeMs/1000d:0.000} s · free camera");
     Require(bh.FxFull>=100&&bh.FxMiss<=Math.Max(2,bh.FxFull/50),$"Sova bolt: the Effects layer is opaque wherever Everything sees the bolt's opaque native meshes ({bh.FxFull} pixels)");
     Require(bh.FxDataMiss<=Math.Max(2,bh.FxFull/100)&&bh.FxDataLeak<=bh.FxNone/1000&&bh.FxDepthBad<=Math.Max(2,bh.FxFull/200),"Sova bolt: Effects depth/normal coverage and depth equal Everything's opaque effect geometry (held out by the map)");
     Require(bh.FxOpaqueOverHidden<=Math.Max(20,(bh.WorldFull+bh.PlayerFull)/500)&&bh.WorldLeak==0,"Sova bolt: no opaque Effects alpha where Everything sees only the map, and players hold out behind the map");
@@ -364,7 +364,7 @@ static class RenderPassesVerification
     var C=close!;var cg=C.EverythingGroups!;var ce=C.Layers[RenderLayer.Everything].Beauty!;var cs=Stack(C);var cc=Diff(cs,ce,6);int mapDiff=0,brighter=0;
     for(var i=0;i<W*H;i++){if(cg[i*4]!=255)continue;var d=Math.Max(Math.Abs(cs[i*4]-ce[i*4]),Math.Max(Math.Abs(cs[i*4+1]-ce[i*4+1]),Math.Abs(cs[i*4+2]-ce[i*4+2])));if(d<=6)continue;mapDiff++;if(cs[i*4]+cs[i*4+1]+cs[i*4+2]>ce[i*4]+ce[i*4+1]+ce[i*4+2])brighter++;}
     stats["ClosePlayer"]=new{victim,TimeMs=t,Offset=offset,Holdouts=ch,Recompose=new{cc.Mean,cc.Max,Over6=cc.Pixels},MapPixelsDiffering=mapDiff,MapPixelsBrighterInStack=brighter};
-    Sheet(C,all,Path.Combine(root,"close-player-passes-sheet.png"),$"Raster passes · close player {victim} · {t/1000d:0.000} s · shot camera");Png(cs,W,H,Path.Combine(root,"close-player-recomposed.png"));Png(ce,W,H,Path.Combine(root,"close-player-everything.png"));
+    Sheet(C,all,Path.Combine(root,"close-player-passes-sheet.png"),$"Raster passes · close player {victim} · {t/1000d:0.000} s · free camera");Png(cs,W,H,Path.Combine(root,"close-player-recomposed.png"));Png(ce,W,H,Path.Combine(root,"close-player-everything.png"));
     Require(ch!.PlayerFull>=15000&&ch.PlayerMiss<=ch.PlayerFull/50&&ch.WorldLeak==0&&ch.InFrontBad<=ch.InFront/200,$"A close player ({ch.PlayerFull} pixels): the Players layer is opaque over the body, held out by the map and in front of the plate");
     Require(mapDiff==0||brighter>=mapDiff*95/100,"At the close player, the raster stack differs from Everything on map-only pixels only where the World plate is brighter (a player shadow is never in the plate)");
     // path traced, players cast real shadows; the World trace has none: measured, documented as a limit

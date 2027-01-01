@@ -26,7 +26,7 @@ static class StartCheck
   await Shot("home");pages["home"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.ErrorText,NewProjectEnabled=w.Demos.Any(d=>d.CanStart),Notices=w.NoticeIds.Select(id=>new{Id=id,Text=w.NoticeText(id)}).ToArray(),
    Demos=w.Demos.Select(d=>new{d.Title,d.Subtitle,d.Supported,d.Prepared,d.ToPrepare,State=d.PreparationState?.ToString(),d.UnsupportedReason}).ToArray()});
   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("tab-demos");w.PickDemo(w.Demos.FirstOrDefault(d=>!d.Supported)??w.Demos.FirstOrDefault());return 0;});await Task.Delay(700);await Shot("demos");
-  await LoaderLaunch.OnLoaderAsync(async w=>{w.Press("play-yourself");await w.PlayLoading!;});await Task.Delay(1500);
+  await LoaderLaunch.OnLoaderAsync(async w=>{w.ShowPlay();await w.PlayLoading!;});await Task.Delay(1500);
   await Shot("play-yourself");pages["play-yourself"]=await LoaderLaunch.OnLoaderAsync(w=>(object)new{w.PageName,w.PlayStatusText});
   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("setup");return 0;});await LoaderLaunch.OnLoaderAsync(w=>w.SetupChecking!);await Task.Delay(300);
   await Shot("setup");

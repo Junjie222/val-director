@@ -92,7 +92,7 @@ static class ReplaceKeyVerification
   // ---- timeline: click selects, double-click on a key goes to it, double-click on an empty keys row still fits
   var log=new List<string>();var seq=new SequencerTimeline();seq.KeyClicked+=i=>log.Add($"KeyClicked:{i}");seq.KeyDoubleClicked+=i=>log.Add($"KeyDoubleClicked:{i}");seq.Scrub+=ms=>log.Add($"Scrub:{ms}");seq.KeyMoved+=(i,ms)=>log.Add($"KeyMoved:{i}");
   long[] times=[459000,461500,463000,465200,467000,469500];var tk=times.Select(t=>K(t,p1)).ToList();
-  seq.SetRange(0,1016006,true);seq.SetKeys(tk,"Shot camera",-1);seq.Fit(456000,472000);TimelineVerification.Lay(seq,1600);
+  seq.SetRange(0,1016006,true);seq.SetKeys(tk,"Free camera",-1);seq.Fit(456000,472000);TimelineVerification.Lay(seq,1600);
   var lane=seq.LaneForChecks("Keys")??throw new InvalidOperationException("No keys lane");var y=lane.Top+lane.Height/2;var view=(seq.ViewStart,seq.ViewEnd);
   seq.ClickForChecks(new Point(seq.XForChecks(463000)+2,y));Require(log.SequenceEqual(["KeyClicked:2"])&&(seq.ViewStart,seq.ViewEnd)==view,"A single click on a key raises KeyClicked only (no Scrub, no view change)");
   log.Clear();seq.ClickForChecks(new Point(seq.XForChecks(463000)+2,y),2);Require(log.SequenceEqual(["KeyDoubleClicked:2"])&&(seq.ViewStart,seq.ViewEnd)==view,$"The second click of a double-click on a key raises KeyDoubleClicked and does not fit the view ({string.Join(",",log)})");
@@ -149,11 +149,11 @@ static class ReplaceKeyVerification
    w.Dispatch(ReplaceKey);Require(ed.UndoDepth==depth&&w.StatusText.Contains("Select a key",StringComparison.Ordinal),$"Replace with nothing selected changes nothing and says to select a key: \"{w.StatusText}\"");
    w.Dispatch(ApplyKeyView);Require(w.FreePose==reframe2&&w.StatusText.Contains("Select a key",StringComparison.Ordinal),"Apply key view with nothing selected leaves the camera alone and says to select a key");
    ed.Select(first);Require(ed.Active.Keys.Select(k=>k.Id).SequenceEqual(ids),"Back on the first camera");
-   // Player camera: the recorded view is taken over (as Add key does), then written into the selected key
-   w.SeekTo(478000);w.SelectTab(1);await Task.Delay(50);RowClick(1);Require(w.Tab==1&&w.SelectedKeyIndex==1&&w.TimeMs==478000,"A click in the Keys list selects key 2 and stays in the Player camera");
+   // Player view: the recorded view is taken over (as Add key does), then written into the selected key
+   w.SeekTo(478000);w.SelectTab(1);await Task.Delay(50);RowClick(1);Require(w.Tab==1&&w.SelectedKeyIndex==1&&w.TimeMs==478000,"A click in the Keys list selects key 2 and stays in the Player view");
    var recorded=w.Current!.Camera;w.Dispatch(ReplaceKey);var k2=ed.Active.Keys[1];
    Require(w.Tab==0&&k2.TimeMs==464000&&k2.Id==ids[1]&&Math.Abs(k2.X-recorded.X)<1e-6&&Math.Abs(k2.Y-recorded.Y)<1e-6&&Math.Abs(k2.Z-recorded.Z)<1e-6&&Math.Abs(k2.Yaw-recorded.Yaw)<1e-6&&Math.Abs(k2.Pitch-recorded.Pitch)<1e-6&&k2.Roll==0&&Pose(k2)==w.FreePose&&w.TimeMs==478000,
-    "In the Player camera Replace selected key takes the recorded view over into the Shot camera and writes it into key 2 at 464 s; the playhead stays at 478 s");
+    "In the Player view Replace selected key takes the recorded view over into the Free camera and writes it into key 2 at 464 s; the playhead stays at 478 s");
    w.Dispatch(Undo);Require(KeyPose(1)==p2,"Undo restores key 2");
    // ---- (c) apply a key's view here: camera only, no seek, no edit
    var elsewhere=new CameraPose(-500,900,600,-30,5,0,95);w.SetFreePoseForChecks(elsewhere);w.SeekTo(480000);RowClick(2);depth=ed.UndoDepth;before=Keys();
@@ -161,7 +161,7 @@ static class ReplaceKeyVerification
    Require(w.FreePose==p3&&w.Current?.Camera==p3&&w.TimeMs==480000&&Keys()==before&&ed.UndoDepth==depth&&!w.FollowPath&&w.SelectedKeyIndex==2,"Apply key view here puts the camera at key 3's view at 480 s: no seek, no key change, no undo step");
    Require(w.StatusText.Contains("Key 3",StringComparison.Ordinal),$"Status: \"{w.StatusText}\"");stats["StatusApply"]=w.StatusText;
    w.SetFreePoseForChecks(elsewhere);Keyboard.ClearFocus();Require(w.KeyDownForChecks(Key.T,ModifierKeys.None)&&w.FreePose==p3&&w.TimeMs==480000,"T through the key handler applies the selected key's view");
-   w.SelectTab(1);w.Dispatch(ApplyKeyView);Require(w.Tab==0&&w.FreePose==p3&&w.TimeMs==480000,"From the Player camera, Apply key view switches to the Shot camera at the key's view, playhead unchanged");
+   w.SelectTab(1);w.Dispatch(ApplyKeyView);Require(w.Tab==0&&w.FreePose==p3&&w.TimeMs==480000,"From the Player view, Apply key view switches to the Free camera at the key's view, playhead unchanged");
    w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the camera");w.Dispatch(ApplyKeyView);Require(!w.FollowPath&&w.FreePose==p3&&w.Current?.Camera==p3,"Apply key view while following the camera takes the camera off the path, at the key's view");
    // the polishing loop: apply a key's view, reframe, write it back
    RowClick(1);w.Dispatch(ApplyKeyView);var nudged=w.FreePose with{X=w.FreePose.X+25,Pitch=w.FreePose.Pitch-2};w.SetFreePoseForChecks(nudged);w.Dispatch(ReplaceKey);

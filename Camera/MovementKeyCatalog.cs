@@ -36,7 +36,7 @@ internal static class MovementKeyCatalog
   for(var i=0;i<PovFeelSettings.Parameters.Length;i++)
   {
    if(!Keyable(i))continue;var index=i;var p=PovFeelSettings.Parameters[index];
-   channels.Add(new(PovId(index),"POV · "+p.Name.Replace('.', ' '),"Player camera",p.Stepped?(p.Max==1?SceneKeyKind.Switch:SceneKeyKind.Choice):SceneKeyKind.Float,p.Min,p.Max,SceneKeyGate.None,"",
+   channels.Add(new(PovId(index),"POV · "+p.Name.Replace('.', ' '),"Player view",p.Stepped?(p.Max==1?SceneKeyKind.Switch:SceneKeyKind.Choice):SceneKeyKind.Float,p.Min,p.Max,SceneKeyGate.None,"",
     s=>[s.MovementKeys?.Feel[index]??PovFeelSettings.Default[index]],
     (s,v)=>s.MovementKeys is not { } m?s:s with{MovementKeys=m with{Feel=m.Feel.With(index,v[0])}}));
   }

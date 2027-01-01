@@ -70,7 +70,7 @@ internal sealed class AbilityData
  }
  internal Point3D? RealmAnchorAt(int player,long timeMs)=>RealmAt(player,timeMs) is { } r?WorldObjects.First(x=>x.ActorGuid==r.ArenaGuid).LocationCm:null;
  // The arena source sky hemisphere has 42 m radius (source mesh 150 cm * native CDO scale 28).
- // This detects a camera inside a recorded arena's own space, including authored shot cameras.
+ // This detects a camera inside a recorded arena's own space, including authored free cameras.
  internal bool CameraInRealm(CameraPose camera)=>WorldObjects.Where(x=>x.Kind=="iso_arena").Any(x=>
  {var dx=camera.X-x.LocationCm.X;var dy=camera.Y-x.LocationCm.Y;return dx*dx+dy*dy<=4200d*4200&&camera.Z>=x.LocationCm.Z-100&&camera.Z<=x.LocationCm.Z+4200;});
  internal bool CameraInRealm(CameraPose camera,long timeMs)=>ArenaForCamera(camera) is { } arena&&arena.Active(timeMs);

@@ -49,7 +49,7 @@ sealed class CineRender
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? MotionBlurSplitSamples {get;set;}
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
-// Player camera Smooth View (SmoothView.cs). Absent from projects that never touched it, so they keep their exact fields.
+// Player view Smooth View (SmoothView.cs). Absent from projects that never touched it, so they keep their exact fields.
 sealed class CineSmoothView
 {
  [JsonRequired] public bool Enabled {get;set;}
@@ -106,7 +106,7 @@ sealed class CineProject
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineTitles? Titles {get;set;}
  // Projects from the days of the song feature still open; what they stored about the song is dropped at the next save.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public JsonElement? Music {get=>null;set{}}
- // Player camera POV feel (PovFeel.cs): only the settings that differ from the native defaults, by channel name ("Bob.Walk.Amount": 0.8, ...),
+ // Player view POV feel (PovFeel.cs): only the settings that differ from the native defaults, by channel name ("Bob.Walk.Amount": 0.8, ...),
  // so each is one animatable scalar. Absent from projects that never changed one, which keep their exact fields.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public SortedDictionary<string,double>? PovFeel {get;set;}
  public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present

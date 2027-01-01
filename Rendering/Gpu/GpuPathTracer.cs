@@ -764,7 +764,7 @@ sealed partial class GpuWorldRenderer
   layout(rgba32f,binding=0) uniform readonly image2D uAccum;layout(rgba32f,binding=1) uniform readonly image2D uAccumBg;layout(rgba32f,binding=6) uniform readonly image2D uPrimaryAdditive;layout(rgba8,binding=2) uniform writeonly image2D uOut;
   layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;layout(rgba32f,binding=3) uniform readonly image2D uAux;
   NEARSIGHT
-  uniform sampler2D uHdr;uniform float uBloom,uMaxLod,uSamples,uExposure;
+  uniform sampler2D uSheets,uThrough;uniform float uSheetsAmount;uniform sampler2D uHdr;uniform float uBloom,uMaxLod,uSamples,uExposure;
   uniform ivec2 uSize;uniform vec3 uBackground,uBackgroundLinear;uniform int uAtmSkyBg;
   TONEMAP
   vec3 atmEncode(vec3 c){c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
@@ -776,6 +776,7 @@ sealed partial class GpuWorldRenderer
      for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)b+=textureLod(uHdr,uv+vec2(x,y)*t,lod).rgb*((x==0?2.0:1.0)*(y==0?2.0:1.0));bloom+=tint[i]*b/16.0;}
     bloom*=0.675*uBloom;}
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;
+   if(uSheetsAmount>0.0){ivec2 q=ivec2(px.x,uSize.y-1-px.y);vec4 s=texelFetch(uSheets,q,0)*uSheetsAmount;additive=additive*mix(vec3(1.0),max(texelFetch(uThrough,q,0).rgb,vec3(0.0)),uSheetsAmount)+max(s.rgb,vec3(0.0))*uExposure;}
    vec3 bgLin=bgLinear(px,imageLoad(uAccumBg,px).x);vec3 bgOut=(uAtmSkyBg!=0?atmEncode(bgLin):uBackground)+(acesTonemap(bgLin+additive+bloom)-acesTonemap(bgLin));
    vec3 o=f>=1.0?bgOut:mix(acesTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,f));imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
   """;
@@ -797,11 +798,12 @@ sealed partial class GpuWorldRenderer
   layout(rgba32f,binding=0) uniform readonly image2D uAccum;layout(rgba32f,binding=1) uniform readonly image2D uAccumBg;layout(rgba32f,binding=3) uniform readonly image2D uAux;layout(rgba32f,binding=5) uniform readonly image2D uDemod;layout(rgba32f,binding=6) uniform readonly image2D uPrimaryAdditive;
   layout(rgba16f,binding=2) uniform writeonly image2D uHdr;
   layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;
-  uniform ivec2 uSize;uniform float uSamples,uExposure;uniform bool uDenoised;uniform vec3 uBackgroundLinear;uniform int uAtmSkyBg;
+  uniform ivec2 uSize;uniform float uSamples,uExposure;uniform bool uDenoised;uniform vec3 uBackgroundLinear;uniform int uAtmSkyBg;uniform sampler2D uSheets,uThrough;uniform float uSheetsAmount;
   NEARSIGHT
   void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(px.x>=uSize.x||px.y>=uSize.y)return;
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;float bgCount=imageLoad(uAccumBg,px).x;float hits=pixelSamples-bgCount;vec3 hdr=hits>0.0?(uDenoised?imageLoad(uDemod,px).rgb*imageLoad(uAux,px).rgb/hits:imageLoad(uAccum,px).rgb/hits):vec3(0.0);
-   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;vec3 bgLin=uAtmSkyBg!=0&&bgCount>0.0?vec3(imageLoad(uAccumBg,px).zw,imageLoad(uPrimaryAdditive,px).a)/bgCount:uBackgroundLinear;vec3 o=mix(hdr*uExposure,bgLin,f)+additive;if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,f));imageStore(uHdr,px,vec4(o,f));}
+   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;vec3 bgLin=uAtmSkyBg!=0&&bgCount>0.0?vec3(imageLoad(uAccumBg,px).zw,imageLoad(uPrimaryAdditive,px).a)/bgCount:uBackgroundLinear;vec3 o=mix(hdr*uExposure,bgLin,f)+additive;if(uSheetsAmount>0.0){ivec2 q=ivec2(px.x,uSize.y-1-px.y);vec4 s=texelFetch(uSheets,q,0)*uSheetsAmount;vec3 open=mix(vec3(1.0),max(texelFetch(uThrough,q,0).rgb,vec3(0.0)),uSheetsAmount);o=o*open+max(s.rgb,vec3(0.0))*uExposure;f*=min(dot(open,vec3(1.0/3.0)),1.0);}
+   if(uNear.z>0.0)o=mix(o,uNearColour,nearShare(px,pixelSamples,bgCount/pixelSamples));imageStore(uHdr,px,vec4(o,f));}
   """;
  const string PrepShader="""
   #version 460
@@ -1063,6 +1065,7 @@ sealed partial class GpuWorldRenderer
   using var effects=EffectSwitches.ForFrame(frame.TimeMs);
   var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;traceBlind=layers==-1?PlayerBlinds.View(frame):default;ActorsFrom(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs);
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var groups=new List<int>();bool Has(int g)=>(layers&(1<<g))!=0;void Tag(int g){while(groups.Count<parts.Count)groups.Add(g);}
+  traceEffectParts=[];// also when this plate has no effects: the frame before may have left some
   if(Has(LayerWorld)){parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));parts.AddRange(DroppedWeaponTraceParts(frame));}Tag(LayerWorld);
   if(Has(LayerEffects))parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));Tag(LayerEffects);
   TracePlayerBodiesDrawn=0;if(Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1"&&Has(LayerPlayers)){parts.AddRange(PlayerTraceParts(frame));TracePlayerBodiesDrawn=PlayersAt(frame).Count;}Tag(LayerPlayers);
@@ -1360,6 +1363,7 @@ sealed partial class GpuWorldRenderer
   SetTraceAtmosphere(activeTraceProgram,frame,atmosphere);
   SetObjectLights(activeTraceProgram,lens,frame.TimeMs,traceScreens);
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
+  SheetLight(lens);traceSheets=(pose,frame.TimeMs,fogOn?EnvironmentFog(lens,sourceFog!):null,inRealm?0:1-lens.WhiteWorldAmount);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,7,traceIntersections);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,9,traceMatGroups);if(tracePassAovs)GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,8,tracePassAov);
@@ -1431,7 +1435,7 @@ sealed partial class GpuWorldRenderer
  // Deep exports: Display16 runs the same resolve into a 16-bit image (optionally straight foreground + sky coverage alpha);
  // SceneLinear returns the half-float HDR buffer (exposure applied) before bloom, tonemapping and grading.
  public DeepFrame ResolveTraceDeep(CompositionSettings? composition,FrameDepth depth,bool transparentSky)=>depth==FrameDepth.Display8?throw new ArgumentOutOfRangeException(nameof(depth)):(DeepFrame)ResolveTraceCore(composition,depth,transparentSky);
- double traceWhiteWorldAmount;
+ double traceWhiteWorldAmount;(CameraPose Pose,double TimeMs,SourceFog.Fog? Fog,double Amount) traceSheets;
  // MVM_TRACE_DUMP_BUFFERS=<new dir>: development only (denoiser research). The raw accumulation buffers as little-endian float32 files, bottom row first.
  void DumpTraceBuffers(string directory)
  {
@@ -1465,14 +1469,20 @@ sealed partial class GpuWorldRenderer
   }
   var whiteWorld=composition?.WhiteWorldAmount??traceWhiteWorldAmount;
   var bgLin=new[]{191f/255,203f/255,208f/255}.Select(c=>WhiteWorldBackground((float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4)),whiteWorld)).ToArray();
-  GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);
-  // Scene-linear frames leave here, so they take the nearsight in this pass; display frames take it after the tonemap.
-  NearsightUniforms(hdrProgram,depth==FrameDepth.SceneLinear?traceBlind:default,true);
-  GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
-  GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
-  GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
-  GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
-  RequireTraceCommand("HDR resolve");
+  // The map's light sheets and water lie over what the camera's rays met; they are drawn once per picture, so they add no noise.
+  // Something that bends what lies behind it needs that first, so the picture is then put together twice.
+  void Together(float sheets)
+  {
+   GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);GL.Uniform1(Hu("uSheets"),9);GL.Uniform1(Hu("uSheetsAmount"),sheets);GL.ActiveTexture(TextureUnit.Texture9);GL.BindTexture(TextureTarget.Texture2D,sheets>0?surfaceTex:0);GL.Uniform1(Hu("uThrough"),8);GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,sheets>0?surfaceThroughTex:0);GL.ActiveTexture(TextureUnit.Texture0);
+   // Scene-linear frames leave here, so they take the nearsight in this pass; display frames take it after the tonemap.
+   NearsightUniforms(hdrProgram,depth==FrameDepth.SceneLinear?traceBlind:default,true);
+   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
+   GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
+   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
+   GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
+   RequireTraceCommand("HDR resolve");
+  }
+  var sheets=PaintTraceSheets(()=>Together(0));Together(sheets);
   GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
   RequireTraceCommand("HDR mipmaps");
   if(depth==FrameDepth.SceneLinear)
@@ -1488,7 +1498,7 @@ sealed partial class GpuWorldRenderer
   if(deep&&resolve16Program==0)resolve16Program=Program(Resolve16Source(traceTonemapSource??throw new InvalidOperationException("The path tracer is not initialized.")));
   if(deep&&out16Tex==0){out16Tex=GL.GenTexture();try{GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba16,traceW,traceH);RequireTraceTextureStorage(out16Tex,traceW,traceH,"16-bit display resolve");}catch{GL.DeleteTexture(out16Tex);out16Tex=0;throw;}}
   var resolver=deep?resolve16Program:resolveProgram;
-  GL.UseProgram(resolver);int U(string n)=>GL.GetUniformLocation(resolver,n);
+  GL.UseProgram(resolver);int U(string n)=>GL.GetUniformLocation(resolver,n);GL.Uniform1(U("uSheets"),9);GL.Uniform1(U("uThrough"),8);GL.Uniform1(U("uSheetsAmount"),sheets);
   GL.Uniform1(U("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
   // Explicit composition owns bloom once, in the common final grade. Legacy diagnostic
   // calls may still request their historical resolve bloom through the environment.

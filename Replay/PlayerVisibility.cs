@@ -4,7 +4,7 @@ namespace ValorantMvm;
 // unique (CineProject.HiddenPlayers; absent while everyone is visible, so older and untouched projects keep their exact bytes).
 // A hidden player leaves the frame completely: body, held and dropped weapons, corpse, shots (muzzle, tracer, impacts), body hits on
 // them, ability objects and ability effects they own. The map, sky, weather and authored scene stay. The camera choosing a player
-// (Player camera on them, POV frames) keeps that player whole: only third-person presence of the others is removed.
+// (Player view on them, POV frames) keeps that player whole: only third-person presence of the others is removed.
 static class PlayerVisibility
 {
  internal const int MaxPlayers=64;

@@ -228,6 +228,24 @@ class PrepareEffectsTests(unittest.TestCase):
         self.game[q + 'FXC_Alpha_Q_Land'] = blueprint('FXC_Alpha_Q_Land', objects=[part('Only', glow)]); self.run_kit(); spawner, = self.bundle()['fxc_spawns'][q + 'FXC_Alpha_Q_Land']['spawners']; self.assertEqual((spawner['ally'], spawner['enemy'], spawner['enemy_by_name']), (glow, foe, True))
         self.game[q + 'FXC_Alpha_Q_Land'] = blueprint('FXC_Alpha_Q_Land', objects=[part('Friends', glow), part('Others', foe)]); shutil.rmtree(self.root / 'work'); self.run_kit(); self.assertEqual([(s['ally'], s['enemy']) for s in self.bundle()['fxc_spawns'][q + 'FXC_Alpha_Q_Land']['spawners']], [(glow, glow), (foe, foe)])
 
+    def test_a_wall_brings_its_size_and_what_only_its_script_names(self):
+        base, wall, look, foe = A + 'Ability_E/Object_Wall_Base', A + 'Ability_E/Object_Wall', A + 'VFX/MI_Wall', A + 'VFX/MI_Wall_Foe'
+        made = simple('material', 'Material', 'MI_Wall', {'BlendMode': 'EBlendMode::BLEND_Translucent'})
+        packages = {base: {**blueprint('Object_Wall_Base', objects=[('WallMesh_GEN_VARIABLE', 'WallMesh', {'WallHeight': 675.0, 'WallEndPadding': 125.0, 'bUseSimpleBoxCollision': True}),
+                                                                               ('Area_GEN_VARIABLE', 'BoxComponent', {'BoxExtent': {'X': 450.0, 'Y': 4.0, 'Z': 3.0}})]),
+                           'Uses': [{'Class': 'MaterialInstanceConstant', 'Package': look}, {'Class': 'BlueprintGeneratedClass', 'Package': A + 'FXC_Other'}]},
+                    wall: {**blueprint('Object_Wall', base, {'EnemyOpaqueMaterial': ref('MaterialInstanceConstant', foe)}, [('WallMesh_GEN_VARIABLE', 'WallMesh', {'WallHeight': 800.0})]),
+                           'Uses': [{'Class': 'MaterialInstanceConstant', 'Package': foe}]}, look: made, foe: made}
+        packages[A + 'FXC_Other'] = blueprint('FXC_Other')
+        folder = self.root / 'walls'; (folder / 'p').mkdir(parents=True); rows = []
+        for index, (path, document) in enumerate(packages.items()):
+            (folder / f'p/{index}.json').write_text(json.dumps(document), encoding='utf-8'); rows.append({'Package': path, 'Kind': document['Kind'], 'File': f'p/{index}.json', 'Files': [], 'Error': None})
+        (folder / 'export-results.json').write_text(json.dumps({'Schema': 'mvm-effect-export-1', 'Failed': False, 'Classes': [base, wall], 'Packages': rows}), encoding='utf-8')
+        made = Bundle(Source([folder])); made.build([wall])
+        self.assertEqual((made.actors[wall]['wall'], made.actors[wall]['script']), ({'height': 800.0, 'end_padding': 125.0, 'enemy': foe}, {'materials': [look], 'effects': [A + 'FXC_Other']})); self.assertIn(A + 'FXC_Other', made.actors)
+        self.assertEqual([o['box'] for o in made.actors[wall]['other_components'] if 'box' in o], [{'half': {'X': 450.0, 'Y': 4.0, 'Z': 3.0}, 'middle': None}])
+        self.assertEqual(sorted(made.materials), [look, foe]); self.assertNotIn('enemy', made.actors[base]['wall'])
+
     def test_materials_keep_the_instances_values_over_the_parents(self):
         self.run_kit(); material = self.bundle()['materials'][A + 'VFX/MI_Glow']
         self.assertEqual((material['scalars'], material['blend'], material['shading'], material['two_sided'], material['dynamic_names']), ({'Power': 3.0, 'Speed': 4.0}, 'EBlendMode::BLEND_Additive', 'EMaterialShadingModel::MSM_Unlit', True, ['Fade', 'None']))

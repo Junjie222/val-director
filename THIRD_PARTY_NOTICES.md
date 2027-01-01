@@ -1,6 +1,6 @@
 # Third-party notices
 
-Valorant Director is licensed under the GNU General Public License v3.0 or later (see [LICENSE](LICENSE)). It builds on the open-source packages and published methods below. Each keeps its own licence.
+Valorant Director is licensed under the MIT License (see [LICENSE](LICENSE)). It builds on the open-source packages and published methods below. Each keeps its own licence.
 
 ## NuGet packages
 

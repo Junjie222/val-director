@@ -49,6 +49,6 @@ sealed partial class GpuWorldRenderer
   var reduced=(float[])original.Clone();
   Parallel.For(0,traceW*traceH,i=>{for(var c=0;c<3;c++){var v=reduced[i*4+c];if(effects)v-=aov[(i*PassAovVec4+3)*4+c];if(players)v-=aov[(i*PassAovVec4+4)*4+c];reduced[i*4+c]=v;}});
   void Upload(float[] data){GL.BindTexture(TextureTarget.Texture2D,primaryAdditiveTex);GL.TexSubImage2D(TextureTarget.Texture2D,0,0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,data);}
-  Upload(reduced);try{return ResolveTrace(composition);}finally{Upload(original);}
+  var sheets=traceEffectParts;if(effects)traceEffectParts=[];Upload(reduced);try{return ResolveTrace(composition);}finally{traceEffectParts=sheets;Upload(original);}
  }
 }

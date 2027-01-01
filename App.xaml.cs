@@ -148,6 +148,14 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpFlowerBloomAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--dump-world-presentation")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpWorldPresentationAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 3 or 4&&e.Args[0]=="--gallery-ability-looks")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;try{AbilityLookGallery.Run(e.Args[1],e.Args[2],e.Args.ElementAtOrDefault(3));Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(Path.GetFullPath(e.Args[2]),"error.txt"),error.ToString());Shutdown(1);}return;
+  }
+  if(e.Args.Length==2&&e.Args[0]=="--verify-map-surfaces")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;try{MapSurfacesVerification.RunGpu(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[1])+".error.txt",error.ToString());Shutdown(1);}return;
+  }
   if(e.Args.FirstOrDefault()=="--render-map")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;
@@ -377,6 +385,8 @@ public partial class App : Application
   {try{await SceneKeysVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"scene-keys-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-studio-polish")
   {try{await StudioPolishVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"studio-polish-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 4&&e.Args[0]=="--capture-editor")
+  {try{EditorPictures.Run(e.Args[1],e.Args.Length==4?double.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):1600,e.Args.Length==4?double.Parse(e.Args[3],System.Globalization.CultureInfo.InvariantCulture):900);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[1])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is >=2 and <=5&&e.Args[0]=="--capture-studio")
   {try{await StudioCapture.RunAsync(e.Args[1],e.Args.Length>=3?long.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):462000,e.Args.Length>=4?e.Args[3]:"ui",e.Args.Length==5?e.Args[4]:null);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[1])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is >=2 and <=4&&e.Args[0]=="--capture-ui")

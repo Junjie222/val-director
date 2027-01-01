@@ -53,7 +53,7 @@ sealed partial class GpuWorldRenderer
    IReadOnlySet<int>? skip=frame.Hidden is { } h?(povGuid>0?h.Indexes.Where(i=>h.GuidOf(i)!=povGuid).ToHashSet():h.Indexes):null;
    sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins,skip);BuildTogether(sampledPlayers.SelectMany(p=>p.Parts).Select(p=>p.Material));
   }
-  // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
+  // A free camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
   var selected=frame.PovBodyGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
   // Reyna's Empress Dismiss hides her from enemy viewers (AgentKitStates.VisibleTo).

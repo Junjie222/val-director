@@ -695,8 +695,14 @@ SourceLighting.Light? sourceLight;
   if(GltfScene.StartupLegacy||!ReferenceEquals(scene.SourceMap,ReplayPacks.Pitt))return null;
   lock(prefetchLock){if(prefetch is not { } p||(p.Scene is not null&&!ReferenceEquals(p.Scene,scene)))return null;prefetch=null;if(p.Scene is null){p.Leaves=null;}return p;}
  }
+ // The game's own shaders ask for coarse or fine slopes, which a 4.3 shader has only after naming the extension.
+ internal static string WithSlopes(string text)
+ {
+  const string head="#version 430 core\n";
+  return text.StartsWith(head,StringComparison.Ordinal)&&(text.Contains("dFdxCoarse(")||text.Contains("dFdyCoarse(")||text.Contains("dFdxFine(")||text.Contains("dFdyFine("))?head+"#extension GL_ARB_derivative_control : enable\n"+text[head.Length..]:text;
+ }
  static int Compile(ShaderType type,string text)
- {var shader=GL.CreateShader(type);GL.ShaderSource(shader,text);GL.CompileShader(shader);GL.GetShader(shader,ShaderParameter.CompileStatus,out var okay);if(okay==0)throw new InvalidOperationException("OpenGL shader rejected: "+GL.GetShaderInfoLog(shader));return shader;}
+ {var shader=GL.CreateShader(type);GL.ShaderSource(shader,WithSlopes(text));GL.CompileShader(shader);GL.GetShader(shader,ShaderParameter.CompileStatus,out var okay);if(okay==0)throw new InvalidOperationException("OpenGL shader rejected: "+GL.GetShaderInfoLog(shader));return shader;}
  // 16x anisotropic filtering (driver max) set per texture at upload. MVM_GPU_ANISO_OFF=1 at startup keeps the prior sampling.
  void ApplyAniso(){if(AnisoEnabled)GL.TexParameter(TextureTarget.Texture2D,(TextureParameterName)0x84FE,AnisoLevel);}
  public void Initialize()
@@ -740,7 +746,7 @@ SourceLighting.Light? sourceLight;
     if(sky is { } radiance)
     {
      GL.UseProgram(program);
-     GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),radiance.R,radiance.G,radiance.B);
+     GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),radiance.R,radiance.G,radiance.B);surfaceSky=radiance;
      if(hasBake)
      {
       GL.GetInteger(GetPName.MaxTextureSize,out int maxTextureSize);
@@ -750,6 +756,7 @@ SourceLighting.Light? sourceLight;
    }
    if(ReadOptionalMapLayer("volume",()=>layers.Has("volume")))LoadVolume();
    if(domeLayer)LoadSkyDome();
+   if(!SurfacesOff)LoadMapSurfaces();
   }
   iblLoc=GL.GetUniformLocation(program,"uIbl");iblMeanLoc=GL.GetUniformLocation(program,"uIblMeanLum");shLoc=GL.GetUniformLocation(program,"uSh");
   GL.UseProgram(program);GL.Uniform1(iblLoc,0);GL.Uniform1(GL.GetUniformLocation(program,"uSkyCube"),4);
@@ -1483,6 +1490,7 @@ SourceLighting.Light? sourceLight;
    FreecamMeasure.Lap("actor968");
    if(BeginLayer(LayerPlayers))try{DrawPlayers(frame,blended);}finally{EndLayer();}FreecamMeasure.Lap("players");
   }
+  var surfacesDue=true;void DrawSurfaces(){if(!surfacesDue)return;surfacesDue=false;DrawMapSurfaces(frame,width,height,environment,1-whiteWorldAmount);}
   // Player overlap (Look > World style, White world only): the map never covers a player. The map's own sky and translucent surfaces go
   // down first; one colourless pass of the players then puts the far depth on every pixel they cover, so the normal player draw that
   // follows sorts the players among themselves and against later objects and effects, but not against the map. Not in data passes or
@@ -1511,9 +1519,10 @@ SourceLighting.Light? sourceLight;
   if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky&&!skyDrawn)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
   // World and player translucency share the completed opaque depth buffer and
   // one back-to-front ordering; player commands restore their local transforms.
+  // The map's light sheets and water (GpuMapSurfaces.cs) lie on the solid world and its marks and under glass, smoke and effects.
   void DrawSorted(List<TranslucentDraw> draws)
   {
-   if(draws.Count==0)return;
+   if(draws.Count==0){DrawSurfaces();return;}
    // Marks lie on solid surfaces, so they come first and in the order of the map, a step before their wall however far it is.
    var marks=draws.FindAll(d=>d.Mesh.Material.Decal);if(marks.Count>0)draws=draws.FindAll(d=>!d.Mesh.Material.Decal);
    draws.Sort((a,b)=>Depth(b.Bounds,eye,basis.Forward).CompareTo(Depth(a.Bounds,eye,basis.Forward)));
@@ -1524,6 +1533,7 @@ SourceLighting.Light? sourceLight;
     try{foreach(var draw in marks)if(layerMask is not { } mm||!mm.Data&&mm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
     finally{GL.PolygonOffset(0,0);GL.Disable(EnableCap.PolygonOffsetFill);}
    }
+   if(surfacesDue&&mapSurfaces is not null){translucentPass=false;DrawSurfaces();GL.DepthMask(false);sDepth=0;translucentPass=true;}
    try{foreach(var draw in draws)if(layerMask is not { } tm||!tm.Data&&tm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
    finally{translucentPass=false;GL.DepthMask(true);sDepth=-1;}
   }

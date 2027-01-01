@@ -69,7 +69,7 @@ sealed partial class StudioWindow
  internal LookShaderPanel? LookShaderPanelForChecks=>lookShaderPanel;
  void BuildLookShader()
  {
-  LookShaders.Seed();lookShaderPanel=new(()=>project.LookShader,(v,g)=>Act(()=>SetLookShader(v,g)),t=>{sceneKeys.CancelGesture(t);lookShaderPanel?.Sync();Refresh();});composition.Children.Insert(Math.Min(2,composition.Children.Count),lookShaderPanel);
+  LookShaders.Seed();lookShaderPanel=new(()=>project.LookShader,(v,g)=>Act(()=>SetLookShader(v,g)),t=>{sceneKeys.CancelGesture(t);lookShaderPanel?.Sync();Refresh();});composition.Children.Insert(composition.Children.Count-2,lookShaderPanel);// above Viewport and the reset
   LookShaders.Changed+=OnLookShaders;Closed+=(s,e)=>{LookShaders.Changed-=OnLookShaders;LookShaders.Held=false;LookShaders.Use(null);};
  }
  internal void SetLookShader(CineLookShader? value,object? gesture=null)

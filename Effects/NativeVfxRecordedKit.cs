@@ -31,10 +31,12 @@ internal static partial class NativeVfxScene
   var emitters=system.Emitters.Where(e=>e.Kind is not("beam" or "unsupported")&&(!stopped||!e.KillOnDeactivate)).ToArray();
   return emitters.Length==0?null:emitters.Length==system.Emitters.Length?system:system with{Emitters=emitters};
  }
+ // Systems only the effect's script names (NativeVfxNamedFx.cs). Reyna and Iso have their own layers.
+ static IEnumerable<NativeVfx.FxcSpawner> KitNamed(NativeVfx vfx,NativeVfx.Actor actor)=>OwnPresentation.Take(2).Any(a=>actor.Path.Contains(a,StringComparison.Ordinal))?[]:vfx.Fxc(actor.Path)?.Spawners.Where(s=>s.Type==NativeVfx.NamedStart)??[];
  static IEnumerable<NativeVfx.ParticleSystemData> KitSystems(NativeVfx vfx,NativeVfx.Actor actor)
  {
   var paths=actor.HudParticles.Where(KitHud).Select(h=>h.Particle).Concat(actor.Components.Where(KitComponent).Select(c=>c.Particle!))
-   .Concat((actor.Spawners??[]).Where(s=>KitName(s.Component)).SelectMany(s=>new[]{s.Ally,s.Enemy}).OfType<string>()).Distinct(StringComparer.Ordinal);
+   .Concat((actor.Spawners??[]).Where(s=>KitName(s.Component)).SelectMany(s=>new[]{s.Ally,s.Enemy}).OfType<string>()).Concat(KitNamed(vfx,actor).SelectMany(s=>new[]{s.Ally,s.Enemy}).OfType<string>()).Distinct(StringComparer.Ordinal);
   foreach(var path in paths)if(KitSystem(vfx,path) is { } system)yield return system;
  }
  static RecordedKitCatalog BuildRecordedKit(ReplayPack pack,NativeVfx vfx,MatchData match)
@@ -150,6 +152,12 @@ internal static partial class NativeVfxScene
     if(!KitName(sp.Component)||!emitted.Add(sp.Component))continue;var particle=ally==true?sp.Ally??sp.Enemy:sp.Enemy??sp.Ally;if(particle is null)continue;
     if(KitActorOwner(match,fx,t,Trs(sp.Offset,sp.RotationDeg,sp.Scale)) is not { } at){notes?.Add($"{path} / {sp.Component}: omitted (recorded owner transform unavailable)");continue;}
     Spawn(particle,at,sp.Component,"native team spawner offset/rotation/scale applied once; FXC actor attachment reconstructed on recorded owner capsule");
+   }
+   foreach(var sp in KitNamed(vfx,actor))
+   {
+    if(!emitted.Add("named:"+sp.Component)||NativeVfx.Side(sp,ally) is not { } particle)continue;
+    if(KitActorOwner(match,fx,t,Trs(sp.Location,sp.RotationDeg,sp.Scale)) is not { } at){notes?.Add($"{path} / {sp.Component}: omitted (recorded owner transform unavailable)");continue;}
+    Spawn(particle,at,sp.Component,"named only by the effect's script; at the middle of the recorded owner (best guess)");
    }
    if(fx.LocationUe is { } location)notes?.Add($"{path}: recorded unclassified location {location}; retained as evidence, not used as a beam target or impact position");
   }

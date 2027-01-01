@@ -21,7 +21,7 @@ sealed record EffectSwitches
  public EffectSwitch Tracers {get;init;}=new();
  public EffectSwitch Impacts {get;init;}=new();     // hit sparks at recorded damage points
  public EffectSwitch AgentStates {get;init;}=new(); // Reyna Dismiss body, first-person state washes, reconstructed orb/eye actors
- public EffectSwitch Blinds {get;init;}=new();      // recorded flash and nearsight in a player's own view (PlayerBlinds.cs); its row is on the Player camera page
+ public EffectSwitch Blinds {get;init;}=new();      // recorded flash and nearsight in a player's own view (PlayerBlinds.cs); its row is on the Player view page
  internal const int BlindsIndex=5;
  public static EffectSwitches Default {get;}=new();
  internal static readonly string[] Names=["Abilities","Muzzle","Tracers","Impacts","AgentStates","Blinds"];

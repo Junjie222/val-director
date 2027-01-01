@@ -38,7 +38,7 @@ public readonly record struct VmTransform(Vector3D Cx,Vector3D Cy,Vector3D Cz,Ve
  public Matrix3D Matrix=>new(Cx.X,Cx.Y,Cx.Z,0,Cy.X,Cy.Y,Cy.Z,0,Cz.X,Cz.Y,Cz.Z,0,T.X,T.Y,T.Z,1);
 }
 
-// The per-frame result attached to a presented Player camera frame (null when POV feel is at its defaults): the authored viewmodel transform,
+// The per-frame result attached to a presented Player view frame (null when POV feel is at its defaults): the authored viewmodel transform,
 // the independent weapon FOV before camera-lens scaling (null = native), the reconstructed-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
 public sealed record PovFeelFrame(VmTransform Viewmodel,double? ViewmodelFov,double ViewmodelKick,WeaponClass Class,Point3D Pivot);
 
@@ -135,7 +135,7 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  internal bool Active=>Enabled&&!IsDefault;
 }
 
-// POV feel (Player camera Properties: Motion / Weapon / Viewmodel). Authored presentation layered on top of the recorded POV and the
+// POV feel (Player view Properties: Motion / Weapon / Viewmodel). Authored presentation layered on top of the recorded POV and the
 // native first-person animation; every default is the native look and nothing is written back as recorded data. Stateless and seekable:
 // a frame's feel depends only on (player, time, settings) and the recorded data, so scrubbing, playback, stills and exports agree.
 // Inputs: handheld = closed-form gradient noise of replay time; recoil = the recorded shots (a scale of the studio's reconstructed kick:

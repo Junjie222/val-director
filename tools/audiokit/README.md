@@ -66,7 +66,7 @@ synthetic replacement, guessed clip or private game data ships here.
 The function families follow the existing native capture contract and decoder
 `ReplayEventJsonWriter.WriteRpc` export. Prefix matching only scopes observation;
 it does not assign an audio meaning to a field or event. Developer tests use
-synthetic data only. License: repository GPL license.
+synthetic data only. License: repository MIT license.
 
 Bounds: 2 GiB expanded stream, 2 MiB per record, 100,000 selected observations,
 128 MiB output. The original 512 MiB stream ceiling rejected an existing Lotus

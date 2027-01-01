@@ -261,11 +261,9 @@ sealed partial class LoaderWindow : Window
  {
   var bar=new Grid{Background=HeaderB};bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new());bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   var brand=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-  brand.Children.Add(new ShapePath{Data=Geometry.Parse("M0,11 L4,0 L6.6,0 L2.6,11 Z"),Fill=TextB,VerticalAlignment=VerticalAlignment.Center});
-  brand.Children.Add(new ShapePath{Data=Geometry.Parse("M5.4,11 L9.4,0 L12,0 L8,11 Z"),Fill=AccentB,VerticalAlignment=VerticalAlignment.Center});
-  brand.Children.Add(At(Txt("Valorant Director",12,TextB,FontWeights.SemiBold),9,0));bar.Children.Add(brand);
+  brand.Children.Add(Txt("Valorant Director",12,TextB,FontWeights.SemiBold));bar.Children.Add(brand);
   var row=new StackPanel{Orientation=Orientation.Horizontal};var strip=new Grid{Margin=new(20,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,Children={row}};Grid.SetColumn(strip,1);bar.Children.Add(strip);
-  foreach(var (label,name,go) in new (string,string,Action)[]{("Projects","tab-projects",()=>ShowTab("projects")),("Demos","tab-demos",()=>ShowTab("demos")),("Play yourself","play-yourself",()=>ShowPlay()),("Setup","setup",ShowSetup)})row.Children.Add(Tab(label,name,go));
+  foreach(var (label,name,go) in new (string,string,Action)[]{("Projects","tab-projects",()=>ShowTab("projects")),("Demos","tab-demos",()=>ShowTab("demos")),("Setup","setup",ShowSetup),("Play yourself","play-yourself",()=>ShowPlay())})row.Children.Add(Tab(label,name,go,name=="play-yourself"&&!PlayYourself.Released&&PlayYourself.FindPlayer() is null));
   strip.Children.Add(tabLine);strip.Loaded+=(_,_)=>SlideLine(false);
   var buttons=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(buttons,2);
   buttons.Children.Add(Chrome(Glyph("\uE921",10,Live(Muted)),()=>WindowState=WindowState.Minimized,false,"minimize"));
@@ -275,10 +273,16 @@ sealed partial class LoaderWindow : Window
   return bar;
  }
  readonly List<(string Name,Pressable Tab,Action<bool> Mark)> tabs=[];
- Pressable Tab(string label,string name,Action go)
+ // A tab for something that is not out yet is faint, has a small x and does nothing.
+ Pressable Tab(string label,string name,Action go,bool soon=false)
  {
   var bg=Live(Ink,0);var text=Txt(label,12,MutedB);text.VerticalAlignment=VerticalAlignment.Center;text.Margin=new(14,0,14,1);
   var on=false;var tab=new Pressable{Height=36,Background=bg,Child=text,Cursor=Cursors.Arrow};WindowChrome.SetIsHitTestVisibleInChrome(tab,true);
+  if(soon)
+  {
+   var faint=Solid(0x5C5C5C);text.Foreground=faint;text.Margin=new(6,0,14,1);var cross=Glyph("\uE711",8,faint);cross.Margin=new(14,1,0,0);tab.Child=null;
+   tab.Child=new StackPanel{Orientation=Orientation.Horizontal,Children={cross,text}};tab.Focusable=false;tab.ToolTip="Coming soon";tabs.Add((name,tab,_=>{}));return tab;
+  }
   void Paint(){bg.Color=on?Rgb(Ink):tab.Hot||tab.IsKeyboardFocused?Rgb(Raised):Rgb(Ink,0);text.Foreground=on?Solid(White):tab.Hot?TextB:MutedB;}
   tab.Restyle=_=>Paint();tab.Click+=go;tabs.Add((name,tab,value=>{on=value;Paint();}));return tab;
  }
@@ -315,7 +319,7 @@ sealed partial class LoaderWindow : Window
   host.Children.Add(next);MarkTabs();Motion.Enter(next,PageOrder()<from?-PageShift:PageOrder()>from?PageShift:0,()=>{if(host.Children.Contains(next))host.Children.Remove(old);});
  }
  const double PageShift=14;
- int PageOrder()=>PageName switch{"home"=>homeTab=="demos"?1:0,"new"=>1,"play"=>2,"setup"=>3,_=>4};
+ int PageOrder()=>PageName switch{"home"=>homeTab=="demos"?1:0,"new"=>1,"setup"=>2,"play"=>3,_=>4};
  internal void Present()
  {
   if(NativePlacement.Offscreen){ShowActivated=false;ShowInTaskbar=false;WindowStartupLocation=WindowStartupLocation.Manual;Left=NativePlacement.Left;Top=NativePlacement.Top;}
@@ -359,7 +363,7 @@ sealed partial class LoaderWindow : Window
    worker.Start();
   }
   if(discovery is { } current)RequestRegistryCards(current);
-  if(navigate&&PageName!="error"){GoHome();if(LoaderLaunch.TakePlayRequest() is { } play)ShowPlay(play);}
+  if(navigate&&PageName!="error"){GoHome();if(LoaderLaunch.TakePlayRequest() is { } play)ShowPlay(play);else if(requested is null&&FirstStart.Take())ShowSetup();}
  }
  void ReadinessChanged(){if(!Dispatcher.HasShutdownStarted)_=Dispatcher.BeginInvoke(()=>{if(!closed&&!busy)RefreshDemoList();});}
  void RequestRegistryCards(DemoDiscovery worker)
@@ -840,6 +844,7 @@ sealed partial class LoaderWindow : Window
  internal string? ErrorDetails {get;private set;}
  internal IReadOnlyList<DemoInfo> Demos=>demos;
  internal bool Has(string name)=>named.ContainsKey(name);
+ internal bool Sees(string name)=>named.TryGetValue(name,out var element)&&element.Visibility==Visibility.Visible;
  internal bool CanPress(string name)=>named.TryGetValue(name,out var element)&&element.IsEnabled;
  internal void ForceProgress(double fraction,double elapsed,string lastMark,double lastMarkSinceStart)
  {

@@ -11,7 +11,7 @@ static class EffectSets
 {
  internal const string Manifest="effects-manifest.json",Schema="mvm-effects-set-1",Folder="effects";
  // The same number as KIT in tools/vfxkit/prepare_effects.py. A set of an older kit is still used, and Prepare this match makes a new one.
- internal const int Kit=2;
+ internal const int Kit=3;
  // What a set names as left out when an agent is in it without its animations, and the agent folder that holds the effects of guns, spike and orbs.
  internal const string Animations="animations",Common="_Common";
  internal sealed record Agent(string Code,string File,string Sha256,long Bytes,int InGame,int Exported);

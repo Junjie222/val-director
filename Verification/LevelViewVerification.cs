@@ -11,8 +11,8 @@ namespace ValorantMvm;
 // (R is taken by the studio's fixed object-rotate shortcut, so X, between the Z / C tilt keys: no collision with any default or fixed
 // shortcut, fires mid-flight, the camera controls unchanged, an older keybinds.json).
 // Studio (without "cpu"): the real studio off-screen: the action from its binding, its key, the View menu and the Camera > Transform
-// button levels the live Shot camera with no key, no project change (serialized bytes, unsaved flag) and no undo step; a followed
-// campath hands over at its levelled pose; the Player camera is left alone; a rebinding is followed; before / after screenshots.
+// button levels the live Free camera with no key, no project change (serialized bytes, unsaved flag) and no undo step; a followed
+// campath hands over at its levelled pose; the Player view is left alone; a rebinding is followed; before / after screenshots.
 static class LevelViewVerification
 {
  static IEnumerable<T> Find<T>(DependencyObject root)where T:DependencyObject{if(root is T t)yield return t;var n=VisualTreeHelper.GetChildrenCount(root);for(var i=0;i<n;i++)foreach(var c in Find<T>(VisualTreeHelper.GetChild(root,i)))yield return c;}
@@ -90,14 +90,14 @@ static class LevelViewVerification
    var k1=new CameraPose(-1450,2100,420,-60,-6,14,70);var k2=new CameraPose(-1200,2400,430,-40,-4,10,85);
    w.SetFreePoseForChecks(k1);w.SeekTo(462000);w.AddKey();w.SetFreePoseForChecks(k2);w.SeekTo(466000);w.AddKey();
    string Keys()=>Json(ed.Shots);byte[] Doc()=>CineProjectStore.Serialize(w.Project);
-   // ---- (a) the binding levels the live Shot camera: no key, no project change, no undo step
+   // ---- (a) the binding levels the live Free camera: no key, no project change, no undo step
    var pov=w.MatchForChecks.PovCameraOrLastValid(w.SelectedPlayer,464000,CineProject.DefaultFov).Pose;var tilted=pov with{Roll=18,Fov=60};stats["View"]=pov.ToString();w.SetFreePoseForChecks(tilted);w.SeekTo(464000);
    Require(w.SaveProject()&&!w.Dirty,"The project is saved first, so any project change would show as unsaved");
    foreach(var section in Logical<Expander>(w).Where(e=>e.Name is "CameraTransformSection" or "CameraLensSection"))section.IsExpanded=true;
-   await Shot("level-view-before.png","Screenshot before: the Shot camera tilted 18 degrees at a 60 degree lens");
+   await Shot("level-view-before.png","Screenshot before: the Free camera tilted 18 degrees at a 60 degree lens");
    var doc=Doc();var keys=Keys();var depth=ed.UndoDepth;var steps=w.UndoStepsForChecks;var sceneEdits=w.SceneKeys.Edits;var time=w.TimeMs;
    w.Dispatch(LevelView);var expected=tilted with{Roll=0,Fov=CineProject.DefaultFov};
-   Require(w.FreePose==expected&&w.Current?.Camera==expected&&w.Tab==0&&w.TimeMs==time,$"Level view sets roll 0 and FOV {CineProject.DefaultFov} on the live Shot camera; position, yaw, pitch and the playhead stay ({w.FreePose})");
+   Require(w.FreePose==expected&&w.Current?.Camera==expected&&w.Tab==0&&w.TimeMs==time,$"Level view sets roll 0 and FOV {CineProject.DefaultFov} on the live Free camera; position, yaw, pitch and the playhead stay ({w.FreePose})");
    Require(Doc().AsSpan().SequenceEqual(doc)&&!w.Dirty,"No project change: the serialized project is byte-identical and the project stays saved (no unsaved mark)");
    Require(Keys()==keys&&ed.Active.Keys.Count==2&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps&&w.SceneKeys.Edits==sceneEdits,"No key is added or changed and there is no undo step (camera, scene and combined histories unchanged)");
    Require(w.StatusText.StartsWith("View levelled",StringComparison.Ordinal),$"Status: \"{w.StatusText}\"");stats["StatusLevel"]=w.StatusText;
@@ -119,10 +119,10 @@ static class LevelViewVerification
    w.SeekTo(464000);w.Dispatch(ResetToPath);Require(w.FollowPath,"The camera follows the camera");var path=ed.PathPose(464000)!;
    Require(Math.Abs(path.Roll)>1&&Math.Abs(path.Fov-CineProject.DefaultFov)>1,$"The camera's pose at 464 s is tilted and zoomed ({path})");keys=Keys();depth=ed.UndoDepth;steps=w.UndoStepsForChecks;
    w.Dispatch(LevelView);Require(!w.FollowPath&&w.FreePose==CameraLevel.Of(path)&&w.Current?.Camera==CameraLevel.Of(path)&&Keys()==keys&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps,"While following a camera the camera leaves the path at the path's view, levelled; the keys and history stay");
-   // ---- (d) the Player camera is the recorded view: left alone
+   // ---- (d) the Player view is the recorded view: left alone
    w.SelectTab(1);await Task.Delay(50);var recorded=w.Current!.Camera;var free=w.FreePose;doc=Doc();dirty=w.Dirty;var fov=w.Project.PlayerCameraFov;
-   w.Dispatch(LevelView);Require(w.Tab==1&&w.Current!.Camera==recorded&&w.FreePose==free&&w.Project.PlayerCameraFov==fov&&w.Dirty==dirty&&Doc().AsSpan().SequenceEqual(doc),"In the Player camera Level view changes nothing: the recorded view, its lens and the project stay");
-   Require(w.StatusText.Contains("Shot camera",StringComparison.Ordinal),$"and the status says it works on the Shot camera: \"{w.StatusText}\"");stats["StatusPlayer"]=w.StatusText;
+   w.Dispatch(LevelView);Require(w.Tab==1&&w.Current!.Camera==recorded&&w.FreePose==free&&w.Project.PlayerCameraFov==fov&&w.Dirty==dirty&&Doc().AsSpan().SequenceEqual(doc),"In the Player view Level view changes nothing: the recorded view, its lens and the project stay");
+   Require(w.StatusText.Contains("Free camera",StringComparison.Ordinal),$"and the status says it works on the Free camera: \"{w.StatusText}\"");stats["StatusPlayer"]=w.StatusText;
    w.SelectTab(0);
    // ---- (e) a rebinding is followed
    Require(Keybinds.Apply(new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{[LevelView]=[B("B")]}) is null,"Level view rebinds to B");

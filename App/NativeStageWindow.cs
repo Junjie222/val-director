@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 namespace ValorantMvm;
 // Studio editor (UE5-style): menu bar, toolbar, Outliner (cameras, players, replay windows), letterboxed 16:9 viewport,
-// Details (camera, keyframes, replay, render), Sequencer-style timeline and status bar. The shot camera (camera take) opens
+// Details (camera, keyframes, replay, render), Sequencer-style timeline and status bar. The free camera (camera take) opens
 // inside the same window and reuses this window's GPU renderer.
 public sealed class NativeStageWindow : Window
 {
@@ -57,9 +57,9 @@ public sealed class NativeStageWindow : Window
   root.RowDefinitions.Add(new(){Height=GridLength.Auto});root.RowDefinitions.Add(new(){Height=GridLength.Auto});root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
   root.RowDefinitions.Add(new(){Height=new GridLength(4)});timelineRow=new RowDefinition{Height=new GridLength(190),MinHeight=120};root.RowDefinitions.Add(timelineRow);root.RowDefinitions.Add(new(){Height=GridLength.Auto});
   // ---- buttons (names are part of the automated checks)
-  play=Button("PlayPath","",()=>StartPlayback());play.Content=Glyph("");play.Foreground=Brush("Play",76,194,90);play.ToolTip=cinematicReplay?"Play the shot camera (Space)":"Play the replay (Space)";play.Style=TryFindResource("Tool") as Style;
+  play=Button("PlayPath","",()=>StartPlayback());play.Content=Glyph("");play.Foreground=Brush("Play",76,194,90);play.ToolTip=cinematicReplay?"Play the free camera (Space)":"Play the replay (Space)";play.Style=TryFindResource("Tool") as Style;
   pause=Button("PausePath","",Stop);pause.Content=Glyph("");pause.ToolTip="Pause (Space)";pause.Style=play.Style;
-  save=Button("SaveCapturedProject","",()=>{if(bridge is null)return;bridge.Save();status.Text=cinematicReplay?"Shot camera saved.":"Project saved. Captured camera keys are retained.";});save.Content=IconLabel("","Save");save.ToolTip="Save the shot camera (Ctrl+S)";save.Style=play.Style;
+  save=Button("SaveCapturedProject","",()=>{if(bridge is null)return;bridge.Save();status.Text=cinematicReplay?"Free camera saved.":"Project saved. Captured camera keys are retained.";});save.Content=IconLabel("","Save");save.ToolTip="Save the free camera (Ctrl+S)";save.Style=play.Style;
   export=Button("ExportFrames","",()=>{});export.Click+=async(s,e)=>await RenderAsync();export.Content=IconLabel("","Render…",Brushes.White);export.ToolTip="Render a still image or an image sequence (F12)";export.Style=TryFindResource("Primary") as Style;
   cancelExport=Button("CancelExport","Cancel render",()=>{});cancelExport.Click+=(s,e)=>{exportCancellation?.Cancel();GpuViewport?.CancelTrace();};
   capture=Button("CaptureKey","",AddOrUpdateKey);capture.Style=TryFindResource("Primary") as Style;capture.HorizontalAlignment=HorizontalAlignment.Stretch;
@@ -67,9 +67,9 @@ public sealed class NativeStageWindow : Window
   var menu=new Menu{Padding=new(4,2,4,2)};Grid.SetRow(menu,0);root.Children.Add(menu);
   MenuItem Item(string header,string gesture,Action action,bool enabled=true){var m=new MenuItem{Header=header,InputGestureText=gesture,IsEnabled=enabled};m.Click+=(s,e)=>Act(action);return m;}
   MenuItem Top(string header,params object[] items){var m=new MenuItem{Header=header};foreach(var i in items)m.Items.Add(i);menu.Items.Add(m);return m;}
-  Top("File",Item("Open replay…","",()=>_=OpenReplayDialogAsync(),replay is not null&&!cinematicReplay),Item("Open shot camera…","",()=>_=OpenTakeDialogAsync(),replay is not null&&!cinematicReplay),Item("Save shot camera","Ctrl+S",()=>save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)),bridge is not null),new Separator(),Item("Exit","Alt+F4",()=>(host??this).Close()));
+  Top("File",Item("Open replay…","",()=>_=OpenReplayDialogAsync(),replay is not null&&!cinematicReplay),Item("Open free camera…","",()=>_=OpenTakeDialogAsync(),replay is not null&&!cinematicReplay),Item("Save free camera","Ctrl+S",()=>save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)),bridge is not null),new Separator(),Item("Exit","Alt+F4",()=>(host??this).Close()));
   Top("Edit",Item("Add / update key at playhead","K",AddOrUpdateKey,bridge is not null),Item("Delete key at playhead","Delete",DeleteKeyAtPlayhead,bridge?.Delete is not null),new Separator(),Item("Previous key",",",()=>JumpKey(-1),bridge is not null),Item("Next key",".",()=>JumpKey(1),bridge is not null),new Separator(),Item("Reset view to camera path","Backspace",()=>SetTime(Stage.TimeMs),bridge is not null));
-  Top("View",Item("Player POV","",()=>host?.ExitTake(),cinematicReplay),Item("Shot camera","",OpenShotCamera,replay is not null&&!cinematicReplay&&!replay.IsReconstructed),new Separator(),Item("Toggle panels","Tab",ToggleUi),Item("Fit timeline","F",()=>FitTimeline(true)));
+  Top("View",Item("Player POV","",()=>host?.ExitTake(),cinematicReplay),Item("Free camera","",OpenShotCamera,replay is not null&&!cinematicReplay&&!replay.IsReconstructed),new Separator(),Item("Toggle panels","Tab",ToggleUi),Item("Fit timeline","F",()=>FitTimeline(true)));
   Top("Render",Item("Render…","F12",()=>_=RenderAsync()),Item("Render current frame (High, still)","Ctrl+F12",()=>_=RenderStillAsync()));
   Top("Help",Item("Controls","F1",ShowControls),Item("Replay info and limits","I",ToggleInfo));
   // ---- toolbar
@@ -79,7 +79,7 @@ public sealed class NativeStageWindow : Window
   if(bridge is not null)leftTools.Children.Add(save);
   leftTools.Children.Add(new Border{Width=1,Background=Brush("Line",56,56,56),Margin=new(6,2,6,2)});
   if(cinematicReplay){backToReplay=Button("BackToReplay","",()=>host?.ExitTake());backToReplay.Content=IconLabel("","Player POV");backToReplay.ToolTip="Back to the recorded player view (Esc)";backToReplay.Style=play.Style;backToReplay.Visibility=Visibility.Collapsed;leftTools.Children.Add(backToReplay);}
-  if(replay is not null&&!cinematicReplay&&!replay.IsReconstructed){var tools2=Button("CameraTools","",OpenShotCamera);tools2.Content=IconLabel("","Shot camera",accent);tools2.ToolTip="Fly your own camera over this moment and keyframe it";tools2.Style=play.Style;leftTools.Children.Add(tools2);}
+  if(replay is not null&&!cinematicReplay&&!replay.IsReconstructed){var tools2=Button("CameraTools","",OpenShotCamera);tools2.Content=IconLabel("","Free camera",accent);tools2.ToolTip="Fly your own camera over this moment and keyframe it";tools2.Style=play.Style;leftTools.Children.Add(tools2);}
   rightTools.Children.Add(cancelExport);rightTools.Children.Add(export);
   var infoButton=Button("InfoToggle","",ToggleInfo);infoButton.Content=Glyph("");infoButton.ToolTip="Replay info and limits (I)";infoButton.Style=play.Style;rightTools.Children.Add(infoButton);
   // ---- main area: Outliner | viewport | Details
@@ -145,8 +145,8 @@ public sealed class NativeStageWindow : Window
   if(cinematicReplay||replay is null)details.Children.Add(new Expander{Header="Keyframes",Content=tools});
   else
   {
-   var create=new Button{Content=IconLabel("","Create shot camera here",Brushes.White),Style=TryFindResource("Primary") as Style,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new(0,6,0,0)};create.Click+=(s,e)=>Act(OpenShotCamera);
-   details.Children.Add(new Expander{Header="Shot camera",Content=new StackPanel{Children={new TextBlock{Text="The viewport shows the recorded player view. To film your own angle, create a shot camera (or just hold the right mouse button in the viewport), fly with WASD, and add keys over time.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=11.5},create}}});
+   var create=new Button{Content=IconLabel("","Create free camera here",Brushes.White),Style=TryFindResource("Primary") as Style,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new(0,6,0,0)};create.Click+=(s,e)=>Act(OpenShotCamera);
+   details.Children.Add(new Expander{Header="Free camera",Content=new StackPanel{Children={new TextBlock{Text="The viewport shows the recorded player view. To film your own angle, create a free camera (or just hold the right mouse button in the viewport), fly with WASD, and add keys over time.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=11.5},create}}});
   }
   replayInfo=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=11.5};details.Children.Add(new Expander{Header=replay is null?"Scene":"Replay",Content=replayInfo});
   renderSummary=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=11.5,Margin=new(0,0,0,6)};var renderButton=new Button{Content="Render…",HorizontalAlignment=HorizontalAlignment.Stretch};renderButton.Click+=async(s,e)=>await RenderAsync();
@@ -194,7 +194,7 @@ public sealed class NativeStageWindow : Window
  {
   var blue=Brush("Accent",14,112,224);var orange=Brush("Key",240,163,48);
   camerasList.Items.Clear();
-  if(replay is not null){camerasList.Items.Add(new ListBoxItem{Content=Row("","Player POV","Recorded view of the recording player"),Tag="pov"});if(!replay.IsReconstructed)camerasList.Items.Add(new ListBoxItem{Content=Row("","Shot camera",cinematicReplay?$"{shot.Keys.Count} keys · your own camera":"Not created yet · click to create",blue),Tag="shot"});}
+  if(replay is not null){camerasList.Items.Add(new ListBoxItem{Content=Row("","Player POV","Recorded view of the recording player"),Tag="pov"});if(!replay.IsReconstructed)camerasList.Items.Add(new ListBoxItem{Content=Row("","Free camera",cinematicReplay?$"{shot.Keys.Count} keys · your own camera":"Not created yet · click to create",blue),Tag="shot"});}
   else camerasList.Items.Add(new ListBoxItem{Content=Row("",shot.Name,$"{shot.Keys.Count} keys",blue),Tag="studio"});
   updatingLists=true;try{camerasList.SelectedIndex=replay is null?0:cinematicReplay?1:0;}finally{updatingLists=false;}
   camerasList.SelectionChanged-=OnCameraPicked;camerasList.SelectionChanged+=OnCameraPicked;
@@ -245,7 +245,7 @@ public sealed class NativeStageWindow : Window
   var now=CurrentReplayFrame?.TimeMs??Stage.TimeMs;var keyIndex=shot.Keys.FindIndex(k=>k.TimeMs==now);
   var windows=replay is null?Array.Empty<ReplaySegment>():replay.SupportedSegments.ToArray();
   (long,long)? range=bridge?.EditableRange is { } er?er():null;
-  seq.SetTracks(windows,cinematicReplay||replay is null?shot.Keys:[],cinematicReplay?"Shot camera":replay is null?shot.Name:null,keyIndex,range);seq.Playhead=now;
+  seq.SetTracks(windows,cinematicReplay||replay is null?shot.Keys:[],cinematicReplay?"Free camera":replay is null?shot.Name:null,keyIndex,range);seq.Playhead=now;
   if(!cinematicReplay&&replay is not null&&replay.SegmentAt(now) is { } g&&(now<seq.ViewStart||now>seq.ViewEnd))seq.Fit(g.StartMs,g.EndMs);
  }
  void JumpEdge(int direction)
@@ -279,7 +279,7 @@ public sealed class NativeStageWindow : Window
  {
   if(infoWindow is not null){infoWindow.Close();infoWindow=null;return;}
   var heading=GpuViewport?.HeadingText??Stage.HeadingText;
-  var notes=cinematicReplay?"Shot camera over one recorded replay window. Fly with RMB + WASD, add keys over time, then Render. The camera is yours; players, weapon state and time come from the recording. Skin, pose phase and unrendered effects are not verified. The take stays inside one replay window (at most 10 s).":replay is not null?$"Recorded replay windows: {WindowList(replay)}. Between windows there is no reliable recorded data, so playback skips the gaps.\n\nWeapon cosmetics are unverified; first-person animation phase is inferred; reload and effect motion are unavailable. The map is a partial B Site extraction, not a full match. One other player (Smonk) has a recovered body; the other 8 have recorded positions only.":"Capture replaces a key at this time or inserts a new key. Preview and export share a 16:9 camera. Imported content is static.";
+  var notes=cinematicReplay?"Free camera over one recorded replay window. Fly with RMB + WASD, add keys over time, then Render. The camera is yours; players, weapon state and time come from the recording. Skin, pose phase and unrendered effects are not verified. The take stays inside one replay window (at most 10 s).":replay is not null?$"Recorded replay windows: {WindowList(replay)}. Between windows there is no reliable recorded data, so playback skips the gaps.\n\nWeapon cosmetics are unverified; first-person animation phase is inferred; reload and effect motion are unavailable. The map is a partial B Site extraction, not a full match. One other player (Smonk) has a recovered body; the other 8 have recorded positions only.":"Capture replaces a key at this time or inserts a new key. Preview and export share a 16:9 camera. Imported content is static.";
   if(replay?.IsReconstructed==true)notes="RECONSTRUCTED ANIMATION PREVIEW 00:46.927-01:20.987. Movement, equipment boundaries and ammo are recorded; playback phase is inferred.";
   var panel=new StackPanel{Margin=new(16)};panel.Children.Add(new TextBlock{Text=heading,TextWrapping=TextWrapping.Wrap,Foreground=Brush("Key",240,163,48),Margin=new(0,0,0,10)});panel.Children.Add(new TextBlock{Text=notes,TextWrapping=TextWrapping.Wrap});
   infoWindow=new Window{Owner=host??this,Title="Replay info and limits",Width=520,Height=420,Background=Brush("Panel",28,28,28),Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner};
@@ -288,7 +288,7 @@ public sealed class NativeStageWindow : Window
  }
  void ShowControls()
  {
-  var text="Viewport\n  Hold right mouse      look around (creates a shot camera from the player view)\n  W A S D / Q E         fly forward/left/back/right, down/up (Shift = 4× faster)\n  Mouse wheel           field of view\n  Backspace             reset view to the camera path\n\nTimeline\n  Click / drag          scrub\n  Wheel / middle-drag   zoom / pan\n  Space                 play / pause\n  Home / End            start / end\n  , and .               previous / next key\n  K                     add or update key at the playhead\n  Delete                delete key\n\nOther\n  F12                   Render window\n  Ctrl+S                save shot camera\n  Esc                   back to player POV\n  Tab                   hide panels\n  I                     replay info and limits";
+  var text="Viewport\n  Hold right mouse      look around (creates a free camera from the player view)\n  W A S D / Q E         fly forward/left/back/right, down/up (Shift = 4× faster)\n  Mouse wheel           field of view\n  Backspace             reset view to the camera path\n\nTimeline\n  Click / drag          scrub\n  Wheel / middle-drag   zoom / pan\n  Space                 play / pause\n  Home / End            start / end\n  , and .               previous / next key\n  K                     add or update key at the playhead\n  Delete                delete key\n\nOther\n  F12                   Render window\n  Ctrl+S                save free camera\n  Esc                   back to player POV\n  Tab                   hide panels\n  I                     replay info and limits";
   var w=new Window{Owner=host??this,Title="Controls",Width=560,Height=520,Background=Brush("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new TextBlock{Text=text,FontFamily=new("Consolas"),Margin=new(16)}};w.Show();
  }
  Button Button(string name,string label,Action action){var button=new Button{Name=name,Content=label,Margin=new(0,0,4,0)};RegisterName(name,button);button.Click+=(s,e)=>Act(action);return button;}
@@ -298,7 +298,7 @@ public sealed class NativeStageWindow : Window
  {
   RefreshPath();var now=CurrentReplayFrame?.TimeMs??Stage.TimeMs;resume=cinematicReplay||replay is null?(now>=shot.Keys[^1].TimeMs?shot.Keys[0].TimeMs:now):(now>=replay.SegmentEndFor(now)?replay.NextSegmentStart(now)??replay.StartMs:now);DiagnosticPlayRequestedFromMs=now;DiagnosticPlayResumeMs=resume;SetTime(resume);clock.Restart();
   if(profileRenderingClock&&replay is not null){lastRenderingAdvanceMs=-1000;renderingClockActive=true;CompositionTarget.Rendering+=OnRenderingClock;}else timer.Start();
-  if(replay is not null)status.Text=cinematicReplay?"Playing the shot camera over recorded replay time.":replay.IsReconstructed?"RECONSTRUCTED ANIMATION PREVIEW: movement recorded, pose phase inferred.":"Playing recorded replay windows; gaps without data are skipped.";
+  if(replay is not null)status.Text=cinematicReplay?"Playing the free camera over recorded replay time.":replay.IsReconstructed?"RECONSTRUCTED ANIMATION PREVIEW: movement recorded, pose phase inferred.":"Playing recorded replay windows; gaps without data are skipped.";
  }
  void AdvancePlayback(){var time=cinematicReplay||replay is null?Math.Min(shot.Keys[^1].TimeMs,resume+clock.ElapsedMilliseconds):replay.AdvanceSupported(resume,clock.ElapsedMilliseconds);SetTime(time);if(time==(cinematicReplay?shot.Keys[^1].TimeMs:replay?.EndMs??shot.Keys[^1].TimeMs))Stop();}
  void OnRenderingClock(object? sender,EventArgs args){if(!renderingClockActive)return;var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastRenderingAdvanceMs)return;lastRenderingAdvanceMs=elapsed;var watch=diagnosticTicks?Stopwatch.StartNew():null;AdvancePlayback();if(watch is not null){watch.Stop();DiagnosticRenderingAdvances++;DiagnosticTickDurations.Add(watch.Elapsed.TotalMilliseconds);}}
@@ -312,7 +312,7 @@ public sealed class NativeStageWindow : Window
    if(replay is not null&&!cinematicReplay)
    {
     if(ActiveTake is not null||replay.IsReconstructed)return;
-    // Right-click in the player view starts a shot camera from this exact view and keeps looking.
+    // Right-click in the player view starts a free camera from this exact view and keeps looking.
     Act(OpenShotCamera);ActiveTake?.BeginLook(surface,e.GetPosition(surface));e.Handled=true;return;
    }
    if(host is not null&&host.ActiveTake!=this)return;
@@ -352,7 +352,7 @@ public sealed class NativeStageWindow : Window
   var step=flyVelocity*dt;if(step.Length<1e-3)return;var length=step.Length;
   Act(()=>FreePose(CameraNavigation.Move(Stage.CurrentPose,step.X/length,step.Y/length,step.Z/length,length)));
  }
- // ---- shot camera inside this window (shares this window's GPU renderer: opens without building a second one)
+ // ---- free camera inside this window (shares this window's GPU renderer: opens without building a second one)
  NativeStageWindow? host;UIElement? embeddedRoot;Grid? hostGrid;string? viewerTitle;Button? backToReplay;
  internal NativeStageWindow? ActiveTake {get;private set;}
  internal bool IsEmbedded=>host is not null;
@@ -361,7 +361,7 @@ public sealed class NativeStageWindow : Window
  void OpenShotCamera(){if(replay is null||cinematicReplay||replay.IsReconstructed||sourceScene is null)return;var watch=Stopwatch.StartNew();var result=ReplayViewerLauncher.CreateCinematic(replay,sourceScene,CurrentReplayFrame?.TimeMs??replay.StartMs,ReplayCinematicTake.DefaultPath(),GpuViewport);EmbedTake(result.Window);LastShotOpenMs=watch.Elapsed.TotalMilliseconds;}
  async Task OpenTakeDialogAsync()
  {
-  if(replay is null||sourceScene is null)return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open shot camera",Filter="Shot camera (*.mvmshot.json)|*.mvmshot.json"};if(picker.ShowDialog(this)!=true)return;
+  if(replay is null||sourceScene is null)return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open free camera",Filter="Free camera (*.mvmshot.json)|*.mvmshot.json"};if(picker.ShowDialog(this)!=true)return;
   await Task.Yield();EmbedTake(ReplayViewerLauncher.CreateCinematicFromFile(replay,sourceScene,picker.FileName,GpuViewport));
  }
  internal void EmbedTake(NativeStageWindow take)
@@ -427,7 +427,7 @@ public sealed class NativeStageWindow : Window
   if(replay is not null){var frame=replay.Seek(time);CurrentReplayFrame=cinematicReplay?frame with{Camera=CameraMath.Sample(shot,time)}:frame;if(cinematicReplay||Stage.Visibility==Visibility.Visible)Stage.SetReplayFrame(CurrentReplayFrame);if(GpuViewport is not null&&Stage.Visibility==Visibility.Collapsed)GpuViewport.SetReplayFrame(CurrentReplayFrame);}else Stage.SetTime(time);
   UpdateUi();
   var active=replay is not null&&CurrentReplayFrame is not null?replay.SegmentAt(CurrentReplayFrame.TimeMs):null;
-  status.Text=cinematicReplay?$"{(IsPlaying?"Playing":"Paused")} · shot camera {shot.Keys[0].TimeMs/1000d:0.000}–{shot.Keys[^1].TimeMs/1000d:0.000} s · {CurrentReplayFrame!.Equipment}":replay is null?(IsPlaying?"Playing captured path.":"Move the camera, then press K to keep a new pose."):replay.IsReconstructed?$"RECONSTRUCTED | {CurrentReplayFrame!.Equipment} | {CurrentReplayFrame.AnimationRule} ({CurrentReplayFrame.AnimationConfidence}) | phase inferred":(IsPlaying?"Playing recorded windows; gaps skipped.":"Paused.")+$" Window {replay.SupportedSegments.ToList().IndexOf(active!)+1} of {replay.SupportedSegments.Count} ({active!.StartMs/1000d:0.000}–{active.EndMs/1000d:0.000} s).";
+  status.Text=cinematicReplay?$"{(IsPlaying?"Playing":"Paused")} · free camera {shot.Keys[0].TimeMs/1000d:0.000}–{shot.Keys[^1].TimeMs/1000d:0.000} s · {CurrentReplayFrame!.Equipment}":replay is null?(IsPlaying?"Playing captured path.":"Move the camera, then press K to keep a new pose."):replay.IsReconstructed?$"RECONSTRUCTED | {CurrentReplayFrame!.Equipment} | {CurrentReplayFrame.AnimationRule} ({CurrentReplayFrame.AnimationConfidence}) | phase inferred":(IsPlaying?"Playing recorded windows; gaps skipped.":"Paused.")+$" Window {replay.SupportedSegments.ToList().IndexOf(active!)+1} of {replay.SupportedSegments.Count} ({active!.StartMs/1000d:0.000}–{active.EndMs/1000d:0.000} s).";
   if(gpuFallbackReason is not null)status.Text+=" "+gpuFallbackReason;
   readoutLine.Text=GpuViewport is {Visibility:Visibility.Visible} gpu?gpu.ReadoutText:Stage.ReadoutText;RebuildKeys();UpdateTimeline();SyncOutliner();
  }
@@ -449,8 +449,8 @@ public sealed class NativeStageWindow : Window
   capture.Content=IconLabel("",keyHere?"Update key here  (K)":"Add key at playhead  (K)",Brushes.White);
   modeChip.Text=cinematicReplay?"SHOT CAMERA":replay is null?"CAMERA":"PLAYER POV";
   viewportTip.Text=cinematicReplay?(navigating?"Not keyed — press K to keep this view":"Hold right mouse + WASD to fly · wheel = FOV"):replay is not null?"Hold right mouse to fly your own camera":"Hold right mouse + WASD to fly";
-  detailsMode.Text=cinematicReplay?"Your shot camera. Fly it in the viewport (hold right mouse + WASD) or type values. Changes become permanent when you add a key.":replay is not null?"Recorded first-person view of the recording player (read-only).":"Studio camera.";
-  keyHint.Text=cinematicReplay?$"Keys are camera positions over time. This shot camera started with two keys at {shot.Keys[0].TimeMs/1000d:0.000} s and {shot.Keys[^1].TimeMs/1000d:0.000} s (the start and end, both at the recorded view). Move the playhead, fly to a new view and add a key; the camera moves smoothly between keys. Up to 10 s inside this replay window.":"Keys are camera positions over time.";
+  detailsMode.Text=cinematicReplay?"Your free camera. Fly it in the viewport (hold right mouse + WASD) or type values. Changes become permanent when you add a key.":replay is not null?"Recorded first-person view of the recording player (read-only).":"Studio camera.";
+  keyHint.Text=cinematicReplay?$"Keys are camera positions over time. This free camera started with two keys at {shot.Keys[0].TimeMs/1000d:0.000} s and {shot.Keys[^1].TimeMs/1000d:0.000} s (the start and end, both at the recorded view). Move the playhead, fly to a new view and add a key; the camera moves smoothly between keys. Up to 10 s inside this replay window.":"Keys are camera positions over time.";
   if(replay is not null&&CurrentReplayFrame is { } f2){var seg=replay.SegmentAt(f2.TimeMs);var idx=seg is null?0:replay.SupportedSegments.ToList().IndexOf(seg)+1;var smonk=f2.TimeMs>=RecordedSecondActor.StartMs&&f2.TimeMs<=RecordedSecondActor.EndMs;replayInfo.Text=FormattableString.Invariant($"Window {idx} of {replay.SupportedSegments.Count}: {seg?.StartMs/1000d:0.000}–{seg?.EndMs/1000d:0.000} s\nWeapon: {f2.Equipment} ({f2.Magazine}/{f2.Reserve})\nOther players shown: {(smonk?"Smonk (actor 968)":"none in this window")}\nMap: partial B Site extraction");}
   else replayInfo.Text="Static imported scene.";
   var qi=RenderSettings.Quality;renderSummary.Text=$"{RenderSettings.Qualities[qi].Label} · {RenderSettings.Sizes[RenderSettings.Size].Label}"+(qi>0?$" · {RenderSettings.Looks[RenderSettings.Look]} look":"")+$"\n{RenderSettings.Qualities[qi].Detail}";
@@ -481,7 +481,7 @@ public sealed class NativeStageWindow : Window
   try
   {
    Directory.CreateDirectory(RenderSettings.OutputFolder);string? directory=null;
-   if(dialog.Choice==RenderDialog.Target.Shot&&bridge?.ExportTo is { } exportTo)directory=await exportTo(DialogOwner,RenderSettings.OutputFolder,RenderSettings.Fps,(done,total)=>status.Text=Progress(watch,"Rendering shot camera",done,total),exportCancellation.Token);
+   if(dialog.Choice==RenderDialog.Target.Shot&&bridge?.ExportTo is { } exportTo)directory=await exportTo(DialogOwner,RenderSettings.OutputFolder,RenderSettings.Fps,(done,total)=>status.Text=Progress(watch,"Rendering free camera",done,total),exportCancellation.Token);
    else if(GpuViewport is {ProfileGpuViewmodel:true} gpu&&window is not null)
    {
     directory=Path.Combine(RenderSettings.OutputFolder,"Player POV "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);

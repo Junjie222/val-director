@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 namespace ValorantMvm;
-// Campaths for the shot camera: several named campaths over the whole match, keys dropped while the
+// Campaths for the free camera: several named campaths over the whole match, keys dropped while the
 // replay keeps playing (Capture), undo/redo by deep JSON copies, and a PNG export. Only the independent authored camera is
 // edited; recorded replay state is never changed. The caller's list is edited in place and holds the same shots as Shots.
 // Shots/Active are live objects: read them, edit only through this class (an edit replaces the shot objects; re-read after Changed).
@@ -106,7 +106,7 @@ sealed partial class CinematicShotEditor
  public CameraShot NewShot(string? name=null)
  {
   var clean=name is null?null:CleanName(name);
-  return Edit((list,active)=>{var shot=Empty(clean??NextName(list));list.Insert(list.IndexOf(active)+1,shot);selectAfter=shot.Id;pendingMessage=$"{shot.Name} created. Drop keys with the Add key binding while the replay plays.";return shot;});
+  return Edit((list,active)=>{var shot=Empty(clean??NextName(list));list.Add(shot);selectAfter=shot.Id;pendingMessage=$"{shot.Name} created. Drop keys with the Add key binding while the replay plays.";return shot;});
  }
  public void Duplicate()=>Edit((list,active)=>
  {

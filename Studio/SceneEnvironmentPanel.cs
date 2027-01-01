@@ -175,6 +175,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   refresh.Add(s=>bloodColour.SetValue(Color.FromRgb((byte)Math.Round(s.BloodRed*255),(byte)Math.Round(s.BloodGreen*255),(byte)Math.Round(s.BloodBlue*255))));
   Field(blood,"Hold","SceneBloodHold",0,600,1,0,"s",s=>s.BloodHoldS,(s,v)=>Bleed(s) with{BloodHoldS=v},2,"How long the blood stays before it fades","blood.hold");
   Field(blood,"Seed","SceneBloodSeed",0,99999,1,0,"",s=>s.BloodSeed,(s,v)=>Bleed(s) with{BloodSeed=(int)Math.Round(v)},2,"Changes the shape of every pool and splatter; the same seed always gives the same blood","blood.seed");
+  var animationSection=(UIElement)animation.Parent;Children.Remove(animationSection);Children.Add(animationSection);
   Props.PageReset(this,"Reset world","SceneResetAll",()=>ChangeValues(ResetWorld,0),"Sun, sky, weather, fog, dust and every kill effect back to the recorded map");
   Refresh();
  }

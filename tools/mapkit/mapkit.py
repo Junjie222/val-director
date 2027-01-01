@@ -18,6 +18,9 @@ Stages (each resumable; finished products are kept and skipped):
               emissive bindings in the app's formats -> <out>/materials/
     objects   (mk_objects.py) walls that break and come back and doors that move, each as its own small GLB
               -> <out>/objects/; a map that cannot give them is packed without them
+    surfaces  (mk_surfaces.py) light glows, water and mist with the shaders the game draws them with
+              -> <out>/surfaces/; a map that cannot give them is packed without them
+    particles (mk_particles.py) steam, sparks, dust and leaves the map places itself -> <out>/particles/; likewise
 Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py census  --map /Game/Maps/Pitt/Pitt --out <output-root>\\map-pitt-pass
     python mapkit.py plan    --map /Game/Maps/Pitt/Pitt --out <output-root>\\map-pitt-pass
@@ -139,7 +142,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
                                        'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare',
-                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'objects'])
+                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'surfaces', 'particles', 'objects'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <output-root>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -168,7 +171,7 @@ def main(argv=None):
     out = long_path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
                       'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
-                      'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'objects') and not args.map:
+                      'materials-verify', 'materials-compare', 'mra-pairing', 'same-products', 'surfaces', 'particles', 'objects') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -265,6 +268,26 @@ def stages(args, out, code, checks):
             mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):
             checks.add(mk_materials.materials_verify(out, args.map, tag=tag), 'materials')
+    if args.stage in ('surfaces', 'run'):
+        from mk_surfaces import surfaces
+        try:
+            require_verified(surfaces(out, args.map), 'surfaces')
+        except Stopped:
+            raise
+        except (SystemExit, OSError, ValueError, KeyError, TypeError) as error:
+            if args.stage == 'surfaces':
+                raise
+            log('The map is made without its light sheets, mist and water:', error)
+    if args.stage in ('particles', 'run'):
+        from mk_particles import particles
+        try:
+            require_verified(particles(out, args.map), 'particles')
+        except Stopped:
+            raise
+        except (SystemExit, OSError, ValueError, KeyError, TypeError) as error:
+            if args.stage == 'particles':
+                raise
+            log('The map is made without its steam, sparks and dust:', error)
     if args.stage in ('objects', 'run'):
         from mk_objects import objects
         try:

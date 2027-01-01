@@ -10,17 +10,16 @@ using System.Windows.Input;
 
 namespace ValorantMvm;
 
-// The right-hand Properties editor: a column of named categories (Camera, Look, World, Objects, Skins, Overlays, Sound) beside one page at a
-// time. Clicking the open category folds the page away, so only the column stays and the viewer gets the room.
+// The right-hand settings: a row of named tabs (Camera, Look, World, Objects, Skins, Overlays, Sound) over one page at a time.
 // Pages keep their own state when hidden; nothing is re-created on selection.
 sealed class PropertiesHost : DockPanel
 {
  static readonly ControlTemplate TabTemplate=(ControlTemplate)XamlReader.Parse("""
  <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ToggleButton">
   <Grid Background="Transparent">
-   <Border x:Name="B" Background="Transparent" CornerRadius="4" Margin="4,2,4,2"/>
-   <Border x:Name="Bar" Width="2" HorizontalAlignment="Left" Background="#0E70E0" Visibility="Collapsed" Margin="0,8,0,8"/>
-   <ContentPresenter x:Name="C" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity=".62"/>
+   <Border x:Name="B" Background="Transparent" CornerRadius="4" Margin="1,5,1,5"/>
+   <Border x:Name="Bar" Height="2" VerticalAlignment="Bottom" Background="#0E70E0" Visibility="Collapsed" Margin="5,0,5,0"/>
+   <ContentPresenter x:Name="C" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity=".66"/>
   </Grid>
   <ControlTemplate.Triggers>
    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/><Setter TargetName="C" Property="Opacity" Value="1"/></Trigger>
@@ -28,20 +27,18 @@ sealed class PropertiesHost : DockPanel
   </ControlTemplate.Triggers>
  </ControlTemplate>
  """);
- internal const double RailWidth=62;readonly StackPanel strip=new(){Width=RailWidth};readonly TextBlock pageTitle=new(){FontSize=13,FontWeight=FontWeights.SemiBold,Foreground=Props.Text,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,8,0)};readonly Border header;bool folded;readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
+ readonly Grid strip=new(){Margin=new(4,0,4,0)};readonly Border searchRow;readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
  readonly List<(string Id,ToggleButton Tab,UIElement Page,string Title)> pages=[];string selected="";
- public event Action<string>? SelectionChanged;public event Action? CollapsedChanged;
- // Raised before a search result is shown, so a setting that belongs to the other camera can be brought up first.
+ public event Action<string>? SelectionChanged;
+ // Raised before a search result is shown, so that the panel and the camera the setting belongs to can be brought up first.
  internal event Action<FrameworkElement>? Revealing;
- // Only the category column shows.
- public bool Collapsed{get=>folded;set{if(folded==value)return;folded=value;header.Visibility=scroller.Visibility=value?Visibility.Collapsed:Visibility.Visible;foreach(var p in pages)p.Tab.IsChecked=!value&&p.Id==selected;CollapsedChanged?.Invoke();}}
  public string Selected=>selected;public string[] Ids=>[..pages.Select(p=>p.Id)];
  public PropertiesHost()
  {
   Name="PropertiesPanel";Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);Background=Props.Ink("Panel",0xFF1C1C1C);
-  var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),Padding=new(0,4,0,4),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(1,0,0,0)};DockPanel.SetDock(stripBorder,Dock.Right);Children.Add(stripBorder);
-  var find=BuildSearch();find.Width=150;DockPanel.SetDock(find,Dock.Right);var bar=new DockPanel{Children={find,pageTitle}};
-  header=new Border{Height=34,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
+  var tabs=new Border{Child=strip,Height=36,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1)};DockPanel.SetDock(tabs,Dock.Top);Children.Add(tabs);
+  // The search in the top bar finds settings too; this row is only there while its own key is used.
+  searchRow=new Border{Height=34,BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=BuildSearch(),Visibility=Visibility.Collapsed};DockPanel.SetDock(searchRow,Dock.Top);Children.Add(searchRow);
   Children.Add(scroller);
  }
  // ---- search: type part of any property, section or command name; Up/Down pick, Enter (or a click) jumps there.
@@ -60,7 +57,7 @@ sealed class PropertiesHost : DockPanel
   grid.Children.Add(glass);Grid.SetColumn(placeholder,1);grid.Children.Add(placeholder);Grid.SetColumn(search,1);grid.Children.Add(search);Grid.SetColumn(clear,2);grid.Children.Add(clear);
   var box=new Border{Child=grid,Height=24,Margin=new(8,0,8,0),Padding=new(7,0,3,0),CornerRadius=new(4),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
   search.GotKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF0E70E0);placeholder.Visibility=Visibility.Collapsed;if(search.Text.Length>0)Search(search.Text);};
-  search.LostKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF333333);placeholder.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
+  search.LostKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF333333);placeholder.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;if(search.Text.Length==0)searchRow.Visibility=Visibility.Collapsed;};
   search.TextChanged+=(s,e)=>{clear.Visibility=search.Text.Length>0?Visibility.Visible:Visibility.Collapsed;placeholder.Visibility=search.Text.Length==0&&!search.IsKeyboardFocusWithin?Visibility.Visible:Visibility.Collapsed;Search(search.Text);};
   search.PreviewKeyDown+=(s,e)=>
   {
@@ -101,30 +98,30 @@ sealed class PropertiesHost : DockPanel
  // Shows the page, opens the sections around the hit, scrolls it into view and outlines it for a moment.
  internal void Jump(SearchHit hit)
  {
-  popup.IsOpen=false;Revealing?.Invoke(hit.Target);Collapsed=false;Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
+  popup.IsOpen=false;Revealing?.Invoke(hit.Target);Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
   UpdateLayout();hit.Target.BringIntoView();UpdateLayout();
   if(scroller.IsAncestorOf(hit.Target)){var top=hit.Target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;scroller.ScrollToVerticalOffset(Math.Max(0,scroller.VerticalOffset+top-scroller.ViewportHeight*.3));UpdateLayout();}
   LastJump=hit;Dispatcher.BeginInvoke(()=>Props.Flash(hit.Target),System.Windows.Threading.DispatcherPriority.Loaded);EndSearch();
  }
- void EndSearch(){if(search.IsKeyboardFocusWithin)Focus();}
+ void EndSearch(){if(search.IsKeyboardFocusWithin)Focus();searchRow.Visibility=Visibility.Collapsed;}
  internal bool IsInView(FrameworkElement target)
  {
   if(!target.IsVisible||!scroller.IsAncestorOf(target))return false;var top=target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;return top>=-1&&top+Math.Min(target.ActualHeight,24)<=scroller.ViewportHeight+1;
  }
  internal void RefreshHeaders(){foreach(var p in pages)Props.RefreshHeaders(p.Page);}
  internal TextBox SearchBox=>search;
- internal void FocusSearch(){Collapsed=false;search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
- static string Glyph(string id)=>id switch{"camera"=>"\uE722","look"=>"\uE790","scene"=>"\uE706","objects"=>"\uE7B8","skins"=>"\uE771","overlays"=>"\uE81E","sound"=>"\uE767",_=>"\uE713"};
+ internal void FocusSearch(){searchRow.Visibility=Visibility.Visible;UpdateLayout();search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
  public void Add(string id,string title,FrameworkElement page,string tip)
  {
-  var name=new StackPanel{Children={new TextBlock{Text=Glyph(id),FontFamily=new("Segoe MDL2 Assets"),FontSize=17,Foreground=Props.Text,HorizontalAlignment=HorizontalAlignment.Center},new TextBlock{Text=title,FontSize=10.5,Foreground=Props.Text,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,4,0,0)}}};
-  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=name,Template=TabTemplate,ToolTip=tip,Focusable=false,Height=54,Cursor=Cursors.Hand};tab.Click+=(s,e)=>{if(id==selected&&!folded)Collapsed=true;else Select(id);tab.IsChecked=!folded&&id==selected;};
+  // Each tab gets the room its word needs plus an equal share of what is left, so the seven fit the narrowest panel.
+  var name=new TextBlock{Text=title,FontSize=12,Foreground=Props.Text};name.Measure(new(double.PositiveInfinity,double.PositiveInfinity));strip.ColumnDefinitions.Add(new(){Width=new GridLength(name.DesiredSize.Width+10,GridUnitType.Star)});
+  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=name,Template=TabTemplate,ToolTip=tip,Focusable=false,Cursor=Cursors.Hand};tab.Click+=(s,e)=>{Select(id);tab.IsChecked=id==selected;};Grid.SetColumn(tab,pages.Count);
   System.Windows.Automation.AutomationProperties.SetName(tab,title);strip.Children.Add(tab);pages.Add((id,tab,page,title));if(selected.Length==0)Select(id);
  }
  public void Select(string id)
  {
-  var page=pages.FirstOrDefault(p=>p.Id==id);if(page.Page is null)return;Collapsed=false;foreach(var p in pages)p.Tab.IsChecked=p.Id==id;if(selected==id)return;
-  selected=id;pageTitle.Text=page.Title;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
+  var page=pages.FirstOrDefault(p=>p.Id==id);if(page.Page is null)return;foreach(var p in pages)p.Tab.IsChecked=p.Id==id;if(selected==id)return;
+  selected=id;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
  }
  internal UIElement Page(string id)=>pages.First(p=>p.Id==id).Page;
 }
@@ -146,7 +143,7 @@ static class StudioChrome
 }
 
 // A part of the left panel: its header folds what is under it, and stays folded the next time the app opens. While folded the header can
-// say in a few words what is inside. Whether the part applies at all (Shot or Player camera) is the window's own matter.
+// say in a few words what is inside. Whether the part applies at all (Shot or Player view) is the window's own matter.
 sealed class SidePart
 {
  readonly TextBlock chevron,readout,heading;readonly Func<string>? summary;readonly string id;bool folded;

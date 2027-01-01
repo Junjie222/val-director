@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'mapkit'))
 from mk_common import log, long_path  # noqa: E402
 
 CONTENT = 'ShooterGame/Content/'
+MAX_PICTURE, MAX_SIDE, MAX_MESH = 32 << 20, 4096, 64 << 20  # what the program accepts
 
 
 def package_of(path):
@@ -46,8 +47,9 @@ def reference(value, *classes):
 class Source:
     def __init__(self, folders, keep=96):
         self.keep = keep; self.cache = OrderedDict(); self.rows = {}; self.classes = []; self.unreadable = []; self.names = {}; self.enums = {}
-        for folder in folders:
-            folder = Path(folder); results = json.loads(long_path(folder / 'export-results.json').read_text(encoding='utf-8'))
+        self.folders = [Path(folder) for folder in folders]
+        for folder in self.folders:
+            results = json.loads(long_path(folder / 'export-results.json').read_text(encoding='utf-8'))
             if results.get('Schema') != 'mvm-effect-export-1' or results.get('Failed'): raise ValueError('This is not a finished effect export: ' + folder.name)
             self.classes += [x for x in results['Classes'] if x not in self.classes]; self.unreadable += results.get('Unreadable') or []; self.enums.update(results.get('Enums') or {})
             for row in results['Packages']:
@@ -77,6 +79,16 @@ class Source:
         return doc
 
     def objects(self, path): return (self.document(path) or {}).get('Objects', [])
+    def shader(self, name):
+        """One compiled program an export wrote (shaders/<hash>.json)."""
+        for folder in self.folders:
+            if (found := long_path(folder / name)).is_file(): return json.loads(found.read_text(encoding='utf-8'))
+        raise ValueError('a shader is not in the export: ' + name)
+
+    def uses(self, path):
+        """[(class, package)] of the assets a class's own list of used assets names. An export made before these lists were read has none."""
+        return [(row['Class'], self.name(row['Package'])) for row in (self.document(path) or {}).get('Uses') or []]
+
     def facts(self, path): return (self.document(path) or {}).get('Facts')
     def description(self, path): return (self.document(path) or {}).get('Description') or {}
 
@@ -142,6 +154,14 @@ class Source:
 def png_size(path):
     with long_path(path).open('rb') as stream: head = stream.read(24)
     return struct.unpack('>II', head[16:24]) if head[:8] == b'\x89PNG\r\n\x1a\n' and len(head) == 24 else None
+
+
+def accepted(path):
+    """Why the program would refuse this file, or None."""
+    size = long_path(path).stat().st_size
+    if Path(path).suffix.lower() == '.glb': return None if size <= MAX_MESH else 'the mesh is larger than the program accepts'
+    side = png_size(path)
+    return 'the picture is not readable' if side is None else 'the picture is larger than the program accepts' if size > MAX_PICTURE or max(side) > MAX_SIDE else None
 
 
 def main():

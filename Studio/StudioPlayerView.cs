@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 namespace ValorantMvm;
 
-// The Player camera's view: the recorded eyes, or a camera outside the body (Camera/PlayerViewCamera.cs) that the viewport, stills
+// The Player view's view: the recorded eyes, or a camera outside the body (Camera/PlayerViewCamera.cs) that the viewport, stills
 // and renders all use.
 sealed partial class StudioWindow
 {
@@ -27,7 +27,7 @@ sealed partial class StudioWindow
  void BuildPlayerView(Panel page)
  {
   playerViewChoice.Add("First person","The player's own recorded view","PlayerViewFirstPerson");playerViewChoice.Add("Follow","Behind the player, turning with their aim","PlayerViewFollow");playerViewChoice.Add("Wide","From one side of the map, following the player","PlayerViewWide");
-  playerViewChoice.SelectionChanged+=i=>{if(!updating)Act(()=>SetPlayerView((PlayerView)i));};Props.Row(playerViewHost,"View",playerViewChoice,"What the Player camera shows. Stills and renders use the same view.");
+  playerViewChoice.SelectionChanged+=i=>{if(!updating)Act(()=>SetPlayerView((PlayerView)i));};Props.Row(playerViewHost,"View",playerViewChoice,"What the Player view shows. Stills and renders use the same view.");
   Props.Row(playerViewRows,"Distance",viewDistance,"How far from the player. The camera moves in when a wall is in the way.");Props.Row(playerViewRows,"Height",viewHeight,"Above or below the player's eyes");Props.Row(playerViewRows,"Side",viewSide,"To the player's right; negative is left");
   Props.Row(playerViewRows,"Angle",viewAngle,"Turns the camera around the player. Follow: 0° is behind them, 180° in front.");
   Props.Buttons(playerViewRows,Props.Command("Reset view","PlayerViewReset",()=>Act(()=>EditPlayerView(PlayerViewOffsets.DefaultOf(PlayerCameraView),null)),"This view's own distance, height, side and angle"));playerViewHost.Children.Add(playerViewRows);page.Children.Add(playerViewHost);
@@ -38,12 +38,12 @@ sealed partial class StudioWindow
  internal void SetPlayerView(PlayerView view)
  {
   if(rendering||view==PlayerCameraView)return;var next=PlayerViewSettings.With(view);
-  sceneKeys.ChangeValue(project.PlayerView,CinePlayerView.Store(next),StorePlayerView,view switch{PlayerView.Follow=>"Player camera: Follow.",PlayerView.Wide=>"Player camera: Wide.",_=>"Player camera: first person."});
+  sceneKeys.ChangeValue(project.PlayerView,CinePlayerView.Store(next),StorePlayerView,view switch{PlayerView.Follow=>"Player view: Follow.",PlayerView.Wide=>"Player view: Wide.",_=>"Player view: first person."});
  }
  internal void EditPlayerView(PlayerViewOffsets offsets,object? gesture)
  {
   var view=PlayerCameraView;if(rendering||view==PlayerView.FirstPerson||!offsets.Valid)return;
-  sceneKeys.ChangeValue(project.PlayerView,CinePlayerView.Store(PlayerViewSettings.With(view,offsets)),StorePlayerView,"Player camera view updated.",gesture);
+  sceneKeys.ChangeValue(project.PlayerView,CinePlayerView.Store(PlayerViewSettings.With(view,offsets)),StorePlayerView,"Player view updated.",gesture);
  }
  void StorePlayerView(CinePlayerView? value){project.PlayerView=value;dirty=true;SyncPlayerView();Refresh();}
  // Settings that only shape the recorded eyes and the weapon in front of them are left out while the camera is outside.

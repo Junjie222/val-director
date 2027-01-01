@@ -804,7 +804,8 @@ sealed partial class GpuReplayViewport : Grid
        var sf=subs[job.SubframeIndex];
        if(job.SubframeSamplesDone==0)
        {
-        renderer.SetTraceDynamics(sf.Frame,sf.Model,sf.ModelFov,sf.Composition);
+        // The game's own shaders are laid once over the finished picture, so they cannot blur over the shutter; what rays meet does.
+        using(EffectLooks.Classic())renderer.SetTraceDynamics(sf.Frame,sf.Model,sf.ModelFov,sf.Composition);
         if(job.SubframeIndex>0&&renderer.SkyDomeLoaded)renderer.RefreshTraceSkyDome(sf.Frame.Camera,measureCoverage:false);
        }
        if(!renderer.TraceSample(sf.Frame,composition:sf.Composition,measureSkyCoverage:!job.SkipPreflight&&job.SubframeIndex==0))break;

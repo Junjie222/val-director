@@ -3,7 +3,7 @@ namespace ValorantMvm;
 static class EffectKeyCatalog
 {
  internal static string Id(int index,bool strength)=>"effects."+EffectSwitches.Names[index].ToLowerInvariant()+(strength?".strength":".on");
- internal const string BlindsPrefix="effects.blinds.";// shown on the Player camera page, not under Overlays
+ internal const string BlindsPrefix="effects.blinds.";// shown on the Player view page, not under Overlays
  internal static bool IsEffect(string id)=>id.StartsWith("effects.",StringComparison.Ordinal);
  internal static readonly SceneKeyChannel[] All=Enumerable.Range(0,EffectSwitches.Names.Length)
   .SelectMany(i=>new[]{Channel(i,false),Channel(i,true)}).ToArray();

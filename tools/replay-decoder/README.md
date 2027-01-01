@@ -69,7 +69,7 @@ completion, diagnostics, file pins and all layer-specific validation.
 
 ## Licensing
 
-The Director wrapper is GPL-3.0-or-later. Vendored parser and original JSON
+The Director wrapper is MIT licensed. Vendored parser and original JSON
 exporter code retain their upstream MIT license. The parser's vrfkit and
 ValCoach notices are in `vendor/ValorantReplayParser/THIRD-PARTY-NOTICES.md`.
 OozSharp 3.0.1 uses MIT; Microsoft.Extensions packages and .NET runtime use MIT

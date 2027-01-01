@@ -172,6 +172,8 @@ sealed class CompositionPanel : StackPanel
   aid=new Segmented("CompositionFocusAid");aid.Add("Off","No focus aid","CompositionFocusAidOff");aid.Add("Focus","Paint what is sharp in green","CompositionFocusAidFocus");aid.Add("Blur","Blur map: near blur red, far blur teal, brighter = blurrier","CompositionFocusAidBlur");aid.Add("Zebra","Light and dark bars over what is sharp","CompositionFocusAidZebra");
   aid.Selected=0;aid.SelectionChanged+=i=>FocusAid=i;Props.KeyRow(dofBody,"Show",aid,null,"Viewport only: the aid is never part of a render or export");refresh.Add(s=>aid.IsEnabled=s.DepthOfField);
   Props.Tip(dofBody,"For a sharp POV weapon, use Focus gun. Continuous centre focus follows the world instead. Start Blur strength near 1×: large boosts also make parts of the weapon fall out of focus.");
+  // How the viewer shows the look is not part of the look: it stands below it.
+  var viewSection=(UIElement)view.Parent;Children.Remove(viewSection);Children.Add(viewSection);
   Props.PageReset(this,"Reset look","CompositionReset",ResetLook,"Reset colour, exposure, finish and lens. Scene sun, fog and air stay as authored.");
   Refresh();
  }

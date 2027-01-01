@@ -7,7 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
-// --verify-pov-feel <new-dir> [cpu]: POV feel (Player camera Motion / Weapon / Viewmodel).
+// --verify-pov-feel <new-dir> [cpu]: POV feel (Player view Motion / Weapon / Viewmodel).
 // CPU: the settings table, storage and keyframe interpolation; the transform maths; the native look at the defaults (identical frames and
 // models); determinism in any seek order; handheld noise and Weapon follows camera = off (steady-camera placement, screen motion against the
 // world's), the look-sway spring (closed form against a numeric integration), walk bob on the reconstructed gait, the reconstructed-kick
@@ -329,7 +329,7 @@ static class PovFeelVerification
    Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"}),"Properties keeps its Camera, Look, World, Objects, Skins, Overlays and Sound pages");
    Require(w.Project.PovFeel is null&&w.FeelSettings.IsDefault,"A new project starts with POV feel at the native defaults (no project field)");
    var (sp,st,_)=picks[0];w.SelectTab(1);w.SelectPlayer(sp);w.SeekTo(st);await Settle();
-   var native=w.Current!;Require(native.Feel is null&&w.FeelPanel.MotionReadoutText=="Handheld off"&&w.FeelPanel.WeaponReadoutText.StartsWith("Reconstructed kick 100%",StringComparison.Ordinal)&&w.FeelPanel.ViewmodelReadoutText.Contains("Holding Rifle",StringComparison.Ordinal),$"Defaults: the Player camera frame has no feel layer and the readouts say so ({w.FeelPanel.ViewmodelReadoutText})");
+   var native=w.Current!;Require(native.Feel is null&&w.FeelPanel.MotionReadoutText=="Handheld off"&&w.FeelPanel.WeaponReadoutText.StartsWith("Recoil 100%",StringComparison.Ordinal)&&w.FeelPanel.ViewmodelReadoutText.Contains("Holding Rifle",StringComparison.Ordinal),$"Defaults: the Player view frame has no feel layer and the readouts say so ({w.FeelPanel.ViewmodelReadoutText})");
    var nativePx=await Raster(native);var worldPx=await Raster(native,false);
    // controls write the project
    Require(!w.ModeChipText.Contains("POV FEEL",StringComparison.Ordinal)&&w.FeelPanel.FollowsHeldWeapon&&w.FeelPanel.SelectedClass==WeaponClass.Rifle,"The viewport chip has no POV FEEL tag at the defaults, and the pivot class list follows the held rifle");
@@ -350,10 +350,10 @@ static class PovFeelVerification
    var allOn=Showcase(PovFeelSettings.Default).With("Handheld.Amount",1).With("Recoil.ExtraKick",1).With("Viewmodel.Fov",82).With("Viewmodel.Rifle.Forward",2);w.SetPovFeelForChecks(allOn);await Settle();
    var mismatches=0;foreach(var dt in new long[]{-1500,-700,-120,-33,0,17,250,900,1600}){w.SeekTo(st+dt);if(!(w.Current==w.PovFrame(sp,st+dt)))mismatches++;}
    w.SeekTo(st-800);w.TogglePlay();await Task.Delay(500);w.StopPlayback();if(!(w.Current==w.PovFrame(sp,w.TimeMs)))mismatches++;
-   Require(mismatches==0,"Scrubbing, playback and the render path give the same Player camera frame (camera and feel layer) at every tested time");
+   Require(mismatches==0,"Scrubbing, playback and the render path give the same Player view frame (camera and feel layer) at every tested time");
    w.SeekTo(st);await Settle();var d1=await Raster(w.Current!);var d2=await Raster(w.PovFrame(sp,st));Require(d1.SequenceEqual(d2),"Two exports of the same frame with every effect on are byte-identical (deterministic)");
    Require(Math.Abs(w.Gpu.ViewmodelFov-GeneralPovWeapon.ViewmodelFov(w.Current!))<1e-9&&Math.Abs(w.Gpu.ViewmodelFov-82)<1e-9,$"The viewport draws the weapon at the authored weapon FOV ({w.Gpu.ViewmodelFov:0.#}°)");
-   w.SetLens(90);await Settle();var weaponLens90=360/Math.PI*Math.Atan(Math.Tan(41*Math.PI/180)/Math.Tan(51.5*Math.PI/180));Require(Math.Abs(w.Gpu.ViewmodelFov-weaponLens90)<1e-9&&Math.Abs(w.Current!.Camera.Fov-90)<.5,"Changing the Player camera FOV to 90° scales the authored 82° weapon lens by the same tangent ratio as the world");w.SetLens(103);await Settle();
+   w.SetLens(90);await Settle();var weaponLens90=360/Math.PI*Math.Atan(Math.Tan(41*Math.PI/180)/Math.Tan(51.5*Math.PI/180));Require(Math.Abs(w.Gpu.ViewmodelFov-weaponLens90)<1e-9&&Math.Abs(w.Current!.Camera.Fov-90)<.5,"Changing the Player view FOV to 90° scales the authored 82° weapon lens by the same tangent ratio as the world");w.SetLens(103);await Settle();
    // ---- rendered checks at the showcase moment
    w.SetPovFeelForChecks(PovFeelSettings.Default);await Settle();
    var wideSettings=PovFeelSettings.Default.With("Viewmodel.Fov",100);
@@ -430,7 +430,7 @@ static class PovFeelVerification
    await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-pov-feel-viewmodel.png"));
    w.SetPovFeelForChecks(PovFeelSettings.Default);await Settle();var offPov=await w.RenderPovAsync(st-30,st+30,true);
    using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(offPov!,"proof.json"))))Require(!proof.RootElement.TryGetProperty("PovFeel",out _),"With POV feel at the defaults the POV proof has no PovFeel block");
-   Require(w.Current==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,sp,st,w.PlayerCameraFov)),"With POV feel at the defaults the Player camera is the unchanged recorded presentation");
+   Require(w.Current==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,sp,st,w.PlayerCameraFov)),"With POV feel at the defaults the Player view is the unchanged recorded presentation");
   }
   finally{w.AbortOpen();}
  }

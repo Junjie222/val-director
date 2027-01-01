@@ -10,7 +10,7 @@ sealed record StudioLayout
 {
  internal const double MinLeft=180,MinRight=330,MinTimeline=184;
  public double Left {get;init;}=StudioWindow.LeftWidth;public double Right {get;init;}=StudioWindow.RightWidth;public double Timeline {get;init;}=237;
- public bool LeftShown {get;init;}=true;public bool LeftInPlayer {get;init;}=true;public bool RightShown {get;init;}=true;public bool PageFolded {get;init;}public string Page {get;init;}="look";
+ public bool LeftShown {get;init;}=true;public bool LeftInPlayer {get;init;}=true;public bool RightShown {get;init;}=true;public string Page {get;init;}="look";
  public bool Moments {get;init;}public string[] Folded {get;init;}=[];
  public bool PlayerRows {get;init;}public bool CoverageRow {get;init;}public bool EventsRow {get;init;}public bool MomentsRow {get;init;}
  // Only the arrangement a window opens with uses it; choosing a layout never resizes the window itself.
@@ -94,20 +94,20 @@ sealed partial class StudioWindow
  internal StudioLayout CurrentLayout()
  {
   ReadPanelWidths();
-  return new StudioLayout{Left=leftWidth,Right=rightWidth,Timeline=timelinePanelHeight,LeftShown=outlinerShown,LeftInPlayer=outlinerInPlayer,RightShown=propertiesShown,PageFolded=properties.Collapsed,Page=properties.Selected,Moments=momentsSection.IsExpanded,
+  return new StudioLayout{Left=leftWidth,Right=rightWidth,Timeline=timelinePanelHeight,LeftShown=outlinerShown,LeftInPlayer=outlinerInPlayer,RightShown=propertiesShown,Page=properties.Selected,Moments=momentsSection.IsExpanded,
    Folded=[..SideParts.Where(p=>p.Folded).Select(p=>p.Id),..PlayersList.Teams.Select(t=>"Team"+t).Where(SideFolds.Is)],PlayerRows=seq.PlayersExpanded,CoverageRow=seq.CoverageVisible,EventsRow=seq.AllKillsVisible,MomentsRow=seq.MomentsVisible,Maximized=maximized}.Usable();
  }
  internal void ApplyLayout(StudioLayout layout,bool folds=true)
  {
   if(uiHidden)ToggleUi();layout=layout.Usable();outlinerShown=layout.LeftShown;outlinerInPlayer=layout.LeftInPlayer;propertiesShown=layout.RightShown;momentsSection.IsExpanded=layout.Moments;
   if(folds){foreach(var part in SideParts)part.Folded=layout.Folded.Contains(part.Id);foreach(var team in PlayersList.Teams)strip.Fold(team,layout.Folded.Contains("Team"+team));}
-  properties.Select(layout.Page);properties.Collapsed=layout.PageFolded;seq.PlayersExpanded=layout.PlayerRows;seq.CoverageVisible=layout.CoverageRow;seq.AllKillsVisible=layout.EventsRow;seq.MomentsVisible=layout.MomentsRow;
+  properties.Select(layout.Page);seq.PlayersExpanded=layout.PlayerRows;seq.CoverageVisible=layout.CoverageRow;seq.AllKillsVisible=layout.EventsRow;seq.MomentsVisible=layout.MomentsRow;
   leftWidth=layout.Left;rightWidth=layout.Right;timelinePanelHeight=layout.Timeline;FitPanelWidths();ShowPanelSizes();if(IsLoaded)UpdateLayout();
  }
  // Side panels that were arranged in a larger window give way until the picture has its room.
  void FitPanelWidths()
  {
-  var room=(Content is FrameworkElement{ActualWidth:>0} root?root.ActualWidth:Width-20)-8-PictureRoom;var left=tab==0?outlinerShown:outlinerInPlayer;var right=propertiesShown&&!properties.Collapsed;
+  var room=(Content is FrameworkElement{ActualWidth:>0} root?root.ActualWidth:Width-20)-8-PictureRoom;var left=tab==0?outlinerShown:outlinerInPlayer;var right=propertiesShown;
   if(right)rightWidth=Math.Clamp(rightWidth,StudioLayout.MinRight,Math.Max(StudioLayout.MinRight,room-(left?StudioLayout.MinLeft:0)));if(left)leftWidth=Math.Clamp(leftWidth,StudioLayout.MinLeft,Math.Max(StudioLayout.MinLeft,room-(right?rightWidth:0)));
  }
  // A panel that opens may have been arranged in a larger window while it was hidden or folded.

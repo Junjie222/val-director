@@ -1,11 +1,12 @@
 """Turns one agent's EffectAssetExport into the effect bundle the program reads (schema mvm-native-vfx-1): every ability class with
 its inherited components, every effect container, the Cascade particle systems they use, material parameters with their parent
 defaults, pictures and meshes. Values are the game's own; nothing is invented. What is missing is listed with its reason."""
-import json, os, re, sys
+import hashlib, json, os, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'mapkit'))
 from mk_common import long_path, sha256  # noqa: E402
-from effect_source import inner_name, leaf, package_of, png_size, reference  # noqa: E402
+from effect_looks import Looks  # noqa: E402
+from effect_source import accepted, inner_name, leaf, package_of, reference  # noqa: E402
 
 DRAWN = ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent')
 # Property that carries each component field, so a child's template overrides only what it states itself.
@@ -14,10 +15,10 @@ FIELDS = {'location': ('RelativeLocation',), 'rotation': ('RelativeRotation',), 
 PERSPECTIVE = {'HUD_Particle_Template': 'HUD', 'EmitterTemplate1P': '1P', 'EmitterTemplate3P': '3P', 'ParticleTemplate': 'HUD', 'Template': 'component', 'EnemyTemplate': 'team-enemy', 'AllyTemplate': 'team-ally'}
 ATTACH = {'1P': ('AttachPoint1P', 'EmitterOffset1P', 'EmitterRotation1P', 'EmitterScale1P'), '3P': ('AttachPoint3P', 'EmitterOffset3P', 'EmitterRotation3P', 'EmitterScale3P')}
 SPAWNERS = {'Comp_FXC_SpawnParticle_Team': ('AllyTemplate', 'EnemyTemplate'), 'EffectParticlesComponent': ('AllyTemplate3P', 'EnemyTemplate3P')}
+WALL = {'height': 'WallHeight', 'height_offset': 'MaxWallHeightOffset', 'end_padding': 'WallEndPadding', 'subdivisions': 'ClientNumSubdivisions', 'masked_side': 'MaskedSideOffset', 'masked_top': 'MaskedTopOffset'}
 ALLIANCE = ('SetupAllianceParticles', 'SetupParticleAlliance', 'UpdateParticlePerspective', 'UpdateAllyEnemyFresnel')
 COMPONENTS = '/Game/Characters/Components/'
 SKELETONS = ('/Game/Characters/_Core/1P/Models/FP_Core_Skeleton', '/Game/Characters/_Core/3P/Models/Core_Skeleton')
-MAX_PICTURE, MAX_SIDE, MAX_MESH = 32 << 20, 4096, 64 << 20  # what the program accepts
 
 
 def number(value): return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -157,11 +158,23 @@ class Bundle:
         if data is None: self.need(path, 'curve'); return None
         return {'path': path, 'keys': [{'time': k.get('Time'), 'value': k.get('Value'), 'interp': k.get('InterpMode')} for k in ((data.get('Properties') or {}).get('FloatCurve') or {}).get('Keys') or []]}
 
+    def script(self, path, objects):
+        """What only the class's script names: assets of its list of used assets, and effect classes, that no object of it mentions."""
+        uses = self.s.uses(path); said = json.dumps(objects) if uses else ''; found = {}
+        for kind, used in uses:
+            if f'"{used}.' in said: continue
+            if leaf(used).startswith('FXC_') and used != self.s.name(path):
+                if self.s.objects(used): self.actor(used); found.setdefault('effects', []).append(used)
+                continue
+            key, read = ('particles', self.particle) if kind == 'ParticleSystem' else ('meshes', self.mesh) if kind in ('StaticMesh', 'SkeletalMesh') else ('materials', self.material) if kind.startswith('Material') else (None, None)
+            if key and (name := read(used)): found.setdefault(key, []).append(name)
+        return found
+
     def actor(self, path):
         path = self.s.name(path)
         if not path or path in self.actors or path in self.visiting: return
         if not self.s.objects(path): self.need(path, 'class'); self.actors[path] = {'missing': True}; return
-        self.visiting.add(path); objects = [(item['Name'], item.get('Data') or {}) for item in self.s.objects(path)]; nodes = {}; components = []; other = []; spawners = []; states = []
+        self.visiting.add(path); objects = [(item['Name'], item.get('Data') or {}) for item in self.s.objects(path)]; nodes = {}; components = []; other = []; spawners = []; states = []; wall = {}; script = self.script(path, objects)
         for name, data in objects:
             if name.startswith('SCS_Node'):
                 node = data.get('Properties') or {}; nodes[name] = (inner_name((node.get('ComponentTemplate') or {}).get('ObjectName')), [inner_name(c.get('ObjectName')) for c in node.get('ChildNodes') or []])
@@ -180,7 +193,9 @@ class Bundle:
                 fxc = {k: v for k, v in ((k, self.fxc_reference(v)) for k, v in props.items()) if v}; move = {k: props[k] for k in ('ProjectileSpeed', 'ProjectileGravityScale', 'InitialSpeed', 'MaxSpeed') if number(props.get(k))}
                 if fxc: entry['fxc'] = fxc
                 if move and 'Movement' in kind: entry['movement'] = move
+                if kind == 'BoxComponent' and props.get('BoxExtent'): entry['box'] = {'half': props['BoxExtent'], 'middle': props.get('RelativeLocation')}
                 other.append(entry)
+            if kind == 'WallMesh': wall = {key: props[field] for key, field in WALL.items() if number(props.get(field))}
             if 'TimerLength' in props:
                 states.append({'name': name, 'type': kind, 'timer': props.get('TimerLength'), 'effects': [reference(((e or {}).get('Effect') or {}).get('EffectType')) for e in props.get('StateEffects') or []],
                                'buffs': [reference((b or {}).get('BuffClass')) for b in props.get('StateBuffs') or []]})
@@ -196,6 +211,8 @@ class Bundle:
             if any(reference(props.get(k), 'ParticleSystem') for k in ('EnemyTemplate', 'AllyTemplate')):
                 spawners.append({'component': name, 'type': data.get('Type'), 'ally': self.particle(props.get('AllyTemplate') or {}), 'enemy': self.particle(props.get('EnemyTemplate') or {}), 'scale': props.get('Scale'), 'offset': props.get('Offset'),
                                  'rotation': props.get('Rotation'), 'stop_on_effect_stop': props.get('StopEmitterOnEffectStop'), 'stop_behavior': props.get('StopEffectBehavior')})
+        for key, field in (('ally', 'AllyOpaqueMaterial'), ('enemy', 'EnemyOpaqueMaterial')):
+            if defaults.get(field): wall[key] = self.material(defaults[field])
         for found in list(fxc.values()): self.actor(found)
         duration = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
         if number(duration): scalars['DurationMagnitude'] = duration
@@ -210,9 +227,10 @@ class Bundle:
                     merged.append(c)
                 components = merged + list(own.values()); mine = {o['name'] for o in other}; other = [o for o in base['other_components'] if o['name'] not in mine] + other
                 scalars, flags, curves, templates, fxc, curve_refs = ({**(base.get(k) or {}), **v} for k, v in (('scalars', scalars), ('flags', flags), ('curves', curves), ('templates', templates), ('fxc', fxc), ('curve_refs', curve_refs)))
+                wall = {**(base.get('wall') or {}), **wall}; script = {key: list(dict.fromkeys([*(base.get('script') or {}).get(key, []), *script.get(key, [])])) for key in {**(base.get('script') or {}), **script}}
                 mine = {x['component'] for x in spawners}; spawners = [x for x in base.get('spawners') or [] if x['component'] not in mine] + spawners
         self.actors[path] = result = {'components': components, 'scalars': scalars, 'flags': flags, 'curves': curves, 'templates': templates, 'parent': parent, 'other_components': other}
-        for key, value in (('fxc', fxc), ('spawners', spawners), ('curve_refs', curve_refs), ('states', states), ('alliance', sorted(name for name, _ in objects if name in ALLIANCE))):
+        for key, value in (('fxc', fxc), ('spawners', spawners), ('curve_refs', curve_refs), ('states', states), ('wall', wall), ('script', script), ('alliance', sorted(name for name, _ in objects if name in ALLIANCE))):
             if value: result[key] = value
         self.visiting.discard(path)
 
@@ -331,6 +349,10 @@ class Files:
             self.shared.setdefault(digest, target); self.rows[name] = digest
         return name
 
+    def text(self, text, sub, ending):
+        data = text.encode('utf-8'); name = f'{sub}/{hashlib.sha256(data).hexdigest()}{ending}'
+        return name if name in self.rows else self.write(name, data)
+
     def write(self, name, data):
         target = self.folder / name; target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(data); self.rows[name] = sha256(target); return name
 
@@ -340,14 +362,6 @@ def link(source, target):
     try: os.link(long_path(source), long_path(target))
     except OSError:
         import shutil; shutil.copyfile(long_path(source), long_path(target))
-
-
-def accepted(path):
-    """Why the program would refuse this file, or None."""
-    size = long_path(path).stat().st_size
-    if Path(path).suffix.lower() == '.glb': return None if size <= MAX_MESH else 'the mesh is larger than the program accepts'
-    side = png_size(path)
-    return 'the picture is not readable' if side is None else 'the picture is larger than the program accepts' if size > MAX_PICTURE or max(side) > MAX_SIDE else None
 
 
 def finish(bundle, files, tag, extra=None):
@@ -360,6 +374,12 @@ def finish(bundle, files, tag, extra=None):
             if why: bundle.missing[path] = ('texture', why)
             used[path] = None if why else {'path': path, 'file': files.add(source, 'textures'), 'srgb': bool(facts.get('SRGB', True)), 'compression': (facts.get('Compression') or 'TC_Default').split('::')[-1]}
         return used[path]
+    looks = Looks(s, files); looks.walls = {m for a in bundle.actors.values() if a.get('wall') for m in (a['wall'].get('ally'), a['wall'].get('enemy'), *(a.get('script') or {}).get('materials', [])) if m}
+    for system in bundle.particles.values():  # a mark on the ground can name the setting its particle's colour goes into
+        for own in ((e.get('typedata') or {}).get('properties') or {} for e in system.get('emitters') or []):
+            if own.get('bIsDecal') and own.get('DecalColorName') not in (None, 'None'): looks.open.setdefault(own['DecalColorName'], 'c')
+    for path, m in bundle.materials.items(): looks.add(path, m)
+    looks.teams(bundle.particles, bundle.meshes)
     for m in bundle.materials.values():
         for key in ('textures', 'texture_params'): m[key] = {k: found for k, found in ((k, picture(v)) for k, v in m[key].items()) if found}
     for path, mesh in bundle.meshes.items():
@@ -367,8 +387,8 @@ def finish(bundle, files, tag, extra=None):
         if why: bundle.missing[path] = ('mesh', why)
         mesh['file'] = None if why else files.add(source, 'meshes')
     document = {'schema': 'mvm-native-vfx-1', 'tag': tag, 'component_classes': bundle.component_classes(), 'skeleton_sockets': bundle.sockets(), 'actors': bundle.actors, 'fxc_spawns': {k: v for k, v in bundle.fxc_spawns.items() if v},
-                'particles': bundle.particles, 'materials': bundle.materials, 'meshes': bundle.meshes, **(extra or {}),
+                'particles': bundle.particles, 'materials': bundle.materials, 'meshes': bundle.meshes, 'looks': looks.document(), **(extra or {}),
                 'evidence': 'Read from the installed game: class descriptions, parameters, pictures and meshes. The program translates the particle systems and material graphs.'}
     files.write('native-vfx.json', json.dumps(document, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
     return {'actors': len(bundle.actors), 'fxc_spawns': len(document['fxc_spawns']), 'particles': len(bundle.particles), 'emitters': sum(len(p['emitters']) for p in bundle.particles.values()), 'materials': len(bundle.materials),
-            'meshes': len(bundle.meshes), 'pictures': len([v for v in used.values() if v]), 'missing': len(bundle.missing)}
+            'meshes': len(bundle.meshes), 'looks': len(looks.rows), 'pictures': len([v for v in used.values() if v]), 'missing': len(bundle.missing)}

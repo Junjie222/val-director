@@ -25,7 +25,7 @@ static partial class AtmosphereVerification
   if(values is null)return s;var merged=JsonNode.Parse(JsonSerializer.Serialize(s))!.AsObject();foreach(var p in values)merged[p.Key]=p.Value?.DeepClone();
   var read=JsonSerializer.Deserialize<CompositionSettings>(merged.ToJsonString())!;read.Validate();return read;
  }
- // The shot camera (Shot camera tab, authored pose): an explicit pose, or the recorded player camera at that time, optionally re-pitched.
+ // The free camera (Free camera, authored pose): an explicit pose, or the recorded player view at that time, optionally re-pitched.
  static async Task<CameraPose> ShotPose(StudioWindow w,Func<Task> settle,long t,JsonObject shot)
  {
    var pov=(bool?)shot["Pov"]??false;if(pov){w.SelectTab(1);w.SeekTo(t);await settle();}
@@ -35,7 +35,7 @@ static partial class AtmosphereVerification
  }
  static CameraPose Pose(JsonArray a)=>new((double)a[0]!,(double)a[1]!,(double)a[2]!,(double)a[3]!,(double)a[4]!,(double)a[5]!,(double)a[6]!);
  // Spec: {"Width":960,"Height":540,"Shots":[{"Name":"x","TimeMs":462000,"Pose":[x,y,z,yaw,pitch,roll,fov] | null,"Pov":true,"PovPitch":-12,
-  //  "Settings":{...},"Traced":0|spp,"Format":"png8"|"png16"|"exr"}]}. "Pov" uses the recorded player camera at TimeMs, optionally re-pitched.
+  //  "Settings":{...},"Traced":0|spp,"Format":"png8"|"png16"|"exr"}]}. "Pov" uses the recorded player view at TimeMs, optionally re-pitched.
   static async Task<DeepFrame> CaptureShotDeep(GpuReplayViewport gpu,ReplayFrame frame,int width,int height,int spp,bool pov,CompositionSettings settings,FrameDepth depth)
   {
    var quality=RenderSettings.Quality;var trace=Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE");var samples=Environment.GetEnvironmentVariable("MVM_EXPORT_SPP");

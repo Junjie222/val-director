@@ -15,7 +15,7 @@ namespace ValorantMvm;
 //    The blend rule itself is checked against WPF for all 65,536 background x alpha pairs.
 // 2. Render progress overlay: preparing / 25% / samples / cancelled / finished / failed states, events, animation, thread marshalling,
 //    stale cross-thread calls. Animation checks poll for the end state (no fixed sleeps decide a pass).
-// 3. Camera tabs: both states, sliding underline animation, keyboard and mouse selection, events. PNGs of everything for review.
+// PNGs of everything for review.
 static class OverlayVerification
 {
  static readonly JsonSerializerOptions Indented=new(){WriteIndented=true};
@@ -314,48 +314,11 @@ static class OverlayVerification
    }
    finally{if(!closed)liveWindow.Close();}
   }
-  // ---------------- 3. camera tabs
-  var tabs=new CameraTabs{HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Margin=new(14,0,0,0)};var events=new List<int>();tabs.SelectionChanged+=i=>events.Add(i);
-  var bar=new Border{Background=new SolidColorBrush(Color.FromRgb(38,38,38)),BorderBrush=new SolidColorBrush(Color.FromRgb(10,10,10)),BorderThickness=new(0,0,0,1),Height=52,Child=tabs};
-  var tabsRoot=new Grid{Width=420,Height=52,Children={bar}};var tabsWindow=OffscreenWindow(tabsRoot,420,52);
-  try
-  {
-   await Task.Delay(120);tabsRoot.UpdateLayout();
-   Require(tabs.Selected==CameraTabs.ShotCamera&&events.Count==0,"Tabs start on Shot camera without raising SelectionChanged");
-   var t0=tabs.TargetForChecks(0);var t1=tabs.TargetForChecks(1);var ind=tabs.IndicatorForChecks;stats["TabTargets"]=new[]{t0.Pill,t0.X,t0.W,t1.Pill,t1.X,t1.W};
-   Require(t1.Pill>t0.Pill&&t0.W>20&&t1.W>20&&Math.Abs(ind.X-t0.X)<.01&&Math.Abs(ind.W-t0.W)<.01,FormattableString.Invariant($"Underline sits under 'Shot camera' (x {ind.X:0.0}, width {ind.W:0.0})"));
-   await Capture(Path.Combine(root,"tabs-shot-camera.png"),tabsRoot,2);
-   var animatingBefore=tabs.IndicatorAnimatingForChecks;tabs.Selected=CameraTabs.PlayerCamera;var startX=tabs.IndicatorForChecks.X;var animating=tabs.IndicatorAnimatingForChecks;var samples=new List<double>();
-   bool AtTarget(){var i=tabs.IndicatorForChecks;return Math.Abs(i.X-t1.X)<.01&&Math.Abs(i.W-t1.W)<.01&&Math.Abs(i.Pill-t1.Pill)<.01;}
-   var arrived=await Until(()=>{samples.Add(Math.Round(tabs.IndicatorForChecks.X,2));return AtTarget();});await Task.Delay(80);ind=tabs.IndicatorForChecks;
-   var between=samples.Count(x=>x>t0.X+1&&x<t1.X-1);stats["UnderlineXSamples"]=samples;stats["UnderlineIntermediateSamples"]=between;
-   Require(events.SequenceEqual([1])&&Math.Abs(startX-t0.X)<.01&&!animatingBefore&&animating&&arrived,FormattableString.Invariant($"Selecting Player camera raises SelectionChanged(1); the underline starts under 'Shot camera' (no jump), is animated, and arrives ({between} intermediate positions sampled)"));
-   Require(Math.Abs(ind.X-t1.X)<.01&&Math.Abs(ind.W-t1.W)<.01&&Math.Abs(ind.Pill-t1.Pill)<.01,FormattableString.Invariant($"Underline and highlight end under 'Player camera' (x {ind.X:0.0}, width {ind.W:0.0})"));
-   await Capture(Path.Combine(root,"tabs-player-camera.png"),tabsRoot,2);
-   tabs.Selected=CameraTabs.PlayerCamera;Require(events.Count==1,"Setting the same tab again raises nothing");
-   var source=PresentationSource.FromVisual(tabs)??throw new InvalidOperationException("No presentation source.");
-   void Press(Key key)=>tabs.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,key){RoutedEvent=Keyboard.KeyDownEvent});
-   Press(Key.Left);var a=tabs.Selected;Press(Key.Right);var b=tabs.Selected;Press(Key.Home);var c=tabs.Selected;Press(Key.End);var d=tabs.Selected;Press(Key.Space);var e2=tabs.Selected;Press(Key.Enter);var g=tabs.Selected;Press(Key.A);
-   Require(a==0&&b==1&&c==0&&d==1&&e2==0&&g==1&&events.SequenceEqual([1,0,1,0,1,0,1]),"Keyboard: Left/Right, Home/End and Space/Enter switch tabs; other keys do nothing");
-   void Mouse(int index){var tab=tabs.TabForChecks(index);tab.RaiseEvent(new MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonDownEvent});tab.RaiseEvent(new MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});}
-   Mouse(0);Require(tabs.Selected==0&&events[^1]==0,"Click on 'Shot camera' selects it");Mouse(0);Require(events.Count==8,"Click on the selected tab raises nothing");
-   await Task.Delay(400);tabs.HoverForChecks(1);await Capture(Path.Combine(root,"tabs-hover-player.png"),tabsRoot,2);
-   Require(tabs.TabForChecks(1).Background is SolidColorBrush { Color.A: 255 },"Hovering the other tab highlights it");
-   tabs.HoverForChecks(-1);tabs.KeyboardCueForChecks(true);await Capture(Path.Combine(root,"tabs-keyboard-focus.png"),tabsRoot,2);tabs.KeyboardCueForChecks(false);
-   // viewer setting: Focusable=false keeps Space/arrows for the camera bindings; the mouse still works
-   var probe=new CameraTabs{Focusable=false,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center};tabsRoot.Children.Add(probe);tabsRoot.UpdateLayout();await Task.Delay(50);
-   var probeEvents=new List<int>();probe.SelectionChanged+=i=>probeEvents.Add(i);var took=probe.Focus();
-   var tab1=probe.TabForChecks(1);tab1.RaiseEvent(new MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonDownEvent});tab1.RaiseEvent(new MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});
-   Require(!took&&!probe.IsKeyboardFocused&&!ReferenceEquals(FocusManager.GetFocusedElement(tabsWindow),probe)&&probe.Selected==1&&probeEvents.SequenceEqual([1]),"With Focusable=false (viewer setting) the tabs refuse keyboard and logical focus, and a click still selects Player camera");
-   tabsRoot.Children.Remove(probe);
-  }
-  finally{tabsWindow.Close();}
   // ---------------- composite: how the pieces look together over a frame
   {
-   var compositeTabs=new CameraTabs{Selected=CameraTabs.PlayerCamera,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new(12)};
    var note=new Border{Background=new SolidColorBrush(Color.FromArgb(160,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(12),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,
     Child=new TextBlock{Text=CrosshairOverlay.Label+" · not this player's own crosshair (their settings are not decoded from the replay)",FontFamily=new("Segoe UI"),FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(220,220,220))}};
-   var composite=new Grid{Width=1280,Height=720,Children={new Image{Source=Bitmap(frameBytes,fw,fh),Stretch=Stretch.Fill},new CrosshairOverlay(),compositeTabs,note}};var compositeWindow=OffscreenWindow(composite,1280,720);
+   var composite=new Grid{Width=1280,Height=720,Children={new Image{Source=Bitmap(frameBytes,fw,fh),Stretch=Stretch.Fill},new CrosshairOverlay(),note}};var compositeWindow=OffscreenWindow(composite,1280,720);
    try{await Task.Delay(200);await Capture(Path.Combine(root,"overlays-composite.png"),composite);}finally{compositeWindow.Close();}
   }
   var dpi=VisualTreeHelper.GetDpi(new CrosshairOverlay());stats["SystemDpiScale"]=dpi.DpiScaleX;

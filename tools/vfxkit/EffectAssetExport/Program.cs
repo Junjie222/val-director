@@ -6,7 +6,8 @@
 //   exclude  packages whose path matches one of these are neither listed nor followed
 //   roots    packages exported whatever they are (animations included)
 //   follow   also export what those packages name: parent classes, effect containers, particle systems, materials with their
-//            parents and textures, meshes with their materials, curves. Animations are only exported as roots.
+//            parents and textures, meshes with their materials, curves. Animations are only exported as roots. What only a class's
+//            script names is found in the package's list of used assets and written under "Uses" beside its objects.
 // Output: packages/<package>.json (every object of the package as the reader describes it, with its number in the package, and
 //   what else is needed: material parameters, mesh bones/slots/sockets, clip facts), export/<package>.png|.glb, clips/<package>.f32
 //   (float32 little-endian [frame][bone][qx,qy,qz,qw,tx,ty,tz,sx,sy,sz], bone-local, centimetres, left-handed Z-up), and
@@ -107,6 +108,7 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
     public static string? Wanted(string className, string package) => className switch
     {
         "ParticleSystem" or "StaticMesh" or "SkeletalMesh" or "CurveFloat" or "CurveLinearColor" or "CurveVector" => className,
+        "MaterialParameterCollection" => "Collection", // numbers many materials share
         _ when className.StartsWith("Material", StringComparison.Ordinal) && !className.StartsWith("MaterialParameterCollection", StringComparison.Ordinal) && !className.StartsWith("MaterialFunction", StringComparison.Ordinal) => "Material",
         _ when Leaf(package) is var leaf && (leaf.StartsWith("FXC_", StringComparison.OrdinalIgnoreCase) || leaf.StartsWith("Comp_FXC_", StringComparison.OrdinalIgnoreCase)) => "Class",
         _ => null
@@ -131,6 +133,11 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
         }
     }
 
+    /// <summary>What a class package uses of an effect by its own list of used assets. A script's names are in no object's description.</summary>
+    public static (string Class, string Package)[] Uses(IEnumerable<(string? Class, string? Path)> used, string own) => used
+        .Select(x => (Class: x.Class ?? "", Package: PackageOf(x.Path) ?? "")).Where(x => x.Package.Length > 0 && !x.Package.Equals(own, StringComparison.OrdinalIgnoreCase) && Wanted(x.Class, x.Package) is not null)
+        .Distinct().OrderBy(x => x.Package, StringComparer.Ordinal).ThenBy(x => x.Class, StringComparer.Ordinal).ToArray();
+
     public static int SelfTest()
     {
         static void Check(bool ok, string what) { if (!ok) throw new InvalidOperationException("self test: " + what); }
@@ -139,12 +146,19 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
         Check(job.Follow && job.Roots.Length == 0 && job.Excluded("ShooterGame/Content/Characters/Test/Console/A.uasset") && !job.Excluded("ShooterGame/Content/Characters/Test/A.uasset"), "folders and exclusions"); Check(Draws("material") && !Draws("class") && !Draws(""), "what draws");
         foreach (var bad in new[] { "{\"schema\":\"other\"}", "{\"schema\":\"effect-export-job/1\"}", "{\"schema\":\"effect-export-job/1\",\"folders\":[\"ShooterGame/Content/../x/\"]}", "{\"schema\":\"effect-export-job/1\",\"roots\":[\"C:/x.uasset\"]}" }) Check(Refuses(bad), "refused job " + bad);
         Check(PackageOf("/Game/A/B.12") == "ShooterGame/Content/A/B.uasset" && PackageOf("/Engine/A/B.B") == "Engine/Content/A/B.uasset" && PackageOf("/Script/Engine.Actor") is null && PackageOf("/Game/A/../B.B") is null, "package names");
+        static byte[] Halves(params float[] values) => values.SelectMany(v => BitConverter.GetBytes((Half)v)).ToArray();
+        static bool Dark(byte[] data, int width) { try { Exporter.Gradients(data, width, 1); return false; } catch (InvalidDataException) { return true; } }
+        Check(Exporter.Gradients(Halves(1, .5f, 0, 1, 0, 0, 1, 0), 2, 1).SequenceEqual(new byte[] { 0, 128, 255, 255, 255, 0, 0, 0 }), "gradients as a picture"); Check(Dark(Halves(1, 2, 0, 1), 1) && Dark(Halves(1, 1, 0, 1), 2) && Dark(Halves(1, float.NaN, 0, 1), 1), "gradients that are refused");
         Check(Game("ShooterGame/Content/A/B.uasset") == "/Game/A/B" && Game("Engine/Content/A/B") == "/Engine/A/B", "game names");
         var token = JToken.Parse("""{"Super":{"ObjectName":"BlueprintGeneratedClass'Parent_C'","ObjectPath":"/Game/A/Parent.1"},"Properties":{"T":{"ObjectName":"ParticleSystem'P'","ObjectPath":"/Game/A/P.0"},"Own":{"ObjectName":"SceneComponent'S'","ObjectPath":"/Game/A/Own.3"},"Other":{"ObjectName":"BlueprintGeneratedClass'Pistol_C'","ObjectPath":"/Game/A/Pistol.1"},"Fx":[{"ObjectName":"BlueprintGeneratedClass'FXC_A_C'","ObjectPath":"/Game/A/FXC_A.1"}],"Tex":{"ObjectName":"Texture2D'X'","ObjectPath":"/Game/A/X.0"},"Soft":{"AssetPathName":"/Game/A/M.M","SubPathString":""}}}""");
         var found = References(token, "ShooterGame/Content/A/Own.uasset", false).Select(x => x.Class + ":" + Leaf(x.Package)).Order(StringComparer.Ordinal).ToArray();
         Check(found.SequenceEqual(["Class:FXC_A", "Class:Parent", "ParticleSystem:P", "Soft:M"]), "references " + string.Join(",", found));
+        var uses = Uses([("MaterialInstanceConstant", "/Game/A/Wall.Wall"), ("MaterialInstanceConstant", "/Game/A/Wall.Wall"), ("AkAudioEvent", "/Game/A/Play.Play"), ("BlueprintGeneratedClass", "/Game/A/Other.Other_C"),
+            ("BlueprintGeneratedClass", "/Game/A/FXC_B.FXC_B_C"), ("ParticleSystem", "/Game/A/Own.Own"), ("Class", "/Script/Engine.Actor"), (null, null)], "ShooterGame/Content/A/Own.uasset");
+        Check(uses.Select(x => x.Class + ":" + Leaf(x.Package)).SequenceEqual(["BlueprintGeneratedClass:FXC_B", "MaterialInstanceConstant:Wall"]), "used assets");
         Check(References(token, "", true).Any(x => x.Class == "Texture"), "texture references");
         Check(Exporter.Bc7Colours(), "BC7 colours");
+        Check(CubePicture.Checks(), "round pictures");
         Console.WriteLine("PASS: job, package names, references and picture colours (no game files read)"); return 0;
     }
 }
@@ -160,6 +174,16 @@ static class Exporter
     static readonly Queue<(string Package, string Via)> Queue = new();
     static readonly HashSet<string> Queued = new(StringComparer.OrdinalIgnoreCase);
     static readonly List<object> Rows = [];
+    static List<ShaderText.Library>? Shaders;
+    static readonly HashSet<string> Kept = [];
+
+    /// <summary>One compiled program as text; many materials share one, so it is stored once under its hash.</summary>
+    static string Keep(object program)
+    {
+        var bytes = Encoding.UTF8.GetBytes(Newtonsoft.Json.JsonConvert.SerializeObject(program)); var name = "shaders/" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..32] + ".json";
+        if (Kept.Add(name)) { Directory.CreateDirectory(Path.Combine(Output, "shaders")); File.WriteAllBytes(Path.Combine(Output, name.Replace('/', Path.DirectorySeparatorChar)), bytes); }
+        return name;
+    }
 
     static string Sha(string path) { using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20); return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant(); }
     static string Rel(string full) => Path.GetRelativePath(Output, full).Replace('\\', '/');
@@ -186,8 +210,9 @@ static class Exporter
         if (names.Contains("BlueprintGeneratedClass")) return "class";
         if (names.Contains("ParticleSystem")) return "particle";
         if (names.Contains("Material") || names.Contains("MaterialInstanceConstant")) return "material";
+        if (names.Contains("MaterialParameterCollection")) return "collection";
         if (names.Contains("StaticMesh") || names.Contains("SkeletalMesh")) return "mesh";
-        if (names.Contains("Texture2D")) return "texture";
+        if (names.Contains("Texture2D") || names.Contains("TextureCube") || names.Contains("CurveLinearColorAtlas")) return "texture";
         if (names.Contains("CurveFloat") || names.Contains("CurveLinearColor") || names.Contains("CurveVector")) return "curve";
         if (names.Contains("AnimSequence") || names.Contains("AnimMontage") || names.Any(n => n.StartsWith("BlendSpace", StringComparison.Ordinal))) return "animation";
         if (names.Contains("Skeleton")) return "skeleton";
@@ -214,6 +239,8 @@ static class Exporter
         catch (Exception) { /* listed as unresolved below */ }
         return new { Unresolved = PathOf(index) };
     }).ToArray();
+    // Only what the picture itself says: the reading library gives "nearest" for every picture that says nothing, which the engine smooths.
+    static string? SetFilter(UObject texture) => texture.Properties.FirstOrDefault(p => p.Name.Text == "Filter")?.Tag?.GenericValue?.ToString();
     static object SkeletonInfo(USkeleton skeleton) => new { Object = skeleton.GetPathName(), BoneCount = skeleton.ReferenceSkeleton.FinalRefBoneInfo.Length, Bones = Bones(skeleton.ReferenceSkeleton),
         BoneTranslationRetargeting = skeleton.BoneTree?.Select(x => x.ToString()).ToArray(), Sockets = Sockets(skeleton.Sockets) };
 
@@ -233,6 +260,18 @@ static class Exporter
     {
         if (data is null || width is < 1 or > 16384 || height is < 1 or > 16384 || data.Length < (width + 3) / 4 * ((height + 3) / 4) * 16) return null;
         AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorBGRA<byte>, byte>(data, width, height, out byte[] bgra); return bgra;
+    }
+    /// <summary>Gradients stored as half numbers, as an ordinary picture. Refused when one is brighter than such a picture can be.</summary>
+    public static byte[] Gradients(byte[]? data, int width, int height)
+    {
+        if (data is null || width is < 1 or > 4096 || height is < 1 or > 4096 || data.Length != width * height * 8) throw new InvalidDataException("the gradients have an unexpected size");
+        var bgra = new byte[width * height * 4];
+        for (var i = 0; i < bgra.Length; i++)
+        {
+            var value = (float)BitConverter.ToHalf(data, i * 2); if (!(value is >= -.002f and <= 1.002f)) throw new InvalidDataException("the gradients are brighter than a picture file holds");
+            bgra[(i & ~3) + (i & 3) switch { 0 => 2, 2 => 0, var same => same }] = (byte)Math.Clamp((int)MathF.Round(value * 255), 0, 255);
+        }
+        return bgra;
     }
     static void WritePng(string path, byte[] bgra, int width, int height)
     {
@@ -284,6 +323,16 @@ static class Exporter
         return new { blend.Name, SkeletonPath = PathOf(blend.Skeleton), Samples = (blend.SampleData ?? []).Select(s => new { Animation = PathOf(s.Animation), SampleValue = V(s.SampleValue), s.RateScale }).ToArray() };
     }
 
+    static IEnumerable<(string?, string?)> Imported(IPackage package)
+    {
+        if (package is not IoPackage io) yield break;
+        foreach (var index in io.ImportMap)
+        {
+            (string?, string?) found; try { var used = io.ResolveObjectIndex(index); found = (used?.Class?.Name.Text, used?.GetPathName()); } catch (Exception e) when (e is not (IOException or OutOfMemoryException)) { continue; }
+            yield return found;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static async Task<bool> Export(string package, string via)
     {
@@ -294,7 +343,7 @@ static class Exporter
             var loaded = Provider.LoadPackage(package); var rows = new JArray(); object? facts = null; JToken? description = null; var follow = Work.Follow;
             for (var ordinal = 0; ordinal < loaded.ExportsLazy.Length; ordinal++)
             {
-                var obj = loaded.ExportsLazy[ordinal].Value; var type = obj.ExportType; var entry = new JObject { ["Ordinal"] = ordinal, ["Name"] = obj.Name, ["Type"] = type }; rows.Add(entry);
+                Provider.ReadShaderMaps = kind == "material"; var obj = loaded.ExportsLazy[ordinal].Value; Provider.ReadShaderMaps = false; var type = obj.ExportType; var entry = new JObject { ["Ordinal"] = ordinal, ["Name"] = obj.Name, ["Type"] = type }; rows.Add(entry);
                 switch (obj)
                 {
                     case UStaticMesh mesh when kind == "mesh":
@@ -311,12 +360,36 @@ static class Exporter
                         if (follow) foreach (var slot in slots) if (Job.PackageOf(slot.Material) is { } m) Ask(m, package);
                         continue;
                     }
+                    case UCurveLinearColorAtlas gradients when kind == "texture":
+                    {
+                        // Colour gradients as rows of one picture. They are kept as an ordinary picture file, which holds 0 to 1 in 255 steps.
+                        if (gradients.Format != EPixelFormat.PF_FloatRGBA || gradients.GetFirstMip() is not { } kept) throw new InvalidDataException("the gradients are not stored as expected");
+                        heavy = true; var place = Path.Combine(Output, "export", package.TrimStart('/') + ".png"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                        WritePng(place, Gradients(kept.BulkData?.Data, kept.SizeX, kept.SizeY), kept.SizeX, kept.SizeY); files.Add(Rel(Path.GetFullPath(place)));
+                        facts = new { gradients.Name, SRGB = false, Compression = "TC_VectorDisplacementmap", AddressX = "TA_Clamp", AddressY = "TA_Clamp", SetFilter = SetFilter(gradients), Format = "PF_B8G8R8A8", Gradients = true };
+                        continue;
+                    }
                     case UTexture2D texture when kind == "texture":
                         heavy = true; files.AddRange(await Convert_(texture));
                         if (texture.Format == EPixelFormat.PF_BC7 && files.SingleOrDefault(file => file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture && texture.GetFirstMip() is { } mip)
                             WritePng(Path.Combine(Output, picture), Bc7(mip.BulkData?.Data, mip.SizeX, mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), mip.SizeX, mip.SizeY);
-                        facts = new { texture.Name, texture.SRGB, Compression = texture.CompressionSettings.ToString(), AddressX = texture.GetTextureAddressX().ToString(), AddressY = texture.GetTextureAddressY().ToString(), Format = texture.Format.ToString() };
+                        // One that holds more light than an ordinary picture file can is kept as the game has it, beside the ordinary one.
+                        if (texture.Format is EPixelFormat.PF_FloatRGBA or EPixelFormat.PF_BC6H)
+                        {
+                            var place = Path.Combine(Output, "export", package.TrimStart('/') + ".dds"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                            File.WriteAllBytes(place, CubePicture.Flat(texture.Format.ToString(), (texture.PlatformData?.Mips ?? []).Select(m => new CubePicture.Mip(m.SizeX, m.SizeY, m.BulkData?.Data ?? [])).ToArray())); files.Add(Rel(Path.GetFullPath(place)));
+                        }
+                        facts = new { texture.Name, texture.SRGB, Compression = texture.CompressionSettings.ToString(), AddressX = texture.GetTextureAddressX().ToString(), AddressY = texture.GetTextureAddressY().ToString(), SetFilter = SetFilter(texture), Format = texture.Format.ToString() };
                         continue;
+                    case UTextureCube around when kind == "texture":
+                    {
+                        // Six faces, kept exactly as the game stores them.
+                        heavy = true; var place = Path.Combine(Output, "export", package.TrimStart('/') + ".dds"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                        var faces = (around.PlatformData?.Mips ?? []).Select(m => new CubePicture.Mip(m.SizeX, m.SizeY, m.BulkData?.Data ?? [])).ToArray();
+                        File.WriteAllBytes(place, CubePicture.File(around.Format.ToString(), faces)); files.Add(Rel(Path.GetFullPath(place)));
+                        facts = new { around.Name, around.SRGB, Compression = around.CompressionSettings.ToString(), SetFilter = SetFilter(around), Format = around.Format.ToString(), Cube = true, Side = faces[0].Width, Sizes = faces.Length };
+                        continue;
+                    }
                     case USkeleton skeleton: facts = SkeletonInfo(skeleton); continue;
                     case UAnimSequence sequence: heavy = true; facts = Clip(sequence, package); break;
                     case UAnimMontage montage: facts = Montage(montage, package); break;
@@ -328,6 +401,9 @@ static class Exporter
                         var textures = parameters.Textures.ToDictionary(pair => pair.Key, pair => pair.Value.GetPathName());
                         description = new JObject { ["Textures"] = JObject.FromObject(textures), ["Parameters"] = JObject.FromObject(parameters) };
                         if (follow) foreach (var texture in textures.Values) if (Job.PackageOf(texture) is { } t) Ask(t, package);
+                        // What the game itself draws this material with; the material is described without it when it cannot be read.
+                        try { if (ShaderText.Effect(Shaders ??= ShaderText.Libraries(Provider), material, Keep) is { } drawn) description["Drawn"] = JToken.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(drawn)); }
+                        catch (Exception e) when (e is not OutOfMemoryException) { description["NotDrawn"] = e.GetBaseException().Message; }
                         break;
                     }
                 }
@@ -340,6 +416,11 @@ static class Exporter
                 }
             }
             var document = new JObject { ["Package"] = Job.Game(package), ["Kind"] = kind, ["Objects"] = rows };
+            if (kind == "class" && Job.Uses(Imported(loaded), package) is { Length: > 0 } uses)
+            {
+                document["Uses"] = new JArray(uses.Select(x => new JObject { ["Class"] = x.Class, ["Package"] = Job.Game(x.Package) }));
+                if (follow) foreach (var use in uses) Ask(use.Package, package);
+            }
             if (facts is not null) document["Facts"] = JToken.Parse(JsonSerializer.Serialize(facts));
             if (description is not null) document["Description"] = description;
             var path = Destination("packages", package, ".json"); file = Rel(path);

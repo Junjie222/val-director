@@ -13,8 +13,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 // The studio editor over the whole recorded match (dolly pass). One window, one GPU renderer, two tabs:
-// Shot camera = a free camera (Dolly "playback free-cam"): flying never stops playback and mouse 3 drops a campath key at the current
-// replay time; the camera follows the campath only during Play cinematic / Follow campath. Player camera = the selected player's recorded
+// Free camera = a free camera (Dolly "playback free-cam"): flying never stops playback and mouse 3 drops a campath key at the current
+// replay time; the camera follows the campath only during Play cinematic / Follow campath. Player view = the selected player's recorded
 // POV ("POV + weapon" only for the recording player inside the 16 validated spans; "camera only" where the player is alive with recorded
 // movement; "no POV" elsewhere). Campaths, playhead and render settings live in a *.mvmcine project. While a render runs every editing
 // control is locked, so nothing can change the camera, player or tab of the frames being written.
@@ -25,9 +25,9 @@ sealed partial class StudioWindow : Window
  internal const double PovFov=103;
  static readonly bool actorShown=Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1";
  readonly ReplayClip clip;readonly MatchData match;readonly GpuReplayViewport gpu;readonly ReplayPack replay=ReplayPacks.Active;readonly CineProjectStore store;CineProjectSession? session;CineProject project;CinematicShotEditor editor;
- readonly CompositionPanel composition;readonly SceneEnvironmentPanel sceneEnvironment;readonly SceneKeyRows movementKeys;readonly MovementKeyCache movementKeyCache=new();readonly SequencerTimeline seq=new();readonly PlayersList strip=new();readonly CameraTabs tabs=new();readonly CrosshairOverlay crosshair=new();readonly PlayerTagsOverlay tags=new();readonly RenderProgressOverlay progressOverlay=new();
+ readonly CompositionPanel composition;readonly SceneEnvironmentPanel sceneEnvironment;readonly SceneKeyRows movementKeys;readonly MovementKeyCache movementKeyCache=new();readonly SequencerTimeline seq=new();readonly PlayersList strip=new();readonly CrosshairOverlay crosshair=new();readonly PlayerTagsOverlay tags=new();readonly RenderProgressOverlay progressOverlay=new();
  LookPreviewController? lookPreview;
- readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem,gunSoundText;GunSoundCoverage? gunSounds;MenuItem? nativeAudioMenu;readonly TextBlock shadingLabel=new(),speedLabel=new(){Text="1x ▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
+ readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem,gunSoundText;GunSoundCoverage? gunSounds;MenuItem? nativeAudioMenu;readonly Segmented shading=new("ViewportDisplayMode");readonly TextBlock speedLabel=new(){Text="▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
  // A render callback must not invalidate layout and schedule itself ahead of queued keyboard input.
  // One bounded Input-priority tick drives both clocks alongside queued key events; Background can starve during rendering.
  readonly System.Windows.Threading.DispatcherTimer presentationTimer=new(System.Windows.Threading.DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(16)};
@@ -71,7 +71,7 @@ sealed partial class StudioWindow : Window
  string SceneLabel=>gpu.SourceScene.SourceMap is { } map?map.Name+(map.Flat?" flat map":map.Placeholder?" placeholder footprint":" scene"):replay.MapName+" scene";
  internal void SetFreePoseForChecks(CameraPose pose)=>MoveFree(pose);
  internal string StatusTextForChecks=>status.Text;
- // The exact frame a Shot work-area render draws at t (shot camera, no player weapon layer).
+ // The exact frame a Shot work-area render draws at t (free camera, no player weapon layer).
  internal ReplayFrame FrameAtForChecks(long t)=>ShotFrame(t,editor.PathPose(t,freePose)??freePose,editor.Active);
  internal SequencerTimeline Timeline=>seq;internal PlayersList PlayerRows=>strip;internal RenderProgressOverlay ProgressOverlay=>progressOverlay;internal bool PanelsHidden=>uiHidden;internal string? LastRenderPath {get;private set;}
  internal bool CleanPlaybackActive=>cleanView;internal bool AutoHideOverlays=>autoHideOverlays;internal bool CampathsDrawn=>gpu.ShowCampaths;internal bool GizmoShown=>objectGizmo is {Visibility:Visibility.Visible};internal bool ModeChipShown=>!uiHidden&&!hintClean;internal MenuItem? CleanPlaybackMenuItem=>cleanPlaybackItem;internal double ToastOpacity=>toast.Opacity;internal void ToastForChecks(string text)=>Toast(text);internal void SetSpeedForChecks(double v)=>SetSpeed(v);internal CheckBox CleanPlaybackBox=>cleanPlaybackBox;internal CheckBox ShowCampathsBox=>showCampaths;internal CheckBox ShowTagsBox=>showTags;
@@ -108,12 +108,12 @@ sealed partial class StudioWindow : Window
   // Without val-sim this would only close the project.
   var playHere=Item("Play yourself from here","",PlayFromHere);if(PlayYourself.FindPlayer() is null){playHere.IsEnabled=false;playHere.InputGestureText=PlayYourself.Released?"Needs val-sim":"Soon";}
   Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,earlier,new Separator(),playHere,new Separator(),
-   Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
+   Item("Import camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
   Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),Item("Replace selected key with current view",G(KeyAction.ReplaceKey),ReplaceSelectedKey),Item("Apply selected key's view here",G(KeyAction.ApplyKeyView),ApplySelectedKeyView),Item("Copy selected keys","Ctrl+C",CopyCameraKeys),Item("Paste keys at playhead","Ctrl+V",PasteCameraKeys),
-   Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New camera","",()=>editor.NewShot()),Item("Duplicate camera","",()=>editor.Duplicate()),Item("Rename camera…","",RenameCampath),Item("Delete camera","",()=>editor.DeleteActive()),
+   Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New camera","",NewCamera),Item("Duplicate camera","",()=>editor.Duplicate()),Item("Rename camera…","",RenameCampath),Item("Delete camera","",()=>editor.DeleteActive()),
    new Separator(),Item("Key animated scene properties",G(KeyAction.KeyScene),KeyAllScene),Item("Remove all scene keys","",()=>{if(sceneKeys.Tracks.Count>0&&(NativePlacement.Offscreen||MessageBox.Show(this,$"Stop animating every Scene and Look property? This removes {sceneKeys.KeyCount} keys. Undo restores them.","Remove all scene keys",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK))sceneKeys.RemoveAll();}),
    new Separator(),Item("Controls & keybinds…","F1",ShowKeybinds));
-  Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),Item("Camera graph",G(KeyAction.ToggleGraph),ToggleGraph),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Players and shots panel","",ToggleOutliner),Item("Settings panel","",ToggleSettings),layoutsMenu);
+  Top("View",Item("Player view","",()=>SetTab(1)),Item("Camera","",()=>SetTab(0)),Item("Free camera from this player's view","",TakeOverFromPlayer),Item("Camera graph",G(KeyAction.ToggleGraph),ToggleGraph),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Cameras and players panel","",ToggleOutliner),Item("Settings panel","",ToggleSettings),layoutsMenu);
   layoutsMenu.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==layoutsMenu)FillLayouts();};
    var screens=new MenuItem{Header="Add screen"};foreach(var (label,model) in new[]{("CRT TV",ScreenSettings.Crt),("Flat screen",ScreenSettings.Flat),("Floating panel",ScreenSettings.Panel)})screens.Items.Add(Item(label,"",()=>{properties.Select("objects");objectPanel?.AddScreen(model);}));
    screens.Items.Add(Item("Screen from your model (.glb)…","",()=>{properties.Select("objects");objectPanel?.AddCustomScreenFromMenu();}));
@@ -127,23 +127,27 @@ sealed partial class StudioWindow : Window
   timelineMenu.SubmenuOpened+=(s,e)=>loopItem.IsChecked=seq.LoopEnabled;
   renderMenu=Top("Render",Item("Render…","F12",()=>RenderAsync().Forget(this)),Item("Render current frame (last settings)","Ctrl+F12",()=>RenderStillAsync().Forget(this)),Item("Render clips…","",()=>RenderClipsAsync().Forget(this)),Item("Photographic still…","",()=>RenderPhotographicStillAsync().Forget(this)),renderMenuLine=new Separator());renderMenu.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==renderMenu)FillRenderMenu();};FillRenderMenu();
   Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("What this match shows","",()=>MatchGapsWindow.Open(this)),Item("Replay info and limits","I",ShowInfo));
-  // ---- top bar: menu, camera switch, search, view and Render in one row
+  // ---- top bar: menu, search, view and Render in one row
   var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};
-  // Under the bar: what this match lacks, in one line. A scene without a match has nothing to say.
-  if(replay.SourceMap is null){MatchGaps.Collect(match);MatchGaps.Set(MatchGaps.GunSounds,MatchGaps.ForGuns(gunSounds,gunSoundText));MatchGaps.Set(MatchGaps.EffectSounds,MatchGaps.ForEffectSounds(nativeAudioSession));MatchGaps.Set(MatchGaps.Sounds,MatchGaps.ForOtherSounds(replay,nativeAudioSession));}gapsLine=new(this,true);var top=new StackPanel{Children={toolbarBorder,gapsLine}};Grid.SetRow(top,1);root.Children.Add(top);
+  // In the bar at the bottom: what this match lacks. A scene without a match has nothing to say.
+  if(replay.SourceMap is null){MatchGaps.Collect(match);MatchGaps.Set(MatchGaps.GunSounds,MatchGaps.ForGuns(gunSounds,gunSoundText));MatchGaps.Set(MatchGaps.EffectSounds,MatchGaps.ForEffectSounds(nativeAudioSession));MatchGaps.Set(MatchGaps.Sounds,MatchGaps.ForOtherSounds(replay,nativeAudioSession));}gapsLine=new(this,true);Grid.SetRow(toolbarBorder,1);root.Children.Add(toolbarBorder);
   var left=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(left,Dock.Left);toolbar.Children.Add(left);var right=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(right,Dock.Right);toolbar.Children.Add(right);left.Children.Add(menu);
-  tabs.Focusable=false;tabs.Selected=tab;tabs.SelectionChanged+=i=>{if(!updating)Act(()=>SetTab(i));};tabs.SetToolTip(0,"Your own free camera: fly with RMB + WASD (or Tab for fly mode); "+G(KeyAction.AddKey)+" drops a key while the replay keeps playing");tabs.SetToolTip(1,"The selected player's recorded view");left.Children.Add(tabs);
   Button Tool(object content,string tip,Action action,string? style="Tool"){var b=new Button{Content=content,ToolTip=tip,Margin=new(2,0,0,0),Focusable=false};if(style is not null)b.Style=TryFindResource(style) as Style;b.Click+=(s,e)=>Act(action);return b;}
   undoButton=Tool(Glyph("\uE7A7",12),"Undo (Ctrl+Z)",UndoAny);undoButton.Name="ToolbarUndo";right.Children.Add(undoButton);redoButton=Tool(Glyph("\uE7A6",12),"Redo (Ctrl+Y)",RedoAny);redoButton.Name="ToolbarRedo";redoButton.Margin=new(0,0,10,0);right.Children.Add(redoButton);
-  leftPanelButton=Tool(Glyph("\uE90C"),"Players and shots panel",ToggleOutliner);leftPanelButton.Name="ToggleLeftPanel";right.Children.Add(leftPanelButton);rightPanelButton=Tool(Glyph("\uE90D"),"Settings panel",ToggleSettings);rightPanelButton.Name="ToggleRightPanel";rightPanelButton.Margin=new(0,0,10,0);right.Children.Add(rightPanelButton);
-  Button? shadingButton=null;shadingButton=Tool(shadingLabel,"How the viewer draws the match: Lit is the game look, Rendered is path traced",()=>ShowMenu(ShadingMenu(),shadingButton),null);shadingButton.Name="ViewportDisplayMode";shadingButton.Height=28;shadingButton.Padding=new(12,0,12,0);shadingButton.Margin=new(0,0,8,0);right.Children.Add(shadingButton);SyncShading();
+  leftPanelButton=Tool(Glyph("\uE90C"),"Cameras and players panel",ToggleOutliner);leftPanelButton.Name="ToggleLeftPanel";right.Children.Add(leftPanelButton);rightPanelButton=Tool(Glyph("\uE90D"),"Settings panel",ToggleSettings);rightPanelButton.Name="ToggleRightPanel";rightPanelButton.Margin=new(0,0,10,0);right.Children.Add(rightPanelButton);
+  foreach(var choice in ViewportDisplayModes.Choices)shading.Add(choice.Label,choice.Detail,"Shading"+choice.Mode);
+  shading.SelectionChanged+=i=>{if(!updating)Act(()=>SetViewportMode(ViewportDisplayModes.Choices[i].Mode));};
+  shading.Height=28;shading.VerticalAlignment=VerticalAlignment.Center;shading.Margin=new(0,0,8,0);right.Children.Add(shading);SyncShading();
   renderButton=Tool(IconLabel("\uE714","Render…",Brushes.White),"Render a still or video (F12)",()=>RenderAsync().Forget(this),"Primary");renderButton.Height=28;renderButton.Padding=new(14,0,14,0);right.Children.Add(renderButton);right.Children.Add(RenderOptionsButton());
-  // The command box is one click away in the middle of the bar.
-  var find=new Button{Name="ToolbarFind",Focusable=false,MaxWidth=220,Height=28,Margin=new(16,0,16,0),Padding=new(9,0,7,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalAlignment=HorizontalAlignment.Center,ToolTip="Find any command, setting, player, round or camera"};
-  var findRow=new DockPanel{Width=200};var findKeys=new TextBlock{Text=G(KeyAction.FindCommand),FontSize=10.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(findKeys,Dock.Right);findRow.Children.Add(findKeys);var findGlass=Glyph("\uE721");findGlass.FontSize=11;findGlass.Margin=new(0,0,7,0);findRow.Children.Add(findGlass);findRow.Children.Add(new TextBlock{Text="Search",FontSize=11.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center});find.Content=findRow;find.Click+=(s,e)=>Act(FindCommand);toolbar.LastChildFill=true;toolbar.Children.Add(find);
+  // The middle of the bar: find anything, play the camera.
+  var find=new Button{Name="ToolbarFind",Focusable=false,Height=28,Margin=new(0,0,10,0),Padding=new(9,0,7,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalAlignment=HorizontalAlignment.Center,ToolTip="Find any command, setting, player, round or camera"};
+  var findRow=new DockPanel();var findKeys=new TextBlock{Text=G(KeyAction.FindCommand),FontSize=10.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(findKeys,Dock.Right);findRow.Children.Add(findKeys);var findGlass=Glyph("\uE721");findGlass.FontSize=11;findRow.Children.Add(findGlass);var findWord=new TextBlock{Text="Search",FontSize=11.5,Foreground=Res("Muted",140,140,140),VerticalAlignment=VerticalAlignment.Center,Margin=new(7,0,0,0)};findRow.Children.Add(findWord);find.Content=findRow;find.Click+=(s,e)=>Act(FindCommand);
+  cinematicButton=Tool(IconLabel("\uE768","Play camera",Res("Play",76,194,90)),"Play the active camera from its first key ("+G(KeyAction.PlayPath)+"); "+G(KeyAction.Stop)+" stops and gives the free camera back. Needs two keys.",PlayCinematic,null);cinematicButton.Name="PlayCinematic";cinematicButton.Height=28;cinematicButton.Margin=new(0);ToolTipService.SetShowOnDisabled(cinematicButton,true);
+  var middle=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(12,0,12,0),Children={find,cinematicButton}};toolbar.LastChildFill=true;toolbar.Children.Add(middle);
+  void FitToolbar(){var wide=toolbar.ActualWidth>=1340;var word=toolbar.ActualWidth>=1180;find.Width=wide?220:word?120:36;findRow.Width=word?find.Width-20:double.NaN;findWord.Visibility=word?Visibility.Visible:Visibility.Collapsed;findKeys.Visibility=wide?Visibility.Visible:Visibility.Collapsed;}toolbar.SizeChanged+=(s,e)=>FitToolbar();FitToolbar();
   // ---- main: outliner | viewport | properties
   var main=new Grid();Grid.SetRow(main,2);root.Children.Add(main);
-  leftColumn=new ColumnDefinition{Width=new GridLength(LeftWidth),MinWidth=180};rightColumn=new ColumnDefinition{Width=new GridLength(RightWidth),MinWidth=330};
+  leftColumn=new ColumnDefinition{Width=new GridLength(LeftWidth),MinWidth=StudioLayout.MinLeft};rightColumn=new ColumnDefinition{Width=new GridLength(RightWidth),MinWidth=StudioLayout.MinRight};
   main.ColumnDefinitions.Add(leftColumn);main.ColumnDefinitions.Add(new(){Width=new GridLength(4)});main.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});main.ColumnDefinitions.Add(new(){Width=new GridLength(4)});main.ColumnDefinitions.Add(rightColumn);
   var ls=new GridSplitter{HorizontalAlignment=HorizontalAlignment.Stretch,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=Res("Divider",10,10,10),Focusable=false};Grid.SetColumn(ls,1);main.Children.Add(ls);var rs=new GridSplitter{HorizontalAlignment=HorizontalAlignment.Stretch,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=Res("Divider",10,10,10),Focusable=false};Grid.SetColumn(rs,3);main.Children.Add(rs);
   // outliner, from the top: the cameras, the keys of the active one, the players, the scene objects. It scrolls as a whole; the moments stay at its foot.
@@ -153,12 +157,12 @@ sealed partial class StudioWindow : Window
   void Place(SidePart part){parts.Children.Add(part.Header);parts.Children.Add(part.Body);}
   playersPart=new("PlayersPart","Players",strip,()=>strip.SelectedName,StudioChrome.Icon("\uE76B","Previous player",()=>Act(()=>strip.Cycle(-1)),"PreviousPlayer"),StudioChrome.Icon("\uE76C","Next player",()=>Act(()=>strip.Cycle(1)),"NextPlayer"));
   var campathMenu=new ContextMenu();void MenuEntry(string header,Action action){var m=new MenuItem{Header=header};m.Click+=(s,e)=>Act(action);campathMenu.Items.Add(m);}
-  MenuEntry("New camera",()=>editor.NewShot());MenuEntry("Duplicate",()=>editor.Duplicate());MenuEntry("Rename…",RenameCampath);MenuEntry("Delete",()=>editor.DeleteActive());
+  MenuEntry("New camera",NewCamera);MenuEntry("Duplicate",()=>editor.Duplicate());MenuEntry("Rename…",RenameCampath);MenuEntry("Delete",()=>editor.DeleteActive());
   var retime=AddRetimeEntries(campathMenu);void SyncRetime(){foreach(var r in retime)r.IsEnabled=editor.Active.Keys.Count>=2;}campathMenu.Opened+=(s,e)=>SyncRetime();
   Button? more=null;more=StudioChrome.Icon("\uE712","Camera options",()=>{SyncRetime();ShowMenu(campathMenu,more);},"CampathOptions");
-  campathsPart=new("CampathsPart","Cameras",campaths,()=>editor.Active.Name,StudioChrome.Icon("\uE710","New camera",()=>Act(()=>editor.NewShot()),"NewCampath"),more);campaths.Margin=new(0,3,0,4);Place(campathsPart);
+  campathsPart=new("CampathsPart","Cameras",CameraList(),()=>tab==1?"Player view":editor.Active.Name,StudioChrome.Icon("\uE710","New camera",()=>Act(NewCamera),"NewCampath"),more);Place(campathsPart);
    Button? addObject=null;addObject=StudioChrome.Icon("\uE710","Add scene object",()=>ObjectAddMenu(addObject!).IsOpen=true,"SceneObjectAdd");
-   objectsPart=new("ObjectsPart","Scene objects",objectList,()=>$"{objectList.Items.Count}",addObject);objectsOutliner=new StackPanel();objectsOutliner.Children.Add(objectsPart.Header);objectsOutliner.Children.Add(objectsPart.Body);
+   objectsPart=new("ObjectsPart","Objects",objectList,()=>$"{objectList.Items.Count}",addObject);objectsOutliner=new StackPanel();objectsOutliner.Children.Add(objectsPart.Header);objectsOutliner.Children.Add(objectsPart.Body);
   var addKeyIcon=StudioChrome.Icon("\uE710","Add or update a key at the playhead ("+G(KeyAction.AddKey)+"); playback keeps running",()=>Act(AddKey),"AddKeyHere");addKeyIcon.Foreground=Res("Key",240,163,48);
   UIElement[] keyTools=[addKeyIcon,StudioChrome.Icon("\uE74D","Delete key ("+G(KeyAction.DeleteKey)+")",()=>Act(DeleteKey))];
   var keyPanel=new StackPanel{Margin=new(12,4,8,6)};
@@ -180,8 +184,8 @@ sealed partial class StudioWindow : Window
    // Presets use the same baseline transaction as every other sidebar edit.
    composition.CanFocusGun=()=>tab==1&&Current?.FirstPersonWeapon==true&&gpu.ViewmodelContent is not null&&!rendering;composition.FocusGunRequested+=()=>FocusGunAsync().Forget(this);
   tags.IsHitTestVisible=false;viewport.Children.Add(tags);crosshair.IsHitTestVisible=false;viewport.Children.Add(crosshair);BuildTitlesOverlay();viewport.Children.Add(pivotMarker);
-  modeChip.FontWeight=FontWeights.SemiBold;modeChip.FontSize=11;modeChip.Foreground=Brushes.White;viewportTip.FontSize=11;viewportTip.Foreground=new SolidColorBrush(Color.FromArgb(220,220,220,220));viewportTip.Margin=new(10,0,0,0);
-  hint=new Border{Background=new SolidColorBrush(Color.FromArgb(150,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(8),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=new StackPanel{Orientation=Orientation.Horizontal,Children={modeChip,viewportTip}}};viewport.Children.Add(hint);
+  viewportTip.FontSize=11.5;viewportTip.Foreground=new SolidColorBrush(Color.FromArgb(220,220,220,220));viewportTip.Margin=new(14,0,0,0);
+  hint=new Border{Background=new SolidColorBrush(Color.FromArgb(150,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(8),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=new StackPanel{Orientation=Orientation.Horizontal,Children={chipName,chipLine,viewportTip}}};viewport.Children.Add(hint);
   traceChip.Foreground=Brushes.White;traceChip.FontSize=11;traceBadge=new Border{Background=new SolidColorBrush(Color.FromArgb(150,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(8),HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=traceChip,Visibility=Visibility.Collapsed};viewport.Children.Add(traceBadge);
   povBanner.Foreground=Brushes.White;povBanner.FontSize=13;povBanner.TextWrapping=TextWrapping.Wrap;povBanner.TextAlignment=TextAlignment.Center;
   banner=new Border{Background=new SolidColorBrush(Color.FromArgb(185,10,10,10)),CornerRadius=new(4),Padding=new(16,10,16,10),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,MaxWidth=560,IsHitTestVisible=false,Child=povBanner,Visibility=Visibility.Collapsed};viewport.Children.Add(banner);
@@ -194,21 +198,21 @@ sealed partial class StudioWindow : Window
   var cameraPage=new StackPanel{Name="CameraPage"};cameraPageRoot=cameraPage;cameraPage.Children.Add(cameraOwner);BuildPlayerView(cameraPage);
   movementPresetHost=new StackPanel{Name="MovementPresetHost",Margin=new(12,4,6,4)};
   movementPresets=new MovementPresetBar("MovementPreset",()=>new MovementPresetValues(SmoothSettings,FeelSettings),v=>Act(()=>ApplyMovementPreset(v)),PresetName,PresetSure);
-  movementPresets.Message+=Note;Props.Wide(Props.Row(movementPresetHost,"Movement",movementPresets,"Player camera smoothing, handheld motion, recoil, bob and sway. Weapon FOV, handedness and offsets stay as you set them."));cameraPage.Children.Add(movementPresetHost);effectsPanel.BlindsRow.Margin=new(12,0,6,4);cameraPage.Children.Add(effectsPanel.BlindsRow);
+  movementPresets.Message+=Note;Props.Wide(Props.Row(movementPresetHost,"Movement",movementPresets,"Player view smoothing, handheld motion, recoil, bob and sway. Weapon FOV, handedness and offsets stay as you set them."));cameraPage.Children.Add(movementPresetHost);effectsPanel.BlindsRow.Margin=new(12,0,6,4);cameraPage.Children.Add(effectsPanel.BlindsRow);
   var lensBody=Props.OpenSection(cameraPage,"Lens","CameraLensSection",()=>$"{18/Math.Tan(Math.Max(1,ShownCamera.Fov)*Math.PI/360):0} mm",()=>Act(()=>SetLens(DefaultCameraFov)),()=>Math.Abs((ShownCamera).Fov-DefaultCameraFov)>.01);Props.Row(lensBody,"Field of view",lens,"Horizontal field of view (mouse wheel in the viewport)");lens.ValueChanged+=v=>{if(!updating)Act(()=>SetLens(v));};
   frameShape.SelectionChanged+=(s,e)=>{if(!updating)Act(()=>SetFrameShape(frameShape.SelectedIndex));};Props.Row(lensBody,"Frame",frameShape,"Shape of the rendered picture. Other shapes keep the height of the 16:9 view.");
   var navigation=Props.OpenSection(cameraPage,"Flight","CameraNavigationSection");
-  flySpeed.ValueChanged+=(s,e)=>{if(updating)return;Keybinds.FlySpeedCmS=Math.Exp(e.NewValue);SyncSpeedText();};flySpeed.Focusable=false;flySpeedText.FontSize=11.5;flySpeedText.IsHitTestVisible=false;flySpeedText.HorizontalAlignment=HorizontalAlignment.Center;flySpeedText.VerticalAlignment=VerticalAlignment.Center;Props.Row(navigation,"Fly speed",new Grid{Children={flySpeed,flySpeedText}},"How fast the Shot camera flies ("+G(KeyAction.SpeedUp)+" / "+G(KeyAction.SpeedDown)+")");
+  flySpeed.ValueChanged+=(s,e)=>{if(updating)return;Keybinds.FlySpeedCmS=Math.Exp(e.NewValue);SyncSpeedText();};flySpeed.Focusable=false;flySpeedText.FontSize=11.5;flySpeedText.IsHitTestVisible=false;flySpeedText.HorizontalAlignment=HorizontalAlignment.Center;flySpeedText.VerticalAlignment=VerticalAlignment.Center;Props.Row(navigation,"Fly speed",new Grid{Children={flySpeed,flySpeedText}},"How fast the Free camera flies ("+G(KeyAction.SpeedUp)+" / "+G(KeyAction.SpeedDown)+")");
   followSwitch=Props.AsSwitch(new CheckBox{Name="FollowCampath",Content="Follow keys",ToolTip="On: the picture follows this camera's keys at the playhead instead of your free camera ("+G(KeyAction.ResetToPath)+" turns it on, "+G(KeyAction.Stop)+" or flying turns it off)"});followSwitch.Click+=(s,e)=>Act(()=>SetFollow(!followPath));
   var path=Props.OpenSection(cameraPage,"Path","CameraPathSection");Props.Row(path,"Motion",interp,"How the camera moves between its keys; needs two keys");path.Children.Add(followSwitch);
   string Cm(double v)=>(v/100).ToString("0.0",System.Globalization.CultureInfo.InvariantCulture);
-  var transform=Props.Section(cameraPage,"Transform",false,"CameraTransformSection",()=>{var p=ShownCamera;return $"{Cm(p.X)}, {Cm(p.Y)}, {Cm(p.Z)} m · yaw {p.Yaw:0}°";});
+  var transform=Props.Section(cameraPage,"Position",false,"CameraTransformSection",()=>{var p=ShownCamera;return $"{Cm(p.X)}, {Cm(p.Y)}, {Cm(p.Z)} m · yaw {p.Yaw:0}°";});
   string[] axis=["X","Y","Z","Pitch","Yaw","Roll (tilt)"];
   for(var i=0;i<6;i++){var f=new TextBox{ToolTip=axis[i]+(i<3?" (cm)":" (degrees)")+" · Enter applies, Esc reverts"};poseFields[i]=f;f.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitPose();FocusViewport();UpdateReadouts();e.Handled=true;}else if(e.Key==Key.Escape){FocusViewport();UpdateReadouts();e.Handled=true;}};}
-  Props.Triple(transform,"Position",poseFields[..3]);Props.Triple(transform,"Rotation",poseFields[3..]);
-  Props.Buttons(transform,Props.Command("Level view","CameraLevelView",()=>Act(LevelLiveView),$"Roll 0° and the default {CineProject.DefaultFov:0.#}° lens on the live Shot camera ({G(KeyAction.LevelView)}). No key or undo step."));
-  // Smooth View (Player camera): presentation smoothing of the recorded view angles plus the true-aim crosshair.
-  var boneBody=Props.Section(cameraPage,"Bone camera",false,"BoneCameraSection",()=>editor.Active.BoneAttachment?.Bone??"Detached");
+  Props.Triple(transform,"Place",poseFields[..3]);Props.Triple(transform,"Rotation",poseFields[3..]);
+  Props.Buttons(transform,Props.Command("Level view","CameraLevelView",()=>Act(LevelLiveView),$"Roll 0° and the default {CineProject.DefaultFov:0.#}° lens on the live Free camera ({G(KeyAction.LevelView)}). No key or undo step."));
+  // Smooth View (Player view): presentation smoothing of the recorded view angles plus the true-aim crosshair.
+  var boneBody=Props.Section(cameraPage,"Attach to a player",false,"BoneCameraSection",()=>editor.Active.BoneAttachment?.Bone??"Off");
   boneCamera=new(BoneCameraTargets(),BoneNamesForTarget,a=>Act(()=>
   {
    if(a is not null&&!followPath)cinematicReturn=freePose;
@@ -216,8 +220,8 @@ sealed partial class StudioWindow : Window
   }));boneBody.Children.Add(boneCamera);
   if(boneBody.Parent is Expander boneSection)boneSection.Expanded+=(s,e)=>boneCamera.Initialize(sandboxFeed is not null?SelectedSandboxIndex:player,project.SelectedActorId);
   BuildLookAt(cameraPage);
-  smoothToggle=new CheckBox{Name="SmoothViewEnabled",ToolTip="Player camera and its renders: smooth the recorded view angles ("+G(KeyAction.ToggleSmoothView)+")"};smoothToggle.Checked+=(s,e)=>{if(!updating)Act(()=>EditSmooth(x=>x.Enabled=true));};smoothToggle.Unchecked+=(s,e)=>{if(!updating)Act(()=>EditSmooth(x=>x.Enabled=false));};
-  var smoothBody=Props.Section(cameraPage,"Smooth View",false,"SmoothViewSection",()=>string.IsNullOrWhiteSpace(smoothReadout.Text)?"Off":smoothReadout.Text,
+  smoothToggle=new CheckBox{Name="SmoothViewEnabled",ToolTip="Player view and its renders: smooth the recorded view angles ("+G(KeyAction.ToggleSmoothView)+")"};smoothToggle.Checked+=(s,e)=>{if(!updating)Act(()=>EditSmooth(x=>x.Enabled=true));};smoothToggle.Unchecked+=(s,e)=>{if(!updating)Act(()=>EditSmooth(x=>x.Enabled=false));};
+  var smoothBody=Props.Section(cameraPage,"Aim smoothing",false,"SmoothViewSection",()=>string.IsNullOrWhiteSpace(smoothReadout.Text)?"Off":smoothReadout.Text,
    ()=>Act(()=>EditSmooth(x=>{var d=SmoothViewSettings.Default;x.Tightness=d.Tightness;x.Stabilization=d.Stabilization;x.StrafeTilt=d.StrafeTiltDeg;x.TrueAimCrosshair=d.TrueAimCrosshair;})),()=>{var s=SmoothAt(time);return s with{Enabled=false}!=SmoothViewSettings.Default;},smoothToggle,movementKeys.Add("smooth.enabled",smoothToggle,_=>{}));
   Props.KeyRow(smoothBody,"Aim tightness",smoothTightness,movementKeys.Add("smooth.tightness",smoothTightness,m=>smoothTightness.KeyState=m),"How closely the view follows the recorded aim: low floats, high stays close to the recording");smoothTightness.ValueChanged+=v=>{if(!updating)Act(()=>EditSmooth(x=>x.Tightness=v/100,smoothTightness.DragGesture));};
   Props.KeyRow(smoothBody,"Stabilization",smoothMix,movementKeys.Add("smooth.stabilization",smoothMix,m=>smoothMix.KeyState=m),"Blend from the recorded view (0%) to the fully smoothed view (100%)");smoothMix.ValueChanged+=v=>{if(!updating)Act(()=>EditSmooth(x=>x.Stabilization=v/100,smoothMix.DragGesture));};
@@ -225,17 +229,17 @@ sealed partial class StudioWindow : Window
   foreach(var field in new[]{smoothTightness,smoothMix,smoothTilt})field.DragCancelled+=token=>{movementKeys.CancelGesture(token);SyncSmooth();Refresh();};
   smoothAim=Props.ToggleKey(smoothBody,"Crosshair on true aim","SmoothViewTrueAim",b=>movementKeys.Add("smooth.trueAim",b,_=>{}),v=>{if(!updating)Act(()=>EditSmooth(x=>x.TrueAimCrosshair=v));},"Draw the crosshair where the player aimed in the recording rather than at the centre of the smoothed view");
   smoothReadout.Name="SmoothViewReadout";smoothReadout.Visibility=Visibility.Collapsed;smoothBody.Children.Add(smoothReadout);
-  // POV feel (Player camera): Motion, Weapon and Viewmodel sections.
+  // POV feel (Player view): Motion, Weapon and Viewmodel sections.
   feelPanel=new PovFeelPanel(cameraPage,()=>FeelAt(time),(change,message)=>Act(()=>EditFeel(change,message)),G(KeyAction.TogglePovFeel),movementKeys,(change,message,gesture)=>Act(()=>EditFeel(change,message,gesture)));feelPanel.PivotMarkerChanged+=()=>Refresh();
   skinPanel=new(()=>SelectedActor is null?player:0,()=>SelectedActor?.Name??match.Players[player].Label,()=>SelectedActor is {Actor:{ } actor}?actor.SkinOverrides:this.project.SkinOverrides,(weapon,key)=>Act(()=>ChooseSkin(weapon,key)),()=>Act(ResetPlayerSkins));skinPanel.LeaveSearch=FocusViewport;
-  Props.PageReset(cameraPage,"Reset camera to default","CameraResetDefaults",()=>Act(ResetCameraDefaults),"Lens, Smooth View, Motion, Weapon, Viewmodel and the flash switch back to their defaults, including their keys");
+  Props.PageReset(cameraPage,"Reset camera to default","CameraResetDefaults",()=>Act(ResetCameraDefaults),"Lens, aim smoothing, Motion, Weapon, Viewmodel and the flash switch back to their defaults, including their keys");
   properties.Add("camera","Camera",cameraPage,"Lens, movement, smoothing and POV feel");properties.Add("look","Look",composition,"Colour, depth of field, lens and finish");properties.Add("scene","World",sceneEnvironment,"Sun, sky, night, fog and weather");properties.Add("objects","Objects",objectsPage,"Lights, actors, screens, props and paint");properties.Add("skins","Skins",skinPanel,"Weapon and knife skins for the selected player or actor");
-  var overlaysPage=new StackPanel{Name="OverlaysPage"};var overlayBody=Props.Section(overlaysPage,"Viewport overlays",true,"OverlaysSection",()=>string.Join(" · ",new[]{(showCampaths,"camera paths"),(showTags,"tags"),(showCrosshair,"crosshair")}.Where(o=>o.Item1.IsChecked==true).Select(o=>o.Item2).DefaultIfEmpty("none")));
+  var overlaysPage=new StackPanel{Name="OverlaysPage"};var overlayBody=Props.Section(overlaysPage,"Shown on the picture",true,"OverlaysSection",()=>string.Join(" · ",new[]{(showCampaths,"camera paths"),(showTags,"tags"),(showCrosshair,"crosshair")}.Where(o=>o.Item1.IsChecked==true).Select(o=>o.Item2).DefaultIfEmpty("none")));
   foreach(var box in new[]{showCampaths,showTags,showCrosshair}){Props.AsSwitch(box);overlayBody.Children.Add(box);if(box==showTags)box.ToolTip="Bodies follow recorded positions and equipment; body animation and attachments are inferred.";if(box==showCrosshair)box.ToolTip="VALORANT's default crosshair; the player's own settings are not in the replay.";}
   BuildTitles(overlaysPage);
   var effectsBody=Props.Section(overlaysPage,"Effects",false,"EffectsSection",()=>effectsPanel.Summary,effectsPanel.Reset,()=>effectsPanel.Modified);effectsBody.Children.Add(effectsPanel);effectsPanel.Changed+=OnEffectsChanged;var soundPage=new StackPanel{Name="SoundPage"};var soundBody=Props.Section(soundPage,"Replay sounds",true,"SoundSection",()=>audioMixPanel.Modified?"Changed":"Normal",audioMixPanel.Reset,()=>audioMixPanel.Modified);soundBody.Children.Add(audioMixPanel);audioMixPanel.Changed+=OnAudioMixChanged;composition.FlarePinPoint=()=>{var pose=ShownCamera;var f=NativeStage.CameraBasis(pose).Forward;f.Normalize();return(pose.X+f.X*2000,pose.Y+f.Y*2000,pose.Z+f.Z*2000);};
   properties.Add("overlays","Overlays",overlaysPage,"What is drawn over the picture: camera paths, tags, crosshair, titles and effects");properties.Add("sound","Sound",soundPage,"How loud the replay's own sounds are");
-  properties.CollapsedChanged+=()=>FitPanels();properties.Revealing+=RevealSetting;
+  properties.Revealing+=RevealSetting;
   showTags.Checked+=(s,e)=>ChangeTags(true);showTags.Unchecked+=(s,e)=>ChangeTags(false);showCrosshair.Checked+=(s,e)=>ChangeCrosshair(true);showCrosshair.Unchecked+=(s,e)=>ChangeCrosshair(false);
   showCampaths.Checked+=(s,e)=>ChangeCampaths(true);showCampaths.Unchecked+=(s,e)=>ChangeCampaths(false);
   Props.AsSwitch(cleanPlaybackBox);cleanPlaybackBox.IsChecked=autoHideOverlays;cleanPlaybackBox.ToolTip=CleanPlaybackTip;overlayBody.Children.Add(cleanPlaybackBox);
@@ -245,22 +249,23 @@ sealed partial class StudioWindow : Window
   tsplit.DragCompleted+=(s,e)=>{timelinePanelHeight=timelineRow.ActualHeight;UpdateTimelineBounds();};
   var tpanel=new DockPanel{Name="TimelinePanel",Background=Res("Panel",28,28,28)};var bottomPanel=new Border{Child=tpanel};Grid.SetRow(bottomPanel,4);root.Children.Add(bottomPanel);
   var transport=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var tb=new Border{Child=transport,Padding=new(6,3,6,3),BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,0,0,1)};DockPanel.SetDock(tb,Dock.Top);tpanel.Children.Add(tb);
-  // Time on the left, playback in the middle, speed and timeline options on the right.
-  transport.LastChildFill=true;var bar=new Grid();transport.Children.Add(bar);foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})bar.ColumnDefinitions.Add(new(){Width=width});
-  var clock=new DockPanel();var tl=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(tl,1);bar.Children.Add(clock);bar.Children.Add(tl);
+  // From the left: playback, the time, the speed and the round. The timeline's own tools are on the right.
+  transport.LastChildFill=true;var tr=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(tr,Dock.Right);transport.Children.Add(tr);
+  var clock=new DockPanel();transport.Children.Add(clock);var tl=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,0,8,0)};clock.Children.Add(tl);
   tl.Children.Add(Tool(Glyph("\uE892"),"Round start",()=>SeekTo(sandboxFeed is { } sb?sb.ClipStartMs:match.RoundAt(time)?.StartMs??0)));
   var frameBack=Tool(Glyph("\uE96F"),"Previous frame ("+G(KeyAction.PreviousFrame)+"): one frame at the render frame rate, camera held. Previous recorded sample: "+G(KeyAction.PreviousSample),()=>StepFrame(-1));frameBack.Name="FrameBack";tl.Children.Add(frameBack);
-  playButton=Tool(playGlyph,"Play / pause ("+G(KeyAction.PlayPause)+"; Space in the Player camera)",TogglePlay);playButton.Foreground=Res("Play",76,194,90);tl.Children.Add(playButton);
+  playButton=Tool(playGlyph,"Play / pause ("+G(KeyAction.PlayPause)+"; Space in the Player view)",TogglePlay);playButton.Foreground=Res("Play",76,194,90);tl.Children.Add(playButton);
   var frameForward=Tool(Glyph("\uE970"),"Next frame ("+G(KeyAction.NextFrame)+"): one frame at the render frame rate, camera held. Next recorded sample: "+G(KeyAction.NextSample),()=>StepFrame(1));frameForward.Name="FrameForward";tl.Children.Add(frameForward);
   tl.Children.Add(Tool(Glyph("\uE893"),"Round end",()=>SeekTo(sandboxFeed is { } sb?sb.ClipEndMs:match.RoundAt(time)?.EndMs??match.DurationMs)));
   loopButton=Tool(Glyph("\uE8EE"),"Loop playback ("+G(KeyAction.ToggleLoop)+") between the green ruler marks; "+G(KeyAction.SetLoopIn)+" / "+G(KeyAction.SetLoopOut)+" set in / out at the playhead. Renders use the work area.",()=>seq.ToggleLoop());loopButton.Name="LoopToggle";
   timeField.Margin=new(2,0,4,0);timeField.ToolTip="Replay time (m:ss.fff or seconds); Enter jumps, Esc reverts";timeField.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){if(ParseTime(timeField.Text) is long t)Act(()=>SeekTo(t));else status.Text="Type a time like 7:42.5 or 462.5.";FocusViewport();UpdateReadouts();e.Handled=true;}else if(e.Key==Key.Escape){FocusViewport();UpdateReadouts();e.Handled=true;}};clock.Children.Add(timeField);
-  roundLabel.Foreground=muted;roundLabel.VerticalAlignment=VerticalAlignment.Center;roundLabel.Margin=new(4,0,12,0);clock.Children.Add(roundLabel);
-  var speedRow=new StackPanel{Orientation=Orientation.Horizontal};double[] speeds=[.25,.5,1,2,4];speedButtons=new Button[speeds.Length];for(var i=0;i<speeds.Length;i++){var v=speeds[i];speedButtons[i]=Tool(v<1?$"{v:0.##}x":$"{v:0}x","Playback speed",()=>SetSpeed(v));speedButtons[i].MinWidth=34;speedRow.Children.Add(speedButtons[i]);}customSpeed.Width=52;customSpeed.Margin=new(4,0,0,0);customSpeed.VerticalAlignment=VerticalAlignment.Center;customSpeed.Text="1";customSpeed.ToolTip="Custom playback speed, 0.01x to 4x. Type a value and press Enter.";void CommitCustomSpeed(){if(ReplaySpeed.TryParse(customSpeed.Text,out var typed))Act(()=>SetSpeed(typed));else{customSpeed.Text=ReplaySpeed.Number(speed);status.Text=ReplaySpeed.Range;}}customSpeed.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitCustomSpeed();FocusViewport();e.Handled=true;}};customSpeed.LostKeyboardFocus+=(s,e)=>CommitCustomSpeed();speedRow.Children.Add(customSpeed);
-  var tr=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};Grid.SetColumn(tr,2);bar.Children.Add(tr);
-  cinematicButton=Tool(IconLabel("\uE768","Play cinematic",Res("Play",76,194,90)),"Play the active camera from its first key ("+G(KeyAction.PlayPath)+"); "+G(KeyAction.Stop)+" stops and gives the free camera back",PlayCinematic);cinematicButton.Name="PlayCinematic";tr.Children.Add(cinematicButton);tr.Children.Add(RampButton());
-  var speedPopup=new Popup{StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Top,Child=new Border{Background=Res("PanelHeader",38,38,38),BorderBrush=Res("Line",56,56,56),BorderThickness=new(1),CornerRadius=new(4),Padding=new(6),Child=speedRow}};
-  var speedButton=Tool(speedLabel,"Playback speed",()=>speedPopup.IsOpen=!speedPopup.IsOpen,null);speedButton.Name="PlaybackSpeed";speedButton.MinWidth=52;speedPopup.PlacementTarget=speedButton;foreach(var b in speedButtons)b.Click+=(s,e)=>speedPopup.IsOpen=false;tr.Children.Add(speedButton);tr.Children.Add(speedPopup);tr.Children.Add(loopButton);
+  clock.Children.Add(new TextBlock{Text=$"of {match.DurationMs/60000}:{match.DurationMs/1000%60:00}",FontSize=11.5,Foreground=muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(2,0,14,0)});
+  var speedRow=new StackPanel{Orientation=Orientation.Horizontal};double[] speeds=[.25,.5,1,2,4];speedButtons=new Button[speeds.Length];for(var i=0;i<speeds.Length;i++){var v=speeds[i];speedButtons[i]=Tool(v<1?$"{v:0.##}x":$"{v:0}x","Playback speed",()=>SetSpeed(v));speedButtons[i].MinWidth=38;speedButtons[i].Margin=new(0);speedButtons[i].Padding=new(5,2,5,2);speedRow.Children.Add(speedButtons[i]);}customSpeed.Width=52;customSpeed.Margin=new(4,0,0,0);customSpeed.VerticalAlignment=VerticalAlignment.Center;customSpeed.Text="1";customSpeed.ToolTip="Custom playback speed, 0.01x to 4x. Type a value and press Enter.";void CommitCustomSpeed(){if(ReplaySpeed.TryParse(customSpeed.Text,out var typed))Act(()=>SetSpeed(typed));else{customSpeed.Text=ReplaySpeed.Number(speed);status.Text=ReplaySpeed.Range;}}customSpeed.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitCustomSpeed();FocusViewport();e.Handled=true;}};customSpeed.LostKeyboardFocus+=(s,e)=>CommitCustomSpeed();
+  tr.Children.Add(RampButton());
+  var speedPopup=new Popup{StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Top,Child=new Border{Background=Res("PanelHeader",38,38,38),BorderBrush=Res("Line",56,56,56),BorderThickness=new(1),CornerRadius=new(4),Padding=new(10,6,6,6),Child=new StackPanel{Orientation=Orientation.Horizontal,Children={new TextBlock{Text="Other speed",FontSize=11.5,Foreground=muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)},customSpeed}}}};
+  var speedButton=Tool(speedLabel,"Another playback speed",()=>{speedPopup.IsOpen=!speedPopup.IsOpen;if(speedPopup.IsOpen){customSpeed.Focus();customSpeed.SelectAll();}});speedButton.Name="PlaybackSpeed";speedButton.Margin=new(0);speedButton.Padding=new(7,2,7,2);speedPopup.PlacementTarget=speedButton;speedRow.Children.Add(speedButton);speedRow.Children.Add(speedPopup);
+  clock.Children.Add(new Border{Child=speedRow,Background=Res("Field",15,15,15),CornerRadius=new(4),Padding=new(2),VerticalAlignment=VerticalAlignment.Center});SyncSpeedButtons();
+  roundLabel.FontSize=11.5;roundLabel.Foreground=muted;roundLabel.VerticalAlignment=VerticalAlignment.Center;roundLabel.Margin=new(16,0,12,0);clock.Children.Add(roundLabel);tr.Children.Add(loopButton);
   var trackMenu=new MenuItem{Header="Show"};
   void TrackToggle(string label,Func<bool> get,Action<bool> set){var item=new MenuItem{Header=label,IsCheckable=true};item.Click+=(s,e)=>Act(()=>set(item.IsChecked));trackMenu.SubmenuOpened+=(s,e)=>item.IsChecked=get();trackMenu.Items.Add(item);}
   TrackToggle("All player rows",()=>seq.PlayersExpanded,v=>seq.PlayersExpanded=v);TrackToggle("POV coverage",()=>seq.CoverageVisible,v=>seq.CoverageVisible=v);TrackToggle("Match events",()=>seq.AllKillsVisible,v=>seq.AllKillsVisible=v);TrackToggle("Moments",()=>seq.MomentsVisible,v=>seq.MomentsVisible=v);
@@ -277,9 +282,8 @@ sealed partial class StudioWindow : Window
   // the viewport height also lets the Scene property lanes fold into their summary lane when they would not fit
   void FitTimeline(){seq.MinHeight=Math.Max(0,timelineScroller.ViewportHeight);seq.VisibleHeight=timelineScroller.ViewportHeight;}
   timelineScroller.SizeChanged+=(s,e)=>FitTimeline();timelineScroller.ScrollChanged+=(s,e)=>{seq.VerticalViewOffset=timelineScroller.VerticalOffset;if(e.ViewportHeightChange!=0)FitTimeline();};
-  // ---- messages stand beside the time; there is no separate status bar
-  readout.FontSize=11;readout.Foreground=muted;readout.TextTrimming=TextTrimming.CharacterEllipsis;readout.MaxWidth=760;readout.Visibility=Visibility.Collapsed;clock.Children.Add(readout);status.FontSize=11.5;status.Foreground=muted;status.VerticalAlignment=VerticalAlignment.Center;status.Margin=new(6,0,12,0);status.TextTrimming=TextTrimming.CharacterEllipsis;clock.Children.Add(status);
-  sidePanels=[leftPanel,ls,rightPanel,rs,tsplit,bottomPanel];lockable=[..RenderLock.MenuLocks(menu,saveItem,saveAsItem,nativeAudioMenu!).Where(l=>l.IsEnabled),tabs,find,right,leftPanel,rightPanel,bottomPanel];outlinerParts=[leftPanel,ls];propertyParts=[rightPanel,rs];
+  var statusBar=StatusBar();Grid.SetRow(statusBar,5);root.Children.Add(statusBar);
+  sidePanels=[leftPanel,ls,rightPanel,rs,tsplit,bottomPanel,statusBar];lockable=[..RenderLock.MenuLocks(menu,saveItem,saveAsItem,nativeAudioMenu!).Where(l=>l.IsEnabled),middle,right,leftPanel,rightPanel,bottomPanel];outlinerParts=[leftPanel,ls];propertyParts=[rightPanel,rs];
   SyncPanelSizes();SyncCameraKind();
   // ---- timeline data
   seq.SetRange(0,match.DurationMs,true);project.WorkArea??=InitialWorkArea();seq.SetWorkArea(project.WorkArea);gpu.DisplayMode=project.ViewportMode;seq.WorkAreaChanged+=area=>{this.project.WorkArea=area;dirty=true;UpdateReadouts();};
@@ -320,7 +324,8 @@ sealed partial class StudioWindow : Window
   if(Keybinds.LoadWarning is { } warning)status.Text=warning;
   if(LookPresets.LastNewProjectNote is { } presetNote){status.Text=presetNote;LookPresets.LastNewProjectNote=null;}
   SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
-   foreach(var page in new DependencyObject[]{cameraPage,sceneEnvironment,composition,overlaysPage})foreach(var section in Props.Logical(page).OfType<Expander>())section.IsExpanded=false;
+   // Every page opens on its main settings; the rest is one line each until it is asked for.
+   string[] mainSections=["LookExposureSection","LookColourSection","SceneSunSection","OverlaysSection"];foreach(var page in new DependencyObject[]{cameraPage,sceneEnvironment,composition,overlaysPage})foreach(var section in Props.Logical(page).OfType<Expander>())section.IsExpanded=mainSections.Contains(section.Name);
   ApplyLayout(StudioLayouts.Last,false);FillLayouts();Loaded+=(s,e)=>FitPanels();
   if(ProjectCheckpoints.ForApplication() is { } checkpointStore)checkpoints=new(Dispatcher,checkpointStore,()=>dirty&&!DragCancel.Active,CaptureCheckpoint,changes:()=>changes);
  }
@@ -373,7 +378,7 @@ sealed partial class StudioWindow : Window
  // The camera on screen with the field of view it has at 16:9, as panels, keys and projects store it.
  CameraPose ShownCamera=>Current is { } f?OutputFraming.FromOutput(f.Camera):freePose;
  ReplayFrame FrameAt(long t){lastFeel=null;return tab==1?PovFrame(player,t,out lastSmooth,out lastFeel):ShotFrame(t,ShotPose(t),followPath?editor.Active:null,out lastFeel);}
- // The Player camera frame for every path (viewport, stills, work-area and POV renders): recorded POV, presentation, then Smooth View.
+ // The Player view frame for every path (viewport, stills, work-area and POV renders): recorded POV, presentation, then Smooth View.
  internal SmoothViewSettings SmoothSettings=>project.SmoothView?.Settings??SmoothViewSettings.Default;
  CompositionSettings KeyValues()=>MovementKeyCatalog.Attach(RenderSettings.Composition,SmoothSettings,FeelSettings) with{EffectKeys=EffectSwitches.Current};
  void SetKeyValues(CompositionSettings values)
@@ -426,7 +431,7 @@ sealed partial class StudioWindow : Window
  }
  void OnMovementEdited(){if(rendering)return;dirty=true;SyncSmooth();feelPanel.Sync();movementPresets.Refresh();seq.SetSceneKeys(SceneLanes());Refresh();}
  internal void SetPovFeelForChecks(PovFeelSettings s)=>EditFeel(_=>s,"POV feel set by a check");
- void TogglePovFeel()=>EditFeel(s=>s.With(PovFeelSettings.Enable,s.Enabled?0:1),FeelSettings.Enabled?"POV feel bypassed: the Player camera shows the native look.":"POV feel on.");
+ void TogglePovFeel()=>EditFeel(s=>s.With(PovFeelSettings.Enable,s.Enabled?0:1),FeelSettings.Enabled?"POV feel bypassed: the Player view shows the native look.":"POV feel on.");
  // Burns the crosshair into an export frame at the true aim (Smooth View) or the centre; false when the aim is off-frame.
  bool DrawCrosshair(byte[] px,int w,int h,ReplayFrame frame){if(SmoothView.AimPixels(frame,w,h,SmoothAt(frame.TimeMs).TrueAimCrosshair) is not { } o)return false;CrosshairRaster.Draw(px,w,h,CrosshairStyle.For(frame),o.X,o.Y);return true;}
  bool DrawCrosshair(DeepFrame deep,ReplayFrame frame){if(SmoothView.AimPixels(frame,deep.Width,deep.Height,SmoothAt(frame.TimeMs).TrueAimCrosshair) is not { } o)return false;DeepOverlays.Crosshair(deep,CrosshairStyle.For(frame),o.X,o.Y);return true;}
@@ -434,7 +439,7 @@ sealed partial class StudioWindow : Window
  {
   if(rendering)return;var shown=SmoothAt(time);var next=new CineSmoothView{Enabled=shown.Enabled,Tightness=shown.Tightness,Stabilization=shown.Stabilization,StrafeTilt=shown.StrafeTiltDeg,TrueAimCrosshair=shown.TrueAimCrosshair};change(next);SmoothViewSettings.Validate(next.Tightness,next.Stabilization,next.StrafeTilt);
   if(!movementKeys.Apply(s=>s with{MovementKeys=s.MovementKeys! with{Smooth=next.Settings}},gesture))return;OnMovementEdited();
-  status.Text=next.Enabled?"Smooth View on: the Player camera shows smoothed recorded view angles.":"Smooth View off: the Player camera shows the recorded view.";
+  status.Text=next.Enabled?"Smooth View on: the Player view shows smoothed recorded view angles.":"Smooth View off: the Player view shows the recorded view.";
  }
  internal void SetSmoothViewForChecks(SmoothViewSettings? s){if(s is null){project.SmoothView=null;dirty=true;SyncSmooth();Refresh();return;}EditSmooth(x=>{x.Enabled=s.Enabled;x.Tightness=s.Tightness;x.Stabilization=s.Stabilization;x.StrafeTilt=s.StrafeTiltDeg;x.TrueAimCrosshair=s.TrueAimCrosshair;});}
  void ToggleSmoothView()=>EditSmooth(x=>x.Enabled=!x.Enabled);
@@ -468,7 +473,7 @@ sealed partial class StudioWindow : Window
  string SmoothStatus()
  {
   var s=SmoothAt(time);if(!s.Enabled)return "Off · recorded view";var window=$"σ {s.SigmaMs:0} ms";
-  if(tab!=1)return window+" · Player camera only";if(Current is not {AimCamera:{ } aim} f)return window+" · recorded view here";
+  if(tab!=1)return window+" · Player view only";if(Current is not {AimCamera:{ } aim} f)return window+" · recorded view here";
   if(lastSmooth.Bypass>=.999)return window+" · ADS: recorded view";var a=NativeStage.CameraBasis(aim).Forward;var b=NativeStage.CameraBasis(f.Camera).Forward;var off=Math.Acos(Math.Clamp(Vector3D.DotProduct(a,b),-1,1))*180/Math.PI;
   return window+$" · recorded aim {off:0.0}° away"+(lastSmooth.Bypass>0?$" · ADS {lastSmooth.Bypass*100:0}%":"");
  }
@@ -576,7 +581,7 @@ sealed partial class StudioWindow : Window
  internal void SetCompositionForChecks(CompositionSettings settings){RenderSettings.Composition=settings;OnCompositionChanged(composition,EventArgs.Empty);}
   async Task FocusGunAsync()
   {
-   if(rendering||tab!=1||Current is not {FirstPersonWeapon:true} frame||gpu.ViewmodelContent is not { } model){Note("Use Player camera with a visible weapon to focus the gun.");return;}
+   if(rendering||tab!=1||Current is not {FirstPersonWeapon:true} frame||gpu.ViewmodelContent is not { } model){Note("Use Player view with a visible weapon to focus the gun.");return;}
    var fov=gpu.ViewmodelFov;var depth=await gpu.PickGunFocusAsync();
    if(rendering||tab!=1||Current is not { } shown||shown.TimeMs!=frame.TimeMs||shown.Camera!=frame.Camera||shown.PovCharacterGuid!=frame.PovCharacterGuid||shown.Equipment!=frame.Equipment||gpu.ViewmodelFov!=fov||!ReferenceEquals(model,gpu.ViewmodelContent)){Note("The view changed while measuring gun focus. Pause on the frame and try again.");return;}
    if(depth is not { } cm||!double.IsFinite(cm)||cm<10||cm>100000){Note("No visible weapon surface is inside the manual focus range.");return;}
@@ -584,7 +589,7 @@ sealed partial class StudioWindow : Window
   }
   void FocusSelectedPlayer()
   {
-   if(Current is not { } frame||tab==1||match.Sample(player,time) is not {Alive:true} target){Note("Use Shot camera and select a living player to focus on.");return;}
+   if(Current is not { } frame||tab==1||match.Sample(player,time) is not {Alive:true} target){Note("Use Free camera and select a living player to focus on.");return;}
    var depth=Vector3D.DotProduct(target.NativeRootCm-new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z),NativeStage.CameraBasis(frame.Camera).Forward);
    if(depth<10||depth>100000){Note("The selected player is behind the camera or outside the focus range.");return;}composition.SetFocusDistanceCm(depth);Note($"Focus set to {match.Players[player].Label} · {depth/100:0.00} m.");
   }
@@ -606,9 +611,9 @@ sealed partial class StudioWindow : Window
   updating=true;
   try
   {
-   if(!timeField.IsKeyboardFocusWithin)timeField.Text=Clock(time);var round=match.RoundAt(time);var roundText=sandboxFeed is { } sbRound?$"Clip · {Plural(sbRound.Kills.Count,"kill")}":TimelineFeed.RoundText(match,time);if(roundLabel.Text!=roundText)
+   if(!timeField.IsKeyboardFocusWithin)timeField.Text=Clock(time);var round=match.RoundAt(time);var roundText=sandboxFeed is { } sbRound?$"Clip · {Plural(sbRound.Kills.Count,"kill")}":TimelineFeed.RoundText(match,time);if(roundShown!=roundText)
    {
-    roundLabel.Text=roundText;roundLabel.TextTrimming=TextTrimming.CharacterEllipsis;roundLabel.ToolTip=sandboxFeed is null&&!match.TeamsKnown&&match.TeamsUnknownReason.Length>0?match.TeamsUnknownReason:roundText;
+    roundShown=roundText;roundLabel.Text=ShortRound(roundText);roundLabel.TextTrimming=TextTrimming.CharacterEllipsis;roundLabel.ToolTip=sandboxFeed is null&&!match.TeamsKnown&&match.TeamsUnknownReason.Length>0?match.TeamsUnknownReason:roundText;
     (string,string)? Team(char team)=>sandboxFeed is null&&match.TeamsKnown?(match.TeamName(team),round is null||!MatchTeams.Known(round.Attackers)?"":round.Attackers==team?"attacks":"defends"):null;
     strip.SetTeams(Team('A'),Team('B'));
    }
@@ -617,9 +622,9 @@ sealed partial class StudioWindow : Window
    var p=match.Players[player];var kills=match.Kills.Count(k=>k.Killer==player);var deaths=match.Deaths.Count(k=>k.Victim==player);var band=match.PovKindAt(player,time);
    var agent=p.AgentNameInferred?$"{p.AgentName} (display name inferred from the codename)":p.AgentName==p.AgentCodename?$"{p.AgentName} (agent codename; display name not resolved in this build)":p.AgentName;
    var teamText=MatchTeams.Known(p.Team)?$"{match.TeamName(p.Team)}{(p.TeamInferred?" (inferred)":"")}":"Team unknown";
-   playerInfo.Text=$"{p.Label}{(p.IsRecordingPlayer?"  ·  recording player":"")}\nAgent: {agent}  ·  {teamText}\nKills {kills}  ·  Deaths {deaths}\nPlayer camera now: {(band switch{PovKind.CameraAndWeapon=>"POV + weapon (validated span)",PovKind.CameraOnly=>GeneralPovWeapon.Supports(match.EquipmentAt(player,time))?"recorded camera + animated weapon":"recorded camera (ability / no supported weapon)",_=>"no recorded POV"})}";
+   playerInfo.Text=$"{p.Label}{(p.IsRecordingPlayer?"  ·  recording player":"")}\nAgent: {agent}  ·  {teamText}\nKills {kills}  ·  Deaths {deaths}\nPlayer view now: {(band switch{PovKind.CameraAndWeapon=>"POV + weapon (validated span)",PovKind.CameraOnly=>GeneralPovWeapon.Supports(match.EquipmentAt(player,time))?"recorded camera + animated weapon":"recorded camera (ability / no supported weapon)",_=>"no recorded POV"})}";
    var f=Current;var camera=tab==1?$"Camera: {f?.MotionEvidence}":followPath?$"Camera: {editor.Active.Name} (authored)":"Camera: your free camera (authored)";
-   replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Shot camera (no player weapon layer)")}\n{camera}\n{MapInfoLine} Body animations and reconstructed POV weapon poses are inferred.";
+   replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Free camera (no player weapon layer)")}\n{camera}\n{MapInfoLine} Body animations and reconstructed POV weapon poses are inferred.";
    var q=RenderSettings.Quality;renderSummary.Text=$"{RenderSettings.Qualities[q].Label} · {RenderSettings.SizeLabel}"+(q>0?$" · {RenderSettings.Looks[RenderSettings.Look]} look":"")+$"\n{RenderSettings.Qualities[q].Detail}";
    modeChip.Text=tab==0?"SHOT CAMERA · "+editor.Active.Name.ToUpperInvariant():"PLAYER CAMERA · "+TimelineInk.Agent(p.Label).ToUpperInvariant()+" "+TimelineInk.Tag(p.Label)+(f?.AimCamera is not null?" · SMOOTHED":"")+(f?.Feel is not null?" · POV FEEL":"");
    var add=Keybinds.Describe(KeyAction.AddKey);
@@ -647,13 +652,13 @@ sealed partial class StudioWindow : Window
  }
  void SetTab(int t){if(rendering||t==tab)return;SetTabCore(t);dirty=true;}
  internal void SelectTab(int t)=>SetTab(t);internal void ToggleUiForChecks()=>ToggleUi();
- // Switching tabs never moves the free camera: it stays where the user left it ("Shot camera from this player's view" copies the POV).
+ // Switching tabs never moves the free camera: it stays where the user left it ("Free camera from this player's view" copies the POV).
  void SetTabCore(int t)
  {
-   if(rendering)return;tab=t;updating=true;try{tabs.Selected=t;}finally{updating=false;}gpu.AuthoredCamera=t==0;project.ActiveTab=t==0?CineProject.TabShot:CineProject.TabPlayer;
+   if(rendering)return;tab=t;gpu.AuthoredCamera=t==0;project.ActiveTab=t==0?CineProject.TabShot:CineProject.TabPlayer;
    SyncCameraKind();SyncPanelSizes();
   if(t==1){StopFly();if(flyMode)ToggleUi();EndLook();pathPlayback=false;}
-  UpdateCoverage();RebuildKeys();Refresh();
+  UpdateCoverage();RebuildCampaths();RebuildKeys();Refresh();
  }
  void UpdateCoverage()
  {
@@ -675,7 +680,7 @@ sealed partial class StudioWindow : Window
  {
   if(rendering)return;var view=tab==1&&Current is not null?ShownCamera:ActorPovAt(time)?.Camera??clip.SeekPov(match,player,time,project.PlayerCameraFov).Camera;
   freePose=view with{Fov=Math.Clamp(view.Fov,10,150),Roll=0};followPath=false;pathPlayback=false;cinematicReturn=null;if(tab!=0)SetTabCore(0);else Refresh();dirty=true;
-  status.Text="Shot camera starts from "+(SelectedActor?.Name??match.Players[player].Label)+"'s view.";
+  status.Text="Free camera starts from "+(SelectedActor?.Name??match.Players[player].Label)+"'s view.";
  }
  void MoveFree(CameraPose pose,bool refreshCamera=true)
  {
@@ -709,12 +714,12 @@ sealed partial class StudioWindow : Window
  internal string[] PropertySectionsForChecks=>properties.Ids;internal void ShowPropertySection(string id)=>properties.Select(id);
  internal PropertiesHost Properties=>properties;internal CompositionPanel Composition=>composition;internal SceneEnvironmentPanel SceneEnvironment=>sceneEnvironment;
  const double DefaultCameraFov=CineProject.DefaultFov;
- // Level view: roll 0 and the project's default lens on the live Shot camera only. No key, no project field (ShotCameraFov keeps its value
+ // Level view: roll 0 and the project's default lens on the live Free camera only. No key, no project field (ShotCameraFov keeps its value
  // until a save captures the live lens, as for any flight), no unsaved mark and no undo step. A campath being followed hands over at its
- // levelled view, as flying does. The Player camera is the recorded view and is left alone.
+ // levelled view, as flying does. The Player view is the recorded view and is left alone.
  internal void LevelLiveView()
  {
-  if(rendering)return;if(tab!=0){status.Text="Level view works on the Shot camera; the Player camera shows the recorded view.";return;}
+  if(rendering)return;if(tab!=0){status.Text="Level view works on the Free camera; the Player view shows the recorded view.";return;}
   var shown=ShotPose(time);var level=CameraLevel.Of(shown);rollVelocity=0;
   if(level==shown&&!followPath){status.Text=$"The view is already level (roll 0°, {CineProject.DefaultFov:0.#}° lens).";return;}
   followPath=false;pathPlayback=false;cinematicReturn=null;freePose=level;RefreshCameraPose();UpdateReadouts();
@@ -724,14 +729,14 @@ sealed partial class StudioWindow : Window
  {
   if(rendering)return;foreach(var track in sceneKeys.Tracks.Where(t=>t.Property.StartsWith("smooth.",StringComparison.Ordinal)||t.Property.StartsWith("pov.",StringComparison.Ordinal)||t.Property.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)).ToArray())sceneKeys.RemoveTrack(track.Property);effectsPanel.ResetBlinds();
   EditFeel(f=>f.ResetRange(0,PovFeelSettings.Enable),"Camera back to default.");var d=SmoothViewSettings.Default;EditSmooth(x=>{x.Enabled=d.Enabled;x.Tightness=d.Tightness;x.Stabilization=d.Stabilization;x.StrafeTilt=d.StrafeTiltDeg;x.TrueAimCrosshair=d.TrueAimCrosshair;});
-  sceneKeys.ChangeValue(project.PlayerCameraFov,DefaultCameraFov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player camera lens reset.");if(tab==0)sceneKeys.ChangeValue(ShownPose(),ShownPose() with{Fov=DefaultCameraFov,Roll=0},RestoreShotPose,"Shot camera lens and roll reset.");OnMovementEdited();status.Text="Camera back to default.";
+  sceneKeys.ChangeValue(project.PlayerCameraFov,DefaultCameraFov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player view lens reset.");if(tab==0)sceneKeys.ChangeValue(ShownPose(),ShownPose() with{Fov=DefaultCameraFov,Roll=0},RestoreShotPose,"Free camera lens and roll reset.");OnMovementEdited();status.Text="Camera back to default.";
  }
  internal void SetLens(double fov)
  {
   if(rendering)return;fov=Math.Clamp(fov,10,150);if(tab==0&&followPath&&editor.Active.BoneAttachment is not null){editor.SetFollowedLens(time,fov,freePose);Refresh();return;}
   if(lens.DragGesture is not null&&!Equals(historyLensGesture,lens.DragGesture)){historyLensGesture=lens.DragGesture;dirtyBeforeDrag=dirty;}
-  if(tab==0)sceneKeys.ChangeValue(ShownPose().Fov,fov,v=>{if(tab==0)MoveFree(ShownPose() with{Fov=v});else{freePose=freePose with{Fov=v};project.ShotCameraFov=v;dirty=true;Refresh();}},"Shot camera lens updated.",lens.DragGesture);
-  else sceneKeys.ChangeValue(project.PlayerCameraFov,fov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player camera lens updated.",lens.DragGesture);
+  if(tab==0)sceneKeys.ChangeValue(ShownPose().Fov,fov,v=>{if(tab==0)MoveFree(ShownPose() with{Fov=v});else{freePose=freePose with{Fov=v};project.ShotCameraFov=v;dirty=true;Refresh();}},"Free camera lens updated.",lens.DragGesture);
+  else sceneKeys.ChangeValue(project.PlayerCameraFov,fov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player view lens updated.",lens.DragGesture);
  }
  object? historyLensGesture;
  void SetFollow(bool on){if(rendering)return;if(on&&editor.Active.Keys.Count==0&&editor.Active.BoneAttachment is null){status.Text="This camera has no keys yet: press "+Keybinds.Describe(KeyAction.AddKey)+" to drop one.";return;}if(on&&!followPath)cinematicReturn=freePose;if(!on&&Current is { } f&&tab==0){freePose=f.Camera;cinematicReturn=null;}followPath=on;if(!on)pathPlayback=false;Refresh();}
@@ -749,7 +754,7 @@ sealed partial class StudioWindow : Window
  {
   if(tab!=0||!FieldsEdited())return;var v=new double[6];var inv=System.Globalization.CultureInfo.InvariantCulture;
   for(var i=0;i<6;i++)if(!double.TryParse(poseFields[i].Text,System.Globalization.NumberStyles.Float,inv,out v[i])){status.Text="Enter numbers only.";return;}
-  var current=ShownPose();var next=new CameraPose(v[0],v[1],v[2],v[4],v[3],v[5],current.Fov);if(next!=current)Act(()=>{CameraMath.ValidatePose(next);sceneKeys.ChangeValue(current,next,RestoreShotPose,"Shot camera transform updated.");});
+  var current=ShownPose();var next=new CameraPose(v[0],v[1],v[2],v[4],v[3],v[5],current.Fov);if(next!=current)Act(()=>{CameraMath.ValidatePose(next);sceneKeys.ChangeValue(current,next,RestoreShotPose,"Free camera transform updated.");});
  }
  // ---- playback
  RecordedPovPlayback? RecordedPovRange()=>tab==1&&!pathPlayback&&project.SelectedActorId is not null
@@ -777,7 +782,10 @@ sealed partial class StudioWindow : Window
   if(!pathPlayback&&!seq.IsScrubbing&&activeLoop is { } loop&&PlaybackLoop.Advance(time,t,loop) is var wrapped&&wrapped!=t){RestartPlayClock(wrapped);LoopWraps++;SetTime(wrapped);UpdateAudioPreview(true,wrapped,speed,forceSeek:true);return;}
   var end=pathPlayback&&editor.Active.Keys.Count>=2?editor.Active.Keys[^1].TimeMs:recorded?.EndMs??match.DurationMs;if(t>=end){SetTime(end);var path=pathPlayback;StopPlayback();if(path)status.Text="Cinematic finished. "+Keybinds.Describe(KeyAction.Stop)+" gives the free camera back.";return;}SetTime(t);
  }
- internal void SetSpeed(double v){speed=v;if(playing)RestartPlayClock(time,keepRun:true);UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true,resetListenerEpoch:false);double[] all=[.25,.5,1,2,4];for(var i=0;i<speedButtons.Length;i++)speedButtons[i].FontWeight=Math.Abs(all[i]-v)<1e-9?FontWeights.Bold:FontWeights.Normal;customSpeed.Text=ReplaySpeed.Number(v);speedLabel.Text=$"{v:0.##}x ▾";UpdateReadouts();}
+ internal void SetSpeed(double v){speed=v;if(playing)RestartPlayClock(time,keepRun:true);UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true,resetListenerEpoch:false);SyncSpeedButtons();UpdateReadouts();}
+ string roundShown="";
+ // A speed without its own button shows beside them.
+ void SyncSpeedButtons(){double[] all=[.25,.5,1,2,4];var listed=false;for(var i=0;i<speedButtons.Length;i++){var on=Math.Abs(all[i]-speed)<1e-9;listed|=on;speedButtons[i].FontWeight=on?FontWeights.SemiBold:FontWeights.Normal;speedButtons[i].Background=on?TimelineInk.B(0xFF1C4A82):Brushes.Transparent;}customSpeed.Text=ReplaySpeed.Number(speed);speedLabel.Text=listed?"▾":$"{speed:0.##}x ▾";}
  internal void PlayCinematic()
  {
   if(rendering)return;if(editor.Active.Keys.Count<2&&editor.Active.BoneAttachment is null){status.Text="A camera needs at least 2 keys to play: fly and press "+Keybinds.Describe(KeyAction.AddKey)+" at two moments.";return;}
@@ -834,8 +842,8 @@ sealed partial class StudioWindow : Window
   var k=match.Deaths.FirstOrDefault(k=>k.TimeMs==t&&(!kills||k.Killer==player));if(k is {Killer:<0})return MatchMoments.Name(match,k.Victim)+" died, killer unknown";if(k is not null)return $"{MatchMoments.Name(match,k.Killer)} › {MatchMoments.Name(match,k.Victim)} ({k.Weapon}{(k.Headshot?", headshot":"")})";
   var e=match.TimelineEvents.FirstOrDefault(e=>e.TimeMs==t);return e is null?"event":e.Kind switch{MatchEventKind.SpikePlant=>$"spike planted by {MatchMoments.Name(match,e.Player)}",MatchEventKind.SpikeDefuse=>$"spike defused by {MatchMoments.Name(match,e.Player)}",MatchEventKind.Ultimate=>$"ultimate by {MatchMoments.Name(match,e.Player)}",_=>e.Kind.ToString()};
  }
- // Frame stepping with the camera held (FrameStep.cs): playback pauses first; a campath being followed in the Shot camera becomes the free
- // camera at the pose it shows, so the view does not move. The Player camera keeps showing the recorded view at the new time.
+ // Frame stepping with the camera held (FrameStep.cs): playback pauses first; a campath being followed in the Free camera becomes the free
+ // camera at the pose it shows, so the view does not move. The Player view keeps showing the recorded view at the new time.
  void HoldCamera()
  {
   if(playing)StopPlayback();if(tab!=0||!followPath)return;var shown=ShotPose(time);followPath=false;pathPlayback=false;cinematicReturn=null;
@@ -867,7 +875,7 @@ sealed partial class StudioWindow : Window
  }
  internal void SetWorkAreaToMoment(MatchMoment m){if(rendering)return;SelectMoment(m);var r=m.ClipRange(match.DurationMs);seq.SetWorkArea(r,true);status.Text=$"Work area set to {m.Title}: {Clock(r.StartMs)} – {Clock(r.EndMs)} (2 s before and after).";}
  internal void SetLoopToMoment(MatchMoment m){if(rendering)return;SelectMoment(m);seq.SetLoopRange(m.ClipRange(match.DurationMs),true);}
- // A new campath named after the moment, the playhead 2 s before it and the Shot camera starting from the moment player's recorded view.
+ // A new campath named after the moment, the playhead 2 s before it and the Free camera starting from the moment player's recorded view.
  internal void NewCampathAtMoment(MatchMoment m)
  {
   if(rendering)return;GoToMoment(m);var who=sandboxFeed is { } sb?sb.Name(m.Player):MatchMoments.Name(match,m.Player);var name=$"{who} {m.Badge} R{m.Round}";var shot=editor.NewShot(name);selectedKeyId=null;TakeOverFromPlayer();
@@ -925,7 +933,7 @@ sealed partial class StudioWindow : Window
   void M(string h,string gesture,string? tip,Action a){var m=new MenuItem{Header=h,InputGestureText=gesture,ToolTip=tip};m.Click+=(s,e)=>Act(a);menu.Items.Add(m);}
   M($"Go to key {index+1}","Double-click","Seeks to the key's time with its view",()=>GoToKey(index));
   M("Replace with current view",Keybinds.Describe(KeyAction.ReplaceKey),$"Writes the current view into this key at {Clock(k.TimeMs)}; the playhead stays",()=>ReplaceKey(index));
-  M("Apply key view here",Keybinds.Describe(KeyAction.ApplyKeyView),"Moves the shot camera to this key's view without seeking or changing keys",()=>ApplyKeyView(index));
+  M("Apply key view here",Keybinds.Describe(KeyAction.ApplyKeyView),"Moves the free camera to this key's view without seeking or changing keys",()=>ApplyKeyView(index));
   M(seq.KeySelection.Count>1?$"Copy {seq.KeySelection.Count} selected keys":"Copy key","Ctrl+C",null,CopyCameraKeys);if(copiedCameraKeys.Length>0)M(copiedCameraKeys.Length>1?$"Paste {copiedCameraKeys.Length} keys at playhead":"Paste key at playhead","Ctrl+V",null,PasteCameraKeys);
   M(seq.KeySelection.Count>1?$"Delete {seq.KeySelection.Count} selected keys":"Delete key",Keybinds.Describe(KeyAction.DeleteKey),"Undo restores all deleted keys in one step",DeleteSelectedKeys);ShowMenu(menu);
  }
@@ -948,14 +956,14 @@ sealed partial class StudioWindow : Window
  void ReplaceSelectedKey(){if(!rendering&&SelectedKey(out var i))ReplaceKey(i);}
  void ApplySelectedKeyView(){if(!rendering&&SelectedKey(out var i))ApplyKeyView(i);}
  // Replace selected key: the current view goes into the key at its own time (ID and cut kept), one undo step; the playhead stays. In the
- // Player camera the recorded view is taken over into the Shot camera first, as Add key does.
+ // Player view the recorded view is taken over into the Free camera first, as Add key does.
  void ReplaceKey(int index)
  {
   if(rendering)return;var keys=editor.Active.Keys;if(index<0||index>=keys.Count)return;var k=keys[index];if(tab==1)TakeOverFromPlayer();
   var changed=editor.ReplaceKeyView(k.Id,time,ShotPose(time),followPath,freePose);selectedKeyId=k.Id;RebuildKeys();
   if(!changed){status.Text=editor.LastMessage;return;}var msg=$"◆ Key {index+1} · {Clock(k.TimeMs)} replaced with the current view";Toast(msg);status.Text=msg+$" · playhead stays at {Clock(time)}";
  }
- // Apply key view here: the key's camera becomes the shot camera at the current time; no seek, no key edit, no undo step.
+ // Apply key view here: the key's camera becomes the free camera at the current time; no seek, no key edit, no undo step.
  void ApplyKeyView(int index)
  {
   if(rendering)return;var keys=editor.Active.Keys;if(index<0||index>=keys.Count)return;var k=keys[index];var pose=new CameraPose(k.X,k.Y,k.Z,k.Yaw,k.Pitch,k.Roll,k.Fov);
@@ -989,10 +997,9 @@ sealed partial class StudioWindow : Window
    campaths.Children.Clear();
    foreach(var shot in editor.Shots)
    {
-    var id=shot.Id;var active=id==editor.Active.Id;var row=new DockPanel{Background=active?Res("Selection",28,74,130):Brushes.Transparent,Cursor=Cursors.Hand,Margin=new(4,1,4,1),ToolTip="Click to edit · double-click to rename · right-click for options"};
-    var bar=new Border{Width=3,CornerRadius=new(1.5),Background=Res("Key",240,163,48),Margin=new(8,5,0,5)};DockPanel.SetDock(bar,Dock.Left);row.Children.Add(bar);var icon=Glyph("\uE722");icon.FontSize=12;icon.Margin=new(8,0,9,0);icon.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
-    row.Children.Add(new StackPanel{Margin=new(0,3,6,4),Children={new TextBlock{Text=shot.Name,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=active?FontWeights.SemiBold:FontWeights.Normal},new TextBlock{Text=shot.Keys.Count==0?"No keys yet":Plural(shot.Keys.Count,"key"),FontSize=11,Foreground=active?new SolidColorBrush(Color.FromRgb(185,205,228)):Res("Muted",140,140,140)}}});
-    row.MouseLeftButtonDown+=(o,e)=>{if(e.ClickCount==2){Act(()=>{editor.Select(id);selectedKeyId=null;});RenameCampath();e.Handled=true;}else if(id!=editor.Active.Id)Act(()=>{editor.Select(id);selectedKeyId=null;});};
+    var id=shot.Id;var entry=new CameraRow("\uE722","Click to look through this camera · double-click to rename · right-click for options");var row=entry.Row;
+    entry.Show(shot.Name,shot.Keys.Count==0?"No keys yet":Plural(shot.Keys.Count,"key"),0xFFF0A330,tab==0&&id==editor.Active.Id);
+    row.MouseLeftButtonDown+=(o,e)=>{Act(()=>OpenCamera(id));if(e.ClickCount==2)RenameCampath();e.Handled=true;};
     row.MouseRightButtonUp+=(o,e)=>{Act(()=>{if(id!=editor.Active.Id){editor.Select(id);selectedKeyId=null;}});var m=new ContextMenu();void M(string h,Action a){var mi=new MenuItem{Header=h};mi.Click+=(x,y)=>Act(a);m.Items.Add(mi);}M("Rename…",RenameCampath);M("Duplicate",()=>editor.Duplicate());M("Delete",()=>editor.DeleteActive());AddRetimeEntries(m);ShowMenu(m);e.Handled=true;};
     campaths.Children.Add(row);
    }
@@ -1058,7 +1065,7 @@ sealed partial class StudioWindow : Window
  void RenameCampath(){if(Prompt("Rename camera","Camera name",editor.Active.Name,"Rename") is { } name)Act(()=>{editor.Rename(name);Note(editor.LastMessage);});}
  void ImportShot()
  {
-  var picker=new Microsoft.Win32.OpenFileDialog{Title="Import shot camera",Filter="Shot camera (*.mvmshot.json)|*.mvmshot.json"};if(picker.ShowDialog(this)!=true)return;
+  var picker=new Microsoft.Win32.OpenFileDialog{Title="Import camera",Filter="Free camera (*.mvmshot.json)|*.mvmshot.json"};if(picker.ShowDialog(this)!=true)return;
   Act(()=>{var shot=ReplayCinematicTake.ImportShot(picker.FileName,clip);editor.Add(shot);Note(editor.LastMessage);});
  }
  // ---- input
@@ -1149,7 +1156,7 @@ sealed partial class StudioWindow : Window
   }});
  }
  void SyncSpeed(){updating=true;try{flySpeed.Value=Math.Log(Math.Clamp(Keybinds.FlySpeedCmS,10,20000));}finally{updating=false;}SyncSpeedText();}
- void SyncSpeedText()=>flySpeedText.Text=$"{Keybinds.FlySpeedCmS:0} cm/s";
+ void SyncSpeedText()=>flySpeedText.Text=FormattableString.Invariant($"{Keybinds.FlySpeedCmS/100:0.0#} m/s");
   void FocusViewport(){var surface=gpu.RenderSurface;surface.Focusable=true;Keyboard.Focus(surface);}
  internal Action<int,int>? CursorWarpForChecks {get;set;}
  void RecenterCursor(Point screen){var x=(int)Math.Round(screen.X);var y=(int)Math.Round(screen.Y);if(CursorWarpForChecks is { } check)check(x,y);else SetCursorPos(x,y);}
@@ -1308,7 +1315,7 @@ sealed partial class StudioWindow : Window
  void OnViewportTraceProgress(int samples,int total,bool done){traceChip.Text=done?$"Rendered · {samples} samples":$"Rendering · {samples} / {total} samples";traceBadge.Visibility=Visibility.Visible;}
  internal void RestartViewportTraceForChecks(){viewportTraceTimer.Stop();StartViewportTrace();}
  // ---- panels and dialogs
- // Tab = panel toggle: hides the panels; in the Shot camera it also enters fly mode (mouse looks without holding a button,
+ // Tab = panel toggle: hides the panels; in the Free camera it also enters fly mode (mouse looks without holding a button,
  // cursor hidden; Ctrl/Alt/Shift steer). Tab or Esc leaves it.
  void ToggleUi()
  {
@@ -1320,12 +1327,11 @@ sealed partial class StudioWindow : Window
  void ReadPanelWidths(){if(leftColumn.ActualWidth>=StudioLayout.MinLeft)leftWidth=leftColumn.ActualWidth;if(rightColumn.ActualWidth>=StudioLayout.MinRight)rightWidth=rightColumn.ActualWidth;}
  void ShowPanelSizes()
  {
-  // The left panel is the same for both cameras. A key added in the Player camera starts from that player's view and goes on in the Shot camera.
-  var showLeft=!uiHidden&&(tab==0?outlinerShown:outlinerInPlayer);var showRight=!uiHidden&&propertiesShown;var page=showRight&&!properties.Collapsed;
+  // The left panel is the same for both cameras. A key added in the Player view starts from that player's view and goes on in the Free camera.
+  var showLeft=!uiHidden&&(tab==0?outlinerShown:outlinerInPlayer);var showRight=!uiHidden&&propertiesShown;
   foreach(var p in outlinerParts)p.Visibility=showLeft?Visibility.Visible:Visibility.Collapsed;foreach(var p in propertyParts)p.Visibility=showRight?Visibility.Visible:Visibility.Collapsed;
-  if(propertyParts[1] is { } splitter&&showRight&&!page)splitter.Visibility=Visibility.Collapsed;
-  leftColumn.MinWidth=showLeft?180:0;leftColumn.Width=new GridLength(showLeft?leftWidth:0);rightColumn.MinWidth=page?330:0;rightColumn.Width=new GridLength(page?rightWidth:showRight?PropertiesHost.RailWidth+1:0);
-  leftPanelButton.Opacity=showLeft?1:.45;rightPanelButton.Opacity=page?1:.45;UpdateTimelineBounds();
+  leftColumn.MinWidth=showLeft?StudioLayout.MinLeft:0;leftColumn.Width=new GridLength(showLeft?leftWidth:0);rightColumn.MinWidth=showRight?StudioLayout.MinRight:0;rightColumn.Width=new GridLength(showRight?rightWidth:0);
+  leftPanelButton.Opacity=showLeft?1:.45;rightPanelButton.Opacity=showRight?1:.45;UpdateTimelineBounds();
  }
  const double TimelineRest=StudioLayout.MinTimeline;double timelinePanelHeight=TimelineRest;
  void UpdateTimelineBounds()
@@ -1337,7 +1343,7 @@ sealed partial class StudioWindow : Window
  }
  void SetPanels(bool hidden)
  {
-  if(!uiHidden&&hidden&&timelineRow.ActualHeight>0)timelinePanelHeight=timelineRow.ActualHeight;uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;gapsLine.Shown=!hidden;
+  if(!uiHidden&&hidden&&timelineRow.ActualHeight>0)timelinePanelHeight=timelineRow.ActualHeight;uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;
  }
  void ShowKeybinds(){var d=new KeybindsDialog(this);if(NativePlacement.Offscreen){d.WindowStartupLocation=WindowStartupLocation.Manual;d.Left=NativePlacement.Left;d.Top=NativePlacement.Top;}d.ShowDialog();SyncSpeed();UpdateReadouts();}
  static T? AbilityInfoData<T>(Func<T> load) where T:class
@@ -1403,8 +1409,8 @@ sealed partial class StudioWindow : Window
    string[] apart=[..new[]{self>0?"a recorded self-kill":"",friendly>0?Count(friendly,"team kill"):""}.Where(x=>x.Length>0)];
    var teams=teamless==match.Players.Count?" Teams are unknown for this replay"+(match.TeamsUnknownReason.Length>0?": "+match.TeamsUnknownReason:"."):(match.Players.Any(p=>p.TeamInferred)?" Teams are inferred from spawn side and agree with every kill"+(apart.Length>0?" other than "+string.Join(" and ",apart):"")+".":" Teams are recorded in this replay's decoded data.")+(teamless>0?$" {Count(teamless,"player")} without a known team.":"");
    return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+
-    "Player camera follows recorded aim, equipment and firing. Reload, zoom and weapon cosmetic states are used where this replay's decoded layers provide them. Native rigs use the selected agent's own arms; unavailable weapon skins use the class default look. Animation blending, camera punch and some skin shaders remain reconstructed. "+abilities+" Dead players and gaps have no POV.\n\n"+
-    "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
+    "Player view follows recorded aim, equipment and firing. Reload, zoom and weapon cosmetic states are used where this replay's decoded layers provide them. Native rigs use the selected agent's own arms; unavailable weapon skins use the class default look. Animation blending, camera punch and some skin shaders remain reconstructed. "+abilities+" Dead players and gaps have no POV.\n\n"+
+    "Free camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
     "Agent display names come from the recorded agent codenames"+(miks?"; Miks is identified from the local cooked display-name string for Iris.":".")+teams+" Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. "+
     (replay.BuiltIn?MapInfoLine+" Paired native footage is still needed to assess exact visual parity.":tail);
   }
@@ -1456,7 +1462,7 @@ sealed partial class StudioWindow : Window
   var sounds=GunSoundBank.Load(voices,replay.ReplaySha256,replay.Build,match.DurationMs,Path.Combine(MatchData.DataDirectory,"gunfire.json"),()=>GunSoundBank.Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory),AppContext.BaseDirectory),
    [(s,bank)=>RecordedWeaponState.Available?s.AddGunActions(bank,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.LoadBundled(),NativeReplayAudioSession.RecordedSkins())):[],(s,bank)=>replay.MovementSounds is { } steps&&File.Exists(steps.Path)?[s.AddSteps(bank,steps,[..match.Players.Select(p=>(p.CharacterGuid,p.AgentCodename))])]:[],(s,bank)=>s.AddEffectSounds(bank,NativeReplayAudioSession.EffectSounds(match,replay)),
     ..NativeReplayAudioSession.Scene(match,replay,()=>RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null,NativeReplayAudioSession.RecordedSkins)]);
-  nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;gunSounds=sounds.Guns;audioMixPanel.Status=gunSoundText;
+  nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;gunSounds=sounds.Guns;audioMixPanel.Status=gunSounds is null?gunSoundText:null;
  }
  MenuItem NativeAudioMenuItem()
  {
@@ -1771,7 +1777,7 @@ sealed partial class StudioWindow : Window
   static int WarpedFrames(VideoFrameRate fps,double speed,long a,long b)=>FrozenMoment.Build(TimeCurve.Active(RenderSettings.TimeCurve)?TimeCurve.FrameTimes(RenderSettings.TimeCurve!,fps,a,b):fps.FrameTimes(a,b,speed),RenderSettings.Freezes,fps,a,b).Times.Length;
   var dialog=new RenderDialog(this,$"{editor.Active.Name} · {Clock(sa)}–{Clock(sb)}",sb-sa,
    $"{SelectedActor?.Name??pl.Label} · {Clock(pa)}–{Clock(pb)}",pb-pa,true,
-   windowDescription:SelectedActor is null?"Render this player's recorded view between the timeline work-area markers.":"Render the selected actor’s POV over the work area.",shotDescription:keys.Count>=2&&ShotRangeFromKeys?"From the first camera key to the last, with the Shot camera.":null,allowBoth:true,crosshairOption:project.Crosshair.Enabled,initial:tab==0?RenderDialog.Target.Shot:RenderDialog.Target.Window,thumbnailAvailable:true,photographicAvailable:true)
+   windowDescription:SelectedActor is null?"Render this player's recorded view between the timeline work-area markers.":"Render the selected actor’s POV over the work area.",shotDescription:keys.Count>=2&&ShotRangeFromKeys?"From the first camera key to the last, with the Free camera.":null,allowBoth:true,crosshairOption:project.Crosshair.Enabled,initial:tab==0?RenderDialog.Target.Shot:RenderDialog.Target.Window,thumbnailAvailable:true,photographicAvailable:true)
    {PresetPrompt=value=>Prompt("Save render preset","Preset name",value,"Save"),CurveSetsSpeed=TimeCurve.Active(RenderSettings.TimeCurve),TimeCurveFrames=warpedRange?(fps,speed)=>WarpedFrames(fps,speed,pa,pb):null,ShotTimeCurveFrames=warpedRange?(fps,speed)=>WarpedFrames(fps,speed,sa,sb):null};
   if(NativePlacement.Offscreen){dialog.WindowStartupLocation=WindowStartupLocation.Manual;dialog.Left=NativePlacement.Left;dialog.Top=NativePlacement.Top;}
   dialog.SetTraceMetrics(gpu.FrameTraceMetrics);
@@ -2171,7 +2177,7 @@ static class StudioLauncher
   var matchTask=Task.Run(MatchData.LoadBundled);var scene=await ReplayViewerLauncher.LoadSceneAsync(clip,import);InitProfile.Mark("scene loaded");GpuWorldRenderer.PrefetchLeaves(scene);var match=await matchTask;InitProfile.Mark("match data loaded");
   var project=session?.Project??CineProject.CreateNew("Untitled project",ReplayClip.ExpectedReplaySha256,replayPath);
   var window=new StudioWindow(clip,match,scene,store,session,project);InitProfile.Mark("viewer built");
-  if(importShot is not null){try{window.Editor.Add(ReplayCinematicTake.ImportShot(importShot,clip));}catch(Exception error){_=window.Dispatcher.BeginInvoke(()=>ErrorDialog.Show(window,"Could not import the shot camera",error.Message,error));}}
+  if(importShot is not null){try{window.Editor.Add(ReplayCinematicTake.ImportShot(importShot,clip));}catch(Exception error){_=window.Dispatcher.BeginInvoke(()=>ErrorDialog.Show(window,"Could not import the camera",error.Message,error));}}
   return window;
  }
  // Another replay (no owned first-person clip): its map pack's scene, match data and fail-soft layers; the "clip" is match-only.

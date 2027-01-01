@@ -4,29 +4,30 @@ using System.Windows.Controls;
 using System.Windows.Media;
 namespace ValorantMvm;
 
-// The one line about what this match lacks ("Missing for this match: Haven map, 2 skins, gun sounds"), in the Studio, Render and Render
-// clips windows. It is not there when nothing is missing. A flat stand-in map turns it amber. MatchGaps.cs holds the rows.
+// The one line about what this match lacks ("Missing for this match: Haven map, 2 skins, gun sounds"), in the Render and Render clips
+// windows; the Studio has a short form of it in the bar at the bottom, with the line in its tooltip. It is not there when nothing is missing. A flat stand-in map turns it amber. MatchGaps.cs holds the rows.
 sealed class MatchGapsLine:Border
 {
- static readonly HashSet<long> dismissed=[];
  static Brush Amber=>Props.Ink("Key",0xFFF0A330);
- readonly TextBlock text=Props.Label("");readonly bool closable;bool shown=true;
- // Off while the panels are hidden (fly mode, clean playback).
- internal bool Shown{set{shown=value;Refresh();}}
- internal string Line=>text.Text;internal bool FlatMap {get;private set;}
- internal MatchGapsLine(Window owner,bool closable)
+ readonly TextBlock text=Props.Label("");string line="";internal string Line=>line;internal bool FlatMap {get;private set;}
+ readonly bool brief;internal MatchGapsLine(Window owner,bool brief)
  {
-  this.closable=closable;Name="MatchGapsLine";Background=TimelineInk.B(0xFF242424);BorderBrush=Props.Ink("Divider",0xFF0A0A0A);BorderThickness=new(0,0,0,1);Padding=new(12,2,6,2);
-  var row=new DockPanel();var tools=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(tools,Dock.Right);row.Children.Add(tools);text.Name="MatchGapsText";row.Children.Add(text);Child=row;
+  this.brief=brief;Name="MatchGapsLine";text.Name="MatchGapsText";void Update()=>Dispatcher.BeginInvoke(Refresh);MatchGaps.Changed+=Update;owner.Closed+=(s,e)=>MatchGaps.Changed-=Update;
+  if(brief)
+  {
+   text.FontSize=11.5;var mark=new TextBlock{Text="\uE946",FontFamily=new("Segoe MDL2 Assets"),FontSize=11,Foreground=Amber,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,1,7,0)};
+   var open=new Button{Name="MatchGapsShow",Content=new StackPanel{Orientation=Orientation.Horizontal,Children={mark,text}},Style=Application.Current?.TryFindResource("Tool") as Style,Focusable=false,MinHeight=0,Height=22,Padding=new(8,0,8,0),Margin=new(0,0,4,0),VerticalAlignment=VerticalAlignment.Center};open.Click+=(s,e)=>MatchGapsWindow.Open(owner);Child=open;Refresh();return;
+  }
+  Background=TimelineInk.B(0xFF242424);BorderBrush=Props.Ink("Divider",0xFF0A0A0A);BorderThickness=new(0,0,0,1);Padding=new(12,2,6,2);
+  var row=new DockPanel();var tools=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(tools,Dock.Right);row.Children.Add(tools);row.Children.Add(text);Child=row;
   Button Tool(string label,string name,Action action,string? tip=null){var b=new Button{Name=name,Content=label,ToolTip=tip,Focusable=false,Padding=new(9,2,9,2),Margin=new(6,0,0,0),FontSize=11.5};b.Click+=(s,e)=>action();tools.Children.Add(b);return b;}
   Tool("What this match shows","MatchGapsShow",()=>MatchGapsWindow.Open(owner));Tool("Prepare…","MatchGapsPrepare",()=>Prepare(owner));
-  if(closable)tools.Children.Add(StudioChrome.Icon("\uE711","Hide this line",()=>{dismissed.Add(ReplayPacks.ActiveSelection.Version);Refresh();},"MatchGapsHide"));
-  void Update()=>Dispatcher.BeginInvoke(Refresh);MatchGaps.Changed+=Update;owner.Closed+=(s,e)=>MatchGaps.Changed-=Update;Refresh();
+  Refresh();
  }
  internal void Refresh()
  {
-  var line=MatchGaps.Line(MatchGaps.Rows);FlatMap=ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:true};text.Text=line??"";text.ToolTip=line;AutomationProperties.SetName(this,line??"");
-  text.Foreground=FlatMap?Amber:Props.Text;Visibility=line is null||!shown||closable&&dismissed.Contains(ReplayPacks.ActiveSelection.Version)?Visibility.Collapsed:Visibility.Visible;
+  line=MatchGaps.Line(MatchGaps.Rows)??"";FlatMap=ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:true};text.Text=!brief?line:FlatMap?"This map is not made yet":"Some of this match is missing";ToolTip=line;AutomationProperties.SetName(this,line);
+  text.Foreground=FlatMap?Amber:Props.Text;Visibility=line.Length==0?Visibility.Collapsed:Visibility.Visible;
  }
  // The same window as on the start page: everything this match still needs from the installed game.
  internal static void Prepare(Window owner)

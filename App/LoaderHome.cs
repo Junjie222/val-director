@@ -75,7 +75,7 @@ sealed partial class LoaderWindow
   internal void OpenChosen(){if(Chosen is { } item)open(item);}
  }
  static readonly SolidColorBrush AmberB=Solid(0xE0A84F),RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
- Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";
+ Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";Action<bool>? tabButtons;
  FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
  Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
  [
@@ -110,7 +110,7 @@ sealed partial class LoaderWindow
  }
  void ApplyTab()
  {
-  MarkTabs();if(projectView is null||demoView is null||homePanel is null)return;var (view,other)=homeTab=="demos"?(demoView,projectView):(projectView,demoView);var change=view.Visibility!=Visibility.Visible;
+  MarkTabs();if(projectView is null||demoView is null||homePanel is null)return;tabButtons?.Invoke(homeTab=="demos");var (view,other)=homeTab=="demos"?(demoView,projectView):(projectView,demoView);var change=view.Visibility!=Visibility.Visible;
   other.Visibility=Visibility.Collapsed;view.Visibility=Visibility.Visible;FillPanel();if(!change)return;var from=homeTab=="demos"?PageShift:-PageShift;Motion.Enter(view,from);Motion.Enter(homePanel,from);
  }
  FrameworkElement BuildHome()
@@ -127,6 +127,8 @@ sealed partial class LoaderWindow
   var open=Secondary("Open project",null,"open-project");open.ToolTip="Ctrl+O";open.Click+=()=>OpenProject(null);
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
   var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
+  // Each tab shows only its own buttons; a match offers New project beside its details.
+  tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;};
   var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
   ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),AutomaticReplayImport.FileName(d.Path),StatusOf(d));
   ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};

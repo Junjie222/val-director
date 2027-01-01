@@ -89,11 +89,11 @@ sealed class KeybindsDialog : Window
   speed=Named("FlySpeed",new Slider{Minimum=Math.Log10(Keybinds.MinFlySpeedCmS),Maximum=Math.Log10(Keybinds.MaxFlySpeedCmS),Value=Math.Log10(speedValue),VerticalAlignment=VerticalAlignment.Center,SmallChange=Math.Log10(Keybinds.FlySpeedStep),LargeChange=Math.Log10(Keybinds.FlySpeedStep)});
   look=Named("LookSensitivity",new Slider{Minimum=Math.Log10(Keybinds.MinLookSensitivity),Maximum=Math.Log10(Keybinds.MaxLookSensitivity),Value=Math.Log10(lookValue),VerticalAlignment=VerticalAlignment.Center,SmallChange=.05,LargeChange=.1});
   speedText=Text("",12,null,true);lookText=Text("",12,null,true);
-  fly.Children.Add(SliderRow("Fly speed",FormattableString.Invariant($"{Keybinds.MinFlySpeedCmS:0}–{Keybinds.MaxFlySpeedCmS:0} cm/s · default {Keybinds.DefaultFlySpeedCmS:0}"),speed,speedText));
+  fly.Children.Add(SliderRow("Fly speed",FormattableString.Invariant($"{Keybinds.MinFlySpeedCmS/100:0.##}–{Keybinds.MaxFlySpeedCmS/100:0} m/s · default {Keybinds.DefaultFlySpeedCmS/100:0.##}"),speed,speedText));
   fly.Children.Add(SliderRow("Look sensitivity",FormattableString.Invariant($"Mouse and arrow look · default {Keybinds.DefaultLookSensitivity:0.00}×"),look,lookText));
-  speed.ValueChanged+=(s,e)=>{speedValue=Keybinds.ClampSpeed(Math.Round(Math.Pow(10,speed.Value)));speedText.Text=FormattableString.Invariant($"{speedValue:0} cm/s");Refresh();};
+  speed.ValueChanged+=(s,e)=>{speedValue=Keybinds.ClampSpeed(Math.Round(Math.Pow(10,speed.Value)));speedText.Text=FormattableString.Invariant($"{speedValue/100:0.0#} m/s");Refresh();};
   look.ValueChanged+=(s,e)=>{lookValue=Keybinds.ClampLook(Math.Round(Math.Pow(10,look.Value),2));lookText.Text=FormattableString.Invariant($"{lookValue:0.00}×");Refresh();};
-  speedText.Text=FormattableString.Invariant($"{speedValue:0} cm/s");lookText.Text=FormattableString.Invariant($"{lookValue:0.00}×");
+  speedText.Text=FormattableString.Invariant($"{speedValue/100:0.0#} m/s");lookText.Text=FormattableString.Invariant($"{lookValue:0.00}×");
   tip=Named("FlyLookTip",Text("",11,Res("Muted")));tip.Margin=new(6,6,6,2);fly.Children.Add(tip);
   left.Children.Insert(1,Category("Free camera",fly));// right after Camera, in either layout
   Refresh();
@@ -182,11 +182,11 @@ sealed class KeybindsDialog : Window
  static string Tip(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> map)
  {
   var alone=new[]{"Ctrl","Alt","Shift"}.Where(m=>map.Any(p=>Keybinds.IsHoldAction(p.Key)&&p.Value.Any(b=>b.Input==m))).ToArray();
-  if(alone.Length==0)return "Fly = hold the right mouse button, or fly mode (Hide / show UI in the Shot camera). No Ctrl, Alt or Shift is bound on its own, so they only ever work as shortcut modifiers.";
+  if(alone.Length==0)return "Fly = hold the right mouse button, or fly mode (Hide / show UI in the Free camera). No Ctrl, Alt or Shift is bound on its own, so they only ever work as shortcut modifiers.";
   var one=alone.Length==1;var names=one?alone[0]:string.Join(", ",alone[..^1])+" and "+alone[^1];
   var steering=alone.Aggregate(ModifierKeys.None,(m,t)=>m|(t=="Ctrl"?ModifierKeys.Control:t=="Alt"?ModifierKeys.Alt:ModifierKeys.Shift));
   var examples=map.Where(p=>!Keybinds.IsHoldAction(p.Key)).SelectMany(p=>p.Value.Where(b=>(b.Modifiers&steering)!=ModifierKeys.None).Select(b=>(Action:p.Key,Binding:b))).OrderBy(x=>x.Action==KeyAction.Save?0:1).ThenBy(x=>x.Action).ToArray();
-  var text=$"Fly = hold the right mouse button, or fly mode (Hide / show UI in the Shot camera). While flying, {names} on {(one?"its":"their")} own steer{(one?"s":"")} and shortcuts that use {(one?"it":"them")} don't fire.";
+  var text=$"Fly = hold the right mouse button, or fly mode (Hide / show UI in the Free camera). While flying, {names} on {(one?"its":"their")} own steer{(one?"s":"")} and shortcuts that use {(one?"it":"them")} don't fire.";
   return examples.Length==0?text:text+$" Otherwise {Keybinds.DescribeBinding(examples[0].Binding)} is {Keybinds.Label(examples[0].Action)} and never moves the camera.";
  }
  // Recording (public to the checks so they can drive it with exact modifiers instead of the physical keyboard state).

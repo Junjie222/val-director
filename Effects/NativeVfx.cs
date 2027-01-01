@@ -32,7 +32,7 @@ internal sealed partial class NativeVfx
  // ParticleModuleEventReceiverSpawn (event name, type, module properties).
  internal sealed record EventReceiver(string Name,string Type,VfxNode Properties);
  internal sealed record Emitter(int Index,string Name,VfxNode Required,VfxNode Spawn,VfxNode TypeData,VfxNode[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg,string?[]? NamedMaterials=null,(string Name,string Type)[]? Generates=null,EventReceiver? Receives=null,bool KillOnDeactivate=false,string[]? DynamicNames=null)
- {internal int DynamicIndex(string name)=>DynamicNames is null?-1:Array.FindIndex(DynamicNames,n=>n.Equals(name,StringComparison.OrdinalIgnoreCase));}
+ {internal bool Decal{get;init;}internal int DynamicIndex(string name)=>DynamicNames is null?-1:Array.FindIndex(DynamicNames,n=>n.Equals(name,StringComparison.OrdinalIgnoreCase));}
  internal sealed record MaterialFlipbook(int Slot,int Columns,int Rows,bool GridFromParameters);
  internal sealed record ParticleSystemData(string Path,Emitter[] Emitters,int Disabled);
  internal sealed record Component(string Name,string Type,string? Parent,string? Socket,Vector3D Location,Vector3D RotationDeg,Vector3D Scale,bool Visible,string? Particle,string? Mesh,string?[] Materials,bool AutoActivate=true,string? Binding=null);
@@ -56,15 +56,22 @@ internal sealed partial class NativeVfx
  // States: ability state components with a timer (TimedStateComponent/ApplyBuffStateComponent), their TimerLength and the effect
  // containers they run. Alliance: blueprint functions that pick team/perspective variants of the container's particles (names only;
  // the bytecode is not exported).
- {internal OtherComponent[] Other {get;init;}=[];internal State[] States {get;init;}=[];internal string[] Alliance {get;init;}=[];}
+ {internal OtherComponent[] Other {get;init;}=[];internal State[] States {get;init;}=[];internal string[] Alliance {get;init;}=[];
+  // Wall: the class builds a long wall. Script: materials only its script names; then its particle systems and its meshes.
+  internal WallShape? Wall {get;init;}internal string[] Script {get;init;}=[];internal string[] ScriptParticles {get;init;}=[];internal string[] ScriptMeshes {get;init;}=[];internal (string Effect,bool AtEnd)[] ScriptEffects {get;init;}=[];}
+ internal sealed record WallShape(double Height,double MaskedSide,double MaskedTop,string? Ally,string? Enemy);
  internal sealed record State(string Name,double Timer,string[] Effects);
  // A blueprint component the app does not draw (audio, montage, death camera, state/visibility FXC components; bundle g6+): its class and
  // the asset names its properties reference.
- internal sealed record OtherComponent(string Name,string Type,string[] Assets);
+ internal sealed record OtherComponent(string Name,string Type,string[] Assets){internal (Vector3D Half,Vector3D Middle)? Box{get;init;}}
  internal sealed record Spawner(string Component,string? Ally,string? Enemy,Vector3D Scale,bool StopOnEffectStop,string? StopBehavior)
  {internal Vector3D Offset{get;init;}internal Vector3D RotationDeg{get;init;}}
  // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
- internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null,int[]? Joints=null,float[]? Weights=null);
+ internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null,int[]? Joints=null,float[]? Weights=null)
+ {
+  // Only for the game's own shaders: tangents in UE axes as stored, and the second to fourth texture coordinates.
+  internal Vector4[]? Tangents{get;init;}internal System.Windows.Point[]?[] MoreUvs{get;init;}=[];
+ }
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
  internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,(string Name,double Value)[]? NamedDynamic=null,double[]? Dynamic=null,Vector4 Team=default,bool FlipU=false,bool FlipV=false)
@@ -151,7 +158,8 @@ internal sealed partial class NativeVfx
   var document=JsonDocument.Parse(bytes);documents.Add(document);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
   foreach(var m in root.GetProperty("materials").EnumerateObject())materials.TryAdd(m.Name,m.Value);
   foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles.TryAdd(m.Name,(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]));
-  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"));
+  if(Field(root,"looks").ValueKind==JsonValueKind.Object)try{looks.Read(root.GetProperty("looks"),LookFile);}catch(Exception e)when(LayerRows.Unreadable(e)){/* These materials keep the older translation. */}
+  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"),looks);
   foreach(var a in root.GetProperty("actors").EnumerateObject())
   {
    if(actors.ContainsKey(a.Name))continue;var comps=new List<Component>();
@@ -166,13 +174,16 @@ internal sealed partial class NativeVfx
     {ExplicitActivation=Field(h,"start_active").ValueKind is JsonValueKind.True or JsonValueKind.False}).ToArray():[];
    var templates=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"templates").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("templates").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)templates[x.Name]=x.Value.GetString()!;
    var flags=new Dictionary<string,bool>(StringComparer.Ordinal);if(Field(a.Value,"flags").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("flags").EnumerateObject())if(x.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)flags[x.Name]=x.Value.GetBoolean();
-   var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
+   var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[]){Box=Field(o,"box").ValueKind==JsonValueKind.Object?(Vec(Field(Field(o,"box"),"half")),Vec(Field(Field(o,"box"),"middle"))):null}).ToArray():[];
    var states=Field(a.Value,"states").ValueKind==JsonValueKind.Array?a.Value.GetProperty("states").EnumerateArray().Select(x=>new State(Text(x,"name")??"",Num(x,"timer"),Field(x,"effects").ValueKind==JsonValueKind.Array?x.GetProperty("effects").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[])).ToArray():[];
    var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
    if(fxc.Remove("FXC_SmokeLoop",out var smokeLoop))fxc.TryAdd("FXC_SmokeIntroLoop",smokeLoop);// the smoke parent class renamed it (13.08 to 13.11)
-   var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
+   var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Grown(Vec(Field(x,"scale"),1,1,1)),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
-   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
+   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[],
+    Wall=Field(a.Value,"wall") is {ValueKind:JsonValueKind.Object} w&&Num(w,"height") is >1 and <1e5 and var height?new(height,Math.Max(0,Num(w,"masked_side")),Math.Max(0,Num(w,"masked_top")),Text(w,"ally"),Text(w,"enemy")):null,
+    Script=Said("materials"),ScriptParticles=Said("particles"),ScriptMeshes=Said("meshes"),ScriptEffects=ScriptStarts(a.Name,Said("effects"))};
+   string[] Said(string what)=>Field(Field(a.Value,"script"),what) is {ValueKind:JsonValueKind.Array} said?[..said.EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!)]:[];
   }
   if(Field(root,"skeleton_sockets").ValueKind==JsonValueKind.Object)foreach(var k in root.GetProperty("skeleton_sockets").EnumerateObject())
   {var map=new Dictionary<string,SkeletonSocket>(StringComparer.Ordinal);foreach(var x in k.Value.EnumerateObject())if(Text(x.Value,"bone") is { } bone)map[x.Name]=new(bone,Vec(Field(x.Value,"location")),Rot(Field(x.Value,"rotation")),Vec(Field(x.Value,"scale"),1,1,1));skeletonSockets.TryAdd(k.Name,map);}
@@ -272,7 +283,7 @@ internal sealed partial class NativeVfx
   return emitters.EnumerateArray().Any(e=>Wrong(Field(e,"spawn"),"Spawn")||Wrong(Field(e,"required"),"Required")||Wrong(Field(e,"typedata"),"TypeData")||
    Field(e,"modules").ValueKind==JsonValueKind.Array&&e.GetProperty("modules").EnumerateArray().Any(m=>Text(m,"type") is { } type&&(type is "ParticleLODLevel" or "ParticleModuleRequired"||type.StartsWith("ParticleModuleTypeData",StringComparison.Ordinal))));
  }
- static ParticleSystemData ParseSystem(string path,VfxNode emitters,Func<string,bool> meshKnown,VfxNode namedSlots=default)
+ static ParticleSystemData ParseSystem(string path,VfxNode emitters,Func<string,bool> meshKnown,VfxNode namedSlots=default,EffectLooks? looks=null)
  {
    var list=new List<Emitter>();var i=0;var disabled=0;
    foreach(var e in emitters.EnumerateArray())
@@ -287,17 +298,17 @@ internal sealed partial class NativeVfx
     // target its blueprint sets); noisy beams stay unsupported.
     var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":tdType=="ParticleModuleTypeDataBeam2"&&!modules.Any(m=>ModuleKind(m)=="ParticleModuleBeamNoise")?"beam":"unsupported";
     var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;
-    // An authored decal uses the mesh as its projection volume. Loading that
-    // volume as regular particle geometry would render the wrong surface.
-    if(kind=="mesh"&&(AuthoredProjectedDecal(td)||mesh is null||!meshKnown(mesh)))kind="unsupported";
+    // An authored decal uses the mesh as its projection volume: only the game's own shader finds the ground inside it, so without one it
+    // stays out (the volume drawn as a plain mesh would show the wrong surface).
+    var decal=AuthoredProjectedDecal(td);if(kind=="mesh"&&(mesh is null||!meshKnown(mesh)))kind="unsupported";
     var lifetimes=modules.Where(m=>ModuleKind(m)=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
     var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
     var dynamicNames=modules.Where(m=>Text(m,"type") is "ParticleModuleParameterDynamic" or "ParticleModuleParameterDynamic_Seeded").Select(m=>Field(Props(m),"DynamicParams")).Where(a=>a.ValueKind==JsonValueKind.Array).Select(a=>a.EnumerateArray().Select(x=>Text(x,"ParamName")??"").ToArray()).FirstOrDefault();
     var named=Field(required,"NamedMaterialOverrides").ValueKind==JsonValueKind.Array?required.GetProperty("NamedMaterialOverrides").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String&&Field(namedSlots,x.GetString()!) is {ValueKind:JsonValueKind.String} slot?slot.GetString():null).ToArray():null;
-    if(named is {Length:>0}&&named[0] is { } first)material=first;
+    if(named is {Length:>0}&&named[0] is { } first)material=first;if(decal&&looks?.Has(material,EffectLooks.Way.Mesh)!=true)kind="unsupported";
     var generates=modules.Where(m=>ModuleKind(m)=="ParticleModuleEventGenerator"&&Field(Props(m),"Events").ValueKind==JsonValueKind.Array).SelectMany(m=>Props(m).GetProperty("Events").EnumerateArray()).Where(x=>Text(x,"CustomName") is not null).Select(x=>(Text(x,"CustomName")!,Text(x,"Type")??"")).ToArray();
     var receiver=modules.Where(m=>ModuleKind(m)=="ParticleModuleEventReceiverSpawn"&&Text(Props(m),"EventName") is not null).Select(m=>new EventReceiver(Text(Props(m),"EventName")!,Text(Props(m),"EventGeneratorType")??"",Props(m))).FirstOrDefault();
-    list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation")),named,generates.Length>0?generates:null,receiver,Bool(required,"bKillOnDeactivate"),dynamicNames));
+    list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation")),named,generates.Length>0?generates:null,receiver,Bool(required,"bKillOnDeactivate"),dynamicNames){Decal=decal});
    }
   return new(path,[..list],disabled);
  }
@@ -504,7 +515,9 @@ internal sealed partial class NativeVfx
   var output=new List<Particle>();if(age<0)return output;path??=frame is null?null:s=>frame(s).Transform(new Point3D());fixedWorldMotion&=FixedWorldMotionOn;
   foreach(var e in system.Emitters)
   {
-   if(e.Kind=="unsupported"||InAuditContext&&LookupDriven(e))continue;var surface=TeamTint(e,e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
+   if(e.Kind=="unsupported"||e.Decal&&LookFor(e.Material,EffectLooks.Way.Mesh) is null||InAuditContext&&LookupDriven(e)&&LookFor(e.Material,EffectLooks.WayOf(e.Kind)) is null)continue;
+   // Drawn with the game's own shader, a sprite or trail needs no picture of ours, and the sheet of pictures is cut by that shader.
+   var surface=e.Kind!="mesh"&&LookFor(e.Material,EffectLooks.WayOf(e.Kind)) is not null?null:TeamTint(e,e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
    void Add(long id,double birth,double loopStart,(Point3D Position,Vector3D Velocity)? at=null)
    {
     if(count>=maxPerEmitter)return;var p=Spawned(system,e,surface,seed,id,birth,loopStart,t,stopAge,maxPerEmitter,path,ally,frame,at,fixedWorldMotion);
@@ -1013,7 +1026,9 @@ internal sealed partial class NativeVfx
      }
      var indices=primitive.GetIndices()?.Select(x=>(int)x).ToArray()??Enumerable.Range(0,positions.Count).ToArray();
      var joints=creature?primitive.GetVertexAccessor("JOINTS_0")?.AsVector4Array().SelectMany(j=>new[]{(int)j.X,(int)j.Y,(int)j.Z,(int)j.W}).ToArray():null;var weights=creature?primitive.GetVertexAccessor("WEIGHTS_0")?.AsVector4Array().SelectMany(w=>new[]{w.X,w.Y,w.Z,w.W}).ToArray():null;
-     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0,colors,joints,weights));
+     var own=looks.Count>0;var tangents=own?primitive.GetVertexAccessor("TANGENT")?.AsVector4Array().Select(v=>{var d=Vector3.TransformNormal(new(v.X,v.Y,v.Z),world);return new Vector4(d.X,d.Z,d.Y,v.W);}).ToArray():null;
+     System.Windows.Point[]?[] more=own?[..new[]{"TEXCOORD_1","TEXCOORD_2","TEXCOORD_3"}.Select(k=>primitive.GetVertexAccessor(k)?.AsVector2Array().Select(v=>new System.Windows.Point(v.X,v.Y)).ToArray())]:[];
+     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0,colors,joints,weights){Tangents=tangents?.Length==pts.Length?tangents:null,MoreUvs=more});
     }
    }
    if(sections.All(s=>s.Colors is null||s.Colors.All(c=>c==Vector4.Zero)))sections=sections.Select(s=>s with{Colors=null}).ToList();
@@ -1068,9 +1083,12 @@ internal sealed partial class NativeVfx
  static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB"),("/SEQ_X_SkyPattern_MAT","Param_01")];
  // Whether SurfaceFor has a surface for this material, without reading its pictures.
  internal bool HasSurface(string? material,bool audit)=>material is not null&&materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true&&!(audit&&AuditSuppressed(m) is not null);
+ internal static bool OwnColours(JsonElement m)=>Text(m,"blend") is { } blend&&(blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||blend.EndsWith("BLEND_Masked",StringComparison.Ordinal))&&Field(Field(m,"textures"),"Albedo") is {ValueKind:JsonValueKind.Object} albedo&&Text(albedo,"file") is not null;
+ // Whether a material shines by itself instead of being lit by the sun.
+ internal bool OwnLight(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Text(m,"shading")?.EndsWith("MSM_Unlit",StringComparison.Ordinal)==true;
  internal Surface? SurfaceFor(string? material)
  {
-  if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
+  if(material is null||DepthOnly(material))return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
   var audit=InAuditContext;var cache=audit?auditSurfaces:surfaces;if(cache.TryGetValue(cacheKey,out var cached))return cached;Surface? surface=null;
   // BLEND_ColoredTransmittanceOnly (only Reyna's Vampire_C_FakeLighting cards) multiplies the scene by a transmittance colour; the
   // renderer has no modulate blend, so these parts are not drawn rather than drawn as bright cards.
@@ -1124,6 +1142,9 @@ internal sealed partial class NativeVfx
    Vector3D tint=new(1,1,1);string? tintVector=null;var vectors=Field(m,"vectors");if(vectors.ValueKind==JsonValueKind.Object)foreach(var v in vectors.EnumerateObject())if((v.Name.Contains("Color",StringComparison.OrdinalIgnoreCase)||v.Name.Contains("Tint",StringComparison.OrdinalIgnoreCase))&&!(v.Name=="TeamColor"&&Num(v.Value,"R")==0&&Num(v.Value,"G")==0&&Num(v.Value,"B")==0)&&!(audit&&AuditTintSkip(v.Name))){tint=new(Num(v.Value,"R",1),Num(v.Value,"G",1),Num(v.Value,"B",1));tintVector=v.Name;break;}
    foreach(var (parent,vector) in TintRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true)&&Field(vectors,vector) is {ValueKind:JsonValueKind.Object} role)
     {tint=new(Num(role,"R",1),Num(role,"G",1),Num(role,"B",1));tintVector=vector;}
+   // A solid, lit thing with a colour picture of its own has its colours there. What else is called a colour in it belongs to something else (light
+   // under the skin, a decal, the rim, the other team), and as a tint it turned Chamber's golden trap red and Tejo's drone black.
+   var painted=!unlit&&OwnColours(m);if(painted){tint=new(1,1,1);tintVector=null;}
    var emissive=Scalar(m,"Emissive Mult","EmissiveMult","Emissive","Emissive Brightness","EmissiveBrightness","Emissive Intensity","EmissiveIntensity","Brightness","Intensity","Glow","Glow Intensity","Mult","ColorMultiplier")??1;var opacity=Scalar(m,"Opacity","OpacityMult","Opacity Mult")??1;
    (int W,int H,byte[] Px) Decode(string file)
    {
@@ -1245,7 +1266,7 @@ internal sealed partial class NativeVfx
    // audit: a "Column" scalar (Miks' IRIS_MeshFlipbook_MAT: Column 4, Rows 4) is the column count as well
    var flipbookColumns=(audit?Scalar(m,"Columns","Column"):Scalar(m,"Columns")) is > 1 and var fc?(int)Math.Round(fc):0;var flipbookRows=flipbookColumns>0&&Scalar(m,"Rows") is > 0 and var fr?(int)Math.Round(fr):0;
    var alphaRole=Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>VertexAlphaRoles.Any(r=>Text(c,"path")?.EndsWith(r,StringComparison.Ordinal)==true));
-   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows,TintVector=tintVector,TintParameter=tintVector??(Field(vectors,"TeamColor").ValueKind==JsonValueKind.Object?"TeamColor":null)};
+   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows,TintVector=tintVector,TintParameter=painted?null:tintVector??(Field(vectors,"TeamColor").ValueKind==JsonValueKind.Object?"TeamColor":null)};
    // audit: translucent shells with "Opacity Rim" parameters (Gekko's reclaim-orb bubble, Clove's decay bubble) take a per-vertex rim
    // opacity Multiply x (1 - |N.V|)^Power (inferred from the names: the graph's fresnel combination is not exported).
    if(audit&&surface is {Opaque:false}&&Scalar(m,"Opacity Rim Power") is > 0 and var rimPower&&Scalar(m,"Opacity Rim Multiply") is > 0 and var rimMultiply)surface=surface with{RimPower=rimPower,RimMultiply=rimMultiply,Key=surface.Key+"+rim"};

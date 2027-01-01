@@ -67,7 +67,7 @@ static class IsoArenaSquareVerification
   finally
   {
    Environment.SetEnvironmentVariable("MVM_VFX_UNTRANSLATED_ON",previous);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-   File.WriteAllText(output,JsonSerializer.Serialize(new{Passed=passed,Checks=checks,Evidence=evidence,Failure=failure,NoGpu=true,Scope="Recorded Haven suppression windows, native material/emitter data and CPU world parts at the two reported shot cameras. Appearance is proven by separate traced stills; the native suppression look itself is not reproduced (omitted)."},new JsonSerializerOptions{WriteIndented=true}));
+   File.WriteAllText(output,JsonSerializer.Serialize(new{Passed=passed,Checks=checks,Evidence=evidence,Failure=failure,NoGpu=true,Scope="Recorded Haven suppression windows, native material/emitter data and CPU world parts at the two reported free cameras. Appearance is proven by separate traced stills; the native suppression look itself is not reproduced (omitted)."},new JsonSerializerOptions{WriteIndented=true}));
   }
  }
 }

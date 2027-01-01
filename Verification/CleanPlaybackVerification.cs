@@ -141,8 +141,8 @@ static class CleanPlaybackVerification
    tags.IsChecked=true;Require(w.TagsShown>0,"Tags back on");
    campaths.IsChecked=false;w.PlayCinematic();await Task.Delay(200);campaths.IsChecked=true;Require(!w.CampathsDrawn,"Turning cameras on mid-cinematic does not draw them yet");
    w.TogglePlay();Require(w.CampathsDrawn&&w.TagsShown>0,"Paused they show, as set");w.StopAndRestore();
-   // ---- (i) the Player camera, the escape hatch
-   w.PlayCinematic();await Task.Delay(150);w.SelectTab(1);Require(!w.CleanPlaybackActive,"Switching to the Player camera mid-cinematic leaves the camera, so nothing is hidden");w.StopPlayback();w.SelectTab(0);w.StopAndRestore();
+   // ---- (i) the Player view, the escape hatch
+   w.PlayCinematic();await Task.Delay(150);w.SelectTab(1);Require(!w.CleanPlaybackActive,"Switching to the Player view mid-cinematic leaves the camera, so nothing is hidden");w.StopPlayback();w.SelectTab(0);w.StopAndRestore();
    CleanPlayback.EnvironmentOffForChecks=true;w.SetFreePoseForChecks(view);w.SeekTo(462000);w.PlayCinematic();await Task.Delay(200);
    Require(w.IsPlaying&&!w.CleanPlaybackActive&&w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown,"MVM_CLEAN_PLAYBACK_OFF=1 keeps every overlay during the cinematic");
    w.StopAndRestore();CleanPlayback.EnvironmentOffForChecks=false;

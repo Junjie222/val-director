@@ -14,6 +14,7 @@ internal sealed partial class NativeVfx
  // Path consumers must open the asset through the same bundle instance that supplied it.
  internal Stream OpenTexture(string path)=>pinnedAssets is { } pins?pins.OpenTexture(path):File.OpenRead(path);
  string TextureFile(string relative)=>pinnedAssets is { } pins?pins.TexturePath(relative):Path.Combine(FolderOf(relative),relative);
+ string LookFile(string relative)=>pinnedAssets is { } pins?pins.LookPath(relative):Path.Combine(FolderOf(relative),relative);
  string LegacyAssetPath(string relative,string kind)
  {
   var folder=FolderOf(relative);var path=Path.GetFullPath(Path.Combine(folder,relative));
@@ -116,6 +117,8 @@ internal sealed partial class NativeVfx
     {
      ".png"=>OpenTexture(TexturePath(file)),
      ".json"=>Open(file,16<<20),
+     ".vert" or ".frag"=>Open(file,4<<20),
+     ".dds"=>Open(file,LayerRows.MaxBytes),
      _=>throw new InvalidDataException("Recorded VFX assets contain an unsupported file type.")
     };
    }
@@ -183,6 +186,13 @@ internal sealed partial class NativeVfx
   internal string TexturePath(string relative)
   {
    if(!relative.EndsWith(".png",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native VFX texture must be PNG.");
+   _=Pin(relative);
+   return Path.Combine(Root,relative);
+  }
+
+  internal string LookPath(string relative)
+  {
+   if(Path.GetExtension(relative) is not (".vert" or ".frag" or ".dds"))return TexturePath(relative);
    _=Pin(relative);
    return Path.Combine(Root,relative);
   }

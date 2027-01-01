@@ -7,7 +7,7 @@ namespace ValorantMvm;
 
 // Properties > Overlays > Effects: one row per effect family, a check box and a strength field (0–200 %). Edits apply to the
 // viewport and every render immediately and are saved with the project (EffectSwitches.cs). The flash and nearsight switch belongs to
-// the Player camera page (BlindsRow) and shares this panel's values and keys.
+// the Player view page (BlindsRow) and shares this panel's values and keys.
 sealed class EffectSwitchesPanel : StackPanel
 {
  static readonly string[] Tips=[

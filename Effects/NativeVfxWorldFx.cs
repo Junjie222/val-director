@@ -29,27 +29,44 @@ internal sealed partial class NativeVfx
  {
   lock(worldFxGate)
   {
-   if(fxcData is not null)return;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
+   if(fxcData is not null)return;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);var named=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
    foreach(var root in documents.Select(d=>d.RootElement))
    {
    if(Field(root,"fxc_spawns").ValueKind==JsonValueKind.Object)foreach(var f in root.GetProperty("fxc_spawns").EnumerateObject())
    {
-    if(fx.ContainsKey(f.Name))continue;var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Vec(Field(s,"scale"),1,1,1))).ToArray():[];
+    if(fx.ContainsKey(f.Name))continue;var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Grown(Vec(Field(s,"scale"),1,1,1)))).ToArray():[];
     var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(f.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in f.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
     fx[f.Name]=new(f.Name,spawners,scalars);
    }
    foreach(var a in root.GetProperty("actors").EnumerateObject())
    {
-    if(!seen.Add(a.Name))continue;if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
+    if(!seen.Add(a.Name))continue;if(LastName(a.Name).StartsWith("FXC_",StringComparison.Ordinal))named[a.Name]=a.Value;if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
     if(Field(a.Value,"other_components").ValueKind==JsonValueKind.Array)foreach(var o in a.Value.GetProperty("other_components").EnumerateArray())if(Field(o,"movement") is {ValueKind:JsonValueKind.Object} m&&Num(m,"ProjectileSpeed",0)>0)mv[a.Name]=(Num(m,"ProjectileSpeed"),Num(m,"ProjectileGravityScale",double.NaN));
     if(Field(a.Value,"foe_variants").ValueKind==JsonValueKind.Object)foe[a.Name]=a.Value.GetProperty("foe_variants").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).ToDictionary(x=>x.Name,x=>x.Value.GetString()!,StringComparer.Ordinal);
    }
    var tracks=Field(Field(root,"recorded_pawn_tracks"),"tracks");
    if(tracks.ValueKind==JsonValueKind.Object)foreach(var t in tracks.EnumerateObject())if(int.TryParse(t.Name,out var guid))pt[guid]=t.Value.EnumerateArray().Select(s=>new PawnSample((long)s[0].GetDouble(),new(s[1].GetDouble(),s[2].GetDouble(),s[3].GetDouble()),s[4].GetDouble())).OrderBy(s=>s.TimeMs).ToArray();
    }
+   foreach(var (path,a) in named)
+   {
+    // An effect class that is in the set as a thing of its own keeps its systems there.
+    if((!fx.TryGetValue(path,out var said)||!Shows(said))&&Field(a,"spawners").ValueKind==JsonValueKind.Array&&OwnSpawners(a) is { } own&&Shows(own)){fx[path]=own with{Path=path};continue;}
+    if(said is not null&&Shows(said)||Field(a,"components").ValueKind==JsonValueKind.Array&&a.GetProperty("components").EnumerateArray().Any(c=>Text(c,"particle") is not null))continue;
+    var slots=Field(a,"templates").ValueKind==JsonValueKind.Object?a.GetProperty("templates").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String&&systems.ContainsKey(x.Value.GetString()!)).Select(x=>(x.Name,x.Value.GetString()!)):[];
+    var script=Field(Field(a,"script"),"particles");var starts=NamedStarts(path,slots,script.ValueKind==JsonValueKind.Array?script.EnumerateArray().Select(x=>x.GetString()??"").Where(systems.ContainsKey).Distinct(StringComparer.Ordinal):[]);
+    if(starts.Length>0)fx[path]=new(path,[..said?.Spawners??[],..starts],said?.Scalars??new Dictionary<string,double>(StringComparer.Ordinal));
+   }
    pawnTracks=pt;movement=mv;actorFxc=af;actorFoe=foe;fxcData=fx;
   }
+  static bool Shows(FxcData f)=>f.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null);
+  static FxcData OwnSpawners(JsonElement a)
+  {
+   var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(a,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in a.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
+   return new("",[..a.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),null,Vec(Field(s,"offset")),Rot(Field(s,"rotation")),Grown(Vec(Field(s,"scale"),1,1,1))))],scalars);
+  }
  }
+ // A size of zero is where the effect's own script starts to grow it from (Waylay's return point): the grown size is 1.
+ static Vector3D Grown(Vector3D scale)=>scale==default?new(1,1,1):scale;
  internal FxcData? Fxc(string? path){LoadWorldFx();return path is not null&&fxcData!.TryGetValue(path,out var f)?f:null;}
  internal IReadOnlyList<(string Property,string Fxc)> ActorFxc(string actorPath){LoadWorldFx();return actorFxc!.TryGetValue(actorPath,out var a)?a:[];}
  // Enemy-coloured sibling of a component's template (bundle foe_variants; pairing inferred from the names).
@@ -516,7 +533,7 @@ internal static partial class NativeVfxScene
   if(p.Contains("windup",StringComparison.Ordinal))return p.Contains("projectile",StringComparison.Ordinal)?FxcWhen.None:FxcWhen.Windup;
   if(p.StartsWith("explode",StringComparison.Ordinal))return FxcWhen.Explode;// at the class's own ExplodeTimer (Hush's pull: 0.8 s, then 0.5 s of pull)
   if(p.Contains("destroyed",StringComparison.Ordinal)||p.Contains("timedout",StringComparison.Ordinal))return FxcWhen.End;
-  if(p.Contains("loop",StringComparison.Ordinal)||p.Contains("active",StringComparison.Ordinal)||p.Contains("timer",StringComparison.Ordinal)||p.Contains("untiltrigger",StringComparison.Ordinal))return FxcWhen.Lifetime;
+  if(p.EndsWith("zone",StringComparison.Ordinal)||p.Contains("loop",StringComparison.Ordinal)||p.Contains("active",StringComparison.Ordinal)||p.Contains("timer",StringComparison.Ordinal)||p.Contains("untiltrigger",StringComparison.Ordinal))return FxcWhen.Lifetime;
   if(p.Contains("landing",StringComparison.Ordinal)||p.Contains("deploy",StringComparison.Ordinal)||p.Contains("spawn",StringComparison.Ordinal)||p.Contains("exposion",StringComparison.Ordinal)||p.Contains("explosion",StringComparison.Ordinal))return FxcWhen.Spawn;
   return FxcWhen.None;
  }
@@ -524,8 +541,8 @@ internal static partial class NativeVfxScene
  static readonly string[] AttachedTemplates=["Projectile Emitter"];
  internal static bool AttachedTemplate(string key)=>AttachedTemplates.Contains(key,StringComparer.Ordinal);
  // An audited actor with no drawable component of its own is still placed when its class plays effect containers (Sage's slow field).
- internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>IsSmokeZone(actor)||InAuditScope(o.ClassPath)&&vfx.ActorFxc(actor.Path).Count>0;
- static void AddWorldFx(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o,Func<double,Matrix3D> at,double age,double stop,bool? ally,Point3D eye,ICollection<string>? notes)
+ internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>IsSmokeZone(actor)||InAuditScope(o.ClassPath)&&(vfx.ActorFxc(actor.Path).Count>0||ScriptStates(actor,1).Any()||actor.ScriptEffects.Length>0||ThingEffects.LoadBundled().For(o).Any());
+ internal static void AddWorldFx(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o,Func<double,Matrix3D> at,double age,double stop,bool? ally,Point3D eye,ICollection<string>? notes)
  {
   var tail=TailMs/1000d;
   foreach(var key in AttachedTemplates)
@@ -533,10 +550,60 @@ internal static partial class NativeVfxScene
    if(!actor.Templates.TryGetValue(key,out var path)||vfx.System(path) is not { } system||age>stop+tail)continue;
    AddSystem(parts,vfx,system,new(at,age,stop,o.ActorGuid*7919+key.Length,o.ClassPath+" / "+key+" / "+path),eye,false);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: class default '{key}' attached for the recorded flight");
   }
-  var endPlayed=false;
+  foreach(var (path,from,to) in ScriptStates(actor,stop))
+  {
+   if(age<from||age>to+tail||vfx.System(path) is not { } system)continue;
+   AddSystem(parts,vfx,system,new(Placed(Matrix3D.Identity,from,false),age-from,to-from,o.ActorGuid*7919+(int)(from*1000),o.ClassPath+" / "+path,fixedTransform:false),eye,false);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {LastPart(path)} ({from:0.###}-{to:0.###} s, from the times of its class)");
+  }
+  // What the match says it played, when it says so. An effect the match records anywhere is never started from its property's name.
+  var things=ThingEffects.LoadBundled();var endPlayed=false;var n=0;
+  // What rides a thrown thing is drawn by AddProjectileEffects. Two properties that name the same effect at the same moment play it once.
+  var riding=new HashSet<string>(StringComparer.Ordinal);var played=new HashSet<(string,double)>();
+  if(NativeVfx.SmokesOn&&o.Kind=="projectile"&&actor.Fxc is not null)foreach(var (key,path) in actor.Fxc)if(key.StartsWith("EffectClass:",StringComparison.Ordinal)&&vfx.ActorFor(path) is { } rides)foreach(var c in rides.Components)if(c.Visible&&c.Particle is { } p)riding.Add(p);
+  foreach(var e in things.For(o))
+  {
+   n++;var begin=Math.Max(0,(e.StartMs-o.StartMs)/1000d);var fxc=vfx.Fxc(e.Path);var life=fxc is not null&&fxc.Scalars.TryGetValue("InitialLifeSpan",out var own)&&own>0?own:1d;
+   var length=e.EndMs is { } end?Math.Max(0,(end-e.StartMs)/1000d):life;var last=begin>=stop-.05;endPlayed|=last&&e.EndMs is null;
+   PlayWhole(e.Path,"recorded effect",begin,length,last,n,e.EndMs is not null);
+   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {LastPart(e.Path)} (recorded, {begin:0.###}+{length:0.###} s)");
+  }
+  // The effect's own systems and the parts that belong to it.
+  void PlayWhole(string effect,string label,double begin,double length,bool last,int n,bool lasting)
+  {
+   var used=PlayFxc(vfx.Fxc(effect),label,begin,length,last,n,lasting);
+   if(vfx.ActorFor(effect) is { } parts0)
+   {
+    var a=age-begin;var all=parts0.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
+    if(a>=0&&a<=length+tail)foreach(var c in parts0.Components.Where(c=>KitComponent(c)&&c.Socket is not {Length:>0}&&!NativeVfx.OtherSide(parts0.Components,c,ally)&&!riding.Contains(c.Particle!)))
+    {
+     var particle=ally==false?vfx.FoeVariant(parts0.Path,c.Name)??c.Particle!:c.Particle!;if(!used.Add(particle)||KitSystem(vfx,particle) is not { } system)continue;
+     AddSystem(parts,vfx,system,new(Placed(KitComponentLocal(c,all),begin,last),a,length,o.ActorGuid*131+n*17+c.Name.Length,o.ClassPath+" / "+LastPart(effect)+" / "+particle,fixedTransform:last),eye,false);
+    }
+   }
+  }
+  static string LastPart(string path)=>path[(path.LastIndexOf('/')+1)..];
+  Func<double,Matrix3D> Placed(Matrix3D local,double begin,bool fixedPlace)
+  {
+   if(!fixedPlace)return s=>{var m=local;m.Append(at(Math.Min(begin+s,stop)));return m;};
+   var still=local;still.Append(at(Math.Min(begin,Math.Max(0,stop))));return _=>still;
+  }
+  // lasting: an effect with a recorded end, after which its closing systems play.
+  HashSet<string> PlayFxc(NativeVfx.FxcData? fxc,string label,double begin,double length,bool fixedPlace,int k,bool lasting)
+  {
+   var used=new HashSet<string>(StringComparer.Ordinal);if(fxc is null)return used;
+   var scale=fxc.Scalars.TryGetValue("ParticleSystemBaseRadius",out var baseRadius)&&baseRadius>0&&actor.Scalars.TryGetValue("Radius",out var radius)&&radius>0?radius/baseRadius:1;
+   foreach(var sp in fxc.Spawners)
+   {
+    var start=begin;var span=length;if(sp.Type==NativeVfx.NamedOutro){if(!lasting)continue;start=begin+length;span=1;}
+    var template=NativeVfx.Side(sp,ally);if(template is null||riding.Contains(template)||played.Contains((template,Math.Round(start,3)))||vfx.System(template) is not { } system)continue;used.Add(template);
+    var a=age-start;if(a<0||a>span+tail)continue;
+    AddSystem(parts,vfx,system,new(Placed(Trs(sp.Location*scale,sp.RotationDeg,sp.Scale*scale),start,fixedPlace),a,span,o.ActorGuid*131+k*17+sp.Component.Length,o.ClassPath+" / "+label+" / "+template,fixedTransform:fixedPlace),eye,false);
+   }
+   return used;
+  }
   foreach(var (property,fxcPath) in vfx.ActorFxc(actor.Path).OrderBy(x=>x.Property.Contains("Destroyed",StringComparison.OrdinalIgnoreCase)?0:1).ThenBy(x=>x.Property,StringComparer.Ordinal))
   {
-   var when=When(property);if(when==FxcWhen.None||vfx.Fxc(fxcPath) is not { } fxc||!fxc.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null))continue;
+   var when=When(property);if(when==FxcWhen.None||vfx.Fxc(fxcPath) is not { } fxc||!fxc.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null)||things.Knows(fxcPath))continue;
    if(when==FxcWhen.End){if(!o.EndRecorded||endPlayed)continue;endPlayed=true;}
    var life=fxc.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:0;
    List<(double Start,double Length)> windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),FxcWhen.Explode=>ExplodeAt(actor,stop) is { } fuse?[(fuse,life>0?life:1d)]:[],_=>new List<(double,double)>()};
@@ -544,15 +611,26 @@ internal static partial class NativeVfxScene
    foreach(var (start,length) in windows)
    {
     k++;var a=age-start;if(a<0||a>length+tail)continue;
-    foreach(var sp in fxc.Spawners)
-    {
-     var template=ally==true?sp.Ally??sp.Enemy:sp.Enemy??sp.Ally;if(vfx.System(template) is not { } system)continue;var local=Trs(sp.Location*scale,sp.RotationDeg,sp.Scale*scale);
-     Func<double,Matrix3D> place;var begin=start;if(when!=FxcWhen.End)place=s=>{var m=local;m.Append(at(Math.Min(begin+s,stop)));return m;};else{var fixedAt=local;fixedAt.Append(at(Math.Min(start,Math.Max(0,stop))));place=_=>fixedAt;}
-     AddSystem(parts,vfx,system,new(place,a,length,o.ActorGuid*131+k*17+sp.Component.Length,o.ClassPath+" / "+property+" / "+template,fixedTransform:when==FxcWhen.End),eye,false);
-    }
+    foreach(var template in PlayFxc(fxc,property,start,length,when==FxcWhen.End,k,when==FxcWhen.Lifetime))played.Add((template,Math.Round(start,3)));
     notes?.Add($"{o.ClassPath} #{o.ActorGuid}: '{property}' {fxcPath.Split('/')[^1]} ({when}, window {start:0.###}+{length:0.###} s, inferred from the property name{(scale!=1?$", scale {scale:0.###}":"")})");
    }
   }
+  foreach(var (effect,atEnd) in actor.ScriptEffects)
+  {
+   n++;if(things.Knows(effect)||atEnd&&(!o.EndRecorded||endPlayed))continue;endPlayed|=atEnd;
+   var life=vfx.Fxc(effect) is { } fxc&&fxc.Scalars.TryGetValue("InitialLifeSpan",out var own)&&own>0?own:1d;PlayWhole(effect,"script effect",atEnd?stop:0,atEnd?life:stop,atEnd,n,!atEnd);
+   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {LastPart(effect)} ({(atEnd?"at its end":"all along")}, from its name)");
+  }
+ }
+ // Things that change their look by script, at times the class names: a stun that builds up and goes off, a star that wakes and then stands
+ // ready. Which look belongs to which time comes from the names (best guess).
+ internal static IEnumerable<(string System,double From,double To)> ScriptStates(NativeVfx.Actor actor,double stop)
+ {
+  string? Named(string part)=>actor.ScriptParticles.FirstOrDefault(p=>p[(p.LastIndexOf('/')+1)..] is var n&&n.Contains(part,StringComparison.Ordinal)&&!n.Contains("_RW",StringComparison.Ordinal));
+  if(actor.Scalars.TryGetValue("ConcussDelay",out var delay)&&delay>0&&actor.Templates.TryGetValue("ConcussHitEmitterTemplate",out var hit))
+  {if(Named("Windup") is { } windup)yield return(windup,0,Math.Min(delay,stop));if(delay<=stop+1)yield return(hit,delay,delay+1);}
+  if(actor.Scalars.TryGetValue("RiftActivateTime",out var wakes)&&wakes>0&&Named("Tear_Active_") is { } ready)
+  {if(Named("Tear_InactiveToActive") is { } waking)yield return(waking,0,Math.Min(wakes,stop));if(wakes<stop)yield return(ready,wakes,stop);}
  }
  static double? ExplodeAt(NativeVfx.Actor actor,double stop)=>actor.Scalars.TryGetValue("ExplodeTimer",out var fuse)&&fuse>0&&fuse<=stop+1e-6?fuse:null;
  static List<(double Start,double Length)> WindupWindows(NativeVfx.Actor actor,double stop)

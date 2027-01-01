@@ -1,7 +1,7 @@
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Smooth View settings (Player camera and its renders). Tightness 0..1 maps to the kernel width (SigmaMs); Stabilization 0..1 blends the
+// Smooth View settings (Player view and its renders). Tightness 0..1 maps to the kernel width (SigmaMs); Stabilization 0..1 blends the
 // recorded and smoothed angles; StrafeTiltDeg -10..10 is an authored roll from recorded lateral speed (0 = off); TrueAimCrosshair moves
 // the crosshair to the recorded aim instead of the centre of the smoothed view.
 internal sealed record SmoothViewSettings(bool Enabled,double Tightness,double Stabilization,double StrafeTiltDeg,bool TrueAimCrosshair)
@@ -157,7 +157,7 @@ internal sealed class SmoothView
   if(s.StrafeTiltDeg!=0&&keep>0){var (vx,vy)=Velocity(span,f.TimeMs,s.SigmaMs);roll=TiltRoll(s.StrafeTiltDeg,vx,vy,f.Camera.Yaw+dyaw)*keep;}
   return new(dyaw,dpitch,roll,bypass,mix,span);
  }
- // The Player camera's presented frame (GeneralPovWeapon.ForPresentation) with smoothed view angles. Unchanged when Smooth View is off,
+ // The Player view's presented frame (GeneralPovWeapon.ForPresentation) with smoothed view angles. Unchanged when Smooth View is off,
  // the frame has no POV or no span covers the time. AimCamera keeps the unsmoothed presented camera for the true-aim crosshair.
  internal ReplayFrame Apply(ReplayFrame f,int player,SmoothViewSettings s)=>Apply(f,player,s,Evaluate(f,player,s));
  internal ReplayFrame Apply(ReplayFrame f,int player,SmoothViewSettings s,Result r)

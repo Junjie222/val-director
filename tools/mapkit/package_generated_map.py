@@ -251,6 +251,10 @@ def package(args):
     # Made by newer map tools; a pass without them still gives a complete map.
     if (source / 'objects' / 'verification.json').exists():
         stages.append(('objects', 'mapkit-object-layers/1', 'mapkit-objects-verification/1'))
+    if (source / 'surfaces' / 'verification.json').exists():
+        stages.append(('surfaces', 'mapkit-surface-layers/1', 'mapkit-surfaces-verification/1'))
+    if (source / 'particles' / 'verification.json').exists():
+        stages.append(('particles', 'mapkit-particle-layers/1', 'mapkit-particles-verification/1'))
     for tag, schema, report_schema in stages:
         additions = validate_handoff(inputs, tag, schema, report_schema, map_path, scene_sha, copied)
         need(not set(layers).intersection(additions), f'{tag} duplicates another stage layer')

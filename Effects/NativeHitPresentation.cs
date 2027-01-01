@@ -108,7 +108,7 @@ internal sealed class NativeHitPresentation
   if(normalizedDamage is null&&impact.Regional.Equals("headshot",StringComparison.OrdinalIgnoreCase))diagnostics.Add("normalized-damage input unavailable: native curve unity endpoint baseline (1), no guessed damage divisor");
   if(selection is null||timeMs<shot.TimeMs||timeMs-shot.TimeMs>=MaximumLookbackMs)return new(selection,[],point,impact.Normal,direction,distance,distanceScale,damageScale,scale,shot.TimeMs,diagnostics.ToArray());
   var system=vfx.System(selection.ParticlePath)!;var sourceFrame=SourceFrame(direction,point,scale);var simulation=WorldAcceleration(system,sourceFrame);var particles=new List<HitSprite>();
-  lock(sampleGate)using(NativeVfx.EnterAudit(false))
+  lock(sampleGate)using(NativeVfx.EnterAudit(false))using(EffectLooks.Classic())
   {
    foreach(var p in vfx.Evaluate(simulation,(timeMs-shot.TimeMs)/1000d,shot.EffectId,frame:_=>sourceFrame))
    {

@@ -10,8 +10,8 @@ namespace ValorantMvm;
 // CPU: the render-frame grid against VideoFrameRate.FrameTimes (the exact clock a work-area render samples) for whole, rational, high and
 // slow-motion rates, before and after the work-area start, at the replay's ends; recorded-sample stepping against the pinned player tracks;
 // the four new default bindings (no collision with any existing default, the camera controls unchanged) and an older keybinds.json.
-// GPU (without "cpu"): the real studio off-screen with dispatched actions and keys: one frame / one sample per step, the shot camera and
-// free pose held (a campath being followed is held at the pose it showed), playback paused first, Player camera stepping, status text,
+// GPU (without "cpu"): the real studio off-screen with dispatched actions and keys: one frame / one sample per step, the free camera and
+// free pose held (a campath being followed is held at the pose it showed), playback paused first, Player view stepping, status text,
 // Timeline menu items and transport buttons, and a screenshot.
 static class FrameStepVerification
 {
@@ -128,9 +128,9 @@ static class FrameStepVerification
    Require(expected.All(e=>timeline.Items.OfType<MenuItem>().Any(m=>(m.Header as string)==e.Header&&m.InputGestureText==Keybinds.Describe(e.Action))),"The Timeline menu lists Previous / Next frame and Previous / Next recorded sample with their current keys");
    var buttons=Find<Button>(w).ToArray();var back=buttons.SingleOrDefault(b=>b.Name=="FrameBack");var forward=buttons.SingleOrDefault(b=>b.Name=="FrameForward");
    Require(back is not null&&forward is not null&&(back.ToolTip as string ?? "").Contains(Keybinds.Describe(PreviousFrame),StringComparison.Ordinal)&&(forward.ToolTip as string ?? "").Contains(Keybinds.Describe(NextFrame),StringComparison.Ordinal),"The transport has previous / next frame buttons whose tooltips name their keys");
-   // ---- free shot camera: one frame each way, camera untouched
+   // ---- free camera: one frame each way, camera untouched
    w.SelectTab(0);w.SelectPlayer(match.RecordingPlayer>=0?match.RecordingPlayer:0);var pose=new CameraPose(1200,-800,350,35,-8,0,80);w.SetFreePoseForChecks(pose);w.SeekTo(462000);
-   w.Dispatch(NextFrame);Require(w.TimeMs==462016&&w.TimeMs==Next(462000)&&w.FreePose==pose&&w.Current?.Camera==pose&&!w.IsPlaying,"Next frame at 60 fps moves the playhead from 462000 to 462016 ms and the free shot camera stays exactly where it was");
+   w.Dispatch(NextFrame);Require(w.TimeMs==462016&&w.TimeMs==Next(462000)&&w.FreePose==pose&&w.Current?.Camera==pose&&!w.IsPlaying,"Next frame at 60 fps moves the playhead from 462000 to 462016 ms and the free camera stays exactly where it was");
    Require(w.StatusText.StartsWith(Clock(462016),StringComparison.Ordinal)&&w.StatusText.Contains("60 fps",StringComparison.Ordinal)&&w.StatusText.Contains("camera held",StringComparison.Ordinal),$"The status bar shows the time reached, the rate and that the camera is held: \"{w.StatusText}\"");
    stats["StatusFrame"]=w.StatusText;
    w.Dispatch(PreviousFrame);w.Dispatch(PreviousFrame);Require(w.TimeMs==Prev(462000)&&w.FreePose==pose,"Previous frame twice goes back to 461983 ms (one frame before 462000), camera unchanged");
@@ -145,7 +145,7 @@ static class FrameStepVerification
    w.SetFreePoseForChecks(pose);w.SeekTo(462000);w.AddKey();var poseB=new CameraPose(1800,-300,420,80,-2,0,70);w.SetFreePoseForChecks(poseB);w.SeekTo(466000);w.AddKey();
    w.Dispatch(ResetToPath);w.SeekTo(464000);var shown=w.Current!.Camera;
    Require(w.FollowPath&&w.Editor.PathPose(464000)==shown&&w.Editor.PathPose(Next(464000))!=shown&&shown!=poseB,"The camera follows the camera and the path pose would change by the next frame");
-   w.Dispatch(NextFrame);Require(w.TimeMs==Next(464000)&&!w.FollowPath&&w.FreePose==shown&&w.Current!.Camera==shown,"Next frame while following the camera holds the shot camera at the pose it showed (it becomes the free camera)");
+   w.Dispatch(NextFrame);Require(w.TimeMs==Next(464000)&&!w.FollowPath&&w.FreePose==shown&&w.Current!.Camera==shown,"Next frame while following the camera holds the free camera at the pose it showed (it becomes the free camera)");
    w.PlayCinematic();await Task.Delay(400);Require(w.IsPlaying&&w.FollowPath,"Play cinematic runs");var t0=w.TimeMs;var pathPose=w.Editor.PathPose(t0);w.Dispatch(PreviousFrame);
    Require(!w.IsPlaying&&w.TimeMs==Prev(t0)&&!w.FollowPath&&w.FreePose==pathPose&&w.Current!.Camera==pathPose,$"Previous frame during Play cinematic pauses and holds the camera where the cinematic had it ({t0} → {w.TimeMs} ms)");
    w.Dispatch(KeyAction.Stop);
@@ -160,9 +160,9 @@ static class FrameStepVerification
    stats["StatusSample"]=w.StatusText;
    w.Dispatch(NextSample);var s2=samples.First(x=>x>s1);w.Dispatch(PreviousSample);Require(w.TimeMs==s1&&s2>s1,"Next then Previous recorded sample return to the same row");
    Require(w.KeyDownForChecks(Key.OemPeriod,ModifierKeys.Alt)&&w.TimeMs==s2&&w.KeyDownForChecks(Key.OemComma,ModifierKeys.Alt)&&w.TimeMs==s1,"Alt+Period / Alt+Comma through the key handler step one recorded sample");
-   // ---- Player camera: the recorded view plays, the free camera is untouched
-   w.SelectTab(1);var free=w.FreePose;w.SeekTo(462000);w.Dispatch(NextFrame);Require(w.Tab==1&&w.TimeMs==462016&&w.FreePose==free&&w.StatusText.StartsWith(Clock(462016),StringComparison.Ordinal),"In the Player camera Next frame steps the playhead and leaves the free camera alone");
-   w.Dispatch(NextSample);Require(w.TimeMs==samples.First(x=>x>462016),"Next recorded sample works in the Player camera");
+   // ---- Player view: the recorded view plays, the free camera is untouched
+   w.SelectTab(1);var free=w.FreePose;w.SeekTo(462000);w.Dispatch(NextFrame);Require(w.Tab==1&&w.TimeMs==462016&&w.FreePose==free&&w.StatusText.StartsWith(Clock(462016),StringComparison.Ordinal),"In the Player view Next frame steps the playhead and leaves the free camera alone");
+   w.Dispatch(NextSample);Require(w.TimeMs==samples.First(x=>x>462016),"Next recorded sample works in the Player view");
    w.SelectTab(0);w.SeekTo(462000);w.Dispatch(NextFrame);w.Refresh();
    var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);
    var png=Path.Combine(root,"studio-frame-step.png");await DollyVerification.CaptureAsync(w,png);images.Add(png);Require(File.Exists(png),"Screenshot of the studio after a frame step");

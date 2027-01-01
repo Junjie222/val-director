@@ -1,7 +1,7 @@
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Outside player cameras and clip plans, without a replay, a GPU or a window.
+// Outside player views and clip plans, without a replay, a GPU or a window.
 static class PlayerViewVerification
 {
  public static IReadOnlyList<string> Run()

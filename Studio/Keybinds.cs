@@ -53,19 +53,19 @@ static class Keybinds
   ("File",[KeyAction.Save,Render,RenderStill])];
  static readonly Dictionary<KeyAction,string> labels=new(){
   [AddKey]="Add / replace key",[DeleteKey]="Delete key",[PreviousKey]="Previous key",[NextKey]="Next key",[SeekBack]="Seek back 1 s",[SeekForward]="Seek forward 1 s",
-  [PlayPause]="Play / pause replay",[PlayPath]="Play cinematic",[ResetToPath]="Return camera to path",[Stop]="Stop / give the free camera back",[MoveForward]="Move forward",[MoveBack]="Move back",
+  [PlayPause]="Play / pause replay",[PlayPath]="Play camera",[ResetToPath]="Return camera to path",[Stop]="Stop / give the free camera back",[MoveForward]="Move forward",[MoveBack]="Move back",
   [MoveLeft]="Move left",[MoveRight]="Move right",[MoveUp]="Move up",[MoveDown]="Move down",[MoveFast]="Move faster (×4)",[MoveSlow]="Move slower (×0.2)",
   [RollLeft]="Tilt left (roll)",[RollRight]="Tilt right (roll)",[LookLeft]="Look left",[LookRight]="Look right",[LookUp]="Look up",[LookDown]="Look down",
   [SpeedUp]="Fly speed up (×1.25)",[SpeedDown]="Fly speed down (÷1.25)",[ToggleUi]="Hide / show UI",[Info]="Info panel",[Controls]="Controls & keybinds",
   [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
-  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)",
+  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Aim smoothing on / off (Player view)",[TogglePovFeel]="POV feel on / bypass (Player view)",
   [ToggleLoop]="Loop playback on / off",[SetLoopIn]="Loop in at playhead",[SetLoopOut]="Loop out at playhead",[PreviousKill]="Previous kill (selected player)",[NextKill]="Next kill (selected player)",
   [PreviousEvent]="Previous match event",[NextEvent]="Next match event",[SearchProperties]="Search properties",[FindCommand]="Find a command",[KeyScene]="Key animated scene properties",
   [PreviousFrame]="Previous frame (render rate)",[NextFrame]="Next frame (render rate)",[PreviousSample]="Previous recorded sample",[NextSample]="Next recorded sample",
   [ReplaceKey]="Replace selected key with current view",[ApplyKeyView]="Apply selected key's view here",[LevelView]="Level view (roll 0, default lens)",[PaintTool]="Paint tool on / off",[ToggleGraph]="Camera graph on / off"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
-  [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
+  [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player view Space also plays / pauses; in the Free camera Space keeps its binding.",
   [SetWorkAreaStart]="Places the render work area's start marker at the playhead. Drag either handle in the Work area lane to adjust it.",
   [SetWorkAreaEnd]="Places the render work area's end marker at the playhead. The end marker is exclusive; rendering stops just before it.",
   [ResetWorkArea]="Resets the render work area to the whole replay.",
@@ -79,10 +79,10 @@ static class Keybinds
   [PreviousSample]="Steps the playhead back to the selected player's previous recorded movement sample. The camera stays where it is. Pauses playback first.",
   [NextSample]="Steps the playhead forward to the selected player's next recorded movement sample. The camera stays where it is. Pauses playback first.",
   [ReplaceKey]="Writes the current view into the selected key at that key's own time; the playhead and the key's time stay. One undo step. A click on a key in the Keys list or on the timeline selects it without seeking.",
-  [LevelView]="Sets the live Shot camera's roll to 0 and its lens to the project default (103°); position and aim stay. Adds no key, changes no project setting and adds no undo step. Works while flying; a camera that follows its keys lets go at its levelled view. The Player camera keeps the recorded view.",
+  [LevelView]="Sets the live Free camera's roll to 0 and its lens to the project default (103°); position and aim stay. Adds no key, changes no project setting and adds no undo step. Works while flying; a camera that follows its keys lets go at its levelled view. The Player view keeps the recorded view.",
   [ToggleGraph]="Shows the active camera as curves in place of the timeline lanes (position, rotation, FOV, speed), or returns to the lanes. Drag a key in the graph to change its value or time.",
-  [PaintTool]="Turns the Paint tool (Scene > Paint) on or off in the Shot camera. While it is on, left-drag in the viewport sprays, erases or places an image; right-drag still flies.",
-  [ApplyKeyView]="Moves the shot camera to the selected key's view at the current time, without seeking or changing any key. Reframe, then Replace selected key writes it back.",
+  [PaintTool]="Turns the Paint tool (Scene > Paint) on or off in the Free camera. While it is on, left-drag in the viewport sprays, erases or places an image; right-drag still flies.",
+  [ApplyKeyView]="Moves the free camera to the selected key's view at the current time, without seeking or changing any key. Reframe, then Replace selected key writes it back.",
   [SearchProperties]="Puts the cursor in the Properties search box: type part of any setting, Enter jumps to it.",
   [FindCommand]="Opens one box that finds every command, setting, player, round and camera by name.",
   [PlayPath]="Plays the replay with the picture following the active camera's keys.",[Stop]="Stops playback and the cinematic and gives the free camera back where it was.",[ResetToPath]="Puts the free camera back on its keys at the current time.",
@@ -100,7 +100,7 @@ static class Keybinds
  public static string? Hint(KeyAction a,IReadOnlyList<InputBinding>? bindings=null)
  {
   if(Alone(a,bindings) is {Length:>0} alone)return $"{string.Join(" / ",alone)} alone: while flying";
-  return a switch{AddKey=>"Playback keeps running",PlayPause when !(bindings??Get(a)).Contains(B("Space"))=>"Space too, in the Player camera tab",_=>null};
+  return a switch{AddKey=>"Playback keeps running",PlayPause when !(bindings??Get(a)).Contains(B("Space"))=>"Space too, in the Player view",_=>null};
  }
  // Bindable keys (including the numpad and the OEM keys). Esc stays reserved for Cancel / Back.
  static readonly Dictionary<Key,string> keyNames=BuildKeyNames();

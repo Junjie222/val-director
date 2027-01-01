@@ -37,7 +37,7 @@ static class ReplayViewerLauncher
   var import=StartLoads(true);var clip=await ReplayClip.OpenReplayAsync(BundledReplay);var scene=await LoadSceneAsync(clip,import);GpuWorldRenderer.PrefetchLeaves(scene);
   return CreateCinematicWindow(clip,scene,ReplayCinematicTake.Load(clip,path)).Window;
  }
- // A shared viewport (the open replay window's renderer) makes the shot camera open without building a second GPU world.
+ // A shared viewport (the open replay window's renderer) makes the free camera open without building a second GPU world.
  static (NativeStageWindow Window,ReplayCinematicTake Take) CreateCinematicWindow(ReplayClip clip,GltfScene scene,ReplayCinematicTake take,GpuReplayViewport? shared=null)
  {
   var window=new NativeStageWindow(take.Shot,scene,take.CreateBridge(),clip,true,true,shared)

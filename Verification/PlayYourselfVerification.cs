@@ -79,7 +79,7 @@ static class PlayYourselfVerification
   async Task Shot(string name)=>await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(Path.Combine(folder,name));return 0;});
   var choice=LoaderLaunch.ShowAsync(StudioLauncher.Cards(),StudioLauncher.Inspect);
   for(var i=0;i<100&&await LoaderLaunch.OnLoaderAsync(w=>w.PageName)!="home";i++)await Task.Delay(100);await Task.Delay(3000);await Shot("home.png");
-  await LoaderLaunch.OnLoaderAsync(w=>{w.Press("play-yourself");return 0;});await Task.Delay(2500);await Shot("play.png");
+  await LoaderLaunch.OnLoaderAsync(w=>{w.ShowPlay();return 0;});await Task.Delay(2500);await Shot("play.png");
   await LoaderLaunch.OnLoaderAsync(w=>{w.ShowPlay(new("Triad",new(0,0,0,0,0),"Smonk"));return 0;});await Task.Delay(2500);await Shot("play-from-editor.png");
   File.WriteAllText(Path.Combine(folder,"state.json"),JsonSerializer.Serialize(await LoaderLaunch.OnLoaderAsync(w=>new{w.PageName,w.PlayStatusText,Takes=w.TakesShown})));
   await LoaderLaunch.OnLoaderAsync(w=>{w.Close();return 0;});await choice;

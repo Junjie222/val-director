@@ -422,9 +422,10 @@ static class CineProjectVerification
     "a window that fails to build faults ShowAsync with the reason; the loader thread ends",new{Outcome=unbuilt,Thread=brokenThread?.Name,ThreadEnded=brokenThread is {IsAlive:false}});
    // 1. empty store
    LoaderLaunch.Store=new CineProjectStore(Path.Combine(sandbox,"empty","Projects"),Path.Combine(sandbox,"empty","recent-projects.json"));
-   var startup=Stopwatch.StartNew();var firstChoice=LoaderLaunch.ShowAsync(list,Inspect);timings["ShowAsync returned ms"]=startup.Elapsed.TotalMilliseconds;
+   FirstStart.Folder=Path.Combine(sandbox,"fresh");var startup=Stopwatch.StartNew();var firstChoice=LoaderLaunch.ShowAsync(list,Inspect);timings["ShowAsync returned ms"]=startup.Elapsed.TotalMilliseconds;
    var ui=LoaderLaunch.UiThread;log.Check(LoaderLaunch.IsOpen&&ui is {IsAlive:true,IsBackground:true}&&ui.GetApartmentState()==ApartmentState.STA&&ui!=Thread.CurrentThread,"loader runs on its own background STA thread",ui?.Name);
-   var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);timings["window ready ms"]=startup.Elapsed.TotalMilliseconds;log.Check(page=="home","opens on Home",page);
+   var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);timings["window ready ms"]=startup.Elapsed.TotalMilliseconds;log.Check(page=="setup","the first start opens Setup",page);await Task.Delay(1200);await Shot("00-first-start.png");
+   await LoaderLaunch.OnLoaderAsync(w=>{w.PressKey(System.Windows.Input.Key.Escape);return 0;});page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="home","Esc leaves Setup for Home",page);
    await Task.Delay(1700);await Shot("00-home-empty.png");
    // 2. three sample projects
    var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"LocalAppData","recent-projects.json"));
@@ -439,6 +440,7 @@ static class CineProjectVerification
    }
    LoaderLaunch.Store=store;var secondChoice=LoaderLaunch.ShowAsync(list,Inspect);
    var superseded=await Outcome(firstChoice);log.Check(superseded=="cancelled","a superseded ShowAsync is cancelled, not null (null only means the user closed the window)",superseded);
+   page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);log.Check(page=="home","later starts open Home",page);
    await Task.Delay(1900);await Shot("01-home.png");
    {var file=Path.Combine(root,"01a-prepare-map.png");await LoaderLaunch.OnLoaderAsync(w=>{w.CaptureMapPreparation(file);return 0;});files.Add(file);}
    {var file=Path.Combine(root,"01c-prepare-match.png");await LoaderLaunch.OnLoaderAsync(w=>{w.CaptureMatchPreparation(file);return 0;});files.Add(file);}
@@ -453,6 +455,7 @@ static class CineProjectVerification
    AutomaticReplayImport.ProgressForChecks=_=>(.62,"Building weapons and shots");await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");w.Press("demo-1");return 0;});await Task.Delay(700);await Shot("01f-demos-reading.png");AutomaticReplayImport.ProgressForChecks=null;
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});await Task.Delay(300);await Shot("01e-demos.png");page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName+" "+w.HomeTab);log.Check(page=="home demos","clicking a demo shows its details and stays on the list",page);
    var held=await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-2");return(Prepare:w.Has("chosen-prepare"),New:w.Has("chosen-new")||w.CanPress("new-project"),w.PageName);});await Task.Delay(300);await Shot("01g-demos-not-prepared.png");
+   var bar=await LoaderLaunch.OnLoaderAsync(w=>{(bool,bool,bool) Seen()=>(w.Sees("new-project"),w.Sees("open-project"),w.Sees("browse-demo"));var demoTab=Seen();w.Press("tab-projects");var projectTab=Seen();w.Press("tab-demos");return(demoTab,projectTab);});log.Check(bar==((false,false,true),(true,true,false)),"each tab shows only its own buttons",bar.ToString());
    log.Check(held is {Prepare:true,New:false,PageName:"home"},"a match that still has parts to prepare offers that instead of a new project",held.ToString());await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-0");return 0;});
    var revealed=new List<string>();LoaderWindow.RevealForChecks=revealed.Add;await LoaderLaunch.OnLoaderAsync(w=>{w.Press("chosen-location");return 0;});await Task.Delay(400);LoaderWindow.RevealForChecks=null;log.Check(revealed.SequenceEqual([bundled]),"Open file location shows the demo's own file",revealed);
    // the change from one tab to the next, part of the way and settled

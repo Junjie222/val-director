@@ -38,7 +38,7 @@ static partial class StudioCapture
    {
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
-    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.Properties.Collapsed=true;await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.Properties.Collapsed=false;w.PlayersPart.Folded=true;await Shot("players-minimized");w.PlayersPart.Folded=false;w.PlayerRows.Fold('B',true);await Shot("team-minimized");w.PlayerRows.Fold('B',false);
+    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.ToggleSettings();await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.ToggleSettings();w.PlayersPart.Folded=true;await Shot("players-minimized");w.PlayersPart.Folded=false;w.PlayerRows.Fold('B',true);await Shot("team-minimized");w.PlayerRows.Fold('B',false);
    }
    IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var deeper in Find<T>(c))yield return deeper;}}
    if(mode=="open")
@@ -180,10 +180,10 @@ static partial class StudioCapture
    try{await Task.Delay(300);SaveWindow(window,Path.Combine(root,name+".png"));}finally{window.Close();}
   }
  }
- // The Player camera outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
+ // The Player view outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
  // Managed = live objects and garbage not collected yet; Private also holds the graphics driver's and native memory.
  static object MemoryMb(){using var p=System.Diagnostics.Process.GetCurrentProcess();return new{Managed=GC.GetTotalMemory(false)>>20,Heap=GC.GetGCMemoryInfo().TotalCommittedBytes>>20,Private=p.PrivateMemorySize64>>20,WorkingSet=p.WorkingSet64>>20,Peak=p.PeakWorkingSet64>>20};}
- // Every player of the open match through their own camera, then the shot camera beside one of them: roster, strip, bodies, arms and map.
+ // Every player of the open match through their own camera, then the free camera beside one of them: roster, strip, bodies, arms and map.
  static async Task Roster(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
  {
   var match=w.MatchForChecks;var map=ReplayPacks.MapFor(w.Replay)!;
@@ -215,7 +215,7 @@ static partial class StudioCapture
   }
   w.SetPlayerView(PlayerView.FirstPerson);await shot("view-first-person");
  }
- // Every included look shader on the player camera (with its gun) in the viewport, an export and one traced frame; then a saved edit, an edit
+ // Every included look shader on the player view (with its gun) in the viewport, an export and one traced frame; then a saved edit, an edit
  // with a mistake in it, and undo back to the picture from before.
  static async Task Shaders(StudioWindow w,string root,Func<string,Task> shot,Func<Task> settle,long at,string? only,List<object> report)
  {

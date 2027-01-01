@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 
 from build_stream_match import Budget, MAX_LINE, load, need, sha, source_stream
@@ -886,7 +887,155 @@ class VoiceLines(Layer):
         return {'coordinates': 'ue_source_cm', 'lines': rows, 'beeps': beeps}
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds, VoiceLines)
+class GroundPatches(Layer):
+    """The exact ground that fire, slows, nets and the like cover."""
+    name, file, schema = 'ground_patches', 'ground-patches.json', 'mvm-ground-patches-1'
+    pack = 'source-ground-patches/ground-patches.json'
+    basis = ('Recorded ground tiles of abilities that spread over the floor. A tile holds its corners on the floor, the ceiling above each and how far '
+             'each is from the middle along the floor, in grid cells; edges are pairs of corners on the rim. A cell is one step of a recorded grid '
+             'around the actor: column, row, floor, ceiling, distance, state (3 inside, 2 cut by something) and the floor normal. fade_ms is the recorded start of the fading, null when none was recorded.')
+    NEEDLES = (b'DynamicVolume.GroundVolumeComponent', b'"FragmentInfo"', b'"NetMulticastUpdateNodeGrid"', b'"BeginFadeOut"', b'"MulticastBeginDissipate"')
+    MAX_TILES, MAX_CORNERS, FADES = 200_000, 32, ('BeginFadeOut', 'MulticastBeginDissipate')
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.tiles, self.grids, self.fades, self.held = {}, {}, {}, 0
+
+    def life(self, row):
+        """The recorded lifetime a row belongs to; an actor's number is used again after its end."""
+        found = self.world.actor(guid(row['actor_net_guid']), row['time_ms'])
+        if found is None: self.lost['actor_not_recorded'] += 1
+        return found
+
+    @staticmethod
+    def tile(update, time):
+        points = [xyz(corner['Point']) for corner in update['ConvexHullPoints']]
+        ceilings, far = ([number(entry['Value']) for entry in update[key]] for key in ('ConvexHullCeilings', 'ConvexHullTravelDistances'))
+        if not 3 <= len(points) <= GroundPatches.MAX_CORNERS or not len(points) == len(ceilings) == len(far): raise ValueError('not a tile')
+        edges = [[segment['Begin'], segment['End']] for segment in update.get('ExteriorSegments') or []]
+        if any(type(index) is not int or not 0 <= index < len(points) for pair in edges for index in pair): raise ValueError('edge without a corner')
+        return {'x': int(update['X']), 'y': int(update['Y']), 'time_ms': time, 'state': int(update['Status']), 'distance': round(number(update['TravelDistance']), 3),
+                'corners': [cm(point) + [round(ceiling, 2), round(distance, 3)] for point, ceiling, distance in zip(points, ceilings, far)], 'edges': edges}
+
+    def observe(self, row, line):
+        call, payload = row.get('function_name'), row.get('payload') or {}
+        if call in self.FADES or call == 'NetMulticastUpdateNodeGrid':
+            life = self.life(row)
+            if life and call in self.FADES: self.fades.setdefault(life.line, row['time_ms'])
+            elif life and payload.get('IsValid'):
+                width = payload['LineSize']
+                if type(width) is not int or width < 1 or len(payload['Nodes']) % width: raise ValueError('not a grid')
+                self.held += len(payload['Nodes'])
+                need(self.held <= self.MAX_TILES, 'more recorded ground than one layer holds')
+                self.grids[life.line] = [[payload['MinX'] + index % width, payload['MinY'] + index // width, round(number(node['FloorZ']), 2), round(number(node['CeilingZ']), 2),
+                                          round(number(node['Distance']), 3), node['Status'], *(round(value, 4) for value in xyz(node['Normal']))]
+                                         for index, node in enumerate(payload['Nodes']) if node['Status'] in (2, 3)]
+            return
+        delta = payload.get('FragmentDelta')
+        if not delta or call not in (None, 'FragmentInfo') or not (life := self.life(row)): return
+        tiles = self.tiles.setdefault(life.line, {})
+        for key in delta.get('DeletedIds') or []: tiles.pop(key, None)
+        for update in delta.get('Updates') or []:
+            try: tile = self.tile(update, row['time_ms'])
+            except ODD:
+                self.lost['tile_not_readable'] += 1
+                continue
+            key = update['ReplicationKey']
+            if key in tiles: tile['time_ms'] = tiles[key]['time_ms']
+            else:
+                self.held += 1
+                need(self.held <= self.MAX_TILES, 'more recorded ground than one layer holds')
+            tiles[key] = tile
+
+    @staticmethod
+    def count(data):
+        return {'patches': len(data['patches']), 'tiles': sum(len(row['tiles']) + len(row['cells']) for row in data['patches'])}
+
+    def reduce(self):
+        world, rows = self.world, []
+        for life in sorted((life for lives in world.actors.values() for life in lives), key=lambda life: life.line):
+            tiles, cells = list(self.tiles.get(life.line, {}).values()), self.grids.get(life.line, [])
+            if not tiles and not cells: continue
+            end, fade = life.end(world.duration), self.fades.get(life.line)
+            rows.append({'actor_guid': life.guid, 'class_path': life.path, 'player': world.player_of(life.guid, life.time)[0]} | at(life.location) |
+                        {'yaw': turn(life.rotation)[0], 'start_ms': life.time, 'end_ms': end, 'fade_ms': fade if fade is not None and fade <= end else None, 'tiles': tiles, 'cells': cells})
+        return {'coordinates': 'ue_source_cm', 'patches': rows}
+
+
+class Walls(Layer):
+    """Where the long walls of abilities stand (fire, toxic screen, water, the two sides of a tunnel), and when they are up."""
+    name, file, schema = 'walls', 'walls.json', 'mvm-walls-1'
+    pack = 'source-walls/walls.json'
+    basis = ('The line a wall stands on, one point [time_ms, x, y, z] per step in the order it was laid. source "points": the replay names every point, on the floor. '
+             'source "flight": the recorded flight of the projectile that lays the wall (of a tunnel: along its middle), in the air; the floor below it is not recorded. '
+             'up holds [time_ms, true or false] for a wall its owner switches on and off, and is empty for one that stands from the start.')
+    NEEDLES = (b'"MulticastAddSmokeScreenPoint"', b'"WallActivated"')
+    MANAGER, THROWN = re.compile(r'GameObject_\w*(?:(?:Wall|SmokeScreen)Manager|Tunnel$)'), re.compile(r'Projectile_\w*(?:Wall|Tunnel$)')
+    MAX_POINTS, STEP_CM, AGAIN_MS, TOGETHER_MS = 200_000, 100, 3000, 250
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.points, self.switches, self.held = collections.defaultdict(list), collections.defaultdict(list), 0
+
+    def observe(self, row, line):
+        payload = row.get('payload') or {}
+        point = row.get('function_name') == 'MulticastAddSmokeScreenPoint'
+        if not point and type(payload.get('WallActivated')) is not bool: return
+        life = self.world.actor(guid(row.get('actor_net_guid')), row['time_ms'])
+        if life is None:
+            self.lost['actor_not_recorded'] += 1
+        elif point:
+            self.held += 1
+            need(self.held <= self.MAX_POINTS, 'more recorded walls than one layer holds')
+            self.points[life.line].append((row['time_ms'], *cm(xyz(payload['Translation']))))
+        else:
+            self.switches[life.line].append([row['time_ms'], payload['WallActivated']])
+
+    def laid(self, line):
+        """The walls one actor laid one after the other: taken back and thrown again, it is a new line. A point the replay repeats counts once."""
+        walls = []
+        for row in self.points.get(line, ()):
+            if any(row[1:] == known[1:] for wall in walls[-1:] for known in wall): continue
+            if walls and row[0] - walls[-1][-1][0] <= self.AGAIN_MS: walls[-1].append(row)
+            else: walls.append([row])
+        return walls
+
+    def flown(self, life, player):
+        """(player, the flight of what this player threw at the same moment, a point about every metre). A newer game does not say whose the wall
+        is: then it is the one of the same agent thrown just then, if there is only one."""
+        agent = life.path.split('/S0/')[0]
+        thrown = [(other, by) for lives in self.world.actors.values() for other in lives if abs(other.time - life.time) <= self.TOGETHER_MS and self.THROWN.search(other.path)
+                  for by in [self.world.player_of(other.guid, other.time)[0]] if (by == player if player is not None else other.path.split('/S0/')[0] == agent)]
+        track = self.world.tracks.get(thrown[0][0].guid) if len(thrown) == 1 else None
+        if not track: return player, []
+        player = thrown[0][1]
+        kept = [track[0][:4]]
+        for row in track[1:-1]:
+            if math.dist(row[1:4], kept[-1][1:]) >= self.STEP_CM: kept.append(row[:4])
+        return player, kept + [track[-1][:4]] if track[-1][1:4] != kept[-1][1:] else kept
+
+    @staticmethod
+    def count(data): return {'walls': len(data['walls']), 'points': sum(len(row['points']) for row in data['walls'])}
+
+    def reduce(self):
+        world, rows = self.world, []
+        for life in sorted((life for lives in world.actors.values() for life in lives if self.MANAGER.search(life.path)), key=lambda life: life.line):
+            player, end = world.player_of(life.guid, life.time)[0], life.end(world.duration)
+            walls, source = self.laid(life.line), 'points'
+            if not walls:
+                player, line = self.flown(life, player)
+                walls, source = [line], 'flight'
+            for index, wall in enumerate(walls):
+                if len(wall) < 2:
+                    self.lost['wall_without_a_recorded_line'] += 1
+                    continue
+                start, stop = wall[0][0], min(walls[index + 1][0][0], end) if index + 1 < len(walls) else end
+                rows.append({'actor_guid': life.guid, 'class_path': life.path, 'player': player, 'start_ms': start, 'end_ms': stop, 'source': source, 'points': [list(row) for row in wall],
+                             'up': [switch for switch in self.switches.get(life.line, ()) if start <= switch[0] <= stop]})
+        return {'coordinates': 'ue_source_cm', 'walls': rows}
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds, VoiceLines, GroundPatches, Walls)
 
 
 def lines(path, expected, statistics, budget):

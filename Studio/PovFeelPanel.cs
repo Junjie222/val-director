@@ -6,7 +6,7 @@ using System.Windows.Media.Media3D;
 
 namespace ValorantMvm;
 
-// Player camera Properties: Motion, Weapon and Viewmodel (POV feel, PovFeel.cs). The features are a handheld camera, weapon
+// Player view Properties: Motion, Weapon and Viewmodel (POV feel, PovFeel.cs). The features are a handheld camera, weapon
 // recoil, weapon bob / look sway and viewmodel pivot controls (PovFeel.cs maps each one); the layout is our Properties style: label
 // column, drag-or-type value fields, segmented tabs, a live readout per section and a reset per group. Every edit goes through one callback
 // that stores only the non-default channels in the project.
@@ -46,9 +46,9 @@ sealed class PovFeelPanel
   // ---- Motion: handheld camera (drift layer)
   var motion=Part("Motion","PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text,s=>s.ResetRange(PovFeelSettings.HAmount,PovFeelSettings.HWeaponFollows));
   sections.Add((Expander)page.Children[^1]);
-  enabled=Props.ToggleKey(motion,"POV feel on","PovFeelEnabled",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.Enable),b,_=>{}),v=>Toggle(PovFeelSettings.Enable,v,v?"POV feel on":"POV feel bypassed: the Player camera shows the native look"),"Bypass every Motion, Weapon and Viewmodel setting at once without losing them ("+toggleKey+")");
+  enabled=Props.ToggleKey(motion,"POV feel on","PovFeelEnabled",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.Enable),b,_=>{}),v=>Toggle(PovFeelSettings.Enable,v,v?"POV feel on":"POV feel bypassed: the Player view shows the native look"),"Bypass every Motion, Weapon and Viewmodel setting at once without losing them ("+toggleKey+")");
   Props.Group(motion,"Handheld camera");
-  Field(motion,"Amount","PovHandheldAmount",PovFeelSettings.HAmount,100,0,"%","How strongly the Player camera moves like a hand-held camera (0 = off)");
+  Field(motion,"Amount","PovHandheldAmount",PovFeelSettings.HAmount,100,0,"%","How strongly the Player view moves like a hand-held camera (0 = off)");
   Field(motion,"Frequency","PovHandheldFrequency",PovFeelSettings.HFrequency,1,2,"Hz","Main drift rate; the sway and tremble layers run at 2.2x and 4.7x");
   Field(motion,"Rotation mix","PovHandheldRotation",PovFeelSettings.HRotation,100,0,"%","Share of the motion that rotates the camera; the rest moves it (position)");
   Field(motion,"Seed","PovHandheldSeed",PovFeelSettings.HSeed,1,0,"","Picks another, equally deterministic, hand-held take");
@@ -123,14 +123,14 @@ sealed class PovFeelPanel
  internal void SelectBobTabForChecks(int i)=>bobTabs.ClickForChecks(i);
  internal void SetHandForChecks(int i)=>hand.ClickForChecks(i);
  internal ValueField FieldForChecks(string name)=>fields.Select(x=>x.Field).Concat(pivot).Single(f=>f.Name==name);
- // Live readouts for the shown frame (e = its evaluated components; null without POV feel or outside the Player camera).
+ // Live readouts for the shown frame (e = its evaluated components; null without POV feel or outside the Player view).
  internal void ShowLive(ReplayFrame? f,PovFeel.Components? e,bool playerCamera)
  {
   foreach(var section in sections)section.Visibility=playerCamera?Visibility.Visible:Visibility.Collapsed;
   var s=get();var held=f is not null&&f.Pov!=PovKind.None?PovFeel.ClassOf(f):(WeaponClass?)null;
   if(followClass&&held is { } h&&SelectedClass!=h&&!pivot.Any(p=>p.IsEditing||p.DragGesture is not null)){var was=updating;updating=true;try{pivotClass.SelectedIndex=(int)h;}finally{updating=was;}SyncPivot();}
   string Set(TextBlock t,string text){if(t.Text!=text)t.Text=text;return text;}
-  if(!playerCamera||f is null||f.Pov==PovKind.None){var why=!playerCamera?"Player camera only":"No recorded POV here";Set(motionReadout,why);Set(weaponReadout,why);Set(viewmodelReadout,why);return;}
+  if(!playerCamera||f is null||f.Pov==PovKind.None){var why=!playerCamera?"Player view only":"No recorded POV here";Set(motionReadout,why);Set(weaponReadout,why);Set(viewmodelReadout,why);return;}
   if(!s.Enabled){var off="Bypassed · native look";Set(motionReadout,off);Set(weaponReadout,off);Set(viewmodelReadout,off+$" · holding {PovFeel.Label(held!.Value)}");return;}
   var c=e??default;var inv=CultureInfo.InvariantCulture;
   Set(motionReadout,s.HandheldAmount>0?string.Create(inv,$"Handheld {c.HhYaw:+0.00;-0.00}° yaw · {c.HhPitch:+0.00;-0.00}° pitch · {c.HhRoll:+0.00;-0.00}° roll"):"Handheld off");
@@ -139,7 +139,7 @@ sealed class PovFeelPanel
   if(s.ExtraKick>0)parts.Add(c.KickShots>0?$"extra kick on {c.KickShots} shot{(c.KickShots==1?"":"s")}":"extra kick idle");
   if(s.WalkAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"walk {c.SpeedCmS:0} cm/s, bob {c.BobEnvelope/s.WalkAmount*100:0}% of full"):"walk: no weapon drawn");
   if(s.LookAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"look lag {c.LagYaw:+0.0;-0.0}° / {c.LagPitch:+0.0;-0.0}°"):"look: no weapon drawn");
-  Set(weaponReadout,parts.Count==0?"Reconstructed kick 100% · bob off":char.ToUpperInvariant(parts[0][0])+string.Join(" · ",parts)[1..]);
+  Set(weaponReadout,parts.Count==0?"Recoil 100% · bob off":char.ToUpperInvariant(parts[0][0])+string.Join(" · ",parts)[1..]);
   var fov=GeneralPovWeapon.ViewmodelFov(f);var native=GeneralPovWeapon.NativeViewmodelFov(f);
   Set(viewmodelReadout,string.Create(inv,$"Holding {PovFeel.Label(held!.Value)} · weapon FOV {fov:0.#}°{(Math.Abs(fov-native)>.05?$" (native {native:0.#}°)":" (native)")}{(s.LeftHanded?" · left-handed":"")}{(s.HasOffset(held.Value)?" · pivot offset":"")}"));
  }

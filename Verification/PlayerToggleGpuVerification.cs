@@ -5,7 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
-// --verify-player-visibility-render <new-dir>: the Studio on the bundled replay, a shot camera on a group of players. All players vs "Show only
+// --verify-player-visibility-render <new-dir>: the Studio on the bundled replay, a free camera on a group of players. All players vs "Show only
 // this player" from the strip's context menu, in raster, the Players matte pass and a short traced sample: hidden players' pixels change,
 // the matte keeps only the shown player, body counters drop to one. Undo/redo, save/reopen and the hidden player's own POV are covered.
 static class PlayerToggleGpuVerification
@@ -118,7 +118,7 @@ static class PlayerToggleGpuVerification
     Check(!corpseHidden,"a hidden victim's corpse leaves the frame");dropFound=true;break;
    }
    stats["DropKillsTried"]=dropTried;Check(dropFound,"a hidden victim's dropped weapon leaves the frame");
-   // the hidden player's own POV keeps their first-person view: hiding only them changes nothing in their Player camera
+   // the hidden player's own POV keeps their first-person view: hiding only them changes nothing in their Player view
    var pov=match.Players.Select(p=>p.Index).FirstOrDefault(i=>match.Sample(i,time) is {Alive:true},-1);Check(pov>=0,"a living player for the POV check");
    menu=w.PlayerRows.OpenMenuForChecks(subject)!;menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await Settle();
    w.SelectPlayer(pov);w.SelectTab(1);w.SeekTo(time);await Settle();var povVisible=w.Current!;var povAll=await w.Gpu.CaptureExportFrameAsync(povVisible,width,height,CancellationToken.None,true,null,none);var viewmodelAll=w.Gpu.ViewmodelContent is not null;

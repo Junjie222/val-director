@@ -392,6 +392,104 @@ class WorldEffectTests(LayerCase):
         self.assertEqual(data['left_out'], {'actor_not_recorded': 1})
 
 
+class GroundPatchTests(LayerCase):
+    FIRE, SLOW = SKILL + 'Patch_Fixture_Fire', SKILL + 'Patch_Fixture_Slow'
+
+    @staticmethod
+    def tile(key, x, distance=1.0, corners=4, edges=((1, 2),)):
+        square = [v(x, 0, 5), v(x + 160, 0, 5), v(x + 160, 160, 6.25), v(x, 160, 5)][:corners]
+        return {'ReplicationKey': key, 'Status': 1, 'IsActive': False, 'X': x // 160, 'Y': 0, 'TravelDistance': distance, 'Floor': 5, 'Ceiling': 51,
+                'ConvexHullPoints': [{'Point': point} for point in square], 'ConvexHullCeilings': [{'Value': 51}] * corners,
+                'ConvexHullTravelDistances': [{'Value': index / 2} for index in range(corners)], 'ExteriorSegments': [{'Begin': a, 'End': b} for a, b in edges]}
+
+    @staticmethod
+    def delta(*updates, gone=()): return {'FragmentDelta': {'ArrayKey': 1, 'BaseKey': 0, 'DeletedIds': list(gone), 'Updates': list(updates)}}
+
+    def test_tiles_come_in_pieces_and_the_last_word_counts(self):
+        self.x.spawn(1000, 500, self.FIRE, v(10, 20, 5)); self.x.export(1000, 500, 'X', {'Instigator': ref(101)})
+        self.x.rpc(1015, 500, 'FragmentInfo', self.delta(self.tile(0, 0), self.tile(1, 160), self.tile(9, 480)))
+        self.x.export(1040, 500, '/Script/DynamicVolume.GroundVolumeComponent', {'FinalCount': 3} | self.delta(self.tile(1, 160, 2.5), self.tile(2, 320), gone=[9]), is_actor=False)
+        self.x.rpc(9000, 500, 'BeginFadeOut', None); self.x.close(12_000, 500)
+        self.x.spawn(20_000, 500, self.FIRE, v(0, 0, 0)); self.x.rpc(20_010, 500, 'FragmentInfo', self.delta(self.tile(0, 0)))
+        fire, again = self.build()['ground_patches']['patches']
+        self.assertEqual({key: fire[key] for key in ('class_path', 'player', 'x', 'start_ms', 'end_ms', 'fade_ms', 'cells')},
+                         {'class_path': self.FIRE, 'player': 1, 'x': 10, 'start_ms': 1000, 'end_ms': 12_000, 'fade_ms': 9000, 'cells': []})
+        self.assertEqual([(tile['x'], tile['time_ms'], tile['distance']) for tile in fire['tiles']], [(0, 1015, 1), (1, 1015, 2.5), (2, 1040, 1)])
+        self.assertEqual((fire['tiles'][0]['corners'][2], fire['tiles'][0]['edges']), ([160, 160, 6.25, 51, 1], [[1, 2]]))
+        self.assertEqual((again['end_ms'], again['fade_ms'], len(again['tiles'])), (60_000, None, 1))
+        self.assertEqual(self.receipt['layers']['ground_patches']['counts'], {'patches': 2, 'tiles': 4})
+
+    def test_a_slow_records_a_grid(self):
+        def node(status, distance=1, floor=400): return {'Status': status, 'Distance': distance, 'FloorZ': floor, 'CeilingZ': floor + 60, 'EdgePoint': False, 'Normal': v(0, 0, 1)}
+        self.x.spawn(1000, 500, self.SLOW, v(10, 20, 400))
+        self.x.rpc(1016, 500, 'NetMulticastUpdateNodeGrid', {'IsValid': True, 'LineSize': 2, 'MinX': -1, 'MinY': 0, 'MaxX': 0, 'MaxY': 1, 'Nodes': [node(4, 3.4e38), node(3, 0), node(2), node(0)]})
+        self.x.rpc(7000, 500, 'MulticastBeginDissipate', None); self.x.close(8000, 500)
+        patch, = self.build()['ground_patches']['patches']
+        self.assertEqual((patch['cells'], patch['tiles'], patch['fade_ms']), ([[0, 0, 400, 460, 0, 3, 0, 0, 1], [-1, 1, 400, 460, 1, 2, 0, 0, 1]], [], 7000))
+
+    def test_a_tile_that_makes_no_sense_costs_only_itself(self):
+        self.x.spawn(1000, 500, self.FIRE)
+        self.x.rpc(1015, 500, 'FragmentInfo', self.delta(self.tile(0, 0, corners=2, edges=()), self.tile(1, 160, edges=((0, 4),)), self.tile(2, 320)))
+        self.x.rpc(1015, 501, 'FragmentInfo', self.delta(self.tile(0, 0)))
+        data = self.build()['ground_patches']
+        self.assertEqual((len(data['patches'][0]['tiles']), data['left_out']), (1, {'actor_not_recorded': 1, 'tile_not_readable': 2}))
+
+
+class WallTests(LayerCase):
+    SCREEN, FLAME, THROWN = SKILL + 'GameObject_Fixture_E_SmokeScreenManager', SKILL + 'GameObject_Fixture_Q_FlameWallManager', SKILL + 'Projectile_Fixture_Q_FlameWall'
+
+    def lay(self, time, actor, *at): return self.x.rpc(time, actor, 'MulticastAddSmokeScreenPoint', {'Translation': v(*at), 'ProjectileLocation': v(0, 0, 900)})
+
+    def test_a_screen_stands_on_its_recorded_points_and_is_switched(self):
+        self.x.spawn(1000, 500, self.SCREEN, v(10, 20, 5)); self.x.export(1000, 500, 'X', {'Instigator': ref(101)})
+        for index in range(3): self.lay(1040 + 40 * index, 500, 200 * index, 0, 5)
+        self.lay(1160, 500, 400, 0, 5)
+        self.x.export(2000, 500, 'X', {'WallActivated': True}); self.x.export(9000, 500, 'X', {'WallActivated': False, 'CurrentFuelLevel': 1})
+        for index in range(2): self.lay(20_000 + 40 * index, 500, 0, 200 * index, 7)
+        self.x.export(21_000, 500, 'X', {'WallActivated': True}); self.x.close(30_000, 500)
+        first, again = self.build()['walls']['walls']
+        self.assertEqual(first, {'actor_guid': 500, 'class_path': self.SCREEN, 'player': 1, 'start_ms': 1040, 'end_ms': 20_000, 'source': 'points',
+                                 'points': [[1040, 0, 0, 5], [1080, 200, 0, 5], [1120, 400, 0, 5]], 'up': [[2000, True], [9000, False]]})
+        self.assertEqual((again['points'], again['end_ms'], again['up']), ([[20_000, 0, 0, 7], [20_040, 0, 200, 7]], 30_000, [[21_000, True]]))
+        self.assertEqual(self.receipt['layers']['walls']['counts'], {'walls': 2, 'points': 5})
+
+    def test_a_flame_follows_what_its_owner_threw(self):
+        for number, owner in ((500, 101), (600, 102)):
+            self.x.spawn(1000, number, self.THROWN, v(1000, number, 300), None, v(3000, 0, 0)); self.x.export(1000, number, 'X', {'Instigator': ref(owner)})
+            for step in range(1, 6): self.x.flies(1000 + 20 * step, number, v(10 + .6 * step, number / 100, 3), v(3000, 0, 0))
+        self.x.spawn(1000, 501, self.FLAME, v(980, 500, 300)); self.x.export(1000, 501, 'X', {'Instigator': ref(101)}); self.x.close(12_000, 501)
+        wall, = self.build()['walls']['walls']
+        self.assertEqual((wall['source'], wall['start_ms'], wall['end_ms'], wall['up']), ('flight', 1000, 12_000, []))
+        self.assertEqual(wall['points'], [[1000, 1000, 500, 300], [1040, 1120, 500, 300], [1080, 1240, 500, 300], [1100, 1300, 500, 300]])
+
+    def test_a_tunnel_follows_what_laid_it_and_not_the_copy_that_is_only_seen(self):
+        for number, name in ((500, 'Projectile_Fixture_C_Tunnel'), (600, 'Projectile_Fixture_C_Tunnel_Cosmetic')):
+            self.x.spawn(1000, number, SKILL + name, v(1000, 500, 300), None, v(3000, 0, 0)); self.x.export(1000, number, 'X', {'Instigator': ref(101)})
+            for step in range(1, 6): self.x.flies(1000 + 20 * step, number, v(10 + .6 * step, 5, 3), v(3000, 0, 0))
+        self.x.spawn(1000, 501, SKILL + 'GameObject_Fixture_4_Tunnel', v(980, 500, 300)); self.x.export(1000, 501, 'X', {'Instigator': ref(101)}); self.x.close(8000, 501)
+        wall, = self.build()['walls']['walls']
+        self.assertEqual((wall['source'], wall['end_ms'], wall['points'][0], wall['points'][-1]), ('flight', 8000, [1000, 1000, 500, 300], [1100, 1300, 500, 300]))
+
+    def unnamed(self, *thrown):
+        for number, owner in thrown:
+            self.x.spawn(1000, number, self.THROWN, v(1000, number, 300), None, v(3000, 0, 0)); self.x.export(1000, number, 'X', {'Instigator': ref(owner)})
+            for step in range(1, 6): self.x.flies(1000 + 20 * step, number, v(10 + .6 * step, number / 100, 3), v(3000, 0, 0))
+        self.x.spawn(1000, 501, self.FLAME, v(980, 500, 300)); self.x.close(12_000, 501); return self.build()
+
+    def test_a_flame_nobody_is_named_for_follows_the_only_one_thrown_then(self):
+        wall, = self.unnamed((500, 101))['walls']['walls']; self.assertEqual((wall['player'], wall['source'], len(wall['points'])), (1, 'flight', 4))
+
+    def test_whose_flame_it_is_cannot_be_told_when_two_are_thrown_at_once(self):
+        self.assertNotIn('walls', self.unnamed((500, 101), (600, 102))); self.assertEqual(self.receipt['layers']['walls']['left_out'], {'wall_without_a_recorded_line': 1})
+
+    def test_a_wall_without_a_line_costs_only_itself(self):
+        self.x.spawn(1000, 501, self.FLAME); self.lay(1000, 999, 0, 0, 0)
+        self.x.spawn(2000, 502, self.SCREEN)
+        for index in range(2): self.lay(2040 + index, 502, 200 * index, 0, 5)
+        data = self.build()['walls']
+        self.assertEqual(([wall['actor_guid'] for wall in data['walls']], data['left_out']), ([502], {'actor_not_recorded': 1, 'wall_without_a_recorded_line': 1}))
+
+
 class MapObjectTests(LayerCase):
     ORB, WALL = '/Game/GameObjects/CollectibleOrbs/UltPointOrb', '/Game/Environment/Fixture/Breakables/BP_Breakable_Fixture'
 
@@ -514,7 +612,7 @@ class ValidationTests(LayerCase):
 
     def test_every_layer_has_its_own_name_and_place(self):
         for field in ('name', 'file', 'pack', 'schema'):
-            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 10, field)
+            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 12, field)
 
 
 if __name__ == "__main__": unittest.main()

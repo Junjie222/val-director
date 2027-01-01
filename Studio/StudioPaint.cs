@@ -4,7 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// The Paint tool in the Shot camera viewport: left-drag sprays or erases along the map surfaces under the pointer (WorldRays, the same
+// The Paint tool in the Free camera viewport: left-drag sprays or erases along the map surfaces under the pointer (WorldRays, the same
 // render geometry the renderers draw), a click places the Image tool's picture. Right-drag still flies; Esc cancels a stroke in progress
 // (nothing is kept) or turns the tool off. A ring under the pointer shows the brush size on the surface.
 sealed partial class StudioWindow
@@ -48,7 +48,7 @@ sealed partial class StudioWindow
  }
  internal void TogglePaintTool()
  {
-  if(tab!=0){status.Text="The Paint tool works in the Shot camera.";return;}
+  if(tab!=0){status.Text="The Paint tool works in the Free camera.";return;}
   properties.Select("objects");objectPanel?.TogglePaintTool();
  }
 }

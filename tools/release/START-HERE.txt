@@ -56,7 +56,7 @@ IF SOMETHING GOES WRONG
 
 SOURCE AND LICENCE
 
-GNU GPL version 3 or later, see LICENSE. Other parts: THIRD_PARTY_NOTICES.md.
+MIT License, see LICENSE. Other parts: THIRD_PARTY_NOTICES.md.
 Source: https://github.com/Junjie222/val-director
 This copy was built from commit {revision}.
 VALORANT belongs to Riot Games, Inc. This project is not affiliated with Riot.

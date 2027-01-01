@@ -47,6 +47,6 @@ Open a bug report on GitHub with your app version, graphics card, VALORANT patch
 
 ## Licence
 
-GPL-3.0-or-later. The source of this version is [TO CONFIRM, coordinator: tag and commit]. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
+MIT License. The source of this version is [TO CONFIRM, coordinator: tag and commit]. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
 
 Valorant Director was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project. It is an independent project and is not affiliated with Riot Games.

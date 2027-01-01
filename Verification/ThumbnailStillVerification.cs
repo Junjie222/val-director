@@ -119,7 +119,7 @@ static class ThumbnailStillVerification
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);if(w.Gpu.RenderCallbacks<2)throw new InvalidOperationException("Studio did not present GPU frames off-screen.");
    var match=MatchData.LoadBundled();var none=new CompositionSettings();
    async Task<byte[]> Matte(ReplayFrame f,int width,int height,CompositionSettings? look=null)=>(await w.Gpu.CapturePassesAsync(f,width,height,ThumbnailStill.Passes,CancellationToken.None,false,null,look??none)).Layers[RenderLayer.Players].Matte!;
-   // a shot camera on a player among at least two others (PlayerToggleGpuVerification's search)
+   // a free camera on a player among at least two others (PlayerToggleGpuVerification's search)
    var candidates=new List<(long T,int Subject,int[] Group,CameraPose Pose)>();
    for(var t=300000L;t<Math.Min(match.DurationMs-1000,900000);t+=3000)
     foreach(var pl in match.Players)
@@ -136,7 +136,7 @@ static class ThumbnailStillVerification
     var mAll=await Matte(f,640,360);var mOne=await Matte(f with{Hidden=PlayerVisibility.For(PlayerVisibility.ShowOnly(c.Subject,match.Players.Count),match)},640,360);
     var subjectPixels=mOne.Count(v=>v==255);var others=mAll.Count(v=>v==255)-subjectPixels;if(subjectPixels>400&&others>800){chosen=c;break;}
    }
-   stats["CandidatesTried"]=tried;Check(chosen is not null,"a shot camera shows the subject and other players");var (time,subject,group,pose)=chosen!.Value;
+   stats["CandidatesTried"]=tried;Check(chosen is not null,"a free camera shows the subject and other players");var (time,subject,group,pose)=chosen!.Value;
    stats["TimeMs"]=time;stats["Subject"]=match.Players[subject].Label;stats["Group"]=group.Select(i=>match.Players[i].Label).ToArray();
    w.SelectTab(0);w.SetFreePoseForChecks(pose);w.SeekTo(time);await Settle();
    var savedPasses=RenderPassPresets.Apply("depth",new RenderPassSettings());RenderSettings.Passes=savedPasses;
@@ -214,7 +214,7 @@ static class ThumbnailStillVerification
    var povFolder=await w.RenderThumbnailAsync();var povThumb=Read(povFolder);var povFrame=w.Current!;
    var fp=(await w.Gpu.CapturePassesAsync(povFrame,W,H,new RenderPassSettings().With(RenderLayer.FirstPerson,RenderPass.Matte,true),CancellationToken.None,true,null,none)).Layers[RenderLayer.FirstPerson].Matte!;
    var gunPx=fp.Count(v=>v==255);var playersOnly=povThumb.Cut.Where((v,i)=>i%4==3).Count(v=>v>0);var gunOnly=Enumerable.Range(0,W*H).Count(i=>fp[i]==255&&povThumb.Cut[i*4+3]==0);stats["PovGunPixels"]=gunPx;stats["PovPlayersCovered"]=playersOnly;stats["PovGunPixelsOutsideMatte"]=gunOnly;
-   Check(povFrame.FirstPersonWeapon&&gunPx>2000&&gunOnly>gunPx*9/10&&povThumb.Manifest.GetProperty("Job").GetProperty("Camera").GetString()=="player","a Player camera thumbnail renders and its matte leaves the first-person gun out",$"{gunOnly}/{gunPx}");
+   Check(povFrame.FirstPersonWeapon&&gunPx>2000&&gunOnly>gunPx*9/10&&povThumb.Manifest.GetProperty("Job").GetProperty("Camera").GetString()=="player","a Player view thumbnail renders and its matte leaves the first-person gun out",$"{gunOnly}/{gunPx}");
    SaveOverChecker(povThumb.Cut,W,H,Path.Combine(root,"pov-cutout-on-checker.png"));File.WriteAllBytes(Path.Combine(root,"pov-plate.png"),File.ReadAllBytes(Path.Combine(povThumb.Folder,ThumbnailStill.PlateFile)));
    // ---- the project carries nothing new
    Check(w.SaveProject(),"the project saves");var text=File.ReadAllText(w.Session!.PathName);Check(!text.Contains("Thumbnail\"",StringComparison.Ordinal),"the saved project has no thumbnail field");
