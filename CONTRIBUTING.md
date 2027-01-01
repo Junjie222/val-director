@@ -67,7 +67,13 @@ Use the bug report form. Please do not attach replays: a `.vrf` file holds data 
 
 ## Pull requests
 
-Keep a change small and say what you tested. Do not commit game files, replays, prepared packs, archive keys, player names or paths from your own PC.
+- Start from `main` and keep each pull request to one change.
+- Say what you tried: what you built, what checks or tests you ran, and what you saw in the Studio. If you could not open a match or try it in the Studio, say so.
+- Add a picture if the interface looks different.
+- Commit messages are one line that says what changes, like "Keep the selected camera after a seek".
+- Commits show the name and e-mail address your git is set to. GitHub can give you a [private address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address).
+- If an AI agent helped with the change, name it in the AI disclosure line of the pull request template, for example `AI disclosure: found and written with Claude in Claude Code.` If none helped, write `AI disclosure: none.`
+- Do not commit game files, replays, prepared packs, archive keys, player names or paths from your own PC.
 
 ## Licence
 
