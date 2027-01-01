@@ -6,6 +6,10 @@ namespace ValorantMvm;
 enum ReplayPreparationState { WaitingForFile, Queued, Preparing, WaitingForResources, Ready, NeedsMapAssets, NeedsAgentAssets, UnsupportedVersion, Failed, Cancelled }
 sealed record ReplayPreparationItem(string SourcePath, string? Sha256, ReplayPreparationState State, string Stage, string Message, string? ManifestPath = null, IReadOnlyList<string>? UnavailableLayers = null, IReadOnlyList<string>? LogPaths = null, string? DetailsDirectory = null, bool MatchPrepared = false, string? ErrorDetail = null);
 sealed record ReplayPreparationSnapshot(IReadOnlyList<ReplayPreparationItem> Items, string Status);
+// How far one replay is and how long the line is, for the start screen. Active = this replay is being read now.
+// Position is 1-based among the waiting replays (0 while active). Remaining is this replay's own time left or, while
+// waiting, how long it will take once it starts. StartsIn is zero while active. TotalLeft covers everything queued.
+sealed record ReplayPreparationEstimate(bool Active, double Done, string Step, TimeSpan Remaining, TimeSpan StartsIn, int Position, int Waiting, TimeSpan TotalLeft);
 sealed record ReplayPreparationResources(bool CanRun, string Reason = "");
 sealed record ReplayPreparationMap(string Codename, string ManifestPath, string ManifestSha256, bool Placeholder = false, string? NativePackage = null, IReadOnlyList<string>? ReplayBuilds = null, string? CompatibilityBasis = null)
 {

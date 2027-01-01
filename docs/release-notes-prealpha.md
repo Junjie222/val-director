@@ -2,7 +2,7 @@
 
 This is the first public alpha release, for Windows x64. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools** and the **map tools** included.
 
-Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break.
+Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break. While replays are read, Demos shows the current step, an estimated time left and each waiting replay's place in line.
 
 ## Supported patches
 

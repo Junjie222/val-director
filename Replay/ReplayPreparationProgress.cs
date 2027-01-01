@@ -11,8 +11,8 @@ sealed class ReplayPreparationProgress(long bytes, DateTime started)
   ("metadata", .005), ("decode", .22), ("envelope", .005), ("build_match", .22), ("validate_match", .12), ("build_weapon_state", .08), ("build_recorded_effects", .06),
   ("build_movement_state", .07), ("build_typed_abilities", .03), ("build_ability_layer", .04), ("build_layers", .12), ("build_cosmetics", .02), ("stage_pack", .01)
  ];
- const double SecondsPerMegabyte = 6;
- string stage = ""; double before, share, counted, shown, pace = Math.Max(20, bytes / 1048576d * SecondsPerMegabyte); DateTime since;
+ internal const double DefaultSecondsPerMegabyte = 6;
+ string stage = ""; double before, share, counted, shown, pace = Math.Max(20, bytes / 1048576d * DefaultSecondsPerMegabyte); DateTime since;
  internal void Report(string next, string message, DateTime now)
  {
   if (next != stage)
@@ -34,6 +34,12 @@ sealed class ReplayPreparationProgress(long bytes, DateTime started)
   var part = 0d;
   if (share > 0) { var time = Math.Max(0, (now - since).TotalSeconds) / (share * pace); part = stage == "decode" ? counted : time < .8 ? time : 1 - .2 * Math.Exp(-(time - .8) / .2); }
   return shown = Math.Clamp(before + share * part, shown, .99);
+ }
+ // Estimated seconds left at this PC's measured pace. It drops as stages finish and never becomes negative.
+ internal double RemainingSeconds(DateTime now)
+ {
+  var seconds = pace * (1 - At(now));
+  return double.IsFinite(seconds) ? Math.Max(0, seconds) : 0;
  }
  internal static string WithoutPercent(string message) => Regex.Replace(message, @": \d{1,3}%$", "");
 }

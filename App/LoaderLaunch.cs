@@ -24,7 +24,7 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  public bool CanStart=>Supported&&Prepared==true;
  // A match that was read before and is only checked again, for example after new skins were made. Nothing about it is waiting for the user.
  public bool Rechecked {get;init;}
- public bool IsChecking=>InspectionPending||Rechecked&&PreparationState is ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued or ReplayPreparationState.Preparing;
+ public bool IsChecking=>InspectionPending||Rechecked&&PreparationState is ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued;
  internal static string Count(IReadOnlyCollection<DemoInfo> demos)
  {
   if(demos.Count==0)return"";

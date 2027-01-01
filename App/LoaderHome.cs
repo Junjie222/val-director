@@ -153,7 +153,12 @@ sealed partial class LoaderWindow
   if(homePanel is not { } panel)return;panel.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("chosen-",StringComparison.Ordinal)).ToArray())named.Remove(key);
   if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);if(createButton is not null)createButton.IsEnabled=CanCreate;
   if(homeCount is null)return;var total=RecentShown.Count;
-  homeCount.Text=homeTab=="demos"?string.Join("  ·  ",new[]{DemoCount(),discoveryStatus}.Where(t=>t.Length>0)):homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
+  if(homeTab=="demos")
+  {
+   var left=AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
+   homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
+  }
+  else homeCount.Text=homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
  }
  void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts)
  {
@@ -191,7 +196,9 @@ sealed partial class LoaderWindow
   if(DemoTable.Chosen is not { } demo){if(demos.Count>0)panel.Children.Add(Txt("No demo selected",12,MutedB));return;}
   var ok=demo.Supported;var start=demo.CanStart;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
   Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
-  if(!ok&&AutomaticReplayImport.Progress(demo.Path) is { } progress)panel.Children.Add(ReadingBar(demo.Path,progress));
+  var estimate=!ok&&demo.PreparationState!=ReplayPreparationState.WaitingForResources?AutomaticReplayImport.Estimate(demo.Path):null;
+  if(estimate is {Active:true} active)panel.Children.Add(ReadingBar(demo.Path,active));
+  else if(estimate is {Active:false} queued)panel.Children.Add(QueueLine(queued));
   else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(!ok&&!demo.InspectionPending&&demo.NeedsTools)
    panel.Children.Add(At(Txt("This is not a problem with the replay itself. Director has not read it because the tools that read replays are not in this copy of the app.",12,MutedB,null,double.PositiveInfinity,true),0,6));
@@ -224,16 +231,36 @@ sealed partial class LoaderWindow
   Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));
   if(demo.PreparationState is not null)Add(Secondary("Copy details",null,"chosen-details"),()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(ExternalException){}});
  }
- // How far the reading of this match is. It moves by itself; the rest of the panel stays as it is.
- FrameworkElement ReadingBar(string path,(double Done,string Step) now)
+ // How far the reading of this match is, with a time estimate. It moves by itself; the rest of the panel stays as it is.
+ FrameworkElement ReadingBar(string path,ReplayPreparationEstimate now)
  {
-  var percent=Txt("",12,TextB,FontWeights.SemiBold);var step=Txt("",12,MutedB);DockPanel.SetDock(percent,Dock.Right);var fill=new Border{HorizontalAlignment=HorizontalAlignment.Left,Background=AccentB,CornerRadius=new(2)};
-  var track=new Border{Height=4,Background=RaisedB,CornerRadius=new(2),Margin=new(0,6,0,0),Child=fill};
-  void Show((double Done,string Step) p){now=p;step.Text=p.Step;percent.Text=$"{Math.Floor(p.Done*100+1e-6):0}%";fill.Width=Math.Max(0,p.Done*track.ActualWidth);}
-  Show(now);track.SizeChanged+=(_,_)=>Show(now);
-  var view=new StackPanel{Margin=new(0,10,0,2),Children={new DockPanel{Children={percent,step}},track}};
+  var percent=Txt("",12,TextB,FontWeights.SemiBold);var step=Txt("",12,MutedB);var eta=Txt("",11.5,MutedB);eta.Margin=new(0,6,0,0);
+  DockPanel.SetDock(percent,Dock.Right);var fill=new Border{HorizontalAlignment=HorizontalAlignment.Left,Background=AccentB,CornerRadius=new(2)};
+  var track=new Border{Height=4,Background=RaisedB,CornerRadius=new(2),Margin=new(0,6,0,0),Child=fill};var latest=now;
+  void Show(ReplayPreparationEstimate p){latest=p;step.Text=p.Step;percent.Text=$"{Math.Floor(p.Done*100+1e-6):0}%";fill.Width=Math.Max(0,p.Done*track.ActualWidth);eta.Text=ActiveEta(p);eta.Visibility=eta.Text.Length==0?Visibility.Collapsed:Visibility.Visible;}
+  Show(now);track.SizeChanged+=(_,_)=>Show(latest);
+  var view=new StackPanel{Margin=new(0,10,0,2),Children={new DockPanel{Children={percent,step}},track,eta}};
   var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(500)};
-  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Progress(path) is { } p)Show(p);};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
+  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Estimate(path) is {Active:true} p)Show(p);};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
+ }
+ static string ActiveEta(ReplayPreparationEstimate p)
+ {
+  var parts=new List<string>();if(p.Remaining>TimeSpan.Zero)parts.Add(Approx(p.Remaining)+" left");
+  if(p.Waiting>0)parts.Add($"{p.Waiting} more waiting, {Approx(p.TotalLeft)} for all {p.Waiting+1}");
+  return string.Join(" · ",parts);
+ }
+ FrameworkElement QueueLine(ReplayPreparationEstimate p)
+ {
+  var text=(p.Position==1?"Next in line":"Waiting in line: "+p.Position+" of "+p.Waiting)+$". Starts in {Approx(p.StartsIn)}; {Approx(p.Remaining)} for this match.";
+  if(p.Waiting>1)text+=$" {Approx(p.TotalLeft)} left for the whole line.";
+  return At(Txt(text,12,MutedB,null,double.PositiveInfinity,true),0,10);
+ }
+ static string Approx(TimeSpan span)
+ {
+  var seconds=span.TotalSeconds;if(seconds<45)return "under a minute";
+  var minutes=Math.Max(1,(int)Math.Round(seconds/60d));
+  if(minutes<60)return minutes==1?"about 1 minute":$"about {minutes} minutes";
+  var hours=minutes/60;var rest=minutes%60;return rest==0?$"about {hours} h":$"about {hours} h {rest} min";
  }
  void PrepareMatch(DemoInfo demo)=>Prepare(new MatchPreparationWindow(this,demo));
  void Prepare(Window window){window.ShowDialog();readiness?.LookAgain();}

@@ -89,13 +89,57 @@ sealed class ReplayPreparationService : IDisposable
   x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
    ? new ReplayPreparationItem(x.Key, entry.Sha, entry.State, entry.Stage, entry.Message, entry.Manifest, entry.Unavailable, entry.Logs, entry.DetailsDirectory, entry.MatchPrepared, entry.ErrorDetail)
    : new ReplayPreparationItem(x.Key, null, ReplayPreparationState.WaitingForFile, "stability", x.Value.Message)).ToArray(), status);
- // 0 to 1 while this file is being read for the first time.
- internal double? Progress(string path)
+ // Where this file is in the queue, how far it is, and how long the rest should take at this PC's pace. Also covers
+ // a saved match read again by a newer copy of Director, which now runs the full steps like any other match.
+ internal ReplayPreparationEstimate? Estimate(string path)
  {
   lock (sync)
-   return observations.FirstOrDefault(x => string.Equals(x.Key, path, StringComparison.OrdinalIgnoreCase)).Value?.Key is { } key && entries.TryGetValue(key, out var entry) && entry.State == ReplayPreparationState.Preparing
-    ? entry.Progress?.At(options.UtcNow()) : null;
+  {
+   if (disposed) return null;
+   var now = options.UtcNow();
+   var active = entries.Values.FirstOrDefault(e => e.State == ReplayPreparationState.Preparing && e.Progress is not null);
+   var waiting = entries.Values.Where(e => e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources).ToArray();
+   Entry? entry = null;
+   if (observations.FirstOrDefault(x => string.Equals(x.Key, path, StringComparison.OrdinalIgnoreCase)).Value?.Key is { } key)
+    entries.TryGetValue(key, out entry);
+   if (entry is null || (!ReferenceEquals(entry, active) && Array.IndexOf(waiting, entry) < 0)) return null;
+   var rate = ReplayPreparationProgress.DefaultSecondsPerMegabyte;
+   var activeLeft = 0d;
+   if (active?.Progress is { } progress)
+   {
+    var done = progress.At(now);
+    activeLeft = progress.RemainingSeconds(now);
+    // Use this PC's own measured speed once a real part of the reading is done.
+    if (done > .15 && active.Bytes > 0)
+    {
+     var total = activeLeft / Math.Max(.01, 1 - done);
+     rate = Math.Clamp(total / (active.Bytes / 1048576d), .5, 120);
+    }
+   }
+   double Extra(Entry item) => item.Bytes / 1048576d * rate;
+   var all = active is null ? waiting.Sum(Extra) : activeLeft + waiting.Sum(Extra);
+   if (ReferenceEquals(entry, active))
+    return new(true, entry.Progress!.At(now), ReplayPreparationProgress.WithoutPercent(entry.Message), TimeSpan.FromSeconds(activeLeft), TimeSpan.Zero, 0, waiting.Length, TimeSpan.FromSeconds(all));
+   var at = Array.IndexOf(waiting, entry);
+   var before = waiting.Take(at).Sum(Extra);
+   return new(false, 0, ReplayPreparationProgress.WithoutPercent(entry.Message), TimeSpan.FromSeconds(Extra(entry)), TimeSpan.FromSeconds(activeLeft + before), at + 1, waiting.Length, TimeSpan.FromSeconds(all));
+  }
  }
+ internal ReplayPreparationEstimate? Summary()
+ {
+  lock (sync)
+  {
+   if (disposed) return null;
+   string? path = null;
+   foreach (var observation in observations)
+    if (observation.Value.Key is { } key && entries.TryGetValue(key, out var entry) &&
+        (entry.State == ReplayPreparationState.Preparing || entry.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources))
+    { path = observation.Key; break; }
+   return path is null ? null : Estimate(path);
+  }
+ }
+ // 0 to 1 while this file is being read (kept for callers that only show the bar).
+ internal double? Progress(string path) => Estimate(path) is { Active: true } e ? e.Done : null;
  internal void Start()
  {
   lock (sync)
@@ -345,8 +389,9 @@ sealed class ReplayPreparationService : IDisposable
   var resources = GetResources(republishesSource ? options.RunningGate : null);
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
-  // A match that is only checked again takes seconds and has no steps to count.
-  entry.Progress = republishesSource ? null : new(entry.Bytes, options.UtcNow());
+  // A saved match checked again may only revalidate its files (seconds), or it may run the full steps again
+  // when the tools changed; the progress object starts at zero and follows whichever happens.
+  entry.Progress = new(entry.Bytes, options.UtcNow());
   var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
   var job = active;
   // Earlier accepted jobs may still be in callbacks after active was cleared.

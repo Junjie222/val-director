@@ -130,7 +130,11 @@ static class AutomaticReplayImport
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
    {return ("Saved replay copy","Checking the prepared match",null,[("SHA-256",sha[..12]+"…")]);}
   });
-  return new(source,title,subtitle,facts,false,item is {State:ReplayPreparationState.WaitingForResources or ReplayPreparationState.Failed}?item.Message:"This match was read before. Director looks at it once more, which takes a few seconds.")
+  var message=item is { } known&&(known.State is ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources or
+   ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion or
+   ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)&&!string.IsNullOrWhiteSpace(known.Message)
+   ?known.Message:"This match was read before. Director checks it again and keeps the old match ready until then.";
+  return new(source,title,subtitle,facts,false,message)
    {Sha256=sha,Map=map,Rechecked=true,PreparationState=item?.State??ReplayPreparationState.Queued};
  }
  internal static Task<string?> ResolveSavedReplayAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)=>
@@ -211,11 +215,13 @@ static class AutomaticReplayImport
  });
  internal static ReplayPreparationItem? Find(string path)=>service?.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.SourcePath,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
  internal static Func<string,(double Done,string Step)?>? ProgressForChecks {get;set;}
- internal static (double Done,string Step)? Progress(string path)
+ internal static ReplayPreparationEstimate? Estimate(string path)
  {
-  if(ProgressForChecks is { } fixture)return fixture(path);
-  return service?.Progress(Path.GetFullPath(path)) is { } done?(done,ReplayPreparationProgress.WithoutPercent(Find(path)?.Message??"")):null;
+  if(ProgressForChecks is { } fixture)return fixture(path) is { } now?new(true,now.Done,now.Step,TimeSpan.Zero,TimeSpan.Zero,0,0,TimeSpan.Zero):null;
+  return service?.Estimate(Path.GetFullPath(path));
  }
+ internal static ReplayPreparationEstimate? QueueSummary()=>service?.Summary();
+ internal static (double Done,string Step)? Progress(string path)=>Estimate(path) is {Active:true} now?(now.Done,now.Step):null;
  internal static DemoInfo Update(DemoInfo demo)
  {
   var item=Find(demo.Path);if(item is null)return demo;

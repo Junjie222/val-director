@@ -98,9 +98,10 @@ static class PreparationIdleChecks
     var clock=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);var progress=new ReplayPreparationProgress(20L<<20,clock);var values=new List<double>{progress.At(clock)};
     void Step(string stage,string message,double seconds){progress.Report(stage,message,clock);for(var i=0;i<10;i++){clock=clock.AddSeconds(seconds/10);values.Add(progress.At(clock));}}
     Step("starting","Preparing",1);Step("metadata","Reading the replay header",1);foreach(var p in new[]{10,50,100})Step("decode",$"Reading the match: {p}%",16);var decoded=values[^1];
-    Step("envelope","Reading rounds and kills",1);Step("build_match","Building player movement",50);var half=values[^1];Step("validate_match","Checking player movement",400);var slow=values[^1];
+    Step("envelope","Reading rounds and kills",1);Step("build_match","Building player movement",50);var half=values[^1];var remainingAtHalf=progress.RemainingSeconds(clock);Step("validate_match","Checking player movement",400);var slow=values[^1];var remainingAtSlow=progress.RemainingSeconds(clock);
     Step("build_weapon_state","Building weapons and shots",20);Step("stage_pack","Finishing the match",4);Step("validating","Verifying",1);
     check("The percentage of a match being read only goes up and never reaches 100 early",values.Zip(values.Skip(1)).All(v=>v.Second>=v.First)&&values[0]==0&&decoded is >.2 and <.23&&half is >.4 and <.46&&slow>half&&slow<.571&&values[^1]==.99);
+    check("The time left is finite, falls as the work goes on and ends near zero",double.IsFinite(remainingAtHalf)&&remainingAtHalf>remainingAtSlow&&remainingAtSlow>=0&&progress.RemainingSeconds(clock)>=0);
     check("The step is shown without its own percentage",ReplayPreparationProgress.WithoutPercent("Reading the match: 37%")=="Reading the match"&&ReplayPreparationProgress.WithoutPercent("Checking player movement")=="Checking player movement");
    }
    // A prepared match nobody touched is ready at once on the next start; a changed file or other assets are checked again.
