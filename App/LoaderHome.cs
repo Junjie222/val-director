@@ -100,7 +100,7 @@ sealed partial class LoaderWindow
  static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
  static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
  static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.NeedsTools?"Replay tools missing":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
- static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.NeedsTools?AmberB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
+ static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.NeedsTools?AmberB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?AccentB:MutedB;
  bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
  internal string HomeTab=>homeTab;
  internal void ShowTab(string tab)
@@ -153,12 +153,14 @@ sealed partial class LoaderWindow
   if(homePanel is not { } panel)return;panel.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("chosen-",StringComparison.Ordinal)).ToArray())named.Remove(key);
   if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);if(createButton is not null)createButton.IsEnabled=CanCreate;
   if(homeCount is null)return;var total=RecentShown.Count;
-  if(homeTab=="demos")
-  {
-   var left=AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
-   homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
-  }
+  if(homeTab=="demos")UpdateDemoCount();
   else homeCount.Text=homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
+ }
+ void UpdateDemoCount()
+ {
+  if(homeCount is null||homeTab!="demos")return;
+  var left=AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
+  homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
  }
  void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts)
  {
@@ -198,7 +200,7 @@ sealed partial class LoaderWindow
   Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
   var estimate=!ok&&demo.PreparationState!=ReplayPreparationState.WaitingForResources?AutomaticReplayImport.Estimate(demo.Path):null;
   if(estimate is {Active:true} active)panel.Children.Add(ReadingBar(demo.Path,active));
-  else if(estimate is {Active:false} queued)panel.Children.Add(QueueLine(queued));
+  else if(estimate is {Active:false} queued)panel.Children.Add(QueueLine(demo.Path,queued));
   else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(!ok&&!demo.InspectionPending&&demo.NeedsTools)
    panel.Children.Add(At(Txt("This is not a problem with the replay itself. Director has not read it because the tools that read replays are not in this copy of the app.",12,MutedB,null,double.PositiveInfinity,true),0,6));
@@ -241,7 +243,7 @@ sealed partial class LoaderWindow
   Show(now);track.SizeChanged+=(_,_)=>Show(latest);
   var view=new StackPanel{Margin=new(0,10,0,2),Children={new DockPanel{Children={percent,step}},track,eta}};
   var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(500)};
-  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Estimate(path) is {Active:true} p)Show(p);};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
+  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Estimate(path) is {Active:true} p)Show(p);UpdateDemoCount();};view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
  }
  static string ActiveEta(ReplayPreparationEstimate p)
  {
@@ -249,11 +251,18 @@ sealed partial class LoaderWindow
   if(p.Waiting>0)parts.Add($"{p.Waiting} more waiting, {Approx(p.TotalLeft)} for all {p.Waiting+1}");
   return string.Join(" · ",parts);
  }
- FrameworkElement QueueLine(ReplayPreparationEstimate p)
+ FrameworkElement QueueLine(string path,ReplayPreparationEstimate now)
  {
-  var text=(p.Position==1?"Next in line":"Waiting in line: "+p.Position+" of "+p.Waiting)+$". Starts in {Approx(p.StartsIn)}; {Approx(p.Remaining)} for this match.";
-  if(p.Waiting>1)text+=$" {Approx(p.TotalLeft)} left for the whole line.";
-  return At(Txt(text,12,MutedB,null,double.PositiveInfinity,true),0,10);
+  static string Format(ReplayPreparationEstimate p)
+  {
+   var text=(p.Position==1?"Next in line":"Waiting in line: "+p.Position+" of "+p.Waiting)+$". Starts in {Approx(p.StartsIn)}; {Approx(p.Remaining)} for this match.";
+   if(p.Waiting>1)text+=$" {Approx(p.TotalLeft)} left for the whole line.";
+   return text;
+  }
+  var view=At(Txt(Format(now),12,MutedB,null,double.PositiveInfinity,true),0,10);
+  var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromSeconds(1)};
+  timer.Tick+=(_,_)=>{if(AutomaticReplayImport.Estimate(path) is {Active:false} p)view.Text=Format(p);UpdateDemoCount();};
+  view.Loaded+=(_,_)=>timer.Start();view.Unloaded+=(_,_)=>timer.Stop();return view;
  }
  static string Approx(TimeSpan span)
  {
