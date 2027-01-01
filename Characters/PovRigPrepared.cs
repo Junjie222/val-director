@@ -99,8 +99,8 @@ internal sealed partial class PovRigAnimation
   }
   catch(Exception error)when(Unreadable(error)){PreparedFailures[key+" sight"]=error.Message;return preparedSights[key]=null;}
  }
- // Buddies: stiff parts on the gun's own Gun_Buddy bone, with the ring some skins bring for it. The recorded match says which buddy a gun wears, not how
- // it swings: it hangs still.
+ // Buddies: parts on the gun's own Gun_Buddy bone, with the ring some skins bring for it. The recorded match says which buddy a gun wears;
+ // its small pendulum swing is inferred from the recorded look change, gait and recoil. It stays fixed when the player is still.
  internal const string BuddyBone="Gun_Buddy";
  internal sealed record BuddySocket(Matrix4x4 At,string? Skin);
  readonly Dictionary<string,Attachment[]> buddies=new(StringComparer.Ordinal);readonly Dictionary<string,Attachment?> buddyRings=new(StringComparer.Ordinal);
@@ -122,10 +122,32 @@ internal sealed partial class PovRigAnimation
   if(skin is null||!preparedSkins.ContainsKey(skin)||!cosmeticGuns.TryGetValue(skin,out var source)||!source.Entry.TryGetProperty("buddy_mount",out var row)||row.ValueKind!=JsonValueKind.Object)return null;if(buddyRings.TryGetValue(skin,out var cached))return cached;
   try{return buddyRings[skin]=new(BuddyBone,null,ReadRig(skin+" buddy mount",row,source.Directory,true),false,Matrix4x4.Identity,null,true);}catch(Exception error)when(Unreadable(error)){PreparedFailures[skin+" buddy mount"]=error.Message;return buddyRings[skin]=null;}
  }
- int AddBuddy(Model3DGroup model,string key,string? skin,Matrix4x4 at)
+ int AddBuddy(Model3DGroup model,string key,string? skin,Matrix4x4 at,Matrix4x4? swing=null)
  {
   var parts=BuddyParts(key);if(parts.Length==0)return 0;var count=0;
-  foreach(var part in BuddyRing(skin) is { } ring?[ring,..parts]:parts){Skin(model,part.Rig,World(part.Rig,part.Rig.Bind),part.SocketTransform*at);count+=part.Rig.Parts.Length;}return count;
+  var place=at;if(swing is { } turn&&turn!=Matrix4x4.Identity){var pin=at.Translation;place=at*Matrix4x4.CreateTranslation(-pin)*turn*Matrix4x4.CreateTranslation(pin);}
+  foreach(var part in BuddyRing(skin) is { } ring?[ring,..parts]:parts){Skin(model,part.Rig,World(part.Rig,part.Rig.Bind),part.SocketTransform*place);count+=part.Rig.Parts.Length;}return count;
+ }
+ // Small gun-buddy swing in camera space: opposite the recorded look rate, plus a gentle stride swing while moving. No physics state is carried
+ // between frames, so seek and render stay deterministic; the bounds keep the charm from crossing the weapon.
+ Matrix4x4 BuddySwing(ReplayFrame frame,int player)
+ {
+  double yawRate=0,pitchRate=0,speed=0,cycle=0;
+  if(frame.ActorView is { } actor){speed=actor.Speed;cycle=actor.Cycle;}
+  else if(player>=0&&player<match.Players.Count)
+  {
+   var now=match.Sample(player,frame.TimeMs);var earlier=Math.Max(0,frame.TimeMs-60);
+   if(now is {Alive:true} n&&earlier<frame.TimeMs&&match.Sample(player,earlier) is {Alive:true} before)
+   {
+    var seconds=(frame.TimeMs-earlier)/1000d;yawRate=CameraMath.Wrap(n.ViewYawDeg-before.ViewYawDeg)/seconds;pitchRate=(n.ViewPitchDeg-before.ViewPitchDeg)/seconds;
+   }
+   var plan=motion.Sample(player,frame.TimeMs);speed=plan.SpeedCmPerSecond;cycle=plan.Cycle;
+  }
+  var walking=Math.Clamp(speed/450d,0,1);
+  var side=-Math.Clamp(yawRate*.012,-6d,6d)+Math.Sin(cycle*2*Math.PI)*2.2*walking;
+  var front=Math.Clamp(pitchRate*.01,-4d,4d)+Math.Sin(cycle*4*Math.PI)*1.2*walking;
+  if(!double.IsFinite(side)||!double.IsFinite(front)||Math.Abs(side)<1e-4&&Math.Abs(front)<1e-4)return Matrix4x4.Identity;
+  return Matrix4x4.CreateRotationX((float)(side*Math.PI/180))*Matrix4x4.CreateRotationY((float)(front*Math.PI/180));
  }
  // The buddy on a third-person gun, in that gun's own space; null where the buddy is not prepared.
  internal Model3DGroup? ThirdPersonBuddy(string key,BuddySocket socket)

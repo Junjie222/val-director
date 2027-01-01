@@ -57,6 +57,9 @@ static class PlayerScreenVerification
     new object[]{new{actor_guid=7,class_path=Rock,x=1,y=2,z=3,yaw=90,pitch=0,roll=0,scale=new[]{1,1,1},start_ms=0,end_ms=100_000,broken_ms=(int?)null},new{actor_guid=8,actor_name=Plate,start_ms=0,end_ms=100_000,breaks=new object[]{new object?[]{5000,40_000},new object?[]{60_000,null}}}},
     new object[]{new{actor_guid=9,actor_name=Box,start_ms=0,end_ms=100_000,moves=new object[]{new object?[]{10_000,12_000},new object?[]{70_000,null}}}});
    check(match.Rows.Count==5&&match.Skipped==0,"Orbs, walls and doors load");
+   var shutter=Match(Array.Empty<int>(),Array.Empty<int>(),new object[]{new{actor_guid=10,actor_name="Shutter",start_ms=0,end_ms=100_000,changes=new object[]{new{time_ms=10_000,part="Door",values=new{IsOpen=true}},new{time_ms=50_000,part="Door",values=new{IsOpen=false}}},moves=new object[]{new object?[]{10_000,12_000},new object?[]{50_000,52_000}}}});
+   var shutterDoor=shutter.Rows.Single();double Shutter(double t)=>shutterDoor.MovedAt(t,shutter.Rounds);
+   check(Shutter(9000)==0&&Near(Shutter(11_000),.5)&&Shutter(30_000)==1&&Near(Shutter(51_000),.5)&&Shutter(60_000)==0,"A door with recorded IsOpen changes opens and closes in the recorded direction");
    MatchMapObject Row(int guid)=>match.Rows.Single(r=>r.Guid==guid);
    check(!Row(5).ShownAt(1999)&&Row(5).ShownAt(2000)&&!Row(5).ShownAt(9000),"An orb is there until it goes with its round");
    check(Row(6).ShownAt(7999)&&!Row(6).ShownAt(8000)&&!Row(6).ShownAt(29_000),"A picked up orb is gone from the moment it was taken");

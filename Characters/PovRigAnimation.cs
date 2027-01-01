@@ -1196,7 +1196,7 @@ internal sealed partial class PovRigAnimation
     var childRoot=Seat(child,reference);
     if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Draw(child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*(socket<0?Matrix4x4.Identity:parentPose[socket])*parentAttach);attachmentParts+=child.Rig.Parts.Length;
    }
-   if(buddy is not null&&!scoped&&Array.IndexOf(gun.Names,BuddyBone) is>=0 and var hook)attachmentParts+=AddBuddy(model,buddy,cosmetic,gunPose[hook]*attach);
+   if(buddy is not null&&!scoped&&Array.IndexOf(gun.Names,BuddyBone) is>=0 and var hook)attachmentParts+=AddBuddy(model,buddy,cosmetic,gunPose[hook]*attach,BuddySwing(frame,player));
    var zoomSight=ability is null&&ads>.25?ZoomSight(code,cosmetic):null;if(ads>0)shownAim=new(SightPoint(gun,name=>Array.IndexOf(gun.Names,name) is>=0 and var i?gunPose[i]*attach:coreShown is not null&&Array.IndexOf(gun.CoreRig!.Names,name) is>=0 and var k?coreShown[k]*corePlace:null,ability is null?ZoomSight(code,cosmetic):null) is { } eye?Native(eye):null,scoped,sightLine is null?"No aiming point on this gun: the plain aiming pose is shown":"Best guess: the aiming point of the gun's own sight is put on the middle of the picture");
    if(zoomSight is null&&recordedReflex&&cosmetic is not null&&sightEntries.TryGetValue(cosmetic,out var sightEntry)&&ads>sightEntry.GetProperty("visibility_threshold").GetDouble())
    {

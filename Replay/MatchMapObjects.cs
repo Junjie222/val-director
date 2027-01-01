@@ -7,17 +7,23 @@ namespace ValorantMvm;
 // (layer "objects", mvm-map-object-assets-1), found by the name the replay gives, or for small breakable props by their place. An object
 // without a prepared mesh is left out and counted, never replaced by something else.
 enum MapObjectKind{Orb,Wall,Door}
-readonly record struct MapObjectSpan(long StartMs,long EndMs);
+readonly record struct MapObjectSpan(long StartMs,long EndMs,bool? Open=null);
 sealed record MatchMapObject(MapObjectKind Kind,int Guid,string Name,string ClassPath,Point3D? Location,DroppedWeaponData.Rotator Rotation,Vector3D Scale,long StartMs,long EndMs,IReadOnlyList<MapObjectSpan> Gone,IReadOnlyList<MapObjectSpan> Moves)
 {
  // A small breakable that never broke is right as the map has it, with or without its own mesh.
  internal bool OfTheMap=>Kind==MapObjectKind.Wall&&Location is not null&&Gone.Count==0;
  internal bool ShownAt(double time)=>time>=StartMs&&time<EndMs&&!Gone.Any(g=>time>=g.StartMs&&time<g.EndMs);
- // 0 = as the round began, 1 = fully moved. A moved door goes back when the next round begins.
+ // The recorded door change nearest before a move says whether it opens (true) or closes (false); with no recorded state the old direction is kept.
+ internal (double Fraction,bool Closing,long Round) MoveAt(double time,IReadOnlyList<long> rounds)
+ {
+  var round=0L;foreach(var start in rounds)if(start<=time&&start>round)round=start;double fraction=0;var closing=false;
+  foreach(var m in Moves)if(m.StartMs>=round&&m.StartMs<=time){fraction=m.EndMs<=m.StartMs?1:Math.Clamp((time-m.StartMs)/(m.EndMs-m.StartMs),0,1);closing=m.Open==false;}
+  return(fraction,closing,round);
+ }
+ // 0 = as the round began, 1 = fully open/moved; closing moves run back from 1 to 0. A moved door goes back when the next round begins.
  internal double MovedAt(double time,IReadOnlyList<long> rounds)
  {
-  var round=0L;foreach(var start in rounds)if(start<=time&&start>round)round=start;double moved=0;
-  foreach(var m in Moves)if(m.StartMs>=round&&m.StartMs<=time)moved=m.EndMs<=m.StartMs?1:Math.Clamp((time-m.StartMs)/(m.EndMs-m.StartMs),0,1);return moved;
+  var (fraction,closing,_)=MoveAt(time,rounds);return closing?1-fraction:fraction;
  }
 }
 sealed class MatchMapObjects
@@ -53,6 +59,22 @@ sealed class MatchMapObjects
    }
    return spans;
   }
+  static List<(long TimeMs,bool Open)>? DoorChanges(JsonElement e)
+  {
+   var list=new List<(long TimeMs,bool Open)>();if(!e.TryGetProperty("changes",out var row)||row.ValueKind==JsonValueKind.Null)return list;
+   if(row.ValueKind!=JsonValueKind.Array||row.GetArrayLength()>MaxSpans)return null;
+   foreach(var change in row.EnumerateArray())
+   {
+    if(change.ValueKind!=JsonValueKind.Object||LayerRows.Ms(change,"time_ms") is not { } time||!change.TryGetProperty("values",out var values)||values.ValueKind!=JsonValueKind.Object)continue;
+    foreach(var value in values.EnumerateObject())
+    {
+     if(!value.Name.Equals("IsOpen",StringComparison.OrdinalIgnoreCase))continue;
+     bool? open=value.Value.ValueKind switch{JsonValueKind.True=>true,JsonValueKind.False=>false,JsonValueKind.Number=>LayerRows.Number(value.Value) is { } n?n!=0:null,_=>null};
+     if(open is { } state)list.Add((time,state));
+    }
+   }
+   return [..list.OrderBy(c=>c.TimeMs)];
+  }
   void Add(MapObjectKind kind,JsonElement e)
   {
    if(e.ValueKind!=JsonValueKind.Object||LayerRows.Ms(e,"start_ms") is not { } start||LayerRows.Ms(e,"end_ms") is not { } end||start<0||end<=start||start>=durationMs){skipped++;return;}
@@ -61,6 +83,12 @@ sealed class MatchMapObjects
    var scale=new Vector3D(1,1,1);if(e.TryGetProperty("scale",out var s)&&s.ValueKind==JsonValueKind.Array&&s.GetArrayLength()==3&&LayerRows.Number(s[0]) is { } sx&&LayerRows.Number(s[1]) is { } sy&&LayerRows.Number(s[2]) is { } sz)scale=new(sx,sy,sz);
    if(name.Length==0&&(path.Length==0||at is null)||Math.Min(Math.Abs(scale.X),Math.Min(Math.Abs(scale.Y),Math.Abs(scale.Z)))<1e-6){skipped++;return;}
    if(Spans(e,"breaks",long.MaxValue) is not { } gone||Spans(e,"moves",null) is not { } moves){skipped++;return;}
+   if(DoorChanges(e) is not { } changes){skipped++;return;}
+   if(changes.Count>0&&moves.Count>0)
+   {
+    bool? OpenAt(long at){bool? state=null;foreach(var change in changes)if(change.TimeMs<=at)state=change.Open;return state;}
+    for(var i=0;i<moves.Count;i++)moves[i]=moves[i] with{Open=OpenAt(moves[i].StartMs)??moves[i].Open};
+   }
    if((LayerRows.Ms(e,"picked_up_ms")??LayerRows.Ms(e,"broken_ms")) is { } taken&&taken>=start)gone.Add(new(taken,long.MaxValue));
    rows.Add(new(kind,(int)(LayerRows.Ms(e,"actor_guid")??0),name,path,at,new(LayerRows.Number(e,"pitch")??0,LayerRows.Number(e,"yaw")??0,LayerRows.Number(e,"roll")??0),scale,start,Math.Min(end,durationMs),gone,moves));
   }
@@ -75,7 +103,11 @@ sealed class MatchMapObjects
   {
    var o=Rows[i];if(!o.ShownAt(time)||assets.For(o) is not { } asset)continue;
    var world=RecordedDroppedWeapons.ActorTransform(asset.Location,asset.Rotation,asset.Scale);
-   if(o.Moves.Count>0&&asset.Move is { } move&&asset.Way(o.MovedAt(time,Rounds)) is >0 and var moved){var by=RecordedDroppedWeapons.Native(new Point3D(move.X*moved,move.Y*moved,move.Z*moved));world.Translate(new Vector3D(by.X,by.Y,by.Z));}
+   if(o.Moves.Count>0&&asset.Move is { } move)
+   {
+    var (fraction,closing,_)=o.MoveAt(time,Rounds);var way=asset.Way(fraction);var moved=closing?1-way:way;
+    if(moved>0){var by=RecordedDroppedWeapons.Native(new Point3D(move.X*moved,move.Y*moved,move.Z*moved));world.Translate(new Vector3D(by.X,by.Y,by.Z));}
+   }
    yield return new(Pose(i.ToString(System.Globalization.CultureInfo.InvariantCulture),asset,world),asset);
   }
   // Objects of the map that the replay never mentions stood as the level places them all match long.

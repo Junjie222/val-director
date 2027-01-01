@@ -2266,6 +2266,7 @@ static class StudioStartup
  internal static CineProjectSession CreateProject(CineProjectStore store,string folder,string name,string demoPath)
  {
   var pack=StudioLauncher.ResolvePack(demoPath);var s=store.Create(folder,name,pack.ReplaySha256,demoPath,pack.DurationMs);var (look,applied,problems)=LookPresets.NewProjectDefaults();
+  s.Project.PovFeel=PovFeelSettings.NewProjectDefault.ToStored();
   if(applied.Count>0)s.Project.Composition=CompositionState.Merge(s.Project.Composition,look);s.Save(DateTimeOffset.Now);
   LookPresets.LastNewProjectNote=problems.Count>0?"Default preset not applied: "+string.Join("; ",problems):applied.Count>0?"New project uses the default "+string.Join(" and ",applied.Select(a=>a.Replace(":"," preset “",StringComparison.Ordinal)+"”"))+".":null;return s;
  }

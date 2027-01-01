@@ -131,7 +131,7 @@ static class MatchGaps
   if(exact+near+knives+gone+buddies==0){yield return new(Skins,"none in this match",GapMark.Exact);yield break;}
   if(exact>0)yield return new(Skins,Count(exact,"skin"),GapMark.BestGuess,"Meshes and textures of the skin; some moving glows and glass are left out.");
   if(near>0)yield return new(Skins,Count(near,"skin")+" in another version",GapMark.BestGuess,"Shown in other colours or at another level of the same skin.");
-  if(hung>0)yield return new(Skins,Count(hung,"gun buddy","gun buddies"),GapMark.BestGuess,"The recorded buddies; they hang still.");
+  if(hung>0)yield return new(Skins,Count(hung,"gun buddy","gun buddies"),GapMark.BestGuess,"The recorded buddies; they sway with the weapon and recorded movement.");
   if(gone>0)yield return new(Skins,Count(gone,"skin"),GapMark.Missing,"Shown with the gun's default look.");
   if(knives>0)yield return new(Skins,Count(knives,"knife","knives")+" in first person",GapMark.Missing,"The animations are not prepared, so the hands hold the default knife.");
   if(buddies>hung)yield return new(Skins,Count(buddies-hung,"gun buddy","gun buddies"),GapMark.Missing,"Not prepared, so the guns are shown without them.");

@@ -99,6 +99,8 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  readonly double[] values;
  PovFeelSettings(double[] v){values=v;}
  internal static readonly PovFeelSettings Default=new(Parameters.Select(p=>p.Default).ToArray());
+ // New projects start with a restrained version of the game's weapon lag and gait bob, while old projects without PovFeel keep the bare native pose.
+ internal static readonly PovFeelSettings NewProjectDefault=Default.With("Bob.Walk.Amount",.4).With("Bob.Look.Amount",.6);
  internal double this[int i]=>values[i];
  internal double this[string name]=>values[Index(name)];
  internal static int Index(string name)=>index.TryGetValue(name,out var i)?i:throw new InvalidDataException("Unknown POV feel setting: "+name);
