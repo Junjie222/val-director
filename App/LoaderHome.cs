@@ -12,11 +12,11 @@ namespace ValorantMvm;
 // The start screen's Projects and Demos: one list each, with the chosen line's details and actions on the right.
 sealed partial class LoaderWindow
 {
- sealed record Column<T>(string Title,double Width,Func<T,string> Text,Func<T,IComparable> Order,Func<T,Brush>? Ink=null,bool MostFirst=false,Func<T,string?>? Note=null);
+ sealed record Column<T>(string Title,double Width,Func<T,string> Text,Func<T,IComparable> Order,Func<T,Brush>? Ink=null,bool MostFirst=false,Func<T,string?>? Note=null,Func<T,Brush?>? Dot=null);
  // Headings sort, a click chooses, a double-click opens. Lines keep the number they have in the unsorted list as their control name.
  sealed class Table<T>(LoaderWindow owner,string id,Func<T,string> key,Action<T> open,Column<T>[] columns) where T:class
  {
-  readonly List<(T Item,Pressable Row,Action Mark)> shown=[];
+  readonly List<(T Item,Pressable Row,Action Mark,Action Refresh)> shown=[];
   TextBlock[] arrows=[];StackPanel rows=new();IReadOnlyList<T> items=[];Func<FrameworkElement>? blank;int sort=-1;bool down;string? chosen;
   internal Func<T,bool> Match=_=>true;internal Action? Changed;
   internal int Shown=>shown.Count;internal bool Focused=>shown.Any(s=>s.Row.IsKeyboardFocused);
@@ -51,21 +51,39 @@ sealed partial class LoaderWindow
   }
   Pressable Line(T item,int index)
   {
-   var cells=Cells();var bg=Live(Header,0);var texts=new List<(TextBlock Text,Brush Ink)>();
+   var cells=Cells();var bg=Live(Header,0);var texts=new List<(TextBlock Text,Func<Brush> Ink,Column<T> Column,System.Windows.Shapes.Ellipse? Dot)>();
    for(var i=0;i<columns.Length;i++)
    {
-    var c=columns[i];var ink=c.Ink?.Invoke(item)??TextB;var text=owner.Txt(c.Text(item),12,ink);text.VerticalAlignment=VerticalAlignment.Center;texts.Add((text,ink));FrameworkElement cell=text;
-    if(c.Note?.Invoke(item) is { } note){var more=owner.Txt(note,11.5,AmberB);more.VerticalAlignment=VerticalAlignment.Center;more.Margin=new(8,0,0,0);DockPanel.SetDock(more,Dock.Right);cell=new DockPanel{HorizontalAlignment=HorizontalAlignment.Left,Children={more,text}};}
+    var c=columns[i];Func<Brush> ink=()=>c.Ink?.Invoke(item)??TextB;var text=owner.Txt(c.Text(item),12,ink());text.VerticalAlignment=VerticalAlignment.Center;
+    System.Windows.Shapes.Ellipse? dot=null;FrameworkElement cell=text;
+    if(c.Dot?.Invoke(item) is { } dotInk)
+    {
+     dot=new System.Windows.Shapes.Ellipse{Width=7,Height=7,Fill=dotInk,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,1,7,0)};
+     cell=new StackPanel{Orientation=Orientation.Horizontal,Children={dot,text}};
+    }
+    texts.Add((text,ink,c,dot));
+    if(c.Note?.Invoke(item) is { } note){var more=owner.Txt(note,11.5,AmberB);more.VerticalAlignment=VerticalAlignment.Center;more.Margin=new(8,0,0,0);DockPanel.SetDock(more,Dock.Right);cell=new DockPanel{HorizontalAlignment=HorizontalAlignment.Left,Children={more,cell}};}
     cell.Margin=new(12,0,12,0);Grid.SetColumn(cell,i);cells.Children.Add(cell);
    }
    var row=new Pressable{Height=32,Background=bg,BorderBrush=RowLineB,BorderThickness=new(0,0,0,1),Child=cells,Cursor=Cursors.Arrow};
    void Mark()
    {
     var on=key(item)==chosen;bg.Color=on?Rgb(Picked):row.Hot||row.IsKeyboardFocused?Rgb(Header):Rgb(Header,0);
-    texts[0].Text.FontWeight=on?FontWeights.SemiBold:FontWeights.Normal;foreach(var (text,ink) in texts)text.Foreground=on?TextB:ink;
+    texts[0].Text.FontWeight=on?FontWeights.SemiBold:FontWeights.Normal;
+    foreach(var (text,ink,_,dot) in texts){var brush=ink();text.Foreground=on?TextB:brush;if(dot is not null)dot.Fill=brush;}
    }
-   row.Restyle=_=>Mark();row.Click+=()=>Choose(item);row.DoubleClick+=()=>{Choose(item);open(item);};shown.Add((item,row,Mark));return owner.Reg(row,$"{id}-{index}");
+   void Refresh()
+   {
+    var on=key(item)==chosen;
+    foreach(var (text,ink,c,dot) in texts)
+    {
+     var next=c.Text(item);if(text.Text!=next)text.Text=next;
+     var brush=ink();text.Foreground=on?TextB:brush;if(dot is not null)dot.Fill=c.Dot?.Invoke(item)??brush;
+    }
+   }
+   row.Restyle=_=>Mark();row.Click+=()=>Choose(item);row.DoubleClick+=()=>{Choose(item);open(item);};shown.Add((item,row,Mark,Refresh));return owner.Reg(row,$"{id}-{index}");
   }
+  internal void RefreshCells(){foreach(var s in shown)s.Refresh();}
   internal void Choose(T item){chosen=key(item);foreach(var s in shown)s.Mark();Changed?.Invoke();}
   internal void Move(int step)
   {
@@ -74,7 +92,7 @@ sealed partial class LoaderWindow
   }
   internal void OpenChosen(){if(Chosen is { } item)open(item);}
  }
- static readonly SolidColorBrush AmberB=Solid(0xE0A84F),RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
+ static readonly SolidColorBrush RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
  Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";Action<bool>? tabButtons;
  FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
  Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
@@ -92,7 +110,7 @@ sealed partial class LoaderWindow
   new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
   new("Rounds",0.8,d=>FactOf(d,"Rounds")??"–",d=>int.TryParse(FactOf(d,"Rounds"),out var n)?n:-1,MostFirst:true),
   new("File",2,d=>AutomaticReplayImport.FileName(d.Path),d=>AutomaticReplayImport.FileName(d.Path),_=>MutedB),
-  new("Status",1.3,StatusOf,StatusOf,StatusInk)
+  new("Status",1.45,StatusCell,d=>StatusRank(d),StatusInk,Dot:StatusInk)
  ]);
  DemoInfo? DemoOf(RecentProject p)=>demos.FirstOrDefault(d=>Same(d.Path,p.DemoPath));
  static string? FactOf(DemoInfo? demo,string label)=>demo?.Facts.Where(f=>f.Label==label).Select(f=>f.Value).FirstOrDefault();
@@ -100,7 +118,19 @@ sealed partial class LoaderWindow
  static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
  static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
  static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.NeedsTools?"Replay tools missing":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
- static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.NeedsTools?AmberB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?AccentB:MutedB;
+ static string StatusCell(DemoInfo demo)
+ {
+  if(!demo.Supported&&demo.PreparationState is ReplayPreparationState.Preparing or ReplayPreparationState.Queued&&AutomaticReplayImport.Estimate(demo.Path) is { } e)
+   return e.Active?$"Preparing {Math.Floor(e.Done*100+1e-6):0}%":e.Position>0?$"Queued #{e.Position}":"Queued";
+  return StatusOf(demo);
+ }
+ static int StatusRank(DemoInfo demo)=>demo.CanStart?0:demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?1:demo.Supported&&demo.Prepared==false?2:demo.NeedsAssets||demo.PreparationState is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets?3:demo.NeedsTools?4:demo.PreparationState==ReplayPreparationState.WaitingForResources?5:demo.PreparationState==ReplayPreparationState.Queued&&!demo.IsChecking?6:demo.IsChecking||demo.Prepared is null||demo.PreparationState==ReplayPreparationState.WaitingForFile?7:demo.PreparationState==ReplayPreparationState.Cancelled?8:9;
+ static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB
+  :demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?AccentTextB
+  :demo.NeedsTools||demo.NeedsAssets||(demo.Supported&&demo.Prepared==false)||demo.PreparationState is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.WaitingForResources?AmberB
+  :demo.IsChecking||(demo.Supported&&demo.Prepared is null)||demo.PreparationState is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForFile?QueueB
+  :demo.PreparationState==ReplayPreparationState.Cancelled?DimB
+  :DangerB;
  bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
  internal string HomeTab=>homeTab;
  internal void ShowTab(string tab)
@@ -133,6 +163,9 @@ sealed partial class LoaderWindow
   ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),AutomaticReplayImport.FileName(d.Path),StatusOf(d));
   ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};
   projectView=ProjectTable.Build();demoView=DemoTable.Build();(homeTab=="demos"?projectView:demoView).Visibility=Visibility.Collapsed;var lists=new Grid{Children={projectView,demoView}};Grid.SetRow(lists,2);main.Children.Add(lists);
+  var queueTick=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromSeconds(1)};
+  queueTick.Tick+=(_,_)=>{if(homeTab!="demos"||AutomaticReplayImport.QueueSummary() is null)return;DemoTable.RefreshCells();UpdateDemoCount();};
+  root.Loaded+=(_,_)=>queueTick.Start();root.Unloaded+=(_,_)=>queueTick.Stop();
   homeCount=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);homeCount.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);
   var foot=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Margin=new(12,0,12,0),Children={version,homeCount}}};Grid.SetRow(foot,3);main.Children.Add(foot);
   homePanel=new StackPanel();var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=homePanel,Padding=new(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
@@ -162,12 +195,19 @@ sealed partial class LoaderWindow
   var left=AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
   homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
  }
- void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts)
+ void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts,Brush? statusDot=null)
  {
   foreach(var (label,value,ink) in facts)
   {
-   var name=Txt(label,12,MutedB);var text=Txt(value,12,ink);name.VerticalAlignment=text.VerticalAlignment=VerticalAlignment.Center;name.Margin=new(0,0,12,0);text.HorizontalAlignment=HorizontalAlignment.Right;
-   panel.Children.Add(new Border{Height=28,BorderBrush=LineB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Children={name,text}}});
+   var name=Txt(label,12,MutedB);var text=Txt(value,12,ink);name.VerticalAlignment=text.VerticalAlignment=VerticalAlignment.Center;name.Margin=new(0,0,12,0);
+   FrameworkElement right=text;
+   if(statusDot is not null&&label=="Status")
+   {
+    var dot=new System.Windows.Shapes.Ellipse{Width=7,Height=7,Fill=statusDot,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,1,6,0)};
+    right=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Children={dot,text}};
+   }
+   else text.HorizontalAlignment=HorizontalAlignment.Right;
+   panel.Children.Add(new Border{Height=28,BorderBrush=LineB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Children={name,right}}});
   }
   panel.Children.Add(new Border{Height=1,Background=LineB});
  }
@@ -197,7 +237,7 @@ sealed partial class LoaderWindow
  {
   if(DemoTable.Chosen is not { } demo){if(demos.Count>0)panel.Children.Add(Txt("No demo selected",12,MutedB));return;}
   var ok=demo.Supported;var start=demo.CanStart;panel.Children.Add(MapPicture(demo));panel.Children.Add(Txt(demo.Title,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(demo.Subtitle,12,MutedB,null,double.PositiveInfinity,true),0,2,0,9));
-  Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
+  Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusCell(demo),StatusInk(demo))),StatusInk(demo));
   var estimate=!ok&&demo.PreparationState!=ReplayPreparationState.WaitingForResources?AutomaticReplayImport.Estimate(demo.Path):null;
   if(estimate is {Active:true} active)panel.Children.Add(ReadingBar(demo.Path,active));
   else if(estimate is {Active:false} queued)panel.Children.Add(QueueLine(demo.Path,queued));
@@ -225,6 +265,7 @@ sealed partial class LoaderWindow
    if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
    if(!ok)
    {
+    if(estimate is {Active:false,Position:>1})Add(Secondary("Read next",null,"chosen-prioritize"),()=>AutomaticReplayImport.Prioritize(demo.Path));
     var ended=needs||preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion;
     Add(Secondary(ended?"Retry":"Cancel",null,"chosen-retry"),()=>{if(ended)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);});
    }

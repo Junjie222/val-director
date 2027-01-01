@@ -48,7 +48,7 @@ class Budget:
     def check(self):
         self.peak=max(self.peak,working_set());need(self.peak<=MEMORY_LIMIT,'working set exceeds 350 MiB')
 
-def stream(path,stats,budget):
+def stream(path,stats,budget,needles=None):
     h=hashlib.sha256();stats.update(lines=0,bytes=0,path=str(path),compressed=path.suffix=='.gz')
     with (gzip.open if path.suffix=='.gz' else open)(path,'rb') as f:
         while True:
@@ -56,6 +56,7 @@ def stream(path,stats,budget):
             if not line: break
             need(len(line)<=MAX_LINE,'NDJSON line exceeds 16 MiB');h.update(line);stats['lines']+=1;stats['bytes']+=len(line)
             if stats['lines']%4096==0: budget.check()
+            if needles is not None and not any(needle in line for needle in needles): continue
             yield json.loads(line)
     stats.update(uncompressed_sha256=h.hexdigest(),sha256=sha(path),file_bytes=path.stat().st_size,completed=True)
 
@@ -682,26 +683,40 @@ def main():
     nonprimary_count=0
     supplemental_path=out/'nonprimary-movement.ndjson.gz'
     supplemental_raw=supplemental_path.open('wb');supplemental=gzip.GzipFile(filename='',mode='wb',fileobj=supplemental_raw,compresslevel=3,mtime=0)
+    teleport_sq=(TELEPORT_CM*100)**2
+    n_starts=len(starts);round_idx={g:0 for g in chars};crouch_idx={g:0 for g in slot};crouch_len={g:len(crouch_times[g]) for g in slot}
     try:
         for r in stream(source_stream(export,'movement.ndjson'),inputs.setdefault('movement',{}),budget):
             g=r['shooter_character_net_guid']
             if g not in slot:
                 nonprimary_count+=1;supplemental.write((json.dumps(r,separators=(',',':'),allow_nan=False)+'\n').encode('ascii'));continue
-            root=slot[g];d=tracks[root];t=r['time_ms'];p=r['position'];q=[round(p[k]*100) for k in 'xyz'];tick=r['timestamp'];need(not d['t'] or t>d['t'][-1],'movement time not strictly increasing')
-            need(g not in lifecycle or t<=lifecycle[g]['destroyed_ms'],'unsupported replay layout: movement after terminal Destroyed')
-            need(g not in generations or t>=generations[g]['start_ms'],'unsupported replay layout: movement before primary generation opening')
-            need(all(math.isfinite(p[k]) and abs(q[j]-p[k]*100)<1e-5 for j,k in enumerate('xyz')),'position not exact 1/100cm');need(r['yaw']==r['raw_yaw']*360/65536 and r['pitch']==r['raw_pitch']*360/65536,'raw angle parity')
+            root=slot[g];d=tracks[root];t=r['time_ms'];p=r['position'];px,py,pz=p['x'],p['y'],p['z']
+            qx,qy,qz=round(px*100),round(py*100),round(pz*100);tick=r['timestamp'];dt=d['t']
+            if dt and t<=dt[-1]: raise ValueError('movement time not strictly increasing')
+            if g in lifecycle and t>lifecycle[g]['destroyed_ms']: raise ValueError('unsupported replay layout: movement after terminal Destroyed')
+            if g in generations and t<generations[g]['start_ms']: raise ValueError('unsupported replay layout: movement before primary generation opening')
+            if not (math.isfinite(px) and abs(qx-px*100)<1e-5 and math.isfinite(py) and abs(qy-py*100)<1e-5 and math.isfinite(pz) and abs(qz-pz*100)<1e-5): raise ValueError('position not exact 1/100cm')
+            ry,rp=r['raw_yaw'],r['raw_pitch']
+            if r['yaw']!=ry*360/65536 or r['pitch']!=rp*360/65536: raise ValueError('raw angle parity')
+            ri=round_idx[root]
+            while ri<n_starts and starts[ri]<=t: ri+=1
+            prev_ri=round_idx[root];round_idx[root]=ri
             reasons=[]
             if g in lifecycle and t==lifecycle[g]['destroyed_ms']:reasons.append('actor_closed')
-            if not d['t']:reasons.append('first')
+            if not dt:reasons.append('first')
             elif g!=last_pawn[root]:reasons.append('actor_replacement')
             else:
-                if t-d['t'][-1]>GAP_MS:reasons.append('gap')
+                if t-dt[-1]>GAP_MS:reasons.append('gap')
                 if tick<=d['tick'][-1]:reasons.append('tick_not_advancing')
-                if bisect.bisect_right(starts,d['t'][-1])!=bisect.bisect_right(starts,t):reasons.append('round')
-                if math.dist(q,[d[k][-1] for k in 'xyz'])>TELEPORT_CM*100:reasons.append('teleport');teleports.append([g,t])
-            ci=bisect.bisect_right(crouch_times[g],t)-1;flag=(1 if ci>=0 and crouch[g][ci][1] else 0)|(2 if reasons else 0);cuts.update(reasons)
-            for k,val in [('t',t),('tick',tick),('x',q[0]),('y',q[1]),('z',q[2]),('yaw',r['raw_yaw']),('pitch',r['raw_pitch']),('flags',flag)]:d[k].append(val)
+                if ri!=prev_ri:reasons.append('round')
+                dx=qx-d['x'][-1];dy=qy-d['y'][-1];dz=qz-d['z'][-1]
+                if dx*dx+dy*dy+dz*dz>teleport_sq:reasons.append('teleport');teleports.append([g,t])
+            ci=crouch_idx[g];ct=crouch_times[g];cl=crouch_len[g]
+            while ci<cl and ct[ci]<=t: ci+=1
+            crouch_idx[g]=ci
+            flag=(1 if ci>0 and crouch[g][ci-1][1] else 0)|(2 if reasons else 0)
+            if reasons: cuts.update(reasons)
+            dt.append(t);d['tick'].append(tick);d['x'].append(qx);d['y'].append(qy);d['z'].append(qz);d['yaw'].append(ry);d['pitch'].append(rp);d['flags'].append(flag)
             last_pawn[root]=g
     finally:
         supplemental.close();supplemental_raw.close()

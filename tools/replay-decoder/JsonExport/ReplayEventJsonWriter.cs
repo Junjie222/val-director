@@ -14,6 +14,11 @@ namespace CliReader.JsonExport;
 
 internal sealed class ReplayEventJsonWriter
 {
+    private static readonly (ExportCategory Flag, string Name)[] CategoryEntries = Enum.GetValues<ExportCategory>()
+        .Where(category => category is not (ExportCategory.None or ExportCategory.All))
+        .Select(category => (category, ReplayJsonNormalizer.ToSnakeCase(category.ToString())))
+        .ToArray();
+
     private readonly ReplayJsonNormalizer _normalizer;
 
     public ReplayEventJsonWriter(ReplayJsonNormalizer normalizer)
@@ -70,7 +75,6 @@ internal sealed class ReplayEventJsonWriter
             true,
             exportGroup.DecodedFieldCount);
         WritePayload(writer, exportGroup.Payload);
-        WriteDiagnosticFields(writer, exportGroup.DiagnosticFields);
         writer.WriteEndObject();
     }
 
@@ -85,7 +89,6 @@ internal sealed class ReplayEventJsonWriter
         WriteCategories(writer, rpc.Categories);
         WriteDecodeMetadata(writer, rpc.PayloadBits, rpc.ParsedBits, rpc.WasDecoded, rpc.DecodedFieldCount);
         WritePayload(writer, rpc.Payload);
-        WriteDiagnosticFields(writer, rpc.DiagnosticFields);
         writer.WriteEndObject();
     }
 
@@ -504,14 +507,15 @@ internal sealed class ReplayEventJsonWriter
     private static void WriteCategories(Utf8JsonWriter writer, ExportCategory categories)
     {
         writer.WriteStartArray("categories");
-        foreach (var category in Enum.GetValues<ExportCategory>())
+        if (categories != ExportCategory.None)
         {
-            if (category is ExportCategory.None or ExportCategory.All || !categories.HasFlag(category))
+            foreach (var (flag, name) in CategoryEntries)
             {
-                continue;
+                if (categories.HasFlag(flag))
+                {
+                    writer.WriteStringValue(name);
+                }
             }
-
-            writer.WriteStringValue(ReplayJsonNormalizer.ToSnakeCase(category.ToString()));
         }
 
         writer.WriteEndArray();

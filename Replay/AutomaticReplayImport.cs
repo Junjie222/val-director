@@ -266,6 +266,7 @@ static class AutomaticReplayImport
   ReplayPreparationState.UnsupportedVersion=>"Unsupported replay",ReplayPreparationState.Failed=>"Preparation failed",
   ReplayPreparationState.Cancelled=>"Cancelled",_=>"Ready"
  };
+ internal static void Prioritize(string path){service?.Prioritize(path);Interlocked.Increment(ref revision);}
  internal static void Retry(string path){service?.Retry(path);Interlocked.Increment(ref revision);}
  // A replay prepared again keeps its receipt, so the next start goes back to it instead of the older installed pack.
  static bool PreparedByThisVersion(string sha)=>service is { } worker&&ReplayPreparationPaths.IsSha(sha)&&File.Exists(Path.Combine(CacheRoot,"records",sha+"-"+worker.ToolVersion+".json"));

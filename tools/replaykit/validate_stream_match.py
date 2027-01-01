@@ -197,42 +197,57 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     equipment_by_pawn={g:{} for g in generations}
     unread=unread_fields(source)
     for event_count,row in enumerate(source_rows(event_path),1):
-        kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid');payload=recorded_payload(row,unread)
-        if kind=='export_group_received':recorded.read(row,t,g,payload)
-        if source['schema_version']==9: payload=payload_guids(payload)
+        kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid')
         require(type(t) is int and 0<=t<=d['duration_ms']+1,'source event time bounds')  # The last frame's time is rounded up, the duration is not.
-        if kind=='actor_spawned' and g in primary:
-            spawned[g].append(dict(time_ms=t,channel=row.get('channel'),event_line=event_count));spawn_classes[g]=row.get('replication_class_path')
-        elif kind=='actor_closed' and g in primary:
-            closed[g].append(dict(time_ms=t,reason=row.get('reason'),channel=row.get('channel'),event_line=event_count))
+        if kind=='actor_spawned':
+            if g in primary:
+                spawned[g].append(dict(time_ms=t,channel=row.get('channel'),event_line=event_count));spawn_classes[g]=row.get('replication_class_path')
+        elif kind=='actor_closed':
+            if g in primary:
+                closed[g].append(dict(time_ms=t,reason=row.get('reason'),channel=row.get('channel'),event_line=event_count))
         elif kind=='export_group_received':
             path=row.get('export_group_path') or ''
-            if g==row.get('object_net_guid') and pc_class(path) and payload.get('PlayerState'):
-                forward_states[g].add(payload['PlayerState'])
-            if g==row.get('object_net_guid') and ('PlayerState' in path or 'CharacterState' in path):
-                for name in ('SpawnedCharacter','PossessedCharacter'):
-                    if name in payload:
-                        fields[(g,name)].append(dict(time_ms=t,value=payload[name],event_line=event_count))
-            if path=='/Script/ShooterGame.AresInventory':
-                character=payload.get('Character') or g
-                field=next((name for name in ('CurrentEquippable','NewCurrentEquippable') if name in payload),None)
-                if character in equipment_by_pawn and field is not None:
-                    equipment_by_pawn[character][t]=(payload[field],field)
+            is_team_or_self=(g==row.get('object_net_guid') and (pc_class(path) or 'PlayerState' in path or 'CharacterState' in path))
+            is_inv=path=='/Script/ShooterGame.AresInventory'
+            payload=recorded_payload(row,unread)
+            recorded.read(row,t,g,payload)
+            if is_team_or_self or is_inv:
+                if source['schema_version']==9: payload=payload_guids(payload)
+                if g==row.get('object_net_guid') and pc_class(path) and payload.get('PlayerState'):
+                    forward_states[g].add(payload['PlayerState'])
+                if g==row.get('object_net_guid') and ('PlayerState' in path or 'CharacterState' in path):
+                    for name in ('SpawnedCharacter','PossessedCharacter'):
+                        if name in payload:
+                            fields[(g,name)].append(dict(time_ms=t,value=payload[name],event_line=event_count))
+                if is_inv:
+                    character=payload.get('Character') or g
+                    field=next((name for name in ('CurrentEquippable','NewCurrentEquippable') if name in payload),None)
+                    if character in equipment_by_pawn and field is not None:
+                        equipment_by_pawn[character][t]=(payload[field],field)
         elif kind=='rpc_received':
             name=row.get('function_name')
+            if name in SPIKE_RPCS: spike_rpcs+=1
             if name=='ClientGamePhaseBegin' and g==d.get('phase_controller_actor_guid'):
+                payload=recorded_payload(row,unread)
+                if source['schema_version']==9: payload=payload_guids(payload)
                 phases.append((t,payload.get('NewPhase')))
             elif name=='MulticastNotifyKilledEnemy':
+                payload=recorded_payload(row,unread)
+                if source['schema_version']==9: payload=payload_guids(payload)
                 kills.append((t,payload.get('KillerCharacter'),payload.get('KilledCharacter')))
                 rpc_rows.append(dict(time_ms=t,killer_guid=payload.get('KillerCharacter'),victim_guid=payload.get('KilledCharacter'),
                     actor_guid=g,event_line=event_count,packet_id=row.get('packet_id')))
-            spike_rpcs+=name in SPIKE_RPCS
-            if name in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base') and payload.get('DamageKilledTarget') is True:
-                fatal_rows.append(dict(time_ms=t,victim_guid=g,event_line=event_count,packet_id=row.get('packet_id'),
-                    kind='point' if name.endswith('_Point') else 'base',kill_credit_player_state=payload.get('KillCreditPlayerState'),
-                    damager_player_state=payload.get('DamagerPlayerState'),regional_damage=payload.get('RegionalDamage'),
-                    bone=payload.get('DamagedBone'),wall_penetration=bool(payload.get('IsWallPenetration'))))
-            if generations and name=='ReplayPlayContinuousEffectAtLocation':
+            elif name in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):
+                payload=recorded_payload(row,unread)
+                if payload.get('DamageKilledTarget') is True:
+                    if source['schema_version']==9: payload=payload_guids(payload)
+                    fatal_rows.append(dict(time_ms=t,victim_guid=g,event_line=event_count,packet_id=row.get('packet_id'),
+                        kind='point' if name.endswith('_Point') else 'base',kill_credit_player_state=payload.get('KillCreditPlayerState'),
+                        damager_player_state=payload.get('DamagerPlayerState'),regional_damage=payload.get('RegionalDamage'),
+                        bone=payload.get('DamagedBone'),wall_penetration=bool(payload.get('IsWallPenetration'))))
+            elif generations and name=='ReplayPlayContinuousEffectAtLocation':
+                payload=recorded_payload(row,unread)
+                if source['schema_version']==9: payload=payload_guids(payload)
                 for value in payload.get('ObjectValues') or []:
                     if (value.get('Name') or {}).get('TagName')=='FXC.EffectContext':
                         shot_context[(row.get('packet_id'),payload.get('EffectId'))]=value.get('Object')
@@ -340,12 +355,27 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     if movement:
         movement_path=source_path(mf['inputs']['movement'],require)
         movement_count=0
-        for movement_count,row in enumerate(source_rows(movement_path),1):
-            g=row['shooter_character_net_guid']
-            if g not in movement:continue
-            t=row['time_ms'];require(type(t) is int and (g not in lifecycles or t<=lifecycles[g]['destroyed_ms']),'source movement after destroyed close')
-            require(g not in generations or t>=generations[g]['start_ms'],'source movement before actor generation opening')
-            movement[g].append(t)
+        with (gzip.open if movement_path.suffix=='.gz' else open)(movement_path,'rb') as mstream:
+            while True:
+                line=mstream.readline((16<<20)+1)
+                if not line:break
+                if len(line)>16<<20:raise ValueError('source evidence line exceeds16MiB')
+                movement_count+=1
+                pos=line.find(b'"shooter_character_net_guid"')
+                if pos>=0:
+                    colon=line.find(b':',pos+28)
+                    if colon>=0:
+                        i=colon+1
+                        while i<len(line) and line[i] in (32,9): i+=1
+                        j=i
+                        while j<len(line) and 48<=line[j]<=57: j+=1
+                        if j>i and int(line[i:j]) not in movement: continue
+                row=json.loads(line)
+                g=row['shooter_character_net_guid']
+                if g not in movement:continue
+                t=row['time_ms'];require(type(t) is int and (g not in lifecycles or t<=lifecycles[g]['destroyed_ms']),'source movement after destroyed close')
+                require(g not in generations or t>=generations[g]['start_ms'],'source movement before actor generation opening')
+                movement[g].append(t)
         require(movement_count==source['counts']['movement'],'source movement count evidence')
     return movement
 
@@ -393,14 +423,23 @@ def main():
             if lifecycle is not None:
                 require(v['t']==lifecycle_movement[guid],'terminal source movement samples preserved without dropping or resampling')
                 require(all(t<=lifecycle['destroyed_ms'] for t in v['t']),'terminal movement ends by destroyed close')
+            ts,ticks,xs,ys,zs,fl=v['t'],v['tick'],v['x'],v['y'],v['z'],v['flags']
+            n_starts=len(starts);ri=0;prev_ri=0;destroyed_ms=lifecycle['destroyed_ms'] if lifecycle is not None else -1
+            cut_count=0
             for j in range(n):
-                cut=j==0
-                if j:
-                    cut=(v['t'][j]-v['t'][j-1]>250 or v['tick'][j]<=v['tick'][j-1] or bisect.bisect_right(starts,v['t'][j])!=bisect.bisect_right(starts,v['t'][j-1]) or math.dist([v[k][j] for k in 'xyz'],[v[k][j-1] for k in 'xyz'])>100000)
-                if lifecycle is not None and v['t'][j]==lifecycle['destroyed_ms']:cut=True
-                if j in replacement_cuts or v['t'][j] in replacement_closes:cut=True
-                if bool(v['flags'][j]&2)!=cut:raise ValueError('cut flag differs from recorded discontinuities')
-                counts['cut_samples']+=cut
+                tj=ts[j]
+                while ri<n_starts and starts[ri]<=tj: ri+=1
+                if j==0:
+                    cut=True
+                else:
+                    dx=xs[j]-xs[j-1];dy=ys[j]-ys[j-1];dz=zs[j]-zs[j-1]
+                    cut=(tj-ts[j-1]>250 or ticks[j]<=ticks[j-1] or ri!=prev_ri or dx*dx+dy*dy+dz*dz>10000000000)
+                prev_ri=ri
+                if destroyed_ms>=0 and tj==destroyed_ms:cut=True
+                if (replacement_cuts and j in replacement_cuts) or (replacement_closes and tj in replacement_closes):cut=True
+                if bool(fl[j]&2)!=cut:raise ValueError('cut flag differs from recorded discontinuities')
+                if cut:cut_count+=1
+            counts['cut_samples']+=cut_count
             checks+=n;total+=n;places.append((v['t'],v['x'],v['y']))
     require(total==d['counts']['track_samples']==mf['counts']['track_samples'],'track sample aggregate')
     validate_teams(d,recorded,places,require)

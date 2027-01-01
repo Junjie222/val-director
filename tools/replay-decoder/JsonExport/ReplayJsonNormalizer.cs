@@ -11,10 +11,15 @@ internal sealed class ReplayJsonNormalizer
 {
     internal const int MaxDepth = 12;
     internal const int MaxCollectionItems = 4096;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SnakeCache = new(StringComparer.Ordinal);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> PublicPropertyCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> PropertyMapCache = new();
+    private readonly HashSet<object> _ancestors = new(ReferenceEqualityComparer.Instance);
 
     public void WriteValue(Utf8JsonWriter writer, object? value)
     {
-        WriteValue(writer, value, 0, new HashSet<object>(ReferenceEqualityComparer.Instance));
+        _ancestors.Clear();
+        WriteValue(writer, value, 0, _ancestors);
     }
 
     private void WriteValue(
@@ -233,19 +238,29 @@ internal sealed class ReplayJsonNormalizer
 
     private static IEnumerable<PropertyInfo> PayloadProperties(object value, IDecodedPayload payload)
     {
-        var type = value.GetType();
-        return payload.DecodedProperties
-            .OrderBy(name => name, StringComparer.Ordinal)
-            .Select(name => type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public))
-            .Where(property => property is not null && property.GetIndexParameters().Length == 0)!;
+        var map = PropertyMapCache.GetOrAdd(value.GetType(), static type =>
+            type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+                .ToDictionary(property => property.Name, StringComparer.Ordinal));
+        var names = payload.DecodedProperties;
+        if (names.Count == 0) return [];
+        var sorted = new string[names.Count];
+        var i = 0;
+        foreach (var name in names) sorted[i++] = name;
+        if (sorted.Length > 1) Array.Sort(sorted, StringComparer.Ordinal);
+        var props = new List<PropertyInfo>(sorted.Length);
+        foreach (var name in sorted)
+            if (map.TryGetValue(name, out var property)) props.Add(property);
+        return props;
     }
 
-    private static IEnumerable<PropertyInfo> PublicProperties(object value) =>
-        value.GetType()
-            .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-            .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
-            .OrderBy(property => property.Name, StringComparer.Ordinal)
-            .Take(MaxCollectionItems);
+    private static PropertyInfo[] PublicProperties(object value) =>
+        PublicPropertyCache.GetOrAdd(value.GetType(), static type =>
+            type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+                .OrderBy(property => property.Name, StringComparer.Ordinal)
+                .Take(MaxCollectionItems)
+                .ToArray());
 
     private static object? ReadProperty(PropertyInfo property, object value)
     {
@@ -351,9 +366,18 @@ internal sealed class ReplayJsonNormalizer
 
     internal static string ToSnakeCase(string value)
     {
-        return string.Concat(value.SelectMany((character, index) =>
-            index > 0 && char.IsUpper(character)
-                ? new[] { '_', char.ToLowerInvariant(character) }
-                : new[] { char.ToLowerInvariant(character) }));
+        if (string.IsNullOrEmpty(value)) return value;
+        return SnakeCache.GetOrAdd(value, static text =>
+        {
+            var chars = new char[text.Length * 2];
+            var length = 0;
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (i > 0 && char.IsUpper(c)) chars[length++] = '_';
+                chars[length++] = char.ToLowerInvariant(c);
+            }
+            return new string(chars, 0, length);
+        });
     }
 }

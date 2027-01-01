@@ -139,10 +139,24 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
     peak = working_set()
     opener = gzip.open if event_path.suffix == '.gz' else open
     line_number = 0
+    EXPORT_NEEDLES = (b'AresInventory', b'AmmoComponent', b'ZoomMultiplierComponent', b'EquippableStateMachineComponent')
     with opener(event_path, 'rb') as stream:
         for line_number, line in enumerate(iter(lambda: stream.readline(16 << 20), b''), 1):
             need(len(line) < 16 << 20, 'event line exceeds 16 MiB bounded-reader limit')
             digest.update(line)
+            if line_number % 4096 == 0:
+                peak = max(peak, working_set())
+                need(peak <= memory_limit, 'weapon reduction exceeded working-set budget')
+            tpos = line.find(b'"type":"')
+            if tpos >= 0:
+                tend = line.find(b'"', tpos + 8)
+                raw_kind = line[tpos + 8:tend] if tend > tpos else b''
+                if raw_kind == b'rpc_received':
+                    types['rpc_received'] += 1
+                    continue
+                if raw_kind == b'export_group_received' and not any(needle in line for needle in EXPORT_NEEDLES):
+                    types['export_group_received'] += 1
+                    continue
             event = json.loads(line)
             kind, time = event['type'], event['time_ms']
             types[kind] += 1
@@ -161,10 +175,10 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                                           'reason': event.get('reason')})
             elif kind == 'export_group_received':
                 path = event.get('export_group_path')
-                payload = event.get('payload') or {}
-                if manifest['schema_version'] == 9:
-                    payload = payload_guids(payload)
                 if path == INVENTORY:
+                    payload = event.get('payload') or {}
+                    if manifest['schema_version'] == 9:
+                        payload = payload_guids(payload)
                     counts['inventory_rows'] += 1
                     character = payload.get('Character') or actor
                     field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
@@ -177,6 +191,9 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                             'field': field, 'packet': packet, 'event_line': line_number})
                         counts[field + '_observations'] += 1
                 elif path == AMMO:
+                    payload = event.get('payload') or {}
+                    if manifest['schema_version'] == 9:
+                        payload = payload_guids(payload)
                     counts['ammo_component_rows'] += 1
                     if 'AuthResourceAmount' in payload:
                         role, value = event.get('object_path'), payload['AuthResourceAmount']
@@ -189,11 +206,15 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                             counts['named_ammo_observations'] += 1
                         else:
                             counts['unknown_ammo_roles'] += 1
-                elif path == ZOOM and payload:
-                    change = {key: payload[key] for key in ZOOM_NUMBERS if native_weapon_states.number(payload.get(key))}
-                    change |= {key: payload[key] for key in ZOOM_WHOLE if native_weapon_states.integer(payload.get(key), -2**31)}
-                    if change:
-                        zooms[actor].append((time, change))
+                elif path == ZOOM:
+                    payload = event.get('payload') or {}
+                    if manifest['schema_version'] == 9:
+                        payload = payload_guids(payload)
+                    if payload:
+                        change = {key: payload[key] for key in ZOOM_NUMBERS if native_weapon_states.number(payload.get(key))}
+                        change |= {key: payload[key] for key in ZOOM_WHOLE if native_weapon_states.integer(payload.get(key), -2**31)}
+                        if change:
+                            zooms[actor].append((time, change))
                 elif path == STATE:
                     counts['decoded_native_state_rows'] += 1
                     native_states.observe(event, line_number)
@@ -209,9 +230,6 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                         **{key: shot.get(key) for key in ('effect_id', 'ammo_remaining', 'firing_state',
                            'firing_player_state', 'effect_equippable', 'start_movement_time')},
                         'equippable_basis': 'parser resolved equippable context; no cosmetic or owner inference'})
-            if line_number % 256 == 0:
-                peak = max(peak, working_set())
-                need(peak <= memory_limit, 'weapon reduction exceeded working-set budget')
     need(line_number == manifest['counts']['events'], 'stream event count differs from manifest')
     counts['event_rows'] = line_number
     emitted_players = []

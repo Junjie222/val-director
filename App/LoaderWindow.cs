@@ -19,12 +19,12 @@ namespace ValorantMvm;
 // objects only, so they are safe on the loader's own thread. Nothing here reads Application.Current.
 static class LoaderTheme
 {
- public const uint Ink=0x1C1C1C,Surface=0x222222,Raised=0x2E2E2E,RaisedHi=0x3A3A3A,Header=0x262626,Well=0x0F0F0F,Line=0x303030,LineHi=0x3C3C3C,Text=0xD4D4D4,Muted=0x9A9A9A,Dim=0x858585,Accent=0x0E70E0,Danger=0xE5534B,White=0xFFFFFF;
+ public const uint Ink=0x1C1C1C,Surface=0x222222,Raised=0x2E2E2E,RaisedHi=0x3A3A3A,Header=0x262626,Well=0x0F0F0F,Line=0x303030,LineHi=0x3C3C3C,Text=0xD4D4D4,Muted=0x9A9A9A,Dim=0x858585,Accent=0x0E70E0,AccentText=0x58A6FF,Queue=0x8FA8C8,Ready=0x4CC25A,Amber=0xE0A84F,Danger=0xE5534B,White=0xFFFFFF;
  public static Color Rgb(uint v,byte a=255)=>Color.FromArgb(a,(byte)(v>>16),(byte)(v>>8),(byte)v);
  public static SolidColorBrush Solid(uint v,byte a=255){var b=new SolidColorBrush(Rgb(v,a));b.Freeze();return b;}
  public static SolidColorBrush Live(uint v,byte a=255)=>new(Rgb(v,a));
- public static readonly SolidColorBrush InkB=Solid(Ink),PanelB=Solid(Surface),RaisedB=Solid(Raised),HeaderB=Solid(Header),DividerB=Solid(0x0A0A0A),LineB=Solid(Line),LineHiB=Solid(LineHi),TextB=Solid(Text),MutedB=Solid(Muted),DimB=Solid(Dim),AccentB=Solid(Accent),
-  ReadyB=Solid(0x4CC25A),DangerB=Solid(Danger),ClearB=Solid(0,0),ContentB=Solid(0x151515);
+ public static readonly SolidColorBrush InkB=Solid(Ink),PanelB=Solid(Surface),RaisedB=Solid(Raised),HeaderB=Solid(Header),DividerB=Solid(0x0A0A0A),LineB=Solid(Line),LineHiB=Solid(LineHi),TextB=Solid(Text),MutedB=Solid(Muted),DimB=Solid(Dim),AccentB=Solid(Accent),AccentTextB=Solid(AccentText),QueueB=Solid(Queue),
+  ReadyB=Solid(Ready),AmberB=Solid(Amber),DangerB=Solid(Danger),ClearB=Solid(0,0),ContentB=Solid(0x151515);
  public static readonly FontFamily Body=new("Segoe UI"),Glyphs=new("Segoe MDL2 Assets");
 }
 

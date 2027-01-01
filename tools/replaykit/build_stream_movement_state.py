@@ -36,7 +36,7 @@ def build(export, match_path, out, root):
     generations = {g['character_guid']:(p['character_guid'],g['start_ms'],g['end_ms']) for p in mapping for g in p['actor_generations']}
     rows, stats, budget = [], {}, Budget()
     unknown_actors, dropped = 0, dict(invalid=0, outside_pawn_lifetime=0, repeated_time=0)
-    for event in stream(source_stream(export,'events.ndjson'),stats,budget):
+    for event in stream(source_stream(export,'events.ndjson'),stats,budget,needles=(b'ReplicatedMovementMode',)):
         need(stats['bytes'] <= MAX_STREAM, 'event stream byte limit')
         payload = event.get('payload')
         if event.get('type') != 'export_group_received' or not isinstance(payload,dict) or 'ReplicatedMovementMode' not in payload:

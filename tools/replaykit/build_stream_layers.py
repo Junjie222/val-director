@@ -1051,7 +1051,7 @@ def lines(path, expected, statistics, budget):
     statistics.update(rows=count, uncompressed_sha256=hasher.hexdigest())
 
 
-def reduce_export(export, match, statistics):
+def reduce_export(export, match, statistics, match_path=None):
     """{layer name: (status, data or reason, counts)} for every layer in LAYERS."""
     manifest = load(export / 'manifest.json')
     need(manifest.get('schema_version') in (8, 9), 'unsupported export schema')
@@ -1080,7 +1080,9 @@ def reduce_export(export, match, statistics):
             continue
         for reader, names in readers:
             if any(needle in line for needle in names): feed(reader, reader.observe, row, count)
-    for count, line in lines(source_stream(export, 'movement.ndjson'), (manifest.get('counts') or {}).get('movement'), statistics.setdefault('movement', {}), budget):
+    nonprimary = match_path.parent / 'nonprimary-movement.ndjson.gz' if match_path is not None else None
+    movement_path, movement_expected = (nonprimary, None) if nonprimary is not None and nonprimary.is_file() else (source_stream(export, 'movement.ndjson'), (manifest.get('counts') or {}).get('movement'))
+    for count, line in lines(movement_path, movement_expected, statistics.setdefault('movement', {}), budget):
         start = line.find(b'"shooter_character_net_guid":') + 29
         text = line[start:line.find(b',', start)]
         if start > 28 and text.isdigit() and int(text) in world.native: continue
@@ -1112,7 +1114,7 @@ def build(export, match_path, out):
     export, match_path, out = Path(export), Path(match_path), Path(out)
     need(not out.exists(), 'output folder must be new')
     match, statistics = load(match_path), {}
-    results, match_sha = reduce_export(export, match, statistics), sha(match_path)
+    results, match_sha = reduce_export(export, match, statistics, match_path=match_path), sha(match_path)
     out.mkdir(parents=True)
     layers = {}
     for layer in LAYERS:

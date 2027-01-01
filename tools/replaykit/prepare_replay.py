@@ -20,6 +20,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from build_stream_recorded_effects import validate_layer as validate_recorded_effects
@@ -949,6 +950,8 @@ class Runner:
         self.work, self.callback = work, callback
         self.stages = []
         self.process = None
+        self._processes = set()
+        self._lock = threading.Lock()
         self.additional_output_bytes = 0
         self.output_limit, self.scale, self.total_seconds = OUTPUT_LIMIT, 1.0, 600
         self.started = time.monotonic()
@@ -967,19 +970,34 @@ class Runner:
             found = re.findall(rb'(?m)^progress (\d{1,3})\r?$', stream.read())
         return min(100, int(found[-1])) if found else None
 
-    def stop(self):
-        if self.process is not None and self.process.poll() is None:
+    def _kill(self, proc):
+        if proc is not None and proc.poll() is None:
             if os.name == 'nt':
-                subprocess.run(['taskkill', '/PID', str(self.process.pid), '/T', '/F'], capture_output=True, check=False)
+                subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, check=False)
             else:
-                self.process.kill()
-            self.process.wait(timeout=5)
+                proc.kill()
+            proc.wait(timeout=5)
+
+    def stop(self):
+        with self._lock:
+            procs = list(self._processes)
+            if self.process is not None and self.process not in procs:
+                procs.append(self.process)
+        for proc in procs:
+            self._kill(proc)
 
     def run(self, stage, command, timeout=120, memory=350*MIB):
-        self.callback(stage, STAGE_LABELS.get(stage, 'Preparing replay: ' + stage.replace('_', ' ')))
+        with self._lock:
+            self.callback(stage, STAGE_LABELS.get(stage, 'Preparing replay: ' + stage.replace('_', ' ')))
         self.within_total()
-        # The memory budget is a safety stop, not the expected use, so starting asks for less than the whole budget.
-        need(available_memory() >= min(memory, 512*MIB), 'waiting_for_resources: ' + stage + ' needs ' + str(min(memory, 512*MIB)//MIB) + ' MiB of free memory')
+        # Wait briefly if another program temporarily dips free memory so minutes of earlier stages are not lost.
+        floor = min(memory, 256*MIB)
+        wait_since = None
+        while available_memory() < floor:
+            wait_since = wait_since or time.monotonic()
+            need(time.monotonic() - wait_since < 25, 'waiting_for_resources: ' + stage + ' needs ' + str(floor//MIB) + ' MiB of free memory')
+            self.within_total()
+            time.sleep(.5)
         timeout *= self.scale if timeout < decode_seconds(0) else 1
         low_since, shown = None, None
         log = self.work / (stage + '.log')
@@ -987,12 +1005,15 @@ class Runner:
                    MVM_PREPARATION_APP_ROOT=str(getattr(self, 'app_root', self.work)))
         started, peak = time.monotonic(), 0
         with log.open('wb') as stream:
-            self.process = subprocess.Popen([str(v) for v in command], cwd=self.work, env=env,
+            proc = subprocess.Popen([str(v) for v in command], cwd=self.work, env=env,
                 stdout=stream, stderr=subprocess.STDOUT, creationflags=0x08004000 if os.name == 'nt' else 0)
+            with self._lock:
+                self.process = proc
+                self._processes.add(proc)
             code = None
             try:
-                while self.process.poll() is None:
-                    peak = max(peak, working_set(self.process.pid))
+                while proc.poll() is None:
+                    peak = max(peak, working_set(proc.pid))
                     need(peak <= memory, stage + ': working-set budget exceeded')
                     # Other programs come and go; stop only when the PC stays short of memory.
                     low_since = None if available_memory() >= 160*MIB else low_since or time.monotonic()
@@ -1003,22 +1024,25 @@ class Runner:
                          'attempt output exceeds its size limit')
                     if stage == 'decode' and (percent := self.decoded_percent(log)) is not None and percent != shown:
                         shown = percent
-                        self.callback(stage, 'Reading the match: ' + str(percent) + '%')
+                        with self._lock:
+                            self.callback(stage, 'Reading the match: ' + str(percent) + '%')
                     time.sleep(.2)
-                code = self.process.returncode
+                code = proc.returncode
                 # Recheck after exit: a short final burst can finish between polls.
                 if os.name=='nt':
-                    peak=max(peak,working_set(self.process.pid,int(self.process._handle)))
+                    peak=max(peak,working_set(proc.pid,int(proc._handle)))
                 need(peak<=memory,stage+': working-set budget exceeded')
                 need(time.monotonic()-started<=timeout,stage+': elapsed-time budget exceeded')
                 need(self.additional_output_bytes+sum(p.stat().st_size for p in self.work.rglob('*') if p.is_file())<=self.output_limit,
                      'attempt output exceeds its size limit')
             except BaseException:
-                self.stop()
+                self._kill(proc)
                 raise
             finally:
-                self.stages.append(dict(stage=stage, command=[str(v) for v in command], returncode=code,
-                    elapsed_ms=round((time.monotonic()-started)*1000), peak_working_set_bytes=peak, log_path=str(log)))
+                with self._lock:
+                    self._processes.discard(proc)
+                    self.stages.append(dict(stage=stage, command=[str(v) for v in command], returncode=code,
+                        elapsed_ms=round((time.monotonic()-started)*1000), peak_working_set_bytes=peak, log_path=str(log)))
         if code!=0:
             raise child_failure(stage,log)
         return log

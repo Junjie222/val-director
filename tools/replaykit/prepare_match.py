@@ -4,6 +4,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 import hashlib
 import json
@@ -671,14 +672,10 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
     script('build_match','build_stream_match.py',['--export',work/'export','--vrf',request['source_file'],
            '--envelope-events',work/'envelope/events.ndjson','--out',work/'match'],timeout=300)
     verify_desktop_sizes(work/'match')
-    script('validate_match','validate_stream_match.py',[work/'match','--root',root],timeout=180)
-    validation=load(work/'validate_match.log')
-    need(validation.get('status')=='passed' and validation.get('source_sha256')==request['source_sha256'],'match validator did not pass source identity')
     match=load(work/'match/match-data.json')
     codes=sorted({p['agent_codename'] for p in match['players']})
-    script('build_weapon_state','build_stream_weapon_state.py',['--export',work/'export','--match',
-        work/'match/match-data.json','--out',work/'weapon','--repo-root',root],timeout=180)
     inputs = ['--export', work/'export', '--match', work/'match/match-data.json', '--out']
+    has_cosmetics = any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files'])
     def optional(stage, name, folder, *arguments):
         """The match opens without this layer. Only a cancel, a changed file or a PC short of resources still stops the import."""
         try:
@@ -687,13 +684,44 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
             if re.match('waiting_for_resources|source changed|preparation exceeded', str(error)):
                 raise
             write_absent_layer(work/folder, match, name, 'This layer could not be built for this replay; the rest of the match is complete.')
-    optional('build_recorded_effects', 'build_stream_recorded_effects.py', 'recorded-effects')
-    optional('build_movement_state', 'build_stream_movement_state.py', 'movement', '--root', root)
-    optional('build_typed_abilities', 'build_stream_abilities.py', 'typed-abilities')
-    optional('build_ability_layer', 'build_stream_abilities_layer.py', 'ability-layer')
-    optional('build_layers', 'build_stream_layers.py', 'layers')
-    if any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files']):
-        optional('build_cosmetics', 'build_stream_cosmetics.py', 'cosmetics', '--weapon-state', work/'weapon/weapon-state-data.json')
+    def run_validate():
+        script('validate_match','validate_stream_match.py',[work/'match','--root',root],timeout=180)
+        validation=load(work/'validate_match.log')
+        need(validation.get('status')=='passed' and validation.get('source_sha256')==request['source_sha256'],'match validator did not pass source identity')
+    def run_weapon_and_cosmetics():
+        script('build_weapon_state','build_stream_weapon_state.py',['--export',work/'export','--match',
+            work/'match/match-data.json','--out',work/'weapon','--repo-root',root],timeout=180)
+        if has_cosmetics:
+            optional('build_cosmetics', 'build_stream_cosmetics.py', 'cosmetics', '--weapon-state', work/'weapon/weapon-state-data.json')
+    tasks = [
+        run_validate,
+        run_weapon_and_cosmetics,
+        lambda: optional('build_recorded_effects', 'build_stream_recorded_effects.py', 'recorded-effects'),
+        lambda: optional('build_movement_state', 'build_stream_movement_state.py', 'movement', '--root', root),
+        lambda: optional('build_typed_abilities', 'build_stream_abilities.py', 'typed-abilities'),
+        lambda: optional('build_ability_layer', 'build_stream_abilities_layer.py', 'ability-layer'),
+        lambda: optional('build_layers', 'build_stream_layers.py', 'layers'),
+    ]
+    stage_order = {name: i for i, name in enumerate((
+        'validate_match', 'build_weapon_state', 'build_recorded_effects', 'build_movement_state',
+        'build_typed_abilities', 'build_ability_layer', 'build_layers', 'build_cosmetics'))}
+    stage_mark = len(runner.stages)
+    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    if workers == 1:
+        for task in tasks:
+            task()
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(task) for task in tasks]
+            try:
+                for future in as_completed(futures):
+                    future.result()
+            except BaseException:
+                runner.stop()
+                for future in futures:
+                    future.cancel()
+                raise
+    runner.stages[stage_mark:] = sorted(runner.stages[stage_mark:], key=lambda entry: stage_order.get(entry['stage'], 99))
     verify_desktop_sizes(work/'match',work/'weapon/weapon-state-data.json')
     receipt = save_prepared(work, prepared, codes, request, recipe)
     runner.additional_output_bytes=sum(pin['bytes'] for pin in receipt['files'])+(prepared/'prepared-match.json').stat().st_size

@@ -15,6 +15,7 @@ sealed class ReplayPreparationService : IDisposable
  readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> again = new(StringComparer.OrdinalIgnoreCase);
+ int nextPriority;
  Task? loop;
  Task pendingCompletion=Task.CompletedTask;
  Job? active;
@@ -26,10 +27,12 @@ sealed class ReplayPreparationService : IDisposable
  readonly record struct Stamp(long Bytes, long Modified, long Created);
  sealed class Observation(Stamp stamp, DateTime since)
  { internal Stamp Stamp = stamp; internal DateTime Since = since; internal string? Key; internal bool Rejected; internal string Message = "Waiting for the file to finish writing"; }
- sealed class Entry(string sha, long bytes)
+ sealed class Entry(string sha, long bytes, long modified = 0)
  {
   internal readonly string Sha = sha;
   internal readonly long Bytes = bytes;
+  internal long Modified = modified;
+  internal int Priority;
   internal ReplayPreparationState State = ReplayPreparationState.Queued;
   internal string Stage = "queued", Message = "Queued for automatic preparation";
   internal string? Manifest;
@@ -98,7 +101,7 @@ sealed class ReplayPreparationService : IDisposable
    if (disposed) return null;
    var now = options.UtcNow();
    var active = entries.Values.FirstOrDefault(e => e.State == ReplayPreparationState.Preparing && e.Progress is not null);
-   var waiting = entries.Values.Where(e => e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources).ToArray();
+   var waiting = WaitingEntries();
    Entry? entry = null;
    if (observations.FirstOrDefault(x => string.Equals(x.Key, path, StringComparison.OrdinalIgnoreCase)).Value?.Key is { } key)
     entries.TryGetValue(key, out entry);
@@ -179,6 +182,26 @@ sealed class ReplayPreparationService : IDisposable
    if (disposed) return;
    manual.Add(path); again.Add(sha);
    if (entries.TryGetValue(sha + "-" + version, out var entry) && !ReferenceEquals(active?.Entry, entry) && (entry.Installed || entry.State != ReplayPreparationState.Ready)) { entry.Installed = false; QueueRetry(entry); }
+  }
+  Notify(); Refresh();
+ }
+ Entry[] WaitingEntries() =>
+  entries.Values
+   .Where(e => e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources)
+   .OrderByDescending(e => e.Priority)
+   .ThenByDescending(e => e.Modified)
+   .ToArray();
+ internal void Prioritize(string pathOrSha)
+ {
+  lock (sync)
+  {
+   if (disposed) return;
+   foreach (var entry in Matching(pathOrSha))
+   {
+    if (ReferenceEquals(active?.Entry, entry)) continue;
+    entry.Priority = ++nextPriority;
+    if (entry.State == ReplayPreparationState.Cancelled) QueueRetry(entry);
+   }
   }
   Notify(); Refresh();
  }
@@ -370,8 +393,12 @@ sealed class ReplayPreparationService : IDisposable
    {
     observation.Key = key;
     added = !entries.TryGetValue(key, out entry!);
-    if (added) entries[key] = entry = new(sha, stamp.Bytes);
-    else if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
+    if (added) entries[key] = entry = new(sha, stamp.Bytes, stamp.Modified);
+    else
+    {
+     if (stamp.Modified > entry.Modified) entry.Modified = stamp.Modified;
+     if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
+    }
    }
    if (added && options.IsInstalledReplaySha(sha)) lock (sync) if (!again.Contains(sha)) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
    // A match whose files or assets changed since it was accepted: the pinned worker's cheap existing-pack branch re-resolves current
@@ -380,7 +407,7 @@ sealed class ReplayPreparationService : IDisposable
  }
  void StartNext(ReplayPreparationInventory inventory)
  {
-  var entry = entries.Values.FirstOrDefault(e => (e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources) && e.RetryAfter <= options.UtcNow() && observations.Any(o => o.Value.Key == e.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp)));
+  var entry = WaitingEntries().FirstOrDefault(e => e.RetryAfter <= options.UtcNow() && observations.Any(o => o.Value.Key == e.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp)));
   if (entry is null) return;
   var source = observations.FirstOrDefault(o => o.Value.Key == entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp));
   if (source.Value is null) return;
