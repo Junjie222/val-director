@@ -73,6 +73,7 @@ static class ImportedLayersVerification
   require(DemoInfo.Count([])==""&&DemoInfo.Count([Card(ready:true)])=="1 ready","Ready replays are counted");
   require(DemoInfo.Count([Card(ready:true),Card(ReplayPreparationState.NeedsMapAssets)])=="1 ready  ·  1 needs its map"&&DemoInfo.Count([Card(needs:true),Card(ReplayPreparationState.NeedsAgentAssets)])=="0 ready  ·  2 need their map","A replay that only needs its map is never counted as not supported");
   require(DemoInfo.Count([Card(checking:true),Card(ReplayPreparationState.Preparing),Card(ReplayPreparationState.Queued),Card(ReplayPreparationState.Failed),Card(ReplayPreparationState.Cancelled),Card(ReplayPreparationState.UnsupportedVersion),Card()])=="0 ready  ·  1 checking  ·  2 preparing  ·  1 failed  ·  1 cancelled  ·  2 not supported","Every other state is named by what it is");
+  require(DemoInfo.Count([Card() with{NeedsTools=true}])=="0 ready  ·  1 needs replay tools","A copy without replay tools says so instead of calling the demo unsupported");
   DemoInfo Agents(string message)=>Card(ReplayPreparationState.NeedsAgentAssets) with{UnsupportedReason=message};
   var (unread,offered)=LoaderWindow.Needs(Agents("Agents and guns are not prepared on this PC. Prepare them first."));
   require(offered?.Name==MapPreparationPlan.CharactersName&&unread is not null&&unread.Contains("was not read",StringComparison.Ordinal)&&!unread.Contains("Prepare them first",StringComparison.Ordinal),"A match that was not read for want of agents and guns says so and offers to make them");

@@ -99,8 +99,8 @@ sealed partial class LoaderWindow
  static string MapOf(DemoInfo? demo)=>demo is null?"–":demo.Map??FactOf(demo,"Map")??(demo.PreparationState==ReplayPreparationState.NeedsMapAssets?Needs(demo).Map?.Name:null)??"–";
  static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
  static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
- static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
- static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
+ static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.NeedsTools?"Replay tools missing":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
+ static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB:demo.NeedsTools?AmberB:demo.PreparationState==ReplayPreparationState.Failed?DangerB:MutedB;
  bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
  internal string HomeTab=>homeTab;
  internal void ShowTab(string tab)
@@ -193,6 +193,8 @@ sealed partial class LoaderWindow
   Facts(panel,demo.Facts.Select(f=>(f.Label,f.Value,(Brush)TextB)).Append(("Status",StatusOf(demo),StatusInk(demo))));
   if(!ok&&AutomaticReplayImport.Progress(demo.Path) is { } progress)panel.Children.Add(ReadingBar(demo.Path,progress));
   else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
+  if(!ok&&!demo.InspectionPending&&demo.NeedsTools)
+   panel.Children.Add(At(Txt("This is not a problem with the replay itself. Director has not read it because the tools that read replays are not in this copy of the app.",12,MutedB,null,double.PositiveInfinity,true),0,6));
   if(ok&&!start)panel.Children.Add(At(Txt(demo.Prepared is null?"Looking at what this match needs…":"Prepare this match before you start a project with it. "+demo.ToPrepare,12,MutedB,null,double.PositiveInfinity,true),0,10));
   else if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(ok&&demo.Layers.Count>0)
@@ -202,6 +204,11 @@ sealed partial class LoaderWindow
    panel.Children.Add(layers);
   }
   var top=12d;void Add(Pressable button,Action click){panel.Children.Add(Wide(button,top,click));top=8;}
+  if(demo.NeedsTools)
+  {
+   Add(Primary("Open Setup","chosen-tools-setup"),()=>ShowSetup());
+   Add(Secondary("Replay tools guide",null,"chosen-tools-guide"),()=>CrashReporter.OpenReport(AppVersion.BuildingPage));
+  }
   if(start)Add(Primary("New project","chosen-new"),()=>StartFrom(demo));else if(ok&&demo.Prepared==false)Add(Primary("Prepare this match","chosen-prepare"),()=>PrepareMatch(demo));
   if(demo.PreparationState is { } preparation)
   {

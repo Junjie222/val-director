@@ -89,13 +89,16 @@ No game files, maps, agents, sounds or replays are included in this repository o
 
 ## First steps
 
-1. Get a build. There is no download yet, so [build it from source](#building). A plain build has no map tools and no replay tools; [CONTRIBUTING.md](CONTRIBUTING.md#pre-alpha-candidate-builds) shows how to add them. Steps 4 and 5 need them.
+1. Get a build that includes **replay tools** (and map tools to prepare maps, agents and guns). There is no download yet, so [build a full release](#building). **Do not use a plain `dotnet build` to open demos:** it builds only the Studio and has no replay tools, so every demo shows **Replay tools missing** or **Not supported yet** until you make a full build with `tools/Build-Release.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md#release-zip).
 2. Open `Start Valorant Director.cmd`. If Microsoft's .NET 10 Desktop Runtime is missing, it offers to download and install it.
 3. Look at **Setup** on the start screen. It lists what is ready and what is missing on your PC.
 4. Choose your replay. Replays in the game's `Demos` folder appear on the start screen by themselves, and **Browse demo** opens one from anywhere else. Director reads the match and shows what it still needs.
 5. Close VALORANT and choose **Prepare this match**. It lists the map, the agents and guns, the skins, the abilities and the sounds this PC still lacks, and makes them from your installation. You can pause it and go on later.
 
 A match opens once the agents and guns are made. Without its map it plays on a flat stand-in. In the Studio, **What this match shows** marks every part as exact, best guess or missing.
+
+> [!IMPORTANT]
+> **Every demo says “Replay tools missing” or “Not supported yet”?** That is not the replay's game version. A plain source build has no replay tools, so it has not read the file. Make a full release build with `tools/Build-Release.ps1` (see [Building](#building)); the app's **Open Setup** and **Replay tools guide** buttons explain the same thing.
 
 ## Maps
 
@@ -137,7 +140,16 @@ You need Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/do
 dotnet build ValorantDirector.csproj -c Release
 ```
 
-The app is `bin/Release/net10.0-windows/Valorant-Director.exe`. H.264 movies, PNG and EXR sequences need nothing extra. H.265, ProRes and videos on in-world screens need an `ffmpeg.exe` with those encoders: choose it under Setup on the start screen, or have it on `PATH`. Without prepared data the build starts but has no match to open (see [What does not work yet](#what-does-not-work-yet)).
+That plain build is only for working on the Studio interface. It **cannot read or open any replay**: it has no replay tools, so every demo is shown as needing replay tools. To build the app the way users get it (with the replay tools and map tools), build the exporters and then a full release zip:
+
+```powershell
+./tools/Build-Exporters.ps1 -OutputDirectory .local/release/exporters
+./tools/Build-Release.ps1 -OutputDirectory .local/release/full -Exporters .local/release/exporters
+```
+
+Unzip `.local/release/full/Valorant-Director-*-win-x64.zip`, then run `Start Valorant Director.cmd` inside it. A release built without `-Exporters` includes replay tools but no map tools, so it can read a demo only after maps and agents exist on the PC.
+
+The plain build output is `bin/Release/net10.0-windows/Valorant-Director.exe`. H.264 movies, PNG and EXR sequences need nothing extra. H.265, ProRes and videos on in-world screens need an `ffmpeg.exe` with those encoders: choose it under Setup on the start screen, or have it on `PATH`. Without prepared data the build starts but has no match to open (see [What does not work yet](#what-does-not-work-yet)).
 
 Data layout, Python details and the test runners are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

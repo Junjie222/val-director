@@ -9,6 +9,9 @@ namespace ValorantMvm;
 static class AutomaticReplayImport
 {
  static volatile ReplayPreparationService? service;
+ internal const string MissingToolsReason="This copy of Valorant Director has no replay tools, so it cannot read demos yet. A plain source build does not include them: make a full build with tools/Build-Release.ps1, or use a release zip. Open Setup or the building guide for the steps.";
+ internal static bool MissingTools=>!File.Exists(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"));
+ internal static string? UnavailableReason=>service is null?(unavailable??(MissingTools?MissingToolsReason:null)):null;
  static long revision;
  static int rendering, pauses;
  static string? unavailable;
@@ -27,7 +30,7 @@ static class AutomaticReplayImport
  {
   if(service is not null)return;
   var bundle=Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json");
-  if(!File.Exists(bundle)){unavailable="Automatic preparation tools are missing from this installation.";return;}
+  if(!File.Exists(bundle)){unavailable=MissingToolsReason;return;}
   try
   {
    var worker=new ReplayPreparationService(new ReplayPreparationOptions
@@ -244,9 +247,9 @@ static class AutomaticReplayImport
  }
  internal static DemoInfo Pending(string path,string sha)
  {
-  service?.Enqueue(path);var item=Find(path);
-  return new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,item?.Message??unavailable??"Waiting for automatic replay preparation.")
-   {Sha256=sha,PreparationState=item?.State??(service is null?null:ReplayPreparationState.Queued)};
+  service?.Enqueue(path);var item=Find(path);var missing=service is null&&MissingTools;
+  return new(path,Path.GetFileName(path),missing?"Replay tools are missing":"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,item?.Message??UnavailableReason??"Waiting for automatic replay preparation.")
+   {Sha256=sha,NeedsTools=missing,PreparationState=item?.State??(service is null?null:ReplayPreparationState.Queued)};
  }
  internal static bool Running=>service is not null;
  internal static string Badge(ReplayPreparationState state)=>state switch

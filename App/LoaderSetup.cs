@@ -142,6 +142,7 @@ sealed partial class LoaderWindow
   if(SetupPlace(item) is { } place){var text=At(Txt(place,11.5,MutedB,null,double.PositiveInfinity,true),0,8);panel.Children.Add(text);}
   var ready=item.State==ReadinessState.Ready;Pressable Act(string label,string name)=>ready?Secondary(label,null,name):Primary(label,name);
   if(item.NextAction==ReadinessAction.PrepareMap)panel.Children.Add(Wide(Act("Prepare map","setup-prepare"),14,()=>Prepare(new MapPreparationWindow(this))));
+  else if(item.Feature=="Replay preparation"&&!ready)panel.Children.Add(Wide(Act("Open the building guide","setup-tools-guide"),14,()=>CrashReporter.OpenReport(AppVersion.BuildingPage)));
   else if(item.NextAction==ReadinessAction.ChooseFfmpeg&&!ready)panel.Children.Add(Wide(Act("Locate ffmpeg","setup-ffmpeg"),14,ChooseFfmpeg));
   // Without the material pack Blender has no use here.
   else if(item.Feature=="Photographic GPU stills"&&item is not {State:ReadinessState.Missing,NextAction:ReadinessAction.Instructions})panel.Children.Add(Wide(Act("Locate Blender","setup-blender"),14,ChooseBlender));
@@ -155,7 +156,9 @@ sealed partial class LoaderWindow
   {Feature:"Preparation workspace",State:ReadinessState.Ready}=>"Director can write here while it makes a map or reads a match.",
   {Feature:"Preparation workspace"}=>"Director cannot write to its working folder. Check that the drive is there and has room.",
   {Feature:"Replay preparation",State:ReadinessState.Ready}=>"Downloaded matches are read by themselves and appear under Demos.",
-  {Feature:"Replay preparation"}=>"The tools that read matches are not complete. Unzip the download again.",
+  {Feature:"Replay preparation"}=>File.Exists(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"))
+   ?"The replay tools are present but did not pass their check. Download the full build again, or make a fresh build with tools/Build-Release.ps1."
+   :"This copy of Director has no replay tools. A plain source build does not include them, so demos cannot be opened yet. Make a full build with tools/Build-Release.ps1 (see the building guide), or use a release zip.",
   {Feature:"Map preparation",State:ReadinessState.Ready}=>"VALORANT was found on this PC. A map is made once and then used by every match on it.",
   {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"VALORANT was not found on this PC. Choose its folder in Prepare map.",
   {Feature:"Map preparation",State:ReadinessState.Missing}=>"The maps, agents and guns you already have keep working. New ones need the full download of Director, which brings the tools for it.",

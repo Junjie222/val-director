@@ -75,6 +75,8 @@ By contributing you agree that your contribution is licensed under the MIT Licen
 
 ## Release zip
 
+> **Why demos say “Not supported yet” in a source build:** a plain `dotnet build` does not include `replay-tools`, so `AutomaticReplayImport` never starts and no demo can be read. Build with `tools/Build-Release.ps1` (with `-Exporters` for maps, agents and guns) or add a preparation bundle, then check **Setup → Reading replays** on the start screen.
+
 One command makes the zip a user downloads:
 
 ```powershell

@@ -17,6 +17,8 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  public bool CanPrepareAgain {get;init;}
  // The replay itself is fine; only its map or agents are not on this PC.
  public bool NeedsAssets {get;init;}
+ // This copy has no replay tools, so the replay has not been read at all (a source build without them).
+ public bool NeedsTools {get;init;}
  // Nothing of this match is left to prepare. null = being looked at. ToPrepare says how much is left (MatchReadiness.cs).
  public bool? Prepared {get;init;}=true;public string? ToPrepare {get;init;}
  public bool CanStart=>Supported&&Prepared==true;
@@ -26,14 +28,14 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  internal static string Count(IReadOnlyCollection<DemoInfo> demos)
  {
   if(demos.Count==0)return"";
-  static string Kind(DemoInfo d)=>d.Supported?d.Prepared switch{true=>"ready",false=>"unprepared",_=>"checking"}:d.IsChecking?"checking":d.NeedsAssets?"map":d.PreparationState switch
+  static string Kind(DemoInfo d)=>d.Supported?d.Prepared switch{true=>"ready",false=>"unprepared",_=>"checking"}:d.IsChecking?"checking":d.NeedsTools?"tools":d.NeedsAssets?"map":d.PreparationState switch
   {
    ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets=>"map",
    ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued or ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources=>"preparing",
    ReplayPreparationState.Failed=>"failed",ReplayPreparationState.Cancelled=>"cancelled",_=>"not supported"
   };
   var kinds=demos.CountBy(Kind).ToDictionary();int Of(string kind)=>kinds.GetValueOrDefault(kind);
-  (string Kind,string Text)[] rest=[("checking","checking"),("preparing","preparing"),("unprepared","to prepare"),("map",Of("map")==1?"needs its map":"need their map"),("failed","failed"),("cancelled","cancelled"),("not supported","not supported")];
+  (string Kind,string Text)[] rest=[("checking","checking"),("preparing","preparing"),("unprepared","to prepare"),("tools",Of("tools")==1?"needs replay tools":"need replay tools"),("map",Of("map")==1?"needs its map":"need their map"),("failed","failed"),("cancelled","cancelled"),("not supported","not supported")];
   return string.Join("  ·  ",rest.Where(r=>Of(r.Kind)>0).Select(r=>$"{Of(r.Kind)} {r.Text}").Prepend($"{Of("ready")} ready"));
  }}
 // ProjectPath set = open that project; NewProjectName+NewProjectFolder set = create it (StudioStartup.CreateProject writes it before the demo loads).
