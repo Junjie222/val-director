@@ -174,39 +174,63 @@ static class Exporter
         var known = groups.SelectMany(g => g.All.Values).ToHashSet();
         var rows = new List<object>(); var made = 0; var written = new HashSet<string>(); var places = new Dictionary<string, Places>(); var before = job.TryGetProperty("entries", out var listed) ? JsonSerializer.Deserialize<Dictionary<string, Places>>(File.ReadAllBytes(Inside(Root, listed.GetString()!)))! : [];
         if (wanted.Count > 0 || starts.Count > 0 || named.Count > 0 || groups.Count > 0)
-            foreach (var path in Directory.GetFiles(paks, "*.pak").Order(StringComparer.OrdinalIgnoreCase))
+        {
+            var pakPaths = Directory.GetFiles(paks, "*.pak").Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var perPak = new (Places? Own, List<object> Rows, int Made)[pakPaths.Length];
+            var sync = new object();
+            var claimed = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            var degree = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+            Parallel.For(0, pakPaths.Length, new ParallelOptions { MaxDegreeOfParallelism = degree }, idx =>
             {
-                int entries = 0, encrypted = 0, banks = 0, sounds = 0; string? problem = null; var spots = new List<(int Place, long Size, PakEntry Entry)>();
+                var path = pakPaths[idx];
+                int entries = 0, encrypted = 0, banks = 0, sounds = 0, pakMade = 0;
+                string? problem = null;
+                Places? own = null;
+                var pakRows = new List<object>();
+                var spots = new List<(int Place, long Size, PakEntry Entry)>();
                 try
                 {
-                    using var pak = new PakEntries(path); var file = new FileInfo(path); var own = new Places(file.Length, file.LastWriteTimeUtc.Ticks, []);
-                    foreach (var entry in before.TryGetValue(pak.Name, out var known_) && known_.Bytes == own.Bytes && known_.Written == own.Written ? pak.Walk(known_.At) : pak.Walk())
+                    using var pak = new PakEntries(path); var file = new FileInfo(path); var current = new Places(file.Length, file.LastWriteTimeUtc.Ticks, []);
+                    foreach (var entry in before.TryGetValue(pak.Name, out var known_) && known_.Bytes == current.Bytes && known_.Written == current.Written ? pak.Walk(known_.At) : pak.Walk())
                     {
-                        own.At.Add(entry.Offset); entries++; if (entry.Encrypted) { encrypted++; continue; } if (entry.Unpacked < Known || entry.Method > 0 && !pak.Method(entry).Equals("Oodle", StringComparison.OrdinalIgnoreCase)) continue;
+                        current.At.Add(entry.Offset); entries++; if (entry.Encrypted) { encrypted++; continue; } if (entry.Unpacked < Known || entry.Method > 0 && !pak.Method(entry).Equals("Oodle", StringComparison.OrdinalIgnoreCase)) continue;
                         byte[] head; try { head = pak.Content(entry, Unpack, 1); } catch (Exception e) when (e is not IOException) { continue; }
                         if (head.Length < Known) continue;
                         if (head.AsSpan(0, 4).SequenceEqual("RIFF"u8))
                         {
-                            sounds++; if (known.Contains(entry.Unpacked)) spots.Add((entries, entry.Unpacked, entry)); if (!starts.TryGetValue(Convert.ToHexString(head.AsSpan(0, Known)), out var start) || entry.Unpacked < start.Start.Length || written.Contains(start.Id)) continue;
+                            sounds++; if (known.Contains(entry.Unpacked)) spots.Add((entries, entry.Unpacked, entry)); if (!starts.TryGetValue(Convert.ToHexString(head.AsSpan(0, Known)), out var start) || entry.Unpacked < start.Start.Length || claimed.ContainsKey(start.Id)) continue;
                             var sound = pak.Content(entry, Unpack); if (!sound.AsSpan(0, start.Start.Length).SequenceEqual(start.Start)) continue;
-                            written.Add(start.Id); Write($"sounds/{start.Id}.wem", sound); made++; rows.Add(new { Sound = start.Id, Archive = pak.Name, Bytes = sound.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(sound)) });
+                            if (!claimed.TryAdd(start.Id, 0)) continue;
+                            Write($"sounds/{start.Id}.wem", sound); pakMade++; pakRows.Add(new { Sound = start.Id, Archive = pak.Name, Bytes = sound.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(sound)) });
                         }
                         else if (wanted.Count + named.Count > 0 && head.AsSpan(0, 4).SequenceEqual("BKHD"u8))
                         {
-                            banks++; var bytes = pak.Content(entry, Unpack); var id = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12)); var held = SoundMix.EventIds(bytes).Where(wanted.ContainsKey).ToArray(); if (held.Length == 0 && !named.Contains(id) || !written.Add("bank " + id)) continue;
-                            found.UnionWith(held); Write($"banks/{id}.bnk", bytes); made++; rows.Add(new { Bank = id, Events = held.Select(e => wanted[e]).Order(StringComparer.Ordinal).ToArray(), Archive = pak.Name, Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) });
+                            banks++; var bytes = pak.Content(entry, Unpack); var id = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12)); var held = SoundMix.EventIds(bytes).Where(wanted.ContainsKey).ToArray(); if (held.Length == 0 && !named.Contains(id) || !claimed.TryAdd("bank " + id, 0)) continue;
+                            lock (sync) found.UnionWith(held);
+                            Write($"banks/{id}.bnk", bytes); pakMade++; pakRows.Add(new { Bank = id, Events = held.Select(e => wanted[e]).Order(StringComparer.Ordinal).ToArray(), Archive = pak.Name, Bytes = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) });
                         }
                     }
-                    places[pak.Name] = own;
+                    own = current;
                     foreach (var (name, all, take) in groups)
-                        foreach (var (id, spot) in SizeMatch.Find(all, [.. spots.Select(s => (s.Place, s.Size))], entries).Where(f => take.Contains(f.Key) && !written.Contains(f.Key)))
+                        foreach (var (id, spot) in SizeMatch.Find(all, [.. spots.Select(s => (s.Place, s.Size))], entries).Where(f => take.Contains(f.Key) && !claimed.ContainsKey(f.Key)))
                         {
-                            var sound = pak.Content(spots[spot].Entry, Unpack); written.Add(id); Write($"sounds/{id}.wem", sound); made++; rows.Add(new { Sound = id, Archive = pak.Name, Group = name, Bytes = sound.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(sound)) });
+                            var sound = pak.Content(spots[spot].Entry, Unpack);
+                            if (!claimed.TryAdd(id, 0)) continue;
+                            Write($"sounds/{id}.wem", sound); pakMade++; pakRows.Add(new { Sound = id, Archive = pak.Name, Group = name, Bytes = sound.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(sound)) });
                         }
                 }
                 catch (Exception e) { problem = e.GetBaseException().Message; }
-                rows.Add(new { Archive = Path.GetFileName(path), Entries = entries, Encrypted = encrypted, Banks = banks, Sounds = sounds, Error = problem });
+                pakRows.Add(new { Archive = Path.GetFileName(path), Entries = entries, Encrypted = encrypted, Banks = banks, Sounds = sounds, Error = problem });
+                perPak[idx] = (own, pakRows, pakMade);
+            });
+            foreach (var key in claimed.Keys) written.Add(key);
+            for (var i = 0; i < pakPaths.Length; i++)
+            {
+                if (perPak[i].Own is { } own) places[Path.GetFileName(pakPaths[i])] = own;
+                made += perPak[i].Made;
+                rows.AddRange(perPak[i].Rows);
             }
+        }
         if (places.Count > 0) WriteText("entries.json", places);
         foreach (var name in wanted.Where(w => !found.Contains(w.Key)).Select(w => w.Value).Order(StringComparer.Ordinal)) rows.Add(new { Event = name, Error = "No readable sound bank holds this event." });
         foreach (var start in starts.Values.Where(v => !written.Contains(v.Id))) rows.Add(new { Sound = start.Id, Error = "The rest of this sound is not among the readable entries." });

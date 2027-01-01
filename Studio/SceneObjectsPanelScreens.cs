@@ -62,12 +62,24 @@ sealed partial class SceneObjectsPanel
  {
   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Screen media",Filter="Video or image|*.mp4;*.mov;*.webm;*.mkv;*.m4v;*.png;*.jpg;*.jpeg|All files|*.*"};if(dialog.ShowDialog(Window.GetWindow(this))==true)SetScreenMedia(dialog.FileName);
  }
+ static string FormatVideo(ScreenSettings s,ScreenMedia.Video v)=>$"{s.MediaName} · {v.Width}×{v.Height} · {v.FpsNumerator/(double)v.FpsDenominator:0.##} fps · {v.DurationSeconds:0.0} s{(v.HasAudio?" · sound":"")}";
  internal static string Describe(ScreenSettings? s)
  {
   if(s is null)return "";if(s.Media is null)return "No media: choose a video or image";var path=ScreenMedia.Resolve(s.Media,s.MediaSha256);if(path is null)return "Missing: "+s.MediaName+" (add it again)";
   if(s.IsImage)return s.MediaName+" · image";
-  try{var v=ScreenMedia.Probe(path);return $"{s.MediaName} · {v.Width}×{v.Height} · {v.FpsNumerator/(double)v.FpsDenominator:0.##} fps · {v.DurationSeconds:0.0} s{(v.HasAudio?" · sound":"")}";}
-  catch(Exception e)when(e is IOException or InvalidDataException or System.ComponentModel.Win32Exception){return s.MediaName+" · unreadable: "+e.Message;}
+  try{return FormatVideo(s,ScreenMedia.Probe(path));}
+  catch(Exception e)when(e is IOException or InvalidDataException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return s.MediaName+" · unreadable: "+e.Message;}
+ }
+ string DescribeNonBlocking(ScreenSettings? s)
+ {
+  if(s is null)return "";if(s.Media is null)return "No media: choose a video or image";var path=ScreenMedia.Resolve(s.Media,s.MediaSha256);if(path is null)return "Missing: "+s.MediaName+" (add it again)";
+  if(s.IsImage)return s.MediaName+" · image";
+  return ScreenMedia.TryProbeNonBlocking(path,out var video,out var error,()=>Dispatcher.BeginInvoke(new Action(Refresh),System.Windows.Threading.DispatcherPriority.Background)) switch
+  {
+   ScreenMedia.ProbeStatus.Ready=>FormatVideo(s,video!),
+   ScreenMedia.ProbeStatus.Failed=>s.MediaName+" · unreadable: "+error,
+   _=>s.MediaName+" · reading…"
+  };
  }
  void ScreenRows(SceneObject o)
  {
@@ -90,7 +102,7 @@ sealed partial class SceneObjectsPanel
    string[] models=[ScreenSettings.Crt,ScreenSettings.Flat,ScreenSettings.Panel];var shape=new ComboBox{Name="ScreenModel",ItemsSource=new[]{"CRT TV","Flat screen","Floating panel"},SelectedIndex=Array.IndexOf(models,s.Model)};
    Props.Row(detail,"Model",shape);shape.SelectionChanged+=(x,e)=>{if(!updating&&shape.SelectedIndex>=0)EditScreen(v=>v with{Model=models[shape.SelectedIndex]});};refresh.Add(()=>{if(Shown?.Screen is { } v)shape.SelectedIndex=Array.IndexOf(models,v.Model);});
   }
-  var media=new TextBlock{Name="ScreenMediaStatus",TextWrapping=TextWrapping.Wrap,Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Media",media);refresh.Add(()=>media.Text=Describe(Shown?.Screen));
+  var media=new TextBlock{Name="ScreenMediaStatus",TextWrapping=TextWrapping.Wrap,Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Media",media);refresh.Add(()=>media.Text=DescribeNonBlocking(Shown?.Screen));
   Props.Buttons(detail,Props.Command("Choose media…","ScreenChooseMedia",ChooseMedia,"A video (MP4, MOV, WebM, MKV) or an image (PNG, JPG), copied next to the project."),Props.Command("Clear","ScreenClearMedia",()=>EditScreen(v=>v with{Media=null,MediaSha256=null,MediaName=null,Audio=false})));
   Plain("ScreenStart","Starts at",-86400,86400,.1,2,"s",v=>v.StartMs/1000.0,(v,x)=>v with{StartMs=(long)Math.Round(x*1000)},"Replay time at which the media's first frame shows. Before it the first frame holds (or the loop continues).");
   Props.Buttons(detail,Props.Command("Start at playhead","ScreenStartHere",()=>{var t=binding.Time;EditScreen(v=>v with{StartMs=t});},"Play the media from its first frame at the playhead."));

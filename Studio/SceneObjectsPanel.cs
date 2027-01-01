@@ -61,7 +61,7 @@ sealed partial class SceneObjectsPanel : StackPanel
  {if(!double.IsFinite(degrees)||Math.Abs(degrees)<1e-12)return;Edit(o=>{var a=SceneObjectTransforms.RotateLocal(o.Yaw,o.Pitch,o.Roll,localAxis,degrees);return o with{Yaw=a.Yaw,Pitch=a.Pitch,Roll=a.Roll};},token);}
  internal void Move(Vector3D worldDelta,object token)
  {
-  if(Selected is not { } o)return;var parent=o with{X=0,Y=0,Z=0,Yaw=0,Pitch=0,Roll=0,ScaleX=1,ScaleY=1,ScaleZ=1};var a=SceneObjects.Evaluate(parent,binding.Time,(p,t)=>p<match.Players.Count?match.Sample(p,t):null,match.EyeOffsetCm)?.Transform??Matrix3D.Identity;a.OffsetX=a.OffsetY=a.OffsetZ=0;a.Invert();var delta=a.Transform(worldDelta);Edit(v=>v with{X=Math.Clamp(v.X+delta.X,-1000000,1000000),Y=Math.Clamp(v.Y+delta.Y,-1000000,1000000),Z=Math.Clamp(v.Z+delta.Z,-1000000,1000000)},token);
+  if(Selected is not { } o)return;var parent=o with{X=0,Y=0,Z=0,Yaw=0,Pitch=0,Roll=0,ScaleX=1,ScaleY=1,ScaleZ=1};var a=SceneObjects.Evaluate(parent,binding.Time,(p,t)=>p>=0&&p<match.Players.Count?match.Sample(p,t):null,match.EyeOffsetCm)?.Transform??Matrix3D.Identity;a.OffsetX=a.OffsetY=a.OffsetZ=0;a.Invert();var delta=a.Transform(worldDelta);Edit(v=>v with{X=Math.Clamp(v.X+delta.X,-1000000,1000000),Y=Math.Clamp(v.Y+delta.Y,-1000000,1000000),Z=Math.Clamp(v.Z+delta.Z,-1000000,1000000)},token);
  }
  internal void Cancel(object token){rows.CancelGesture(token);Refresh();}
  void Rebuild()
@@ -77,8 +77,9 @@ sealed partial class SceneObjectsPanel : StackPanel
    void Placement()
    {
    foreach(var id in o.IsLight?o.Kind=="point"?["x","y","z"]:new[]{"x","y","z","yaw","pitch","roll"}:["x","y","z","yaw","pitch","roll","sx","sy","sz"])Field(detail,id);
-   var attach=new ComboBox{Name="ObjectAttachment",ItemsSource=new[]{"World","Player root","Player head"},SelectedIndex=o.Attachment=="root"?1:o.Attachment=="head"?2:0};Props.Row(detail,"Attach to",attach,"Missing, dead or unobserved players hide the object. Head uses the recorded view and eye-height anchor.");attach.SelectionChanged+=(s,e)=>{if(!updating)Edit(v=>v with{Attachment=attach.SelectedIndex==1?"root":attach.SelectedIndex==2?"head":"world",Player=v.Player<0?match.RecordingPlayer:v.Player});};
-   var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:match.RecordingPlayer};Props.Row(detail,"Player",player);refresh.Add(()=>{if(Shown is { } v){attach.SelectedIndex=v.Attachment=="root"?1:v.Attachment=="head"?2:0;player.SelectedIndex=v.Player>=0?v.Player:match.RecordingPlayer;}});player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
+   var defaultPlayer=match.Players.Count>0?Math.Clamp(Math.Max(0,match.RecordingPlayer),0,match.Players.Count-1):-1;
+   var attach=new ComboBox{Name="ObjectAttachment",ItemsSource=new[]{"World","Player root","Player head"},SelectedIndex=o.Attachment=="root"?1:o.Attachment=="head"?2:0};Props.Row(detail,"Attach to",attach,"Missing, dead or unobserved players hide the object. Head uses the recorded view and eye-height anchor.");attach.SelectionChanged+=(s,e)=>{if(!updating)Edit(v=>v with{Attachment=attach.SelectedIndex==1?"root":attach.SelectedIndex==2?"head":"world",Player=v.Player>=0&&v.Player<match.Players.Count?v.Player:defaultPlayer});};
+   var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:defaultPlayer};Props.Row(detail,"Player",player);refresh.Add(()=>{if(Shown is { } v){attach.SelectedIndex=v.Attachment=="root"?1:v.Attachment=="head"?2:0;player.SelectedIndex=v.Player>=0&&v.Player<match.Players.Count?v.Player:defaultPlayer;}});player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
    }
    if(o.Kind=="screen")ScreenRows(o);
    if(o.IsLight)

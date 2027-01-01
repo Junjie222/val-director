@@ -117,11 +117,102 @@ static class MapPreparationMatch
   void Set(MatchStep step) { lock (results) results[step.Key] = step; steps = [.. steps.Select(s => s.Key == step.Key ? step : s)]; changed(steps); }
   (IReadOnlyList<MatchStep>, MapPreparationResult) Stop(MatchStep step, string reason) { Set(step with { State = MatchStepState.Paused, Text = reason }); return (steps, new(false, reason, null, details) { Stopped = true }); }
  }
- // "Step 3 of 7: Exporting part 42 of 69": the steps finished and the share of the one under way.
+ // Resolves a known VALORANT map codename or falls back to /Game/Maps/<codename>/<codename> for unknown/future maps.
+ internal static (string Name, string Package)? MapForCodename(string? codename)
+ {
+  if (string.IsNullOrWhiteSpace(codename)) return null;
+  var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Package.EndsWith("/" + codename, StringComparison.OrdinalIgnoreCase));
+  if (known.Package is not null) return known;
+  return System.Text.RegularExpressions.Regex.IsMatch(codename, @"^[A-Za-z0-9_]{1,64}$") ? (codename, $"/Game/Maps/{codename}/{codename}") : null;
+ }
+ // Weighted progress for preparation status messages. Heavy stages (mapkit, prepare_characters, cosmetics, effects, sounds) are weighted by
+ // their real sub-stages so the bar advances smoothly instead of jumping to ~99% early and stalling.
  internal static double Fraction(string message)
  {
-  var parts = System.Text.RegularExpressions.Regex.Matches(message, @"(\d{1,6}) of (\d{1,6})"); if (parts.Count == 0 || !message.StartsWith("Step ", StringComparison.Ordinal)) return 0;
+  if (string.IsNullOrEmpty(message)) return 0;
+  if (message.StartsWith("Checking the finished ", StringComparison.Ordinal)) return 0.99;
+  if (!message.StartsWith("Step ", StringComparison.Ordinal)) return 0;
+  var parts = System.Text.RegularExpressions.Regex.Matches(message, @"(\d{1,6}) of (\d{1,6})"); if (parts.Count == 0) return 0;
+  int step = int.Parse(parts[0].Groups[1].Value), total = Math.Max(1, int.Parse(parts[0].Groups[2].Value));
+  double SubPart() => parts.Count > 1 ? Math.Clamp((int.Parse(parts[1].Groups[1].Value) - 1d) / Math.Max(1, int.Parse(parts[1].Groups[2].Value)), 0, 1) : 0;
+  var colon = message.IndexOf(": ", StringComparison.Ordinal);
+  var body = colon >= 0 ? message[(colon + 2)..] : "";
+
+  // Map runs always have 6..8 steps: fast pre-steps, one dominant mapkit step at (total - 4), and 4 fast packaging steps.
+  if (total >= 6)
+  {
+   var mapStep = total - 4;
+   if (step < mapStep) return Math.Clamp(0.04 * (step - 1d) / Math.Max(1, mapStep - 1), 0, 0.04);
+   if (step == mapStep)
+   {
+    var sub = MapkitSubFraction(body, SubPart());
+    return 0.04 + 0.88 * sub;
+   }
+   return Math.Clamp(0.92 + 0.08 * (step - mapStep - 1d + SubPart()) / 4d, 0.92, 0.99);
+  }
+
+  // Fast pre-steps of asset runs (mappings / build_scan / map pictures) stay in [0..0.04] so the heavy final step starts near 4%, not 50%.
+  if (step < total && IsFastPreStep(body))
+   return Math.Clamp(0.04 * (step - 1d) / Math.Max(1, total - 1), 0, 0.04);
+
+  // Heavy asset runs (agents & guns, skins, abilities, sounds) do nearly all work in the final step.
+  if (step == total && AssetSubFraction(body, SubPart()) is { } assetSub)
+   return 0.04 + 0.95 * assetSub;
+
   double At(int i) => Math.Clamp((int.Parse(parts[i].Groups[1].Value) - 1d) / Math.Max(1, int.Parse(parts[i].Groups[2].Value)), 0, 1);
-  return At(0) + (parts.Count > 1 ? At(1) / Math.Max(1, int.Parse(parts[0].Groups[2].Value)) : 0);
+  return At(0) + (parts.Count > 1 ? At(1) / total : 0);
+ }
+ static bool IsFastPreStep(string body) =>
+  body.StartsWith("Read the game's data layout", StringComparison.Ordinal) ||
+  body.StartsWith("Read the installed game version", StringComparison.Ordinal) ||
+  body.StartsWith("Read the pictures of the maps", StringComparison.Ordinal);
+ static double MapkitSubFraction(string body, double subPart)
+ {
+  if (body.StartsWith("Exporting part ", StringComparison.Ordinal)) return 0.04 + 0.56 * subPart;
+  if (body.StartsWith("Listing what the map is made of", StringComparison.Ordinal)) return 0.02;
+  if (body.StartsWith("Preparing wall marks and signs", StringComparison.Ordinal)) return 0.62;
+  if (body.StartsWith("Putting the map together", StringComparison.Ordinal)) return 0.66;
+  if (body.StartsWith("Checking the geometry", StringComparison.Ordinal)) return 0.74;
+  if (body.StartsWith("Building the baked light", StringComparison.Ordinal)) return 0.78;
+  if (body.StartsWith("Checking the baked light", StringComparison.Ordinal)) return 0.88;
+  if (body.StartsWith("Building sun, sky and fog", StringComparison.Ordinal)) return 0.90;
+  if (body.StartsWith("Building the materials", StringComparison.Ordinal)) return 0.93;
+  if (body.StartsWith("Reading water, light and mist", StringComparison.Ordinal)) return 0.96;
+  if (body.StartsWith("Reading steam, sparks and dust", StringComparison.Ordinal)) return 0.975;
+  if (body.StartsWith("Reading the objects that change", StringComparison.Ordinal)) return 0.99;
+  return 0;
+ }
+ static double? AssetSubFraction(string body, double subPart)
+ {
+  // prepare_characters: body animations -> guns -> creatures -> agents -> package
+  if (body.StartsWith("Export and pack the agents and guns", StringComparison.Ordinal)) return 0.00;
+  if (body.StartsWith("Listing the agents and guns", StringComparison.Ordinal)) return 0.02;
+  if (body.StartsWith("Exporting the body animations", StringComparison.Ordinal)) return 0.06;
+  if (body.StartsWith("Exporting the guns", StringComparison.Ordinal)) return 0.14 + 0.26 * subPart;
+  if (body.StartsWith("Exporting the animations of ability creatures", StringComparison.Ordinal)) return 0.42;
+  if (body.StartsWith("Exporting agent ", StringComparison.Ordinal)) return 0.45 + 0.50 * subPart;
+  if (body.StartsWith("Putting the agents and guns together", StringComparison.Ordinal)) return 0.96;
+  // prepare_cosmetics: lookup -> meshes/materials -> shared materials -> animations -> stage
+  if (body.StartsWith("Export and pack the skins", StringComparison.Ordinal)) return 0.00;
+  if (body.StartsWith("Looking up the skins", StringComparison.Ordinal)) return 0.05;
+  if (body.StartsWith("Exporting the skins' meshes and materials", StringComparison.Ordinal)) return 0.12 + 0.38 * subPart;
+  if (body.StartsWith("Exporting the skins' shared materials", StringComparison.Ordinal)) return 0.50 + 0.15 * subPart;
+  if (body.StartsWith("Exporting the skins' animations", StringComparison.Ordinal)) return 0.65 + 0.20 * subPart;
+  if (body.StartsWith("Putting the skins together", StringComparison.Ordinal)) return 0.85 + 0.13 * subPart;
+  // prepare_effects: list -> prepare abilities -> retry animations -> package
+  if (body.StartsWith("Export and pack the abilities", StringComparison.Ordinal)) return 0.00;
+  if (body.StartsWith("Listing the abilities", StringComparison.Ordinal)) return 0.03;
+  if (body.StartsWith("Preparing the abilities", StringComparison.Ordinal)) return 0.06 + 0.78 * subPart;
+  if (body.StartsWith("Trying the ability animations again", StringComparison.Ordinal)) return 0.85 + 0.10 * subPart;
+  if (body.StartsWith("Putting the ability effects together", StringComparison.Ordinal)) return 0.96;
+  // prepare_sounds: events -> recorded effects -> spike/kills -> banks -> key -> render
+  if (body.StartsWith("Export and pack the sounds", StringComparison.Ordinal)) return 0.00;
+  if (body.StartsWith("Reading which sounds the guns use", StringComparison.Ordinal)) return 0.05;
+  if (body.StartsWith("Reading which sounds the recorded effects use", StringComparison.Ordinal)) return 0.20;
+  if (body.StartsWith("Looking up the sounds of the spike and of kills", StringComparison.Ordinal)) return 0.35;
+  if (body.StartsWith("Reading the sound banks", StringComparison.Ordinal)) return 0.50;
+  if (body.StartsWith("Opening the missing sounds", StringComparison.Ordinal)) return 0.70;
+  if (body.StartsWith("Making the gun sounds", StringComparison.Ordinal)) return 0.82;
+  return null;
  }
 }

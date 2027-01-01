@@ -17,7 +17,7 @@ The replay preparation tools are tested with these VALORANT patches:
 - 13.09
 - 13.11
 
-Other older patches may also be read and are marked **Not tested with this game version** in the app. Replays from patches newer than **13.11** are rejected until the decoder is updated. Not every older patch has been tested with a whole match.
+Other patches — including patches newer than **13.11** — are tried automatically with the nearest known transform. If a replay passes every check it opens as **Not tested with this game version**; if the game's format changed it is rejected with the patch name until the decoder is updated. Not every older patch has been tested with a whole match.
 
 ## What you need
 
@@ -39,6 +39,16 @@ No game files, maps, agents, sounds or replays are in the download. The replay a
 6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. That can take hours; you can pause it and resume later.
 7. Open a ready match, create a project and render.
 
+## Updating
+
+There is no automatic updater (**Setup > Look for updates** opens the releases page in your browser).
+
+1. Close Valorant Director and delete the old app folder (for example `C:\Valorant Director`).
+2. Download the new release zip and its `.sha256`, verify the hash, and unzip it into a fresh folder instead of overwriting the old copy in place.
+3. If Windows SmartScreen blocks the new copy or hides **Run anyway**, unblock the zip before extracting (right-click > **Properties** > **Unblock**, or run `Unblock-File Valorant-Director-*.zip` in PowerShell).
+
+Your saved projects (`Documents\VALORANT Movie Maker`) and prepared matches, maps, agents, skins, abilities and sounds (`%LOCALAPPDATA%\VALORANT Movie Maker`) live outside the app folder and stay safe across updates.
+
 ## What was tested
 
 - **Clean setup:** the release zip was unpacked into a new folder with spaces and non-English letters in an empty Windows user profile, marked as downloaded from the internet, and run with only Windows on `PATH`. The app started on the bundled .NET runtime, the bundled Python and replay decoder ran, Setup accepted the replay tools and map tools and found VALORANT on the PC (Map preparation was **Ready**), the first screens opened without a crash, the app folder stayed unchanged, and the file list matched every file's SHA-256 (32 checks passed).
@@ -49,7 +59,7 @@ No game files, maps, agents, sounds or replays are in the download. The replay a
 
 ## Known limitations
 
-- Replays newer than patch 13.11 do not open until the decoder is updated. Other older patches may work but are marked as not tested.
+- Replays from patches newer than 13.11 are tried automatically with the nearest known transform (marked **Not tested with this game version** if compatible), and rejected if the game's format changed until the decoder is updated. Other older patches may work and are also marked as not tested.
 - Deathmatch and matches with more than ten players cannot be prepared.
 - Preparing maps, agents, guns, skins, effects and sounds needs VALORANT installed on the same PC, with the game closed. Preparing a map needs 15 GB of free disk space and can take hours.
 - Sounds are partial: voices, the announcer, spike beeps, some kill sounds and sounds only some players hear are missing or approximate, and the mix is close to the game rather than identical.

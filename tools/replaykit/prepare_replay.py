@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -30,7 +31,8 @@ from build_stream_abilities_layer import validate_layer as validate_abilities, v
 from build_stream_layers import LAYERS as EXTRA_LAYERS, validate_layer as validate_extra
 from prepare_match import (COSMETICS_LAYER, COSMETICS_RECEIPT, EXTRA_FILES, LAYERS_RECEIPT, validate_cosmetics,
                            ABILITY_LAYER, ABILITY_LAYER_RECEIPT, ABILITY_PRESENTATION, ABILITY_PRESENTATION_FILES,
-                           MOVEMENT_LAYER, MOVEMENT_RECEIPT, FXC_PREPARED_LAYER, FXC_RECEIPT, MIB, NOT_TESTED, OUTPUT_LIMIT, PRODUCER_SCRIPTS,
+                           MOVEMENT_LAYER, MOVEMENT_RECEIPT, FXC_PREPARED_LAYER, FXC_RECEIPT, MIB, NOT_TESTED, OUTPUT_LIMIT,
+                           PACK_FORMAT_VERSION, PRODUCER_SCRIPTS,
                            TESTED_VERSIONS, VersionRefused,
                            atomic_json, bounded, build_checkpoint, cache_write_lock, decode_seconds, load, map_identity,
                            need, output_limit, prepared_recipe, recipe_digest, relative_file, sha, stage_scale, verify_desktop_sizes,
@@ -640,6 +642,39 @@ def verify_pack(path, request, *, with_manifest_sha256=False, contents=True):
     return (manifest, hashlib.sha256(raw).hexdigest()) if with_manifest_sha256 else manifest
 
 
+def compatible_pack_format(manifest, expected_format):
+    """True when an existing mvm-replay-pack-1 pack matches the current pack format ABI."""
+    if not isinstance(manifest, dict) or manifest.get('schema') != 'mvm-replay-pack-1':
+        return False
+    pack_format = manifest.get('format_version')
+    if pack_format is None:
+        return expected_format == PACK_FORMAT_VERSION
+    return isinstance(pack_format, str) and pack_format == expected_format
+
+
+def compatible_cached_pack(path, request, expected_format, stand_ins):
+    """Verify an intact pack from another tool_version that shares the same pack format ABI."""
+    try:
+        header = json.loads(pack_manifest_bytes(path).decode('utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+    if (not compatible_pack_format(header, expected_format) or
+            header.get('source_sha256') != request['source_sha256'] or
+            header.get('source_bytes') != request['source_bytes']):
+        return None
+    version = header.get('tool_version')
+    if not isinstance(version, str) or not 0 < len(version) <= 128 or version == request['tool_version']:
+        return None
+    try:
+        return verify_pack(path, request | {'tool_version': version}, with_manifest_sha256=True, contents=True)
+    except InvalidAgentReceipt:
+        if not stand_ins:
+            raise
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def prior_version_pack(path, request):
     """Verify the previous publication as evidence of asset choices only."""
     try:
@@ -708,6 +743,15 @@ def publish_pack(staging, destination, request, *, previous_state=_UNOBSERVED_PU
             if backup is not None:
                 os.replace(backup, destination)
             raise
+        # Best-effort GC: keep at most the single immediate rollback backup for this replay SHA.
+        history = destination.parent.parent / 'history'
+        if history.is_dir():
+            prefix = destination.name + '-'
+            for old in history.iterdir():
+                if old == backup or not old.is_dir():
+                    continue
+                if old.name.startswith(prefix) and re.fullmatch('[0-9a-f]{32}', old.name[len(prefix):]):
+                    shutil.rmtree(old, ignore_errors=True)
 
 
 def cached_map_checkpoint(prepared, cached, request, root, recipe):
@@ -761,7 +805,7 @@ def cached_map_checkpoint(prepared, cached, request, root, recipe):
     return pin
 
 
-def rebind_cached_map(path, original_sha, cached, selected, request, root, *, agent_inventory=None):
+def rebind_cached_map(path, original_sha, cached, selected, request, root, *, agent_inventory=None, tool_manifest_sha256=None, format_version=None):
     """Publish only the receipt. The discoverable pack and its payload stay intact."""
     need(bounded(path, root) == path, 'cached replay manifest path is redirected')
     candidate = path.with_name(path.name + '.rebind-' + uuid.uuid4().hex)
@@ -769,7 +813,11 @@ def rebind_cached_map(path, original_sha, cached, selected, request, root, *, ag
     preparation = cached['preparation'] | {'map_inventory': selected}
     if agent_inventory is not None:
         preparation['agent_inventory'] = agent_inventory
-    updated = cached | {'map': cached['map'] | {'name': selected['name']}, 'preparation': preparation}
+    if tool_manifest_sha256 is not None:
+        preparation['tool_manifest_sha256'] = tool_manifest_sha256
+    updated = cached | {'tool_version': request['tool_version'], 'map': cached['map'] | {'name': selected['name']}, 'preparation': preparation}
+    if format_version is not None:
+        updated['format_version'] = format_version
     try:
         atomic_json(candidate, updated)
         _, new_sha = verify_pack(candidate, request, with_manifest_sha256=True)
@@ -782,6 +830,25 @@ def rebind_cached_map(path, original_sha, cached, selected, request, root, *, ag
             need(verified == agent_inventory, 'pinned agent locations changed before replay receipt update')
         with publication_lock(path.parent):
             need(hashlib.sha256(pack_manifest_bytes(path)).hexdigest() == original_sha, 'cached replay manifest changed before map rebind')
+            os.replace(candidate, path)
+        return new_sha
+    finally:
+        candidate.unlink(missing_ok=True)
+        candidate.with_name(candidate.name + '.pending').unlink(missing_ok=True)
+
+
+def refresh_cached_manifest(path, original_sha, cached, request, root, *, tool_manifest_sha256, format_version):
+    """Atomically stamp current tool_version/format_version onto an already-verified compatible pack."""
+    need(bounded(path, root) == path, 'cached replay manifest path is redirected')
+    candidate = path.with_name(path.name + '.refresh-' + uuid.uuid4().hex)
+    preparation = cached['preparation'] | {'tool_manifest_sha256': tool_manifest_sha256}
+    updated = cached | {'tool_version': request['tool_version'], 'format_version': format_version, 'preparation': preparation}
+    try:
+        atomic_json(candidate, updated)
+        _, new_sha = verify_pack(candidate, request, with_manifest_sha256=True)
+        verify_source(request)
+        with publication_lock(path.parent):
+            need(hashlib.sha256(pack_manifest_bytes(path)).hexdigest() == original_sha, 'cached replay manifest changed before tool refresh')
             os.replace(candidate, path)
         return new_sha
     finally:
@@ -837,7 +904,10 @@ def toolchain(path, requested_version):
     need(python.resolve() == Path(sys.executable).resolve() and sha(python) == manifest['python']['sha256'], 'pinned Python runtime mismatch')
     decoder = relative_file(path.parent, manifest['decoder']['path'])
     need(sha(decoder) == manifest['decoder']['sha256'], 'decoder executable pin mismatch')
-    verified = manifest | {'python': python_pin | {'path': str(python.resolve())}, 'files': identity['files']}
+    format_version = manifest.get('format_version', PACK_FORMAT_VERSION)
+    need(isinstance(format_version, str) and 0 < len(format_version) <= 128 and
+         re.fullmatch(r'[A-Za-z0-9._-]+', format_version), 'invalid preparation format version')
+    verified = manifest | {'format_version': format_version, 'python': python_pin | {'path': str(python.resolve())}, 'files': identity['files']}
     return verified | {'prepared_recipe': prepared_recipe(verified)}, decoder
 
 
@@ -1119,6 +1189,7 @@ def prepare(request, tools_path, status_path, result_path):
         verify_source(request)
         tools, decoder = toolchain(tools_path, request['tool_version'])
         recipe = tools['prepared_recipe']
+        current_format = tools.get('format_version', PACK_FORMAT_VERSION)
         bundle = Path(tools_path).resolve().parent
         destination = publish / request['source_sha256']
         manifest_path = destination / 'replay-manifest.json'
@@ -1126,18 +1197,24 @@ def prepare(request, tools_path, status_path, result_path):
         stand_ins = stand_ins_wanted(request.get('inventory', {}))
         prepared = publish.parent/'prepared-matches'/request['source_sha256']/('prep-v2-' + recipe_digest(recipe))
         prior, prior_sha = None, None
+        cached, cached_sha = None, None
         try:
             cached, cached_sha = verify_pack(manifest_path, request, with_manifest_sha256=True)
+            if not compatible_pack_format(cached, current_format):
+                raise ValueError('cached pack format version differs')
         except InvalidAgentReceipt:
             # A declared pin must never silently degrade into an unpinned cold selection.
             if not stand_ins:
                 raise
             cached = None
         except (OSError, ValueError, KeyError, TypeError):
-            cached = None
-            if not stand_ins:
-                prior, prior_sha = prior_version_pack(manifest_path, request)
-            need(prior_sha is None or prior_sha == previous_state, 'previous replay publication changed during verification')
+            compatible = compatible_cached_pack(manifest_path, request, current_format, stand_ins)
+            if compatible is not None:
+                cached, cached_sha = compatible
+            else:
+                if not stand_ins:
+                    prior, prior_sha = prior_version_pack(manifest_path, request)
+                need(prior_sha is None or prior_sha == previous_state, 'previous replay publication changed during verification')
         def reopen():
             result.update(match_prepared=True,parser_completed=True,parser_diagnostics=0)
             package, code = cached['map']['package'], cached['map']['codename']
@@ -1173,6 +1250,7 @@ def prepare(request, tools_path, status_path, result_path):
                     missing, agent_inventory = select_agent_assets(request['inventory'], preparation['agent_codes'], root, build,
                                                                     report_asset_block=True)
             agents_changed = agent_inventory != previous_agents
+            version_refresh = cached.get('tool_version') != request['tool_version'] or cached.get('format_version') != current_format
             if stand_ins and (selected is None or missing):
                 return None
             if selected is None:
@@ -1180,7 +1258,7 @@ def prepare(request, tools_path, status_path, result_path):
             elif missing:
                 result.update(status='needs_agent_assets', map_codename=code, missing_agents=missing)
             else:
-                if checkpoint is None and not relocated and not agents_changed:
+                if checkpoint is None and not relocated and not agents_changed and not version_refresh:
                     verify_source(request)
                     need(hashlib.sha256(pack_manifest_bytes(manifest_path)).hexdigest() == cached_sha, 'cached replay manifest changed during map validation')
                     published_sha = cached_sha
@@ -1190,7 +1268,9 @@ def prepare(request, tools_path, status_path, result_path):
                         result.update(prepared_match_reused=True, prepared_manifest_path=str(prepared/'prepared-match.json'),
                                       prepared_manifest_sha256=checkpoint)
                     published_sha = rebind_cached_map(manifest_path, cached_sha, cached, selected, request, root,
-                                                      agent_inventory=agent_inventory)
+                                                      agent_inventory=agent_inventory,
+                                                      tool_manifest_sha256=sha(tools_path) if version_refresh else None,
+                                                      format_version=current_format if version_refresh else None)
                 if published_sha is None and stand_ins:
                     return None
                 if published_sha is None:
@@ -1217,12 +1297,18 @@ def prepare(request, tools_path, status_path, result_path):
                     selected != preparation['map_inventory'] or missing != preparation['stand_ins']['agents'] or
                     agents != preparation.get('agent_inventory')):
                 return None
-            verify_source(request)
-            need(hashlib.sha256(pack_manifest_bytes(manifest_path)).hexdigest() == cached_sha, 'cached replay manifest changed during validation')
+            if cached.get('tool_version') != request['tool_version'] or cached.get('format_version') != current_format:
+                status('validating', 'Verifying compatible cached replay')
+                published_sha = refresh_cached_manifest(manifest_path, cached_sha, cached, request, root,
+                                                        tool_manifest_sha256=sha(tools_path), format_version=current_format)
+            else:
+                verify_source(request)
+                need(hashlib.sha256(pack_manifest_bytes(manifest_path)).hexdigest() == cached_sha, 'cached replay manifest changed during validation')
+                published_sha = cached_sha
             result.update(status='ready', cache_reused=True, match_prepared=True, parser_completed=True, parser_diagnostics=0,
                 version_tested=was_tested(build, preparation), map_codename=code, map_package=package, replay_build=build,
                 stand_ins=preparation['stand_ins'], counts=cached['counts'], coverage=preparation['coverage'],
-                unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path), published_manifest_sha256=cached_sha)
+                unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path), published_manifest_sha256=published_sha)
             status('ready', 'Validated cached replay' + ('' if result['version_tested'] else '. ' + NOT_TESTED))
             return result
         if cached is not None:
@@ -1392,6 +1478,7 @@ def prepare(request, tools_path, status_path, result_path):
             coverage['cosmetics'] = 'Skin, level, chroma and buddy each weapon recorded for itself.'
         need(all(pack['layers'].get(name, {}).get('file') == place for name, (_, place) in extras.items()), 'staged recorded extras differ from the checkpoint')
         pack.update(source_sha256=request['source_sha256'], source_bytes=request['source_bytes'], tool_version=request['tool_version'],
+            format_version=current_format,
             parser_completed=True, parser_diagnostics=0,
             preparation=dict(schema=PREPARATION_RECEIPT_SCHEMA, agent_codes=codes, coverage=coverage,
                 tool_manifest_sha256=sha(tools_path), stages=runner.stages, map_inventory=selected,

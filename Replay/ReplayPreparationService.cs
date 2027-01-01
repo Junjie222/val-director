@@ -7,7 +7,7 @@ sealed class ReplayPreparationService : IDisposable
 {
  readonly ReplayPreparationOptions options;
  readonly IReplayPreparationWorker worker;
- readonly string version, workspaceRoot, publishRoot, attemptsRoot, recordsRoot, rejectedRoot, pythonRoot;
+ readonly string version, formatVersion, workspaceRoot, cacheRoot, publishRoot, attemptsRoot, recordsRoot, rejectedRoot, pythonRoot;
  readonly object sync = new();
  readonly SemaphoreSlim scanGate = new(1, 1);
  readonly CancellationTokenSource stop = new();
@@ -20,6 +20,7 @@ sealed class ReplayPreparationService : IDisposable
  Task pendingCompletion=Task.CompletedTask;
  Job? active;
  bool disposed;
+ bool userPaused;
  ReplayPreparationSnapshot? notified;
  string inventoryIdentity = "";
  bool restored;
@@ -63,12 +64,13 @@ sealed class ReplayPreparationService : IDisposable
   if (options.PollInterval <= TimeSpan.Zero || options.StableFor < TimeSpan.Zero || options.JobTimeout(1) <= TimeSpan.Zero) throw new ArgumentException("Preparation intervals must be positive");
   workspaceRoot = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
   PreparationStorage.Disjoint(workspaceRoot, options.SourceFolder);
-  var cacheRoot = PreparationStorage.Output(workspaceRoot, options.CacheRoot);
+  cacheRoot = PreparationStorage.Output(workspaceRoot, options.CacheRoot);
   publishRoot = ReplayPreparationPaths.Inside(cacheRoot, "packs"); attemptsRoot = ReplayPreparationPaths.Inside(cacheRoot, "attempts"); recordsRoot = ReplayPreparationPaths.Inside(cacheRoot, "records");
   rejectedRoot = ReplayPreparationPaths.Inside(cacheRoot, "rejected");
   var manifest = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
   using var document = ReplayPreparationPaths.ReadJson(manifest, 256 * 1024);
   version = ReplayPreparationProcess.ToolVersion(document.RootElement);
+  formatVersion = ReplayPreparationProcess.FormatVersion(document.RootElement);
   pythonRoot = Path.GetDirectoryName(ReplayPreparationProcess.PythonPath(options, manifest, document.RootElement))!;
   PreparationStorage.Disjoint(cacheRoot, pythonRoot);
   PreparationStorage.EnsureDirectory(workspaceRoot, cacheRoot);
@@ -172,6 +174,27 @@ sealed class ReplayPreparationService : IDisposable
   Refresh();
  }
  internal string ToolVersion => version;
+ internal string FormatVersion => formatVersion;
+ internal bool UserPaused { get { lock (sync) return userPaused; } }
+ internal void SetUserPaused(bool paused)
+ {
+  lock (sync)
+  {
+   if (disposed || userPaused == paused) return;
+   userPaused = paused;
+   if (paused) status = "Replay preparation paused";
+   else if (status == "Replay preparation paused") status = "Watching for stable replay files";
+  }
+  Notify();
+  if (!paused) Refresh();
+ }
+ internal static bool IsCompatiblePackFormat(JsonElement manifest, string expectedFormat)
+ {
+  if (!manifest.TryGetProperty("schema", out var schema) || schema.GetString() != "mvm-replay-pack-1") return false;
+  if (manifest.TryGetProperty("format_version", out var format) && format.ValueKind == JsonValueKind.String)
+   return string.Equals(format.GetString(), expectedFormat, StringComparison.Ordinal);
+  return string.Equals(expectedFormat, ReplayPreparationProcess.DefaultFormatVersion, StringComparison.Ordinal);
+ }
  // An installed pack from an older version stays in use until its replay is prepared again by this one.
  internal void PrepareAgain(string path, string sha)
  {
@@ -301,7 +324,7 @@ sealed class ReplayPreparationService : IDisposable
  sealed record PackFile(string File, long Bytes, long Modified, long Created);
  sealed record Unchanged(string Schema, string ManifestSha256, string Assets, PackFile[] Files);
  const string UnchangedSchema = "mvm-replay-unchanged-1";
- string UnchangedPath(string sha) => ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + version + ".unchanged.json");
+ string UnchangedPath(string sha, string? toolVersion = null) => ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + (toolVersion ?? version) + ".unchanged.json");
  static string AssetsIdentity(string inventory) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(inventory)));
  static PackFile[] PackFiles(string pack) => new DirectoryInfo(pack).EnumerateFiles("*", SearchOption.AllDirectories)
   .Select(f => new PackFile(Path.GetRelativePath(pack, f.FullName).Replace('\\', '/'), f.Length, f.LastWriteTimeUtc.Ticks, f.CreationTimeUtc.Ticks)).OrderBy(f => f.File, StringComparer.Ordinal).ToArray();
@@ -324,24 +347,39 @@ sealed class ReplayPreparationService : IDisposable
    var sha = Path.GetFileName(pack);
    try
    {
-    if (!ReplayPreparationPaths.IsSha(sha) || !File.Exists(UnchangedPath(sha)) || options.IsInstalledReplaySha(sha)) continue;
+    if (!ReplayPreparationPaths.IsSha(sha) || options.IsInstalledReplaySha(sha)) continue;
     ReplayPreparationPaths.NoReparse(pack); var manifest = Path.Combine(pack, "replay-manifest.json");
-    using var note = ReplayPreparationPaths.ReadJson(UnchangedPath(sha), 4 * 1024 * 1024);
-    using var receipt = ReplayPreparationPaths.ReadJson(ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + version + ".json"), 128 * 1024);
-    if (note.RootElement.Deserialize<Unchanged>() is not { Schema: UnchangedSchema, Files: { Length: > 0 } files } unchanged || unchanged.Assets != assets) continue;
+    if (!File.Exists(manifest)) continue;
+    var manifestBytes = ReplayPreparationPaths.ReadBytes(manifest, 4 * 1024 * 1024);
+    var manifestSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(manifestBytes));
+    using var manifestDoc = JsonDocument.Parse(manifestBytes, new() { MaxDepth = 48 });
+    var manifestRoot = manifestDoc.RootElement;
+    if (!IsCompatiblePackFormat(manifestRoot, formatVersion)) continue;
+    if (!manifestRoot.TryGetProperty("source_sha256", out var srcSha) || srcSha.ValueKind != JsonValueKind.String || !string.Equals(srcSha.GetString(), sha, StringComparison.OrdinalIgnoreCase) ||
+        !manifestRoot.TryGetProperty("replay_sha256", out var repSha) || repSha.ValueKind != JsonValueKind.String || !string.Equals(repSha.GetString(), sha, StringComparison.OrdinalIgnoreCase) ||
+        !manifestRoot.TryGetProperty("parser_completed", out var parsed) || parsed.ValueKind != JsonValueKind.True ||
+        !manifestRoot.TryGetProperty("parser_diagnostics", out var diag) || diag.ValueKind != JsonValueKind.Number || diag.GetInt32() != 0 ||
+        !manifestRoot.TryGetProperty("tool_version", out var packVerElement) || packVerElement.ValueKind != JsonValueKind.String || !ReplayPreparationProcess.IsValidToken(packVerElement.GetString())) continue;
+    var packVersion = packVerElement.GetString()!;
+    var notePath = UnchangedPath(sha, packVersion);
+    var receiptPath = ReplayPreparationPaths.Inside(recordsRoot, sha + "-" + packVersion + ".json");
+    if (!File.Exists(notePath) || !File.Exists(receiptPath)) continue;
+    using var note = ReplayPreparationPaths.ReadJson(notePath, 4 * 1024 * 1024);
+    using var receipt = ReplayPreparationPaths.ReadJson(receiptPath, 128 * 1024);
+    if (note.RootElement.Deserialize<Unchanged>() is not { Schema: UnchangedSchema, Files: { Length: > 0 } files } unchanged || unchanged.Assets != assets || unchanged.ManifestSha256 != manifestSha) continue;
     if (receipt.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options) is not { Status: "ready", ParserCompleted: true, ParserDiagnostics: 0 } result ||
-        result.SourceSha256 != sha || result.ToolVersion != version || result.PublishedManifestSha256 != unchanged.ManifestSha256 ||
+        result.SourceSha256 != sha || result.ToolVersion != packVersion || result.PublishedManifestSha256 != manifestSha ||
         !string.Equals(Path.GetFullPath(result.PublishedManifestPath ?? ""), manifest, StringComparison.OrdinalIgnoreCase)) continue;
-    if (!files.SequenceEqual(PackFiles(pack)) || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(ReplayPreparationPaths.ReadBytes(manifest, 4 * 1024 * 1024))) != unchanged.ManifestSha256) continue;
+    if (!files.SequenceEqual(PackFiles(pack))) continue;
     var source = CachedSource(sha); if (TryReadStamp(source) is not { } stamp || stamp.Bytes != result.SourceBytes) continue;
     lock (sync)
     {
      if (disposed) return;
      var key = sha + "-" + version; if (entries.ContainsKey(key)) continue;
-     var entry = new Entry(sha, stamp.Bytes); Apply(entry, result); entry.PublishedPin = result.PublishedManifestSha256; entry.HasCachedSource = true;
+     var entry = new Entry(sha, stamp.Bytes); Apply(entry, result); entry.PublishedPin = manifestSha; entry.HasCachedSource = true;
      entries[key] = entry; observations[source] = new(stamp, options.UtcNow()) { Key = key };
     }
-    ready.Add((manifest, unchanged.ManifestSha256));
+    ready.Add((manifest, manifestSha));
    }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or System.Security.SecurityException) { }
   }
@@ -353,7 +391,7 @@ sealed class ReplayPreparationService : IDisposable
  {
   var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   lock (sync) foreach (var path in manual) paths.Add(path);
-  try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = "Watching for stable replay files"; }
+  try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = userPaused ? "Replay preparation paused" : "Watching for stable replay files"; }
   catch (DirectoryNotFoundException) { lock (sync) status = "VALORANT Demos folder was not found; checking automatically"; }
   catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) status = "Demos folder is temporarily unavailable; checking automatically"; return; }
   lock (sync)
@@ -407,6 +445,7 @@ sealed class ReplayPreparationService : IDisposable
  }
  void StartNext(ReplayPreparationInventory inventory)
  {
+  if (userPaused) return;
   var entry = WaitingEntries().FirstOrDefault(e => e.RetryAfter <= options.UtcNow() && observations.Any(o => o.Value.Key == e.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp)));
   if (entry is null) return;
   var source = observations.FirstOrDefault(o => o.Value.Key == entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp));
@@ -491,7 +530,7 @@ sealed class ReplayPreparationService : IDisposable
    // Disk deletion and even metadata reads can block in antivirus/filesystem filters. The actual
    // loaders and atomic Ready receipt have succeeded; prune optional streams without holding sync,
    // so Snapshot/Find remain responsive, then publish the completion callback in finally.
-   if (cleanupReceipt is not null) { RememberUnchanged(job.Entry.Sha, result.PublishedManifestSha256!, job.InventoryIdentity); RecordAcceptedCleanup(request, result, cleanupReceipt); }
+   if (cleanupReceipt is not null) { RememberUnchanged(job.Entry.Sha, result.PublishedManifestSha256!, job.InventoryIdentity); RecordAcceptedCleanup(request, result, cleanupReceipt); PruneSupersededArtifacts(request, result); }
   }
   catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested)
   { lock (sync) { job.Entry.State = ReplayPreparationState.Failed; job.Entry.Stage = "timeout"; job.Entry.Message = "Preparation exceeded its time budget; Retry starts a new attempt"; } }
@@ -533,6 +572,69 @@ sealed class ReplayPreparationService : IDisposable
   { report = new("refused", 0, 0, Limit(error.Message)); }
   // Cleanup is bounded best effort and cannot invalidate a genuinely accepted pack.
   try { File.WriteAllText(PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(request.AttemptRoot, "cleanup-result.json")), JsonSerializer.Serialize(report, ReplayPreparationJson.Options)); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+ }
+ // Bounded post-acceptance garbage collection: remove superseded history backups, old prepared-match
+ // checkpoints and older-version receipts for this exact replay SHA after the new publication is accepted.
+ void PruneSupersededArtifacts(ReplayPreparationRequest request, ReplayPreparationWorkerResult result)
+ {
+  var sha = request.SourceSha256;
+  if (!ReplayPreparationPaths.IsSha(sha)) return;
+  try
+  {
+   var historyRoot = ReplayPreparationPaths.Inside(cacheRoot, "history");
+   if (Directory.Exists(historyRoot))
+   {
+    var prefix = sha + "-";
+    foreach (var dir in Directory.EnumerateDirectories(historyRoot, prefix + "*", SearchOption.TopDirectoryOnly).Take(64))
+    {
+     var name = Path.GetFileName(dir);
+     if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || name.Length != prefix.Length + 32 || !name[prefix.Length..].All(Uri.IsHexDigit)) continue;
+     try { var target = PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(historyRoot, dir)); Directory.Delete(target, recursive: true); }
+     catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+    }
+   }
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+  try
+  {
+   var preparedRoot = ReplayPreparationPaths.Inside(cacheRoot, Path.Combine("prepared-matches", sha));
+   if (Directory.Exists(preparedRoot))
+   {
+    var keep = string.IsNullOrWhiteSpace(result.PreparedManifestPath) ? null : Path.GetDirectoryName(Path.GetFullPath(result.PreparedManifestPath));
+    foreach (var dir in Directory.EnumerateDirectories(preparedRoot, "*", SearchOption.TopDirectoryOnly).Take(64))
+    {
+     var full = Path.GetFullPath(dir);
+     var name = Path.GetFileName(full);
+     if (keep is not null && string.Equals(full, keep, StringComparison.OrdinalIgnoreCase)) continue;
+     if (name.Contains("-pending-", StringComparison.OrdinalIgnoreCase)) continue;
+     if (!name.StartsWith("prep-v2-", StringComparison.OrdinalIgnoreCase) && !ReplayPreparationPaths.IsSha(name)) continue;
+     try
+     {
+      var target = PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(preparedRoot, full));
+      Directory.Delete(target, recursive: true);
+      var lockFile = target + ".lock";
+      if (File.Exists(lockFile)) File.Delete(PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(preparedRoot, lockFile)));
+     }
+     catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+    }
+   }
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+  try
+  {
+   var prefix = sha + "-";
+   var keepReceipt = sha + "-" + version + ".json";
+   var keepUnchanged = sha + "-" + version + ".unchanged.json";
+   foreach (var file in Directory.EnumerateFiles(recordsRoot, prefix + "*.json", SearchOption.TopDirectoryOnly).Take(64))
+   {
+    var name = Path.GetFileName(file);
+    if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+    if (string.Equals(name, keepReceipt, StringComparison.OrdinalIgnoreCase) || string.Equals(name, keepUnchanged, StringComparison.OrdinalIgnoreCase)) continue;
+    try { File.Delete(PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(recordsRoot, file))); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+   }
+  }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
  }
  void Quarantine(ReplayPreparationRequest request, ReplayPreparationWorkerResult result)

@@ -48,6 +48,7 @@ SourceLighting.Light? sourceLight;
  public bool SourceSunEnabled {get;private set;}
  public SourceLighting.Light? SourceLight=>sourceLight;
  int eyeLoc,forwardLoc,rightLoc,upLoc,tanHLoc,tanVLoc,nearLoc,farLoc,lightLoc,colorLoc,emissiveLoc,flipVLoc,normalMappedLoc,actorEnabledLoc,actorOriginLoc,actorCosLoc,actorSinLoc;
+ int textureLoc,whiteWorldAmountLoc,turfCountLoc,turfLoc,bloodCountLoc,bloodALoc,bloodBLoc,bloodLookLoc,bloodStainLoc,waveCountLoc,waveALoc,waveBLoc,waveGlowColorLoc,whiteWorldShadowDepthOffsetLoc,bloodWhiteWorldLoc,fogColorLinearLoc,fogDirLinearLoc,lightmapFillLoc,lightmapDebugLoc,profileFlatLoc,objectLightsLoc;
  readonly bool flipV=Environment.GetEnvironmentVariable("MVM_GPU_LEGACY_FLIP_V")=="1";
  readonly bool mipmaps=Environment.GetEnvironmentVariable("MVM_GPU_NO_MIPMAPS")!="1";
  public int WorldModels=>world.Count;
@@ -772,7 +773,8 @@ SourceLighting.Light? sourceLight;
    GL.Uniform3(shLoc,9,sourceIbl.Sh9);GL.Uniform1(iblMeanLoc,(float)sourceIbl.MeanIrradianceLuminance);
   }
   int F(string n)=>GL.GetUniformLocation(program,n);
-  fogLoc=F("uFog");fogCollapsedLoc=F("uFogCollapsed");fogDensityLoc=F("uFogDensity");fogFalloffLoc=F("uFogFalloff");fogStartLoc=F("uFogStart");fogHeightLoc=F("uFogHeight");fogMinOpacityLoc=F("uFogMinOpacity");fogColorLoc=F("uFogColor");fogDirColorLoc=F("uFogDirColor");
+  fogLoc=F("uFog");fogCollapsedLoc=F("uFogCollapsed");fogDensityLoc=F("uFogDensity");fogFalloffLoc=F("uFogFalloff");fogStartLoc=F("uFogStart");fogHeightLoc=F("uFogHeight");fogMinOpacityLoc=F("uFogMinOpacity");fogColorLoc=F("uFogColor");fogDirColorLoc=F("uFogDirColor");fogColorLinearLoc=F("uFogColorLinear");fogDirLinearLoc=F("uFogDirLinear");
+  textureLoc=F("uTexture");whiteWorldAmountLoc=F("uWhiteWorldAmount");turfCountLoc=F("uTurfCount");turfLoc=F("uTurf");bloodCountLoc=F("uBloodCount");bloodALoc=F("uBloodA");bloodBLoc=F("uBloodB");bloodLookLoc=F("uBloodLook");bloodStainLoc=F("uBloodStain");waveCountLoc=F("uWaveCount");waveALoc=F("uWaveA");waveBLoc=F("uWaveB");waveGlowColorLoc=F("uWaveGlowColor");whiteWorldShadowDepthOffsetLoc=F("uWhiteWorldShadowDepthOffset");bloodWhiteWorldLoc=F("uBloodWhiteWorld");lightmapFillLoc=F("uLightmapFill");lightmapDebugLoc=F("uLightmapDebug");profileFlatLoc=F("uProfileFlat");objectLightsLoc=F("uObjectLights");
   sourceMeleeSurfaceLoc=F("uSourceMeleeSurface");sourceMeleeMaskLoc=F("uSourceMeleeMask");nativeGlowLoc=F("uNativeGlow");nativeUniformEmissionLoc=F("uNativeUniformEmission");nativeEmissionLoc=F("uNativeEmission");nativeParticleLoc=F("uNativeParticle");nativeSubUvLoc=F("uNativeSubUv");nativeVertexColorLoc=F("uNativeVertexColor");InitNativeFx();
   GL.UseProgram(program);GL.Uniform1(fogLoc,0);
   Mark("lighting/mra/fog/ibl/lightmaps/volume");InitProfile.Mark("renderer lighting uploaded");BuildWorld();MarkFarScenery();Mark("world built (materials+batches)");InitProfile.Mark("renderer world uploaded");
@@ -1136,7 +1138,7 @@ SourceLighting.Light? sourceLight;
   int priorDepthFunc=0,priorDepthMask=1;double priorClearDepth=1;
   if(multi){GL.GetInteger(GetPName.DepthFunc,out priorDepthFunc);GL.GetInteger(GetPName.DepthWritemask,out priorDepthMask);GL.GetDouble(GetPName.DepthClearValue,out priorClearDepth);}
   GL.UseProgram(program);GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
-  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1000f);GL.Uniform1(farLoc,SourceSkyDome.FarDistance(skyDomeBounds,new(pose.X,pose.Y,pose.Z)));GL.Uniform1(actorEnabledLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);
+  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1000f);GL.Uniform1(farLoc,SourceSkyDome.FarDistance(skyDomeBounds,new(pose.X,pose.Y,pose.Z)));GL.Uniform1(actorEnabledLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(textureLoc,0);
   GL.Uniform1(skyDomeLoc,mode);GL.ActiveTexture(TextureUnit.Texture0);
   GL.Disable(EnableCap.CullFace);if(mode==2)GL.Disable(EnableCap.Blend);
   if(multi){GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Less);GL.DepthMask(true);GL.ClearDepth(1);GL.Clear(ClearBufferMask.DepthBufferBit);}
@@ -1393,11 +1395,11 @@ SourceLighting.Light? sourceLight;
   var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);if(composition is null&&!environment.PreviewEnabled&&environment.WhiteWorldAmount>0)environment=environment with{WhiteWorldAmount=0};sceneComposition=environment;ActorsFrom(environment,frame.TimeMs);
   var whiteWorldAmount=activeDisplayMode==ViewportDisplayMode.Lit?environment.WhiteWorldAmount:0;
   PrepareObjects(environment,frame.TimeMs);PrepareDroppedWeapons(frame.TimeMs,frame);PrepareMoments(environment,frame.TimeMs);GL.UseProgram(program);PhotographicPlateViewport(width,height);SetObjectLights(program,environment,frame.TimeMs);FreecamMeasure.Lap("prepare-objects");
-  GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldAmount"),(float)whiteWorldAmount);
-  {var turf=FlowerBloom.TurfUniforms(activeDisplayMode==ViewportDisplayMode.Lit?FlowerBloom.Turf(BloomSettings(environment),frame.TimeMs):[]);turfCount=turf.Count;GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),turf.Count);if(turf.Count>0)GL.Uniform4(GL.GetUniformLocation(program,"uTurf"),FlowerBloom.MaxTurf,turf.Data);
-   var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(GL.GetUniformLocation(program,"uBloodB"),BloodFx.MaxDecals,blood.B);bloodLook=BloodFx.Look(environment);GL.Uniform4(GL.GetUniformLocation(program,"uBloodLook"),1,bloodLook);GL.Uniform3(GL.GetUniformLocation(program,"uBloodStain"),1,BloodFx.Stain(environment));}}
-  {var waves=ColourWaves.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?ColourWaves.Active(environment,frame.TimeMs):[]);GL.Uniform1(GL.GetUniformLocation(program,"uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(GL.GetUniformLocation(program,"uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(GL.GetUniformLocation(program,"uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
-  GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldShadowDepthOffset"),(float)environment.WhiteWorldShadowDepthOffset);GL.Uniform1(GL.GetUniformLocation(program,"uBloodWhiteWorld"),BloodFx.WhiteWorldOff?0:1);SetRasterPaint(environment,frame.TimeMs);
+  GL.Uniform1(whiteWorldAmountLoc,(float)whiteWorldAmount);
+  {var turf=FlowerBloom.TurfUniforms(activeDisplayMode==ViewportDisplayMode.Lit?FlowerBloom.Turf(BloomSettings(environment),frame.TimeMs):[]);turfCount=turf.Count;GL.Uniform1(turfCountLoc,turf.Count);if(turf.Count>0)GL.Uniform4(turfLoc,FlowerBloom.MaxTurf,turf.Data);
+   var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(bloodCountLoc,blood.Count);if(blood.Count>0){GL.Uniform4(bloodALoc,BloodFx.MaxDecals,blood.A);GL.Uniform4(bloodBLoc,BloodFx.MaxDecals,blood.B);bloodLook=BloodFx.Look(environment);GL.Uniform4(bloodLookLoc,1,bloodLook);GL.Uniform3(bloodStainLoc,1,BloodFx.Stain(environment));}}
+  {var waves=ColourWaves.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?ColourWaves.Active(environment,frame.TimeMs):[]);GL.Uniform1(waveCountLoc,waves.Count);if(waves.Count>0){GL.Uniform4(waveALoc,ColourWaves.MaxWaves,waves.A);GL.Uniform4(waveBLoc,ColourWaves.MaxWaves,waves.B);GL.Uniform3(waveGlowColorLoc,ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
+  GL.Uniform1(whiteWorldShadowDepthOffsetLoc,(float)environment.WhiteWorldShadowDepthOffset);GL.Uniform1(bloodWhiteWorldLoc,BloodFx.WhiteWorldOff?0:1);SetRasterPaint(environment,frame.TimeMs);
   realmLightingForFrame=!mapPreview&&RealmLit(frame);
   maskCutoutForFrame=Environment.GetEnvironmentVariable("MVM_MASK_CUTOUT_OFF")!="1";
   var litDisplay=activeDisplayMode==ViewportDisplayMode.Lit;var sunOn=litDisplay&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1";
@@ -1412,16 +1414,16 @@ SourceLighting.Light? sourceLight;
    var fog=EnvironmentFog(environment,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;
    GL.Uniform1(fogLoc,1);GL.Uniform1(fogCollapsedLoc,(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(frame.Camera.Z-fog.FogHeightCm)))));
    GL.Uniform1(fogDensityLoc,(float)density);GL.Uniform1(fogFalloffLoc,(float)falloff);GL.Uniform1(fogStartLoc,(float)fog.StartDistanceCm);GL.Uniform1(fogHeightLoc,(float)fog.FogHeightCm);
-   GL.Uniform1(fogMinOpacityLoc,(float)(1-fog.MaxOpacity));GL.Uniform3(fogColorLoc,fog.Inscattering.R,fog.Inscattering.G,fog.Inscattering.B);GL.Uniform3(fogDirColorLoc,fog.Directional.R,fog.Directional.G,fog.Directional.B);GL.Uniform3(GL.GetUniformLocation(program,"uFogColorLinear"),fog.InscatteringLinear.R,fog.InscatteringLinear.G,fog.InscatteringLinear.B);GL.Uniform3(GL.GetUniformLocation(program,"uFogDirLinear"),fog.DirectionalLinear.R,fog.DirectionalLinear.G,fog.DirectionalLinear.B);
+   GL.Uniform1(fogMinOpacityLoc,(float)(1-fog.MaxOpacity));GL.Uniform3(fogColorLoc,fog.Inscattering.R,fog.Inscattering.G,fog.Inscattering.B);GL.Uniform3(fogDirColorLoc,fog.Directional.R,fog.Directional.G,fog.Directional.B);GL.Uniform3(fogColorLinearLoc,fog.InscatteringLinear.R,fog.InscatteringLinear.G,fog.InscatteringLinear.B);GL.Uniform3(fogDirLinearLoc,fog.DirectionalLinear.R,fog.DirectionalLinear.G,fog.DirectionalLinear.B);
   }
   else GL.Uniform1(fogLoc,0);
   SourceMraEnabled=sunOn&&mraSet is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";surfaceMraEnabled=SourceMraEnabled||SourceIblEnabled&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";disableMraForFrame=!surfaceMraEnabled;LastMraModelsDrawn=0;
   // A custom sun relights the bake (MVM_RELIGHT_OFF=1 restores the old sun-only shading without lightmaps).
   var relight=(environment.CustomLighting||environment.CloudShadowsActive&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1")&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
-  SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapFill"),Environment.GetEnvironmentVariable("MVM_LIGHTMAP_EDGE_OFF")=="1"?0:1);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
+  SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(lightmapFillLoc,Environment.GetEnvironmentVariable("MVM_LIGHTMAP_EDGE_OFF")=="1"?0:1);GL.Uniform1(lightmapDebugLoc,int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
   SourceVolumeEnabled=sunOn&&!realmLightingForFrame&&!environment.CustomLighting&&volume is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_VOLUME_OFF")!="1";LastActorVolumeSh=null;if(volume is not null)GL.Uniform1(volumeLitLoc,0);
   GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else if(hdrOutput)GL.ClearColor(WhiteWorldBackground(BackgroundLinear[0],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[1],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[2],whiteWorldAmount),1);else GL.ClearColor(WhiteWorldBackground(191f/255,whiteWorldAmount),WhiteWorldBackground(203f/255,whiteWorldAmount),WhiteWorldBackground(208f/255,whiteWorldAmount),1);if(layerMask is { } lm){if(lm.Data)GL.ClearColor(0,0,0,-1);else if(!lm.Shows(LayerWorld))GL.ClearColor(0,0,0,0);}GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);if(layerMask is {Data:true})GL.Disable(EnableCap.Blend);
-  GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);
+  GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();GL.Uniform1(textureLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=System.Windows.Media.Media3D.Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=(float)Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,WorldFarCm);SourceSunEnabled=sunOn;
   if(SourceSunEnabled){var sun=EnvironmentSunDirection(environment,sourceLight!.SunDirectionNative);var tint=EnvironmentSunTint(environment);var sunStrength=environment.CustomLighting?environment.SunIntensity:1;var skyStrength=environment.CustomLighting?environment.SkyIntensity:1;lookLight=((float)sun.X,(float)sun.Y,(float)sun.Z);GL.Uniform3(lightLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);GL.Uniform3(sunTintLoc,(float)(sourceLight.SunTint.R*tint.R*sunStrength),(float)(sourceLight.SunTint.G*tint.G*sunStrength),(float)(sourceLight.SunTint.B*tint.B*sunStrength));GL.Uniform3(skyTintLoc,(float)(sourceLight.SkyTint.R*skyStrength),(float)(sourceLight.SkyTint.G*skyStrength),(float)(sourceLight.SkyTint.B*skyStrength));}
@@ -1434,7 +1436,7 @@ SourceLighting.Light? sourceLight;
   var planes=cull?new[]{new ClipPlane(basis.Forward,eye,-1),new ClipPlane(-basis.Forward,eye,WorldFarCm),
    new ClipPlane(right+basis.Forward*tanH,eye,0),new ClipPlane(-right+basis.Forward*tanH,eye,0),
    new ClipPlane(basis.Up+basis.Forward*tanV,eye,0),new ClipPlane(-basis.Up+basis.Forward*tanV,eye,0)}:[];
-  GL.Uniform1(GL.GetUniformLocation(program,"uProfileFlat"),Environment.GetEnvironmentVariable("MVM_PROFILE_FLAT_SHADER")=="1"?1:0);LastTrianglesDrawn=0;
+  GL.Uniform1(profileFlatLoc,Environment.GetEnvironmentVariable("MVM_PROFILE_FLAT_SHADER")=="1"?1:0);LastTrianglesDrawn=0;
   var domeMode=(layerMask is null||layerMask is {Data:false} domeMask&&domeMask.Shows(LayerWorld))&&SkyDomeLoaded&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1"?activeDisplayMode switch{ViewportDisplayMode.Lit=>1,ViewportDisplayMode.Material=>3,_=>0}:0;LastSkyDomeDrawn=domeMode>0;if(domeMode>0)DrawSkyDome(pose,width,height,domeMode);
   ResetDrawState();var translucent=new List<TranslucentDraw>();LastBlendWorldModelsDrawn=0;
   var skyDrawn=DrawFarVistas(frame,width,height,eye,basis.Forward,planes,atmosphere.Active,atmosphere.Sky&&layerMask?.Data!=true);
@@ -1508,12 +1510,12 @@ SourceLighting.Light? sourceLight;
   DrawPlayerLayer(translucent);
   if(BeginLayer(LayerWorld))try
   {
-   if(turfCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),0);if(bloodCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),0);SuspendPaint(true);
+   if(turfCount>0)GL.Uniform1(turfCountLoc,0);if(bloodCount>0)GL.Uniform1(bloodCountLoc,0);SuspendPaint(true);
    var first=translucent.Count;photographicPlateSuspended++;
    try{DrawSceneObjects(translucent);DrawDroppedWeapons(translucent);}
    finally{RememberPhotographicNativeMeshes(translucent,first);photographicPlateSuspended--;}
   }
-  finally{if(turfCount>0||bloodCount>0){GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),turfCount);GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),bloodCount);}SuspendPaint(false);EndLayer();}
+  finally{if(turfCount>0||bloodCount>0){GL.UseProgram(program);GL.Uniform1(turfCountLoc,turfCount);GL.Uniform1(bloodCountLoc,bloodCount);}SuspendPaint(false);EndLayer();}
   if(BeginLayer(LayerEffects))try{DrawMoments();DrawAbilities(frame,translucent);if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);}finally{EndLayer();}FreecamMeasure.Lap("abilities");
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
   if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky&&!skyDrawn)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
@@ -1583,7 +1585,7 @@ SourceLighting.Light? sourceLight;
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
   UpdateViewmodel(root);if(viewmodel.Count==0)return false;
   GL.Clear(ClearBufferMask.DepthBufferBit);GL.UseProgram(program);PhotographicPlateViewport(width,height);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();SetLayerGroup(LayerFirstPerson);ResetDrawState();
-  GL.Uniform1(GL.GetUniformLocation(program,"uObjectLights"),0);// viewmodel vertices use camera-local coordinates
+  GL.Uniform1(objectLightsLoc,0);// viewmodel vertices use camera-local coordinates
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);
   GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform3(lightLoc,1f,0f,0f);if(LastAtmosphere.Active)ViewmodelAtmosphere();GL.Uniform3(sunTintLoc,1f,1f,1f);GL.Uniform3(skyTintLoc,1f,1f,1f);GL.Uniform1(mShadowsLoc,0);disableMraForFrame=!surfaceMraEnabled;GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);hiForFrame=false;LastViewVolumeSh=null;
@@ -1613,6 +1615,13 @@ SourceLighting.Light? sourceLight;
   return true;
  }
  int resolveFramebuffer,resolveColor,resolveWidth,resolveHeight;
+ internal void ReleaseExportTargets()
+ {
+  ReleaseMotionBlurTargets();
+  ReleaseRasterLensTargets();
+  ReleaseCompositionTargets();
+  if(resolveFramebuffer!=0){GL.DeleteFramebuffer(resolveFramebuffer);GL.DeleteRenderbuffer(resolveColor);resolveFramebuffer=resolveColor=resolveWidth=resolveHeight=0;}
+ }
  // Deep export readbacks from the bound single-sample framebuffer, which holds the frame at ss× the output size. The frame is read in
  // row bands of about 32 MB and each ss×ss block is box-averaged (summed top-down, row by row) straight into the top-down RGBA output, so
  // a supersampled 4K frame never exists in memory at full size (and is never copied to flip it).

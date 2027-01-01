@@ -68,8 +68,8 @@ $roles=[ordered]@{mappings='tools/Mappings/Mappings.exe';mapkit='scripts/mapkit/
 # Abilities, skins and sounds: named only when this checkout has them. The Studio switches the ones that are not named off.
 foreach($extra in @('effects','vfxkit/prepare_effects.py'),@('cosmetics','skinkit/prepare_cosmetics.py'),@('sounds','audiokit/prepare_sounds.py')){if(Test-Path -LiteralPath (Join-Path $tools $extra[1])){$roles[$extra[0]]="scripts/$($extra[1])"}}
 $files=@($copies|Sort-Object target|ForEach-Object{Copy-Pinned $_.source $_.target})
-# The version names the program files. Test receipts name this version, so they are left out of it.
-$hash=[Security.Cryptography.SHA256]::Create();$text=($files|ForEach-Object{"$($_.sha256) $($_.path)`n"}) -join ''
+# The version names the tool files (exporters, dependencies and scripts). Bundled runtimes and test receipts are pinned in files but left out of toolVersion so receipts remain valid across runtime patch updates and self-contained/framework-dependent builds.
+$hash=[Security.Cryptography.SHA256]::Create();$text=($files|Where-Object{$_.path -notlike 'dotnet/*' -and $_.path -notlike 'python/*'}|ForEach-Object{"$($_.sha256) $($_.path)`n"}) -join ''
 $toolVersion=-join($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))|ForEach-Object{$_.ToString('x2')})
 $rows=@()
 if($Tested)

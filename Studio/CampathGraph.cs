@@ -55,7 +55,8 @@ sealed class CampathGraph : FrameworkElement
   if(source is null||data is null||!CampathCurves.Editable(c))return null;var index=source.Keys.FindIndex(k=>k.Id==keyId);if(index<0||index>=data.KeyIndex.Length||data.KeyIndex[index]<0)return null;
   var i=data.KeyIndex[index];return new(X(data.Times[i]),Y(data.Values[(int)c][i],range??RangeOf(c),PlotTop,PlotHeight));
  }
- static FormattedText Ft(string text,double size,Brush brush,bool bold=false)=>new(text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,bold?TimelineInk.UiBold:TimelineInk.Ui,size,brush,1.25);
+ FormattedText Ft(string text,double size,Brush brush,bool bold=false)=>new(text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,bold?TimelineInk.UiBold:TimelineInk.Ui,size,brush,VisualTreeHelper.GetDpi(this).PixelsPerDip);
+ protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi){base.OnDpiChanged(oldDpi,newDpi);InvalidateVisual();}
  protected override void OnRender(DrawingContext dc)
  {
   double w=ActualWidth,h=ActualHeight;if(w<=0||h<=0)return;

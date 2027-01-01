@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -16,9 +17,9 @@ static class MapPreparationProcess
   Sanitize(start);
   foreach (var pair in environment) start.Environment[pair.Key] = pair.Value;
   start.Environment["MVM_TASK5"] = attempt; start.Environment["TEMP"] = temp; start.Environment["TMP"] = temp;
-  start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+  start.Environment["DOTNET_PROCESSOR_COUNT"] = Math.Clamp(System.Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture);
   // The run starts with room to spare (ResourceGate). The guard's own limit then only has to keep the disk from filling up.
-  start.Environment["MVM_FREE_DISK_FLOOR"] = (3L * 1024 * 1024 * 1024).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  start.Environment["MVM_FREE_DISK_FLOOR"] = (3L * 1024 * 1024 * 1024).ToString(CultureInfo.InvariantCulture);
   using var process = new Process { StartInfo = start };
   using var job = MapPreparationJob.Create();
   gate(); token.ThrowIfCancellationRequested();

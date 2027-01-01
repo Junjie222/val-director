@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
@@ -10,18 +12,45 @@ using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Objects.Engine;
-using System.Reflection;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Options;
 
 // Offline, explicit-job-only export. Inputs: bundle paks mapping job.json NEW-output [output-root].
 // Reads installed unencrypted archives; every generated file stays inside the output root (default: the current directory),
 // which must be outside the game installation.
-if (args.Length is not (5 or 6))
+static class Program
 {
-    Console.Error.WriteLine("Usage: CharacterAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> [output-root]");
-    return 2;
+    public static string Bundle = "";
+    static int Main(string[] args)
+    {
+        if (args.Length is not (5 or 6))
+        {
+            Console.Error.WriteLine("Usage: CharacterAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> [output-root]");
+            return 2;
+        }
+        Bundle = Path.GetFullPath(args[0]);
+        AssemblyLoadContext.Default.Resolving += (context, name) =>
+        {
+            var path = Path.Combine(Bundle, name.Name + ".dll");
+            return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
+        };
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, name) =>
+        {
+            var path = Path.Combine(Bundle, Path.GetFileName(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll"));
+            return File.Exists(path) ? NativeLibrary.Load(path) : IntPtr.Zero;
+        };
+        return Start(args).GetAwaiter().GetResult();
+    }
+
+    // External dependency types are first JIT-loaded after the bundle resolvers are registered.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Task<int> Start(string[] args) => Exporter.RunAsync(args);
 }
+
+static class Exporter
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
 Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 var root = Path.GetFullPath(args.Length == 6 ? args[5] : Directory.GetCurrentDirectory());
 var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -33,7 +62,6 @@ string RootPath(string path)
     return full;
 }
 if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The output root must be an existing directory.");
-var bundle = Path.GetFullPath(args[0]);
 var paks = Path.GetFullPath(args[1]);
 var mapping = Path.GetFullPath(args[2]);
 var jobPath = Path.GetFullPath(args[3]);
@@ -45,16 +73,6 @@ if (rootPrefix.StartsWith(install, StringComparison.OrdinalIgnoreCase) || instal
 if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Output already exists; never overwrite an export.");
 if (Process.GetProcesses().Any(p => p.ProcessName.Equals("VALORANT", StringComparison.OrdinalIgnoreCase) || p.ProcessName.Equals("VALORANT-Win64-Shipping", StringComparison.OrdinalIgnoreCase)))
     throw new InvalidOperationException("VALORANT is running; close the game before offline asset export.");
-AssemblyLoadContext.Default.Resolving += (context, name) =>
-{
-    var path = Path.Combine(bundle, name.Name + ".dll");
-    return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
-};
-AssemblyLoadContext.Default.ResolvingUnmanagedDll += (assembly, name) =>
-{
-    var path = Path.Combine(bundle, Path.GetFileName(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll"));
-    return File.Exists(path) ? NativeLibrary.Load(path) : IntPtr.Zero;
-};
 // The approved bundle includes the managed AssetRipper decoder but no Detex DLL.
 // CUE4Parse-Natives.dll is unrelated: it does not export detexDecompressTextureLinear.
 // Select CUE4Parse's supported managed BC decoder so BC7 textures do not require Detex.
@@ -227,3 +245,5 @@ File.WriteAllText(Path.Combine(output, "export-results.json"), JsonSerializer.Se
 }, new JsonSerializerOptions { WriteIndented = true }));
 if (!unchanged) throw new IOException("Source archive metadata changed during export.");
 return failed ? 1 : 0;
+    }
+}

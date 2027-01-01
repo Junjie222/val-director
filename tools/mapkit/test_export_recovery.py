@@ -210,3 +210,61 @@ class ExportRecoveryTests(unittest.TestCase):
             order.append('first')
         thread.join(10)
         self.assertEqual(order, ['first', 'other'])
+
+    def test_refusal_classification_separates_game_from_path_and_container_errors(self):
+        self.assertTrue(mk_common.is_game_refusal(3, ['REFUSED: a VALORANT process is running']))
+        self.assertTrue(mk_common.is_game_refusal(None, ['REFUSED: a VALORANT process is running']))
+        self.assertFalse(mk_common.is_game_refusal(1, ['REFUSED: unrelated warning']))
+        self.assertFalse(mk_common.is_game_refusal(4, ['REFUSED: output must be outside the game install without reparse points']))
+        self.assertFalse(mk_common.is_game_refusal(6, ['REFUSED: encrypted or invalid archive: foo.utoc']))
+        self.assertIn('reparse points', mk_common.non_retryable_refusal(4, ['REFUSED: output must be outside without reparse points']))
+        self.assertIn('foo.utoc', mk_common.non_retryable_refusal(6, ['REFUSED: encrypted or invalid archive: foo.utoc']))
+        self.assertIsNone(mk_common.non_retryable_refusal(3, ['REFUSED: a VALORANT process is running']))
+
+    def test_exit_4_and_6_refusals_fail_immediately_across_stages(self):
+        import mk_backdrop, mk_env, mk_lighting
+        map_path = '/Game/Maps/Test/Test'
+        census = {'Map': map_path, 'Levels': [{'Package': 'ShooterGame/Content/Maps/Test/Test.umap'}]}
+        for code, msg in ((4, 'REFUSED: output must be outside the game install without reparse points'),
+                          (6, 'REFUSED: not an IoStore TOC: bad.utoc')):
+            with self.subTest(stage='export', code=code):
+                self.plan(self.first, self.package)
+                with patch('mk_export.run_native', return_value=(code, [msg])) as native, \
+                     patch('mk_export.valorant_running', return_value=False), \
+                     self.assertRaisesRegex(SystemExit, 'REFUSED:'):
+                    export(self.root)
+                self.assertEqual(native.call_count, 1)
+            with self.subTest(stage='builtdata', code=code):
+                work = self.root / f'bd-{code}'
+                (work / 'census').mkdir(parents=True)
+                (work / 'census' / 'census.json').write_text(json.dumps(census), encoding='utf-8')
+                fake_exe = work / 'MapBuiltData.exe'
+                fake_exe.write_bytes(b'')
+                with patch.object(mk_lighting, 'MAP_BUILTDATA', fake_exe), \
+                     patch('mk_lighting.run_native', return_value=(code, [msg])) as native, \
+                     patch('mk_lighting.valorant_running', return_value=False), \
+                     self.assertRaises(SystemExit) as err:
+                    mk_lighting.builtdata(work, map_path)
+                self.assertEqual(native.call_count, 1)
+                self.assertIn(msg, str(err.exception))
+            with self.subTest(stage='envdump', code=code):
+                work = self.root / f'env-{code}'
+                (work / 'census').mkdir(parents=True)
+                (work / 'census' / 'census.json').write_text(json.dumps(census), encoding='utf-8')
+                fake_exe = work / 'MapEnv.exe'
+                fake_exe.write_bytes(b'')
+                with patch.object(mk_env, 'MAP_ENV', fake_exe), \
+                     patch('mk_env.run_native', return_value=(code, [msg])) as native, \
+                     patch('mk_env.valorant_running', return_value=False), \
+                     self.assertRaises(SystemExit) as err:
+                    mk_env.envdump(work, map_path)
+                self.assertEqual(native.call_count, 1)
+                self.assertIn(msg, str(err.exception))
+            with self.subTest(stage='backdrop', code=code):
+                work = self.root / f'bg-{code}'
+                with patch('mk_backdrop.run_native', return_value=(code, [msg])) as native, \
+                     patch('mk_backdrop.valorant_running', return_value=False), \
+                     self.assertRaises(SystemExit) as err:
+                    mk_backdrop.run_job(work, 'Test', [{'kind': 'static_mesh', 'path': self.package}])
+                self.assertEqual(native.call_count, 1)
+                self.assertIn(msg, str(err.exception))

@@ -1,10 +1,10 @@
 # Contributing
 
-Valorant Director is a source preview. Build steps are in the [README](README.md#building); this page covers the details a developer needs on top of that.
+Valorant Director is an alpha project. Build steps are in the [README](README.md#building); this page covers the details a developer needs on top of that.
 
 ## Data
 
-On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. Replay preparation source is in `tools/replaykit`, and the source-built decoder is in `tools/replay-decoder`. Map preparation source is in `tools/mapkit`, and `tools/agentkit` builds an agent pack (default body and first-person arms) from an install. `tools/animkit` builds the third-person animation library and `tools/povkit` the first-person weapon library. The complete asset-generation workflow is still in progress: these three kits run from the command line only, and abilities and audio have no generator here yet, so a raw replay alone is not enough.
+On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. Replay preparation source is in `tools/replaykit`, and the source-built decoder is in `tools/replay-decoder`. Map preparation source is in `tools/mapkit`; `tools/agentkit`, `tools/animkit`, `tools/povkit` and `tools/spikekit` build agents, guns, animations and the spike; `tools/skinkit` prepares weapon skins and buddies; `tools/vfxkit` prepares ability effects; and `tools/audiokit` prepares game sounds. All of these run from the start screen via **Prepare this match** (or **Setup > Prepare map**), or from the command line via `--prepare-map`.
 
 Supplemental agent packs can declare a top-level replay_builds array in agents-manifest.json. Use full replay branch names such as ++Ares-Core+release-13.09. Matching packs take priority for the roster entries they supply. Packs without the field keep the legacy fallback.
 
@@ -83,10 +83,11 @@ By contributing you agree that your contribution is licensed under the MIT Licen
 
 > **Why demos say “Not supported yet” in a source build:** a plain `dotnet build` does not include `replay-tools`, so `AutomaticReplayImport` never starts and no demo can be read. Build with `tools/Build-Release.ps1` (with `-Exporters` for maps, agents and guns) or add a preparation bundle, then check **Setup → Reading replays** on the start screen.
 
-One command makes the zip a user downloads:
+One command makes the zip a user downloads (build the exporters first with `-Animation`, which requires the Visual Studio C++ Build Tools for the native animation decoder):
 
 ```powershell
-./tools/Build-Release.ps1 -OutputDirectory .local/release/try-1 -Exporters "<output folder of tools/Build-Exporters.ps1>"
+./tools/Build-Exporters.ps1 -OutputDirectory .local/release/exporters -Animation
+./tools/Build-Release.ps1 -OutputDirectory .local/release/try-1 -Exporters .local/release/exporters
 ./tests/Release/Test-CleanMachine.ps1 -Zip "<the zip>" -Results test-results/clean-1 -WorkRoot "<a folder outside your user profile>"
 ```
 
@@ -102,10 +103,10 @@ Prepare the decoder from `tools/replay-decoder` and the worker/runtime bundle as
 ./tools/Build-Prealpha.ps1 -OutputDirectory "$PWD/.local/prealpha/candidate-1" -PreparationBundle "<prepared portable replay-tools folder>" -DecoderBuildReceipt "<decoder-build-receipt.json>"
 ```
 
-To let that build prepare maps, make the map tools first and add `-MapTools "<folder>"`:
+To let that build prepare maps, make the map tools first (passing `-Animation`, which requires the Visual Studio C++ Build Tools to compile the native animation decoder) and add `-MapTools "<folder>"`:
 
 ```powershell
-./tools/Build-Exporters.ps1 -OutputDirectory "<new folder A>"
+./tools/Build-Exporters.ps1 -OutputDirectory "<new folder A>" -Animation
 ./tools/Build-MapTools.ps1 -OutputDirectory "<new folder B>" -Exporters "<new folder A>" -Python "<unpacked CPython 3.12 embeddable package>"
 ```
 

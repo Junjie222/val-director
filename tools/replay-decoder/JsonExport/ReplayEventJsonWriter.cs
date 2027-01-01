@@ -19,6 +19,17 @@ internal sealed class ReplayEventJsonWriter
         .Select(category => (category, ReplayJsonNormalizer.ToSnakeCase(category.ToString())))
         .ToArray();
 
+    private static readonly JsonEncodedText PropType = JsonEncodedText.Encode("type");
+    private static readonly JsonEncodedText ValRemoteCharacterMovement = JsonEncodedText.Encode("remote_character_movement");
+    private static readonly JsonEncodedText PropTimeMs = JsonEncodedText.Encode("time_ms");
+    private static readonly JsonEncodedText PropShooterCharacterNetGuid = JsonEncodedText.Encode("shooter_character_net_guid");
+    private static readonly JsonEncodedText PropPosition = JsonEncodedText.Encode("position");
+    private static readonly JsonEncodedText PropYaw = JsonEncodedText.Encode("yaw");
+    private static readonly JsonEncodedText PropPitch = JsonEncodedText.Encode("pitch");
+    private static readonly JsonEncodedText PropTimestamp = JsonEncodedText.Encode("timestamp");
+    private static readonly JsonEncodedText PropRawYaw = JsonEncodedText.Encode("raw_yaw");
+    private static readonly JsonEncodedText PropRawPitch = JsonEncodedText.Encode("raw_pitch");
+
     private readonly ReplayJsonNormalizer _normalizer;
 
     public ReplayEventJsonWriter(ReplayJsonNormalizer normalizer)
@@ -356,36 +367,16 @@ internal sealed class ReplayEventJsonWriter
     {
         var move = movement.Move;
         writer.WriteStartObject();
-        WriteEventDiscriminator(writer, "remote_character_movement", movement.TimeSeconds, movement.PacketId);
-        WriteObjectIdentity(writer, movement.ActorNetGuid, movement.ObjectNetGuid, movement.ChannelIndex);
-        writer.WriteNumber("shooter_character_net_guid", movement.ShooterCharacterNetGuidValue);
-        writer.WriteNumber("update_index", movement.UpdateIndex);
-        writer.WriteNumber("move_index", movement.MoveIndex);
-        writer.WritePropertyName("position");
+        writer.WriteString(PropType, ValRemoteCharacterMovement);
+        writer.WriteNumber(PropTimeMs, ToMilliseconds(movement.TimeSeconds));
+        writer.WriteNumber(PropShooterCharacterNetGuid, movement.ShooterCharacterNetGuidValue);
+        writer.WritePropertyName(PropPosition);
         ReplayJsonNormalizer.WriteVector(writer, move.Position);
-        writer.WriteNumber("yaw", move.Yaw);
-        writer.WriteNumber("pitch", move.Pitch);
-        WriteNullableValue(writer, "velocity", move.Velocity);
-        writer.WriteNumber("timestamp", move.Timestamp);
-        writer.WriteNumber("movement_state", move.MovementState);
-        writer.WriteNumber("mode_flags", move.ModeFlags);
-        writer.WriteNumber("marker", move.Marker);
-        writer.WriteNumber("move_type", move.MoveType);
-        writer.WritePropertyName("rotation_input");
-        ReplayJsonNormalizer.WriteVector(writer, move.RotationInput);
-        WriteNullableValue(writer, "variant1_vector", move.Variant1Vector);
-        writer.WriteNumber("rotation_yaw_multiplier", move.RotationYawMultiplier);
-        writer.WriteBoolean("has_optional_movement_value", move.HasOptionalMovementValue);
-        WriteNullableValue(writer, "optional_movement_raw_byte", move.OptionalMovementRawByte);
-        WriteNullableValue(writer, "optional_movement_value", move.OptionalMovementValue);
-        writer.WriteBoolean("flag48", move.Flag48);
-        writer.WriteNumber("packed_angles", move.PackedAngles);
-        writer.WriteNumber("raw_yaw", move.RawYaw);
-        writer.WriteNumber("raw_pitch", move.RawPitch);
-        WriteNullableValue(writer, "variant0_has_external_character_ref", move.Variant0HasExternalCharacterRef);
-        WriteNullableValue(writer, "variant0_packed_angles", move.Variant0PackedAngles);
-        WriteNullableValue(writer, "variant1_flag", move.Variant1Flag);
-        writer.WriteBoolean("error_sentinel", move.ErrorSentinel);
+        writer.WriteNumber(PropYaw, move.Yaw);
+        writer.WriteNumber(PropPitch, move.Pitch);
+        writer.WriteNumber(PropTimestamp, move.Timestamp);
+        writer.WriteNumber(PropRawYaw, move.RawYaw);
+        writer.WriteNumber(PropRawPitch, move.RawPitch);
         writer.WriteEndObject();
     }
 

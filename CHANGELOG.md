@@ -85,5 +85,5 @@ First public Windows x64 alpha release: a self-contained zip with a private .NET
 ### Known gaps
 
 - Frenzy, Stinger, Bucky and Judge are drawn only when the weapon library built from your install (`tools/povkit`) holds them; in third person they borrow the Ghost, Spectre and Phantom holds.
-- Most agent abilities are not reconstructed. Game audio is not recovered.
-- Map and agent data must be prepared from your own install. Maps can be prepared in the app; agent bodies, arms, weapons and animations only with command-line tools, and that part is not complete.
+- Many agent abilities remain missing or simplified. Game audio is prepared from your own installation for shots, hits, reloads, footsteps, skins, abilities, the spike, kills, voice lines and the watched side's announcer, though sounds only some players hear and unfound events are left out and the mix approximates the game.
+- Map, agent, weapon, skin, ability and sound data must be prepared from your own installation (via **Prepare this match** or **Setup > Prepare map** in the app, or `--prepare-map` on the command line); native visual parity remains unverified.

@@ -25,7 +25,7 @@ import re
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, game_ref_to_logical, log, map_identity, material_item, object_name, read_json, run_native, sha256, \
+from mk_common import AGENT_EXPORT, Stopped, game_ref_to_logical, is_game_refusal, log, map_identity, material_item, non_retryable_refusal, object_name, read_json, run_native, sha256, \
     valorant_named_processes, valorant_running, write_json
 
 VISTA_MESH = re.compile(r'(?i)/VFX/(.*/)?Vista/')
@@ -69,10 +69,14 @@ def run_job(out, code, items, stage='backdrop', purpose=None):
             n += 1
         folder.rename(folder.parent / f'{name}.incomplete-{n}')
     folder.parent.mkdir(parents=True, exist_ok=True)
+    fatal_refusal, code_, lines = None, None, []
     for attempt in range(7):
         code_, lines = run_native(AGENT_EXPORT, [job_path, folder, folder.parent.resolve()], 30)
         (target / f'export-run-{attempt + 1}.log').write_text('\n'.join(lines), encoding='utf-8')
-        if not any('REFUSED' in l for l in lines) or valorant_running():
+        fatal_refusal = non_retryable_refusal(code_, lines)
+        if fatal_refusal is not None:
+            break
+        if not is_game_refusal(code_, lines) or valorant_running():
             break
         if folder.exists() and not any(folder.iterdir()):
             folder.rmdir()
@@ -81,6 +85,10 @@ def run_job(out, code, items, stage='backdrop', purpose=None):
             time.sleep(30)
             waited += 30
         log(f'{stage} export refused by a non-game VALORANT* process; waited {waited} s, retrying')
+    if fatal_refusal is not None:
+        raise SystemExit(f'{stage} export failed (exit {code_}): {fatal_refusal}; see {target}')
+    if is_game_refusal(code_, lines) and valorant_running():
+        raise Stopped('VALORANT is running. Close the game first.')
     if not (folder / 'provenance.json').exists():
         raise SystemExit(f'{stage} export failed (exit {code_}); see {target}')
     return folder

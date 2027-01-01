@@ -27,6 +27,7 @@ OUTPUT_LIMIT = 1 << 30
 SOURCE_LIMIT = 1 << 30
 DOTNET_EPOCH = 621355968000000000
 PREPARED_SCHEMA = 'mvm-replay-prepared-match-2'
+PACK_FORMAT_VERSION = 'mvm-replay-pack-format-1'
 RECIPE_ABI = 'mvm-replay-prepared-recipe-5'
 ABSENT_LAYER = 'mvm-absent-layer-1'
 PRODUCER_SCRIPTS = ('prepare_match.py', 'demo_inventory.py', 'envelope_events.py',
@@ -611,6 +612,16 @@ def save_prepared(work, destination, codes, request, recipe):
                 if rejected is not None:
                     os.replace(rejected, destination)
                 raise
+            # Best-effort GC of superseded checkpoints for the same replay SHA.
+            try:
+                for sibling in destination.parent.iterdir():
+                    if sibling == destination or '-pending-' in sibling.name:
+                        continue
+                    if sibling.is_dir() and (sibling.name.startswith('prep-v2-') or re.fullmatch('[0-9a-f]{64}', sibling.name)):
+                        shutil.rmtree(sibling, ignore_errors=True)
+                        sibling.with_suffix('.lock').unlink(missing_ok=True)
+            except OSError:
+                pass
             return verified
     finally:
         if pending.exists():

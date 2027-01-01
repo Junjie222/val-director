@@ -8,8 +8,9 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  int mbAccumProgram,mbResolveProgram,mbVao;
+ int mbAccumSourceLoc,mbAccumLinearLoc,mbResolveAccumLoc,mbResolveInvCountLoc,mbResolveLinearLoc;
  int mbAccumFbo,mbAccumTex,mbScratchFbo,mbScratchTex,mbResolveFbo,mbResolveTex;
- int mbWidth,mbHeight;FrameDepth mbDepth;
+ int mbWidth,mbHeight,mbResolveWidth,mbResolveHeight;FrameDepth mbDepth,mbResolveDepth;
 
  const string MotionBlurVertex="""
   #version 410 core
@@ -43,6 +44,40 @@ sealed partial class GpuWorldRenderer
   }
   """;
 
+ static (PixelInternalFormat Internal,PixelType Type) MotionBlurFormat(FrameDepth depth)=>depth switch
+ {
+  FrameDepth.SceneLinear=>(PixelInternalFormat.Rgba16f,PixelType.Float),
+  FrameDepth.Display16=>(PixelInternalFormat.Rgba16,PixelType.UnsignedShort),
+  _ =>(PixelInternalFormat.Rgba8,PixelType.UnsignedByte)
+ };
+
+ static (int fbo,int tex) MakeMotionBlurTarget(int width,int height,PixelInternalFormat internalFmt,PixelType type)
+ {
+  var tex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,tex);
+  GL.TexImage2D(TextureTarget.Texture2D,0,internalFmt,width,height,0,GlPixelFormat.Rgba,type,IntPtr.Zero);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+  var fbo=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,fbo);
+  GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,tex,0);
+  if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)
+  {
+   GL.DeleteFramebuffer(fbo);GL.DeleteTexture(tex);
+   throw new InvalidOperationException("OpenGL motion-blur framebuffer is incomplete.");
+  }
+  return(fbo,tex);
+ }
+
+ void EnsureMotionBlurResolveTarget(int width,int height,FrameDepth depth)
+ {
+  if(mbResolveFbo!=0&&mbResolveWidth==width&&mbResolveHeight==height&&mbResolveDepth==depth)return;
+  if(mbResolveFbo!=0){GL.DeleteFramebuffer(mbResolveFbo);GL.DeleteTexture(mbResolveTex);mbResolveFbo=mbResolveTex=0;}
+  var (fmt,pxType)=MotionBlurFormat(depth);
+  (mbResolveFbo,mbResolveTex)=MakeMotionBlurTarget(width,height,fmt,pxType);
+  mbResolveWidth=width;mbResolveHeight=height;mbResolveDepth=depth;
+ }
+
  void EnsureMotionBlurResources(int width,int height,FrameDepth depth)
  {
   if(mbAccumProgram==0)
@@ -58,38 +93,29 @@ sealed partial class GpuWorldRenderer
    }
    mbAccumProgram=Build(MotionBlurAccumFragment);
    mbResolveProgram=Build(MotionBlurResolveFragment);
+   mbAccumSourceLoc=GL.GetUniformLocation(mbAccumProgram,"uSource");
+   mbAccumLinearLoc=GL.GetUniformLocation(mbAccumProgram,"uLinearInput");
+   mbResolveAccumLoc=GL.GetUniformLocation(mbResolveProgram,"uAccum");
+   mbResolveInvCountLoc=GL.GetUniformLocation(mbResolveProgram,"uInvCount");
+   mbResolveLinearLoc=GL.GetUniformLocation(mbResolveProgram,"uLinearOutput");
    mbVao=GL.GenVertexArray();
   }
+  EnsureMotionBlurResolveTarget(width,height,depth);
   if(mbAccumFbo!=0&&mbWidth==width&&mbHeight==height&&mbDepth==depth)return;
-  ReleaseMotionBlurTargets();
-  var fmt=depth switch{FrameDepth.SceneLinear=>PixelInternalFormat.Rgba16f,FrameDepth.Display16=>PixelInternalFormat.Rgba16,_=>PixelInternalFormat.Rgba8};
-  var pxType=depth switch{FrameDepth.SceneLinear=>PixelType.Float,FrameDepth.Display16=>PixelType.UnsignedShort,_=>PixelType.UnsignedByte};
-  (int fbo,int tex) MakeTarget(PixelInternalFormat internalFmt,PixelType type)
-  {
-   var tex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,tex);
-   GL.TexImage2D(TextureTarget.Texture2D,0,internalFmt,width,height,0,GlPixelFormat.Rgba,type,IntPtr.Zero);
-   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);
-   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
-   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);
-   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
-   var fbo=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,fbo);
-   GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,tex,0);
-   if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)
-    throw new InvalidOperationException("OpenGL motion-blur framebuffer is incomplete.");
-   return(fbo,tex);
-  }
-  (mbAccumFbo,mbAccumTex)=MakeTarget(PixelInternalFormat.Rgba32f,PixelType.Float);
-  (mbScratchFbo,mbScratchTex)=MakeTarget(fmt,pxType);
-  (mbResolveFbo,mbResolveTex)=MakeTarget(fmt,pxType);
+  if(mbAccumFbo!=0){GL.DeleteFramebuffer(mbAccumFbo);GL.DeleteTexture(mbAccumTex);mbAccumFbo=mbAccumTex=0;}
+  if(mbScratchFbo!=0){GL.DeleteFramebuffer(mbScratchFbo);GL.DeleteTexture(mbScratchTex);mbScratchFbo=mbScratchTex=0;}
+  var (fmt,pxType)=MotionBlurFormat(depth);
+  (mbAccumFbo,mbAccumTex)=MakeMotionBlurTarget(width,height,PixelInternalFormat.Rgba32f,PixelType.Float);
+  (mbScratchFbo,mbScratchTex)=MakeMotionBlurTarget(width,height,fmt,pxType);
   mbWidth=width;mbHeight=height;mbDepth=depth;
  }
 
- void ReleaseMotionBlurTargets()
+ internal void ReleaseMotionBlurTargets()
  {
   if(mbAccumFbo!=0){GL.DeleteFramebuffer(mbAccumFbo);GL.DeleteTexture(mbAccumTex);mbAccumFbo=mbAccumTex=0;}
   if(mbScratchFbo!=0){GL.DeleteFramebuffer(mbScratchFbo);GL.DeleteTexture(mbScratchTex);mbScratchFbo=mbScratchTex=0;}
   if(mbResolveFbo!=0){GL.DeleteFramebuffer(mbResolveFbo);GL.DeleteTexture(mbResolveTex);mbResolveFbo=mbResolveTex=0;}
-  mbWidth=mbHeight=0;
+  mbWidth=mbHeight=mbResolveWidth=mbResolveHeight=0;
  }
 
  // Hardware 2x linear downsample blit + single 1x BGRA readback (cuts 33 MB 4K readback to 8 MB and eliminates CPU downsample).
@@ -100,7 +126,7 @@ sealed partial class GpuWorldRenderer
   var vp=new int[4];GL.GetInteger(GetPName.Viewport,vp);
   try
   {
-   EnsureMotionBlurResources(width,height,FrameDepth.Display8);
+   EnsureMotionBlurResolveTarget(width,height,FrameDepth.Display8);
    GL.ColorMask(true,true,true,true);
    GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,sourceFbo);
    GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
@@ -174,8 +200,8 @@ sealed partial class GpuWorldRenderer
    GL.BindVertexArray(mbVao);
    GL.ActiveTexture(TextureUnit.Texture0);
    GL.BindTexture(TextureTarget.Texture2D,mbScratchTex);
-   GL.Uniform1(GL.GetUniformLocation(mbAccumProgram,"uSource"),0);
-   GL.Uniform1(GL.GetUniformLocation(mbAccumProgram,"uLinearInput"),depth==FrameDepth.SceneLinear?1:0);
+   GL.Uniform1(mbAccumSourceLoc,0);
+   GL.Uniform1(mbAccumLinearLoc,depth==FrameDepth.SceneLinear?1:0);
    GL.DrawArrays(PrimitiveType.Triangles,0,3);
   }
   finally
@@ -212,9 +238,9 @@ sealed partial class GpuWorldRenderer
    GL.BindVertexArray(mbVao);
    GL.ActiveTexture(TextureUnit.Texture0);
    GL.BindTexture(TextureTarget.Texture2D,mbAccumTex);
-   GL.Uniform1(GL.GetUniformLocation(mbResolveProgram,"uAccum"),0);
-   GL.Uniform1(GL.GetUniformLocation(mbResolveProgram,"uInvCount"),1f/Math.Max(1,count));
-   GL.Uniform1(GL.GetUniformLocation(mbResolveProgram,"uLinearOutput"),depth==FrameDepth.SceneLinear?1:0);
+   GL.Uniform1(mbResolveAccumLoc,0);
+   GL.Uniform1(mbResolveInvCountLoc,1f/Math.Max(1,count));
+   GL.Uniform1(mbResolveLinearLoc,depth==FrameDepth.SceneLinear?1:0);
    GL.DrawArrays(PrimitiveType.Triangles,0,3);
   }
   finally

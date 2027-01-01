@@ -19,8 +19,8 @@ MAP_PACKAGE = re.compile(r"/Game/Maps/([A-Za-z0-9_]{1,64})/\1")
 RELEASE_BUILD = re.compile(r"\+\+Ares-Core\+release-[0-9]{1,3}\.[0-9]{1,3}")
 SIGNED_CONTAINER = "pakchunk10-WindowsClient.utoc"
 ARCHIVE_SAMPLE_SCHEMA = "mvm-native-archive-sample-1"
-MAX_SAMPLED_CONTAINERS = 8
-MAX_SAMPLE_BYTES = 32 * MIB
+MAX_SAMPLED_CONTAINERS = 128
+MAX_SAMPLE_BYTES = 128 * MIB
 
 
 def require(condition, message):

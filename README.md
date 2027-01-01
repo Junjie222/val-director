@@ -7,7 +7,7 @@
 Fly a camera through the match, key a path, set the light and the look, and render path-traced frames or video.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-source_preview-orange.svg" alt="Status: source preview">
+  <img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha">
   <img src="https://img.shields.io/badge/platform-Windows_x64-blue.svg" alt="Platform: Windows x64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4.svg" alt=".NET 10">
   <img src="https://img.shields.io/badge/renderer-OpenGL_4.6_path_tracer-8A2BE2.svg" alt="Renderer: OpenGL 4.6 path tracer">
@@ -104,6 +104,16 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 > [!IMPORTANT]
 > **Every demo says “Replay tools missing” or “Not supported yet”?** That is not the replay's game version. A plain source build has no replay tools, so it has not read the file. Use a release zip or make a full release build with `tools/Build-Release.ps1` (see [Building](#building)); the app's **Open Setup** and **Replay tools guide** buttons explain the same thing.
 
+## Updating
+
+There is no automatic updater (**Setup > Look for updates** opens the releases page in your browser). To update:
+
+1. Close Valorant Director and delete the old app folder (for example `C:\Valorant Director`).
+2. Download the new release zip and its `.sha256` from [Releases](https://github.com/Junjie222/val-director/releases), check the hash, and unzip it into a fresh folder instead of overwriting the old copy in place.
+3. If Windows SmartScreen blocks the new copy or hides **Run anyway**, unblock the zip before extracting (right-click > **Properties** > **Unblock**, or run `Unblock-File Valorant-Director-*.zip` in PowerShell).
+
+Your saved projects (`Documents\VALORANT Movie Maker`) and prepared maps, agents, skins, abilities, sounds and replays (`%LOCALAPPDATA%\VALORANT Movie Maker`) live outside the app folder and stay safe across updates.
+
 ## Maps
 
 **Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split, Summit and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
@@ -120,7 +130,7 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 
 ### What does not work yet
 
-- Replays newer than patch 13.11 stay unsupported until the decoder is updated. Not every older patch has been tested with a whole match; versions outside the tested list are marked **Not tested with this game version**.
+- Patches 12.08–13.11 are tested. Replays from a newer patch are tried automatically with the nearest known transform and marked **Not tested with this game version** if they pass every check, or rejected with the patch name if the game's format changed until the decoder is updated. Not every older patch has been tested with a whole match.
 - Matches with more than ten players and deathmatch cannot be prepared.
 - Shots, hits, reloads, drawn guns, footsteps, skins, abilities, the spike (including beep and charge), kill sounds, agent/ability voice lines and the watched side's announcer get the game's own sounds, made on your PC for the matches you prepare. Matches imported before voice lines were added need to be imported again. Sounds only some players hear and unfound events are left out, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
@@ -131,7 +141,7 @@ Moment effects are authored art; only their timing and positions come from the r
 
 ## Offline and local only
 
-Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. The Studio makes no network connections of its own. A source build's `Start Valorant Director.cmd` downloads Microsoft's .NET runtime if you agree to it, the release zip carries its own runtime, and **Updates** opens the release page in your browser. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
+Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. The Studio makes no network connections of its own. A source build's `Start Valorant Director.cmd` downloads Microsoft's .NET runtime if you agree to it, the release zip carries its own runtime, and **Setup > Look for updates** opens the release page in your browser. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
 
 ## Blender
 
@@ -145,10 +155,10 @@ You need Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/do
 dotnet build ValorantDirector.csproj -c Release
 ```
 
-That plain build is only for working on the Studio interface. It **cannot read or open any replay**: it has no replay tools, so every demo is shown as needing replay tools. To build the app the way users get it (with the replay tools and map tools), build the exporters and then a full release zip:
+That plain build is only for working on the Studio interface. It **cannot read or open any replay**: it has no replay tools, so every demo is shown as needing replay tools. To build the app the way users get it (with the replay tools and map tools), build the exporters (with `-Animation`, which requires the Visual Studio C++ Build Tools to compile the native animation decoder) and then a full release zip:
 
 ```powershell
-./tools/Build-Exporters.ps1 -OutputDirectory .local/release/exporters
+./tools/Build-Exporters.ps1 -OutputDirectory .local/release/exporters -Animation
 ./tools/Build-Release.ps1 -OutputDirectory .local/release/full -Exporters .local/release/exporters
 ```
 

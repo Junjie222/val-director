@@ -118,9 +118,32 @@ static class PreparationIdleChecks
     await service.RefreshAsync();var first=service.Snapshot.Items.FirstOrDefault()?.State??ReplayPreparationState.WaitingForFile;service.Enqueue(Path.Combine(pack,"replay.vrf"));for(var i=0;i<4;i++)await service.RefreshAsync();await Idle(service,TimeSpan.FromSeconds(3));return (first,announced,worker.Calls);
    }
    check("A prepared match that did not change is ready at once on the next start",await NextStart(inventory) is(ReplayPreparationState.Ready,1,0));
+   var toolsPath=Path.Combine(app,"replay-tools","preparation-tools.json");var originalToolsJson=File.ReadAllText(toolsPath);
+   try
+   {
+    File.WriteAllText(toolsPath,originalToolsJson.Replace("\"fixture-1\"","\"fixture-2\""));
+    check("A routine tool version update with the same format reuses unchanged prepared matches at once",await NextStart(inventory) is(ReplayPreparationState.Ready,1,0));
+    File.WriteAllText(toolsPath,originalToolsJson.Replace("\"fixture-1\"","\"fixture-3\",\"format_version\":\"mvm-replay-pack-format-2\""));
+    check("A bumped pack format version checks prepared matches again",await NextStart(inventory) is(not ReplayPreparationState.Ready,0,>0));
+   }
+   finally{File.WriteAllText(toolsPath,originalToolsJson);}
    check("Other maps or agents make the next start check it again",await NextStart(new(inventory.Maps,[]){AssetRevision="other"}) is(not ReplayPreparationState.Ready,0,>0));
    var kept=Path.Combine(pack,"replay.vrf");File.SetLastWriteTimeUtc(kept,File.GetLastWriteTimeUtc(kept).AddSeconds(5));
    check("A changed file in the prepared match makes the next start check it again",await NextStart(inventory) is(not ReplayPreparationState.Ready,0,>0));
+   // User pause holds new queued starts gently and resumes immediately when cleared.
+   try
+   {
+    options=Options("user-pause");options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,InventoryProvider=()=>inventory};
+    var pauseWorker=new CountingWorker();using var pauseService=new ReplayPreparationService(options,pauseWorker);serviceField.SetValue(null,pauseService);
+    AutomaticReplayImport.SetUserPaused(true);
+    await Start(pauseService,options);await pauseService.RefreshAsync();
+    check("User pause prevents queued replays from starting",AutomaticReplayImport.UserPaused&&pauseWorker.Calls==0&&pauseService.Snapshot.Items.Single().State==ReplayPreparationState.Queued);
+    AutomaticReplayImport.SetUserPaused(false);
+    var deadline=DateTime.UtcNow.AddSeconds(3);while(pauseWorker.Calls==0&&DateTime.UtcNow<deadline)await Task.Delay(15);
+    await Idle(pauseService,TimeSpan.FromSeconds(3));
+    check("Clearing user pause resumes queued preparation immediately",!AutomaticReplayImport.UserPaused&&pauseWorker.Calls>0);
+   }
+   finally{AutomaticReplayImport.SetUserPaused(false);}
   }
   finally{serviceField.SetValue(null,previous);}
  }

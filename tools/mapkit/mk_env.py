@@ -49,7 +49,7 @@ import struct
 import time
 from pathlib import Path
 
-from mk_common import HERE, log, map_identity, read_json, run_native, sha256, valorant_named_processes, valorant_running, write_json
+from mk_common import HERE, Stopped, is_game_refusal, log, map_identity, non_retryable_refusal, read_json, run_native, sha256, valorant_named_processes, valorant_running, write_json
 from mk_lamp_bake import lamp_bake_evidence
 
 MAP_ENV = Path(os.environ.get('MVM_MAP_ENV', str(HERE / 'MapEnv' / 'bin' / 'Release' / 'net10.0' / 'MapEnv.exe')))
@@ -82,12 +82,15 @@ def envdump(out, map_path):
             raise SystemExit(f'{request} lists other levels than the census; move it aside')
     else:
         write_json(request, dict(schema='mapkit-env-levels/1', map=map_path, levels=levels))
-    lines, code = [], None
+    lines, code, fatal_refusal = [], None, None
     for attempt in range(4):
         # run_locked queues on the machine-wide mutex the Studio checks also hold; the tool still refuses any *VALORANT*
         # process (an app started outside the mutex): then wait for it and retry, as the builtdata stage does.
         code, lines = run_native(MAP_ENV, [request, target], 30)
-        if not any('REFUSED' in l for l in lines) or valorant_running():
+        fatal_refusal = non_retryable_refusal(code, lines)
+        if fatal_refusal is not None:
+            break
+        if not is_game_refusal(code, lines) or valorant_running():
             break
         if target.exists() and not (target / 'env.json').exists():
             target.rename(out / f'envdump.refused-{attempt + 1}-{int(time.time())}')
@@ -100,6 +103,10 @@ def envdump(out, map_path):
     while (out / f'envdump-run-{n}.log').exists():
         n += 1
     (out / f'envdump-run-{n}.log').write_text('\n'.join(lines), encoding='utf-8')
+    if fatal_refusal is not None:
+        raise SystemExit(f'envdump failed (exit {code}): {fatal_refusal}; see {out / f"envdump-run-{n}.log"}')
+    if is_game_refusal(code, lines) and valorant_running():
+        raise Stopped('VALORANT is running. Close the game first.')
     if not (target / 'env.json').exists():
         raise SystemExit(f'envdump failed (exit {code}); see {out / f"envdump-run-{n}.log"}')
     doc = read_json(target / 'env.json')

@@ -42,6 +42,9 @@ class BundleTests(unittest.TestCase):
         second = self.module.package(self.base / 'two', self.decoder, Path(sys.executable), self.scripts)
         self.assertEqual(first['version'], second['version'])
         self.assertEqual(first['schema'], 'mvm-replay-preparation-tools-1')
+        self.assertEqual(first['format_version'], self.module.PACK_FORMAT_VERSION)
+        import prepare_match
+        self.assertEqual(self.module.PACK_FORMAT_VERSION, prepare_match.PACK_FORMAT_VERSION)
         self.assertEqual(first['worker']['path'], 'prepare_replay.py')
         self.assertEqual(first['decoder']['path'], 'decoder/BoundedReplayDecoder.exe')
         self.assertEqual(first['python']['path'], str(Path(sys.executable).resolve()))

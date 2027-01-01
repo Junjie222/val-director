@@ -15,20 +15,42 @@ static class PcChecks
  // A release lists its files. Only presence and size are looked at, so this costs a few milliseconds; a build without a list is not checked.
  internal static StartupIssue? FilesIssue(string appRoot)
  {
-  var list=Path.Combine(appRoot,ReleaseList);if(!File.Exists(list))return null;var bad=new List<string>();var count=0;
+  var list=Path.Combine(appRoot,ReleaseList);if(!File.Exists(list))return null;var bad=new List<string>();var extra=new List<string>();var listed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var count=0;
   try
   {
    using var json=ReplayPreparationPaths.ReadJson(list,4*1024*1024);if(json.RootElement.GetProperty("schema").GetString()!=ReleaseSchema)return null;
    foreach(var row in json.RootElement.GetProperty("files").EnumerateArray())
    {
-    count++;var name=row.GetProperty("path").GetString()??"";var file=new FileInfo(Path.Combine(appRoot,name));
+    count++;var name=row.GetProperty("path").GetString()??"";listed.Add(name.Replace('\\','/'));var file=new FileInfo(Path.Combine(appRoot,name));
     if(!file.Exists||file.Length!=row.GetProperty("bytes").GetInt64())bad.Add(name);
+   }
+   if(bad.Count==0)
+   {
+    foreach(var toolFolder in new[]{"map-tools","replay-tools"})
+    {
+     var full=Path.Combine(appRoot,toolFolder);if(!Directory.Exists(full))continue;
+     foreach(var file in Directory.EnumerateFiles(full,"*",SearchOption.AllDirectories))
+     {
+      var rel=Path.GetRelativePath(appRoot,file).Replace('\\','/');
+      var leaf=Path.GetFileName(file);
+      if(leaf.Equals("desktop.ini",StringComparison.OrdinalIgnoreCase)||leaf.Equals("Thumbs.db",StringComparison.OrdinalIgnoreCase)||leaf.Equals(".DS_Store",StringComparison.OrdinalIgnoreCase))continue;
+      if(!listed.Contains(rel))extra.Add(rel);
+     }
+    }
    }
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){bad.Add(ReleaseList);}
-  if(bad.Count==0)return null;
-  var what=bad.Count==1?$"{bad[0]} is missing or changed.":$"{bad.Count} of {count} files are missing or changed, for example {bad[0]}.";
-  return new("files",false,"This copy is not complete",what+" Unzip the whole download again into a new folder. If a file goes missing again, look in your antivirus program's quarantine.");
+  if(bad.Count>0)
+  {
+   var what=bad.Count==1?$"{bad[0]} is missing or changed.":$"{bad.Count} of {count} files are missing or changed, for example {bad[0]}.";
+   return new("files",false,"This copy is not complete",what+" Unzip the whole download again into a new folder. If a file goes missing again, look in your antivirus program's quarantine.");
+  }
+  if(extra.Count>0)
+  {
+   var what=extra.Count==1?$"{extra[0]} is left over from another version.":$"{extra.Count} leftover files were found in the tools folders (for example {extra[0]}), which usually happens when a new version is unzipped over an old one.";
+   return new("files",false,"Old version files were left in this folder",what+" Delete the Valorant Director app folder and unzip the download into a fresh folder. Your projects and prepared matches are stored separately and stay safe.");
+  }
+  return null;
  }
  // ---------- app folder ----------
  internal static StartupIssue? FolderIssue(string appRoot)

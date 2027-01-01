@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using static ValorantMvm.LoaderTheme;
 
@@ -13,14 +15,23 @@ namespace ValorantMvm;
 sealed class MapPreparationWindow : Window
 {
  readonly TextBox install = Field(), mappings = Field(), package = Field(), displayName = Field();
- readonly TextBlock status = Note("Looking for VALORANT…"), found = Note("");
- readonly TextBlock detail = Note("");
- readonly Pressable prepare = Push("Prepare map", true, out _), cancel, copy = Push("Copy details", false, out _);
- readonly TextBlock cancelLabel;
- readonly StackPanel inputs = new();
+ readonly TextBlock status = Note("Looking for VALORANT…"), found = Note(""), detail = Note("");
+ readonly TextBlock progressPercent = new() { Text = "0%", FontFamily = Body, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = TextB, Style = new Style(typeof(TextBlock)) };
+ readonly TextBlock progressElapsed = Note("");
+ readonly Border progressBar = new() { HorizontalAlignment = HorizontalAlignment.Left, Background = AccentB, CornerRadius = new CornerRadius(2), Width = 0 };
+ readonly Border progressTrack;
+ readonly StackPanel progressArea;
+ readonly Pressable prepare = Push("Prepare map", true, out _), cancel, copy;
+ readonly TextBlock cancelLabel, copyLabel, advancedLabel;
+ readonly StackPanel inputs = new(), advancedPanel = new() { Visibility = Visibility.Collapsed };
+ readonly List<(string Package, string Name, Action<bool> Mark)> presetButtons = [];
  readonly bool toolsInstalled = File.Exists(Path.Combine(AppContext.BaseDirectory, "map-tools", "preparation-tools.json"));
  CancellationTokenSource? cancellation;
- bool closeAfterCancel;
+ Stopwatch? runWatch;
+ DispatcherTimer? elapsedTimer;
+ double progressFraction;
+ string? autoFoundFolder;
+ bool closeAfterCancel, closed, advancedOpen, applyingPreset;
  string details = "";
 
  internal MapPreparationWindow(Window owner)
@@ -29,29 +40,51 @@ sealed class MapPreparationWindow : Window
   WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12;
   InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   cancel = Push("Close", false, out cancelLabel);
+  copy = Push("Copy details", false, out copyLabel);
   var page = new StackPanel { Margin = new Thickness(28) };
   page.Children.Add(new TextBlock { Text = "Prepare map", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 8) });
   page.Children.Add(Note("Builds a map, or the agents and guns, from your installed game. Close VALORANT first. This can take hours and needs 15 GB of free disk space."));
   page.Children.Add(inputs);
-  Row("VALORANT folder", install, () => { var dialog = new OpenFolderDialog { Title = "Choose the folder VALORANT is installed in", Multiselect = false }; if (dialog.ShowDialog(this) == true) ChooseGame(dialog.FolderName); }, "The folder that contains ShooterGame, normally Riot Games\\VALORANT\\live.");
+  Row(inputs, "VALORANT folder", install, () => { var dialog = new OpenFolderDialog { Title = "Choose the folder VALORANT is installed in", Multiselect = false }; if (dialog.ShowDialog(this) == true) ChooseGame(dialog.FolderName); }, "The folder that contains ShooterGame, normally Riot Games\\VALORANT\\live.");
   found.Margin = new Thickness(0, 5, 0, 0); found.Visibility = Visibility.Collapsed; inputs.Children.Add(found);
-  Row("Mappings file (optional)", mappings, () => { var dialog = new OpenFileDialog { Title = "Choose a mappings file for this game version", Filter = "Unreal mappings (*.usmap)|*.usmap", CheckFileExists = true, Multiselect = false }; if (dialog.ShowDialog(this) == true) mappings.Text = dialog.FileName; }, "Leave empty. Director reads the data layout from your installed game.");
   var mapTitle = Note("Map"); mapTitle.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(mapTitle);
   var presets = new WrapPanel();
-  foreach (var (name, path) in MapPreparationPlan.Maps) { var preset = Push(name, false, out _); preset.Height = 28; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.Click += () => { package.Text = path; displayName.Text = name; }; presets.Children.Add(preset); }
+  foreach (var (name, path) in MapPreparationPlan.Maps) presets.Children.Add(PresetButton(name, path, name));
   // The skins belong to a match, so they are prepared from its card.
   var tools = toolsInstalled ? MapPreparationAssetFiles.Tools(AppContext.BaseDirectory) : [];
   foreach (var assets in MapPreparationAssets.All.Where(a => !a.ByList))
   {
-   var preset = Push(assets.Name, false, out _); preset.Height = 28; preset.MinWidth = 0; preset.Margin = new Thickness(0, 0, 8, 8); preset.IsEnabled = tools.Contains(assets.Role); ToolTipService.SetShowOnDisabled(preset, true);
-   preset.ToolTip = !preset.IsEnabled ? assets.Missing : assets == MapPreparationAssets.Characters ? "The default body, arms and guns of every agent. One run covers them all." : "One run covers every agent and gun."; preset.Click += () => { package.Text = assets.Package; displayName.Text = assets.Name; }; presets.Children.Add(preset);
+   var preset = PresetButton(assets.Name, assets.Package, assets.Name);
+   preset.IsEnabled = tools.Contains(assets.Role); ToolTipService.SetShowOnDisabled(preset, true);
+   preset.ToolTip = !preset.IsEnabled ? assets.Missing : assets == MapPreparationAssets.Characters ? "The default body, arms and guns of every agent. One run covers them all." : "One run covers every agent and gun.";
+   presets.Children.Add(preset);
   }
   inputs.Children.Add(presets);
-  Row("Map package", package, null, "The map's own path in the game files. The buttons above fill it in."); package.Text = "/Game/Maps/Rook/Rook";
-  Row("Name in Director", displayName, null); displayName.Text = "Corrode";
+  var advBg = Live(Raised, 0);
+  advancedLabel = new TextBlock { Text = "Advanced options ▸", FontFamily = Body, FontSize = 12, Foreground = MutedB, Style = new Style(typeof(TextBlock)) };
+  var advToggle = new Pressable { Background = advBg, CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 4, 8, 4), Margin = new Thickness(-6, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Child = advancedLabel };
+  advToggle.Restyle = s => { advBg.Color = s.Hot || s.IsKeyboardFocused ? Rgb(Raised) : Rgb(Raised, 0); advancedLabel.Foreground = s.Hot || s.IsKeyboardFocused ? TextB : MutedB; };
+  advToggle.Click += () => SetAdvanced(!advancedOpen);
+  inputs.Children.Add(advToggle);
+  Row(advancedPanel, "Mappings file (optional)", mappings, () => { var dialog = new OpenFileDialog { Title = "Choose a mappings file for this game version", Filter = "Unreal mappings (*.usmap)|*.usmap", CheckFileExists = true, Multiselect = false }; if (dialog.ShowDialog(this) == true) mappings.Text = dialog.FileName; }, "Leave empty. Director reads the data layout from your installed game.");
+  Row(advancedPanel, "Map package", package, null, "The map's own path in the game files. The buttons above fill it in.");
+  Row(advancedPanel, "Name in Director", displayName, null);
+  inputs.Children.Add(advancedPanel);
+  applyingPreset = true;
+  package.Text = "/Game/Maps/Rook/Rook"; displayName.Text = "Corrode";
+  applyingPreset = false;
+  UpdatePresetSelection();
+  mappings.TextChanged += (_, _) => { if (!string.IsNullOrWhiteSpace(mappings.Text) && !advancedOpen) SetAdvanced(true); };
+  package.TextChanged += (_, _) => OnAdvancedFieldEdited();
+  displayName.TextChanged += (_, _) => OnAdvancedFieldEdited();
   // What happens and the buttons stay in sight on a small screen; only the choices scroll.
   var footer = new StackPanel { Margin = new Thickness(28, 0, 28, 28) }; page.Margin = new Thickness(28, 28, 28, 0);
-  status.Margin = new Thickness(0, 18, 0, 8); footer.Children.Add(status); footer.Children.Add(detail);
+  progressTrack = new Border { Height = 4, Background = RaisedB, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 6, 0, 0), Child = progressBar };
+  progressTrack.SizeChanged += (_, _) => UpdateProgressBar();
+  DockPanel.SetDock(progressElapsed, Dock.Right);
+  progressArea = new StackPanel { Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed, Children = { new DockPanel { Children = { progressElapsed, progressPercent } }, progressTrack } };
+  footer.Children.Add(progressArea);
+  status.Margin = new Thickness(0, 14, 0, 6); footer.Children.Add(status); footer.Children.Add(detail);
   if (!toolsInstalled)
   {
    status.Text = "This copy of Director has no map tools, so it cannot build maps. Maps you already have keep working.";
@@ -61,13 +94,62 @@ sealed class MapPreparationWindow : Window
   buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); footer.Children.Add(buttons);
   copy.IsEnabled = false; prepare.IsEnabled = toolsInstalled; prepare.Click += async () => await StartAsync();
   cancel.Click += () => { if (cancellation is null) Close(); else { cancellation.Cancel(); status.Text = "Stopping…"; cancel.IsEnabled = false; } };
-  copy.Click += () => { try { Clipboard.SetText(details); } catch (System.Runtime.InteropServices.ExternalException) { } };
-  Closing += ClosingWindow; Loaded += async (_, _) => await FindGameAsync();
+  copy.Click += () => { try { Clipboard.SetText(CrashReporter.RedactPaths(CrashReporter.SystemSummary() + Environment.NewLine + Environment.NewLine + details)); FlashCopied(copyLabel, "Copy details"); } catch (ExternalException) { } };
+  Closing += ClosingWindow; Closed += (_, _) => { closed = true; elapsedTimer?.Stop(); }; Loaded += async (_, _) => await FindGameAsync();
   DockPanel.SetDock(footer, Dock.Bottom);
   Content = new DockPanel { Children = { footer, new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
  }
+ Pressable PresetButton(string label, string presetPackage, string presetName)
+ {
+  var active = false; var fill = Live(Raised); var border = Live(LineHi);
+  var text = new TextBlock { Text = label, FontFamily = Body, FontSize = 12, Foreground = TextB, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Style = new Style(typeof(TextBlock)) };
+  var button = new Pressable { Height = 28, MinWidth = 0, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 8, 8), Background = fill, BorderBrush = border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Child = text };
+  void Paint()
+  {
+   fill.Color = active ? Rgb(button.Down ? 0x0B5BB8 : button.Hot ? 0x2A86F0 : Accent) : Rgb(button.Down ? Header : button.Hot ? RaisedHi : Raised);
+   border.Color = button.IsKeyboardFocused ? Rgb(active ? White : Accent) : Rgb(active ? 0x0B5BB8 : LineHi);
+   text.Foreground = active ? Solid(White) : TextB;
+   text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+  }
+  button.Restyle = _ => Paint();
+  button.Click += () =>
+  {
+   applyingPreset = true;
+   try { package.Text = presetPackage; displayName.Text = presetName; }
+   finally { applyingPreset = false; }
+   UpdatePresetSelection();
+  };
+  presetButtons.Add((presetPackage, presetName, value => { active = value; Paint(); }));
+  return button;
+ }
+ void SetAdvanced(bool open)
+ {
+  advancedOpen = open;
+  advancedPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+  advancedLabel.Text = open ? "Advanced options ▾" : "Advanced options ▸";
+ }
+ void UpdatePresetSelection()
+ {
+  var currentPackage = package.Text.Trim();
+  foreach (var preset in presetButtons) preset.Mark(string.Equals(currentPackage, preset.Package, StringComparison.OrdinalIgnoreCase));
+ }
+ void OnAdvancedFieldEdited()
+ {
+  if (applyingPreset) return;
+  UpdatePresetSelection();
+  var currentPackage = package.Text.Trim(); var currentName = displayName.Text.Trim();
+  var matchesPreset = presetButtons.Any(p => string.Equals(p.Package, currentPackage, StringComparison.OrdinalIgnoreCase) && string.Equals(p.Name, currentName, StringComparison.Ordinal));
+  if (!matchesPreset && !advancedOpen) SetAdvanced(true);
+ }
  // The map a replay on Home was played on.
- internal void Select((string Name, string Package) map) { package.Text = map.Package; displayName.Text = map.Name; }
+ internal void Select((string Name, string Package) map)
+ {
+  applyingPreset = true;
+  try { package.Text = map.Package; displayName.Text = map.Name; }
+  finally { applyingPreset = false; }
+  UpdatePresetSelection();
+  if (!presetButtons.Any(p => string.Equals(p.Package, map.Package, StringComparison.OrdinalIgnoreCase)) && !advancedOpen) SetAdvanced(true);
+ }
  // Capture checks only: shows the window off-screen, writes its client area to a new PNG and closes it.
  internal void CaptureTo(string path) => Capture(this, path);
  internal static void Capture(Window window, string path)
@@ -93,11 +175,12 @@ sealed class MapPreparationWindow : Window
   if (cancellation is not null) return;
   if (install.Text.Length != 0) { if (status.Text.StartsWith("Looking", StringComparison.Ordinal)) status.Text = ""; return; }
   if (game is null) { status.Text = "VALORANT was not found. Choose the folder it is installed in."; return; }
+  autoFoundFolder = game.Folder;
   status.Text = ""; await ShowGameAsync(game);
  }
  void ChooseGame(string folder)
  {
-  if (GameInstallFinder.FromChoice(folder, out var problem) is { } game) { status.Text = ""; _ = ShowGameAsync(game); }
+  if (GameInstallFinder.FromChoice(folder, out var problem) is { } game) { GameInstallFinder.SaveChoice(game.Folder); status.Text = ""; _ = ShowGameAsync(game); }
   else { install.Text = folder; found.Visibility = Visibility.Collapsed; status.Text = problem; }
  }
  async Task ShowGameAsync(GameInstall game)
@@ -107,32 +190,66 @@ sealed class MapPreparationWindow : Window
   if (install.Text != game.Folder) return;
   found.Text = "Game version " + GameInstallFinder.VersionText(build) + " (" + game.FoundBy + ")"; found.Visibility = Visibility.Visible;
  }
- void Row(string label, TextBox field, Action? browse, string? tip = null)
+ void Row(StackPanel target, string label, TextBox field, Action? browse, string? tip = null)
  {
-  field.ToolTip = tip; var title = Note(label); title.Margin = new Thickness(0, 14, 0, 5); inputs.Children.Add(title);
+  field.ToolTip = tip; var title = Note(label); title.Margin = new Thickness(0, 14, 0, 5); target.Children.Add(title);
   var row = new DockPanel(); if (browse is not null) { var button = Push("Browse", false, out _); button.Height = 30; button.MinWidth = 0; button.Margin = new Thickness(8, 0, 0, 0); button.Click += browse; DockPanel.SetDock(button, Dock.Right); row.Children.Add(button); }
-  row.Children.Add(field); inputs.Children.Add(row);
+  row.Children.Add(field); target.Children.Add(row);
+ }
+ void UpdateProgressBar()
+ {
+  progressBar.Width = Math.Max(0, progressTrack.ActualWidth * progressFraction);
+  progressPercent.Text = $"{Math.Floor(progressFraction * 100 + 1e-6):0}%";
+ }
+ void FlashCopied(TextBlock label, string original)
+ {
+  var gen = (label.Tag is int n ? n : 0) + 1; label.Tag = gen; label.Text = "Copied";
+  var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(1500) };
+  timer.Tick += (_, _) => { timer.Stop(); if (!closed && label.Tag is int cur && cur == gen) label.Text = original; };
+  timer.Start();
+ }
+ static string FormatElapsed(TimeSpan span)
+ {
+  var total = Math.Max(0, (int)span.TotalSeconds);
+  return total >= 3600 ? $"{total / 3600}:{total % 3600 / 60:00}:{total % 60:00}" : $"{total / 60}:{total % 60:00}";
  }
  async Task StartAsync()
  {
   if (cancellation is not null) return;
   if (GameInstallFinder.FromChoice(install.Text, out var problem) is not { } game) { status.Text = problem; return; }
   if (install.Text != game.Folder) install.Text = game.Folder;
+  if (!string.Equals(game.Folder, autoFoundFolder, StringComparison.OrdinalIgnoreCase)) GameInstallFinder.SaveChoice(game.Folder);
   var selection = new MapPreparationSelection(game.Folder, mappings.Text.Trim() is { Length: > 0 } file ? file : null, package.Text.Trim(), displayName.Text.Trim());
   using var stop = new CancellationTokenSource(); cancellation = stop; inputs.IsEnabled = false; prepare.IsEnabled = false; cancelLabel.Text = "Cancel"; copy.IsEnabled = false;
+  progressFraction = 0; progressBar.Background = AccentB; progressArea.Visibility = Visibility.Visible; progressElapsed.Text = "Elapsed 0:00"; UpdateProgressBar();
+  runWatch = Stopwatch.StartNew();
+  elapsedTimer?.Stop();
+  elapsedTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+  elapsedTimer.Tick += (_, _) => { if (runWatch is { } watch) progressElapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); };
+  elapsedTimer.Start();
   try
   {
    var service = new MapPreparationService(Options());
-   var updates = new Progress<MapPreparationProgress>(update => { status.Text = update.Message; detail.Text = update.DetailsDirectory is { } directory ? "Files: " + directory : ""; });
+   var updates = new Progress<MapPreparationProgress>(update =>
+   {
+    status.Text = update.Message; detail.Text = update.DetailsDirectory is { } directory ? "Files: " + directory : "";
+    progressFraction = Math.Max(progressFraction, MapPreparationMatch.Fraction(update.Message));
+    UpdateProgressBar();
+   });
    // All file hashing and process waiting are off the loader's UI thread.
    var result = await Task.Run(() => service.RunAsync(selection, ((IProgress<MapPreparationProgress>)updates).Report, stop.Token));
    status.Text = result.Message; detail.Text = result.DetailsDirectory is { } directory ? "Files: " + directory : "";
+   if (result.Completed) { progressFraction = 1; progressBar.Background = ReadyB; }
+   else if (result.Stopped) progressBar.Background = AmberB;
+   else progressBar.Background = DangerB;
+   UpdateProgressBar();
    details = result.Message + Environment.NewLine + detail.Text + (result.ManifestPath is null ? "" : Environment.NewLine + "Map manifest: " + result.ManifestPath); copy.IsEnabled = true;
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or Win32Exception)
-  { status.Text = "Map preparation could not start: " + error.Message; details = status.Text; copy.IsEnabled = true; }
+  { progressBar.Background = DangerB; UpdateProgressBar(); status.Text = "Map preparation could not start: " + error.Message; details = status.Text; copy.IsEnabled = true; }
   finally
   {
+   elapsedTimer?.Stop(); if (runWatch is { } watch) { watch.Stop(); progressElapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); }
    cancellation = null; inputs.IsEnabled = true; prepare.IsEnabled = toolsInstalled; cancelLabel.Text = "Close"; cancel.IsEnabled = true;
    if (closeAfterCancel) Close();
   }
@@ -154,7 +271,7 @@ sealed class MapPreparationWindow : Window
   var attempt = Directory.GetParent(Path.GetDirectoryName(manifest)!)!.Parent!.Parent!.FullName;
   var map = AutomaticReplayInventory.Create(attempt).Maps.FirstOrDefault(m => string.Equals(m.ManifestPath, manifest, StringComparison.OrdinalIgnoreCase));
   if (map is null || map.Placeholder || map.NativePackage != package || map.ReplayBuilds is not [var supported] || supported != build)
-   throw new InvalidDataException("The completed map did not pass Studio's exact native-build inventory checks. No map was installed.");
+   throw new InvalidDataException("The built map did not match the installed game version or failed verification, so it was not added.");
   return Task.CompletedTask;
  }
  static async Task<string> ValidateAssetsAsync(MapPreparationAssets assets, string folder, string build, CancellationToken token)

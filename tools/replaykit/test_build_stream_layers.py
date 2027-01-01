@@ -538,8 +538,12 @@ class MapObjectTests(LayerCase):
     def test_a_door_is_listed_only_with_recorded_changes(self):
         for actor in (700, 701): self.x.spawn(100, actor, None)['actor_path'] = f'TimedDoor_{actor}'
         self.x.export(200, 700, '/Script/Fixture.EffectManagerComponent', {})
+        self.x.export(250, 100, '/Script/Fixture.UnrelatedComponent', {'Unrelated': True})
         self.x.export(5000, 701, '/Game/Fixture/Door.Door_C', {'IsOpen': True, 'Mover': ref(3)})
-        self.assertEqual([(row['actor_guid'], row['changes']) for row in self.build()['map_objects']['doors']], [(701, [{'time_ms': 5000, 'part': 'Door', 'values': {'IsOpen': True}}])])
+        self.x.export(5500, 701, '/Game/Fixture/Door.Door_C', {'IsOpen': False, 'Instigator': ref(100)})
+        self.assertEqual([(row['actor_guid'], row['changes']) for row in self.build()['map_objects']['doors']],
+                         [(701, [{'time_ms': 5000, 'part': 'Door', 'values': {'IsOpen': True}},
+                                 {'time_ms': 5500, 'part': 'Door', 'values': {'IsOpen': False}}])])
 
 
 class MovementSoundTests(LayerCase):

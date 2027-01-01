@@ -5,6 +5,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  int compositionProgram,compositionVao,compositionTexture,compositionFramebuffer,compositionWidth,compositionHeight;bool compositionDeep;internal bool DeepDisplayOutput {get;set;}
+ int compTexLoc,compSizeLoc,compExposureLoc,compTempLoc,compTintLoc,compContrastLoc,compSatLoc,compBloomLoc,compVigLoc,compAspectLoc;
  const string CompositionVertex="""
   #version 410 core
   void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}
@@ -26,6 +27,7 @@ sealed partial class GpuWorldRenderer
   if(compositionProgram==0)
   {
    var vertex=Compile(ShaderType.VertexShader,CompositionVertex);var fragment=Compile(ShaderType.FragmentShader,CompositionFragment);compositionProgram=GL.CreateProgram();GL.AttachShader(compositionProgram,vertex);GL.AttachShader(compositionProgram,fragment);GL.LinkProgram(compositionProgram);GL.GetProgram(compositionProgram,GetProgramParameterName.LinkStatus,out var linked);GL.DeleteShader(vertex);GL.DeleteShader(fragment);if(linked==0)throw new InvalidOperationException("OpenGL composition program rejected: "+GL.GetProgramInfoLog(compositionProgram));compositionVao=GL.GenVertexArray();
+   int U(string name)=>GL.GetUniformLocation(compositionProgram,name);compTexLoc=U("uComposition");compSizeLoc=U("uCompositionSize");compExposureLoc=U("uCompositionExposure");compTempLoc=U("uCompositionTemperature");compTintLoc=U("uCompositionTint");compContrastLoc=U("uCompositionContrast");compSatLoc=U("uCompositionSaturation");compBloomLoc=U("uCompositionBloom");compVigLoc=U("uCompositionVignette");compAspectLoc=U("uCompositionAspect");
   }
   if(compositionFramebuffer!=0&&compositionWidth==width&&compositionHeight==height&&compositionDeep==deep)return;
   if(compositionFramebuffer!=0){GL.DeleteFramebuffer(compositionFramebuffer);GL.DeleteTexture(compositionTexture);}
@@ -45,15 +47,19 @@ sealed partial class GpuWorldRenderer
   try
   {
    EnsureComposition(width,height,deep);foreach(var cap in caps)GL.Disable(cap);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.Viewport(0,0,width,height);GL.UseProgram(compositionProgram);GL.BindVertexArray(compositionVao);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,compositionTexture);
-   int U(string name)=>GL.GetUniformLocation(compositionProgram,name);GL.Uniform1(U("uComposition"),0);GL.Uniform2(U("uCompositionSize"),width,height);GL.Uniform1(U("uCompositionExposure"),(float)s.ExposureEv);GL.Uniform1(U("uCompositionTemperature"),(float)s.Temperature);GL.Uniform1(U("uCompositionTint"),(float)s.Tint);GL.Uniform1(U("uCompositionContrast"),(float)s.Contrast);GL.Uniform1(U("uCompositionSaturation"),(float)s.Saturation);GL.Uniform1(U("uCompositionBloom"),(float)s.Bloom);GL.Uniform1(U("uCompositionVignette"),(float)s.Vignette);GL.Uniform1(U("uCompositionAspect"),(float)s.LetterboxAspect);GL.DrawArrays(PrimitiveType.Triangles,0,3);
+   GL.Uniform1(compTexLoc,0);GL.Uniform2(compSizeLoc,width,height);GL.Uniform1(compExposureLoc,(float)s.ExposureEv);GL.Uniform1(compTempLoc,(float)s.Temperature);GL.Uniform1(compTintLoc,(float)s.Tint);GL.Uniform1(compContrastLoc,(float)s.Contrast);GL.Uniform1(compSatLoc,(float)s.Saturation);GL.Uniform1(compBloomLoc,(float)s.Bloom);GL.Uniform1(compVigLoc,(float)s.Vignette);GL.Uniform1(compAspectLoc,(float)s.LetterboxAspect);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   }
   finally
   {
    for(var i=0;i<caps.Length;i++){if(enabled[i])GL.Enable(caps[i]);else GL.Disable(caps[i]);}GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,texture);GL.ActiveTexture((TextureUnit)active);GL.BindVertexArray(oldVao);GL.UseProgram(oldProgram);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);ResetDrawState();
   }
  }
+ internal void ReleaseCompositionTargets()
+ {
+  if(compositionFramebuffer!=0)GL.DeleteFramebuffer(compositionFramebuffer);if(compositionTexture!=0)GL.DeleteTexture(compositionTexture);compositionFramebuffer=compositionTexture=compositionWidth=compositionHeight=0;
+ }
  public void ReleaseComposition()
  {
-  if(compositionFramebuffer!=0)GL.DeleteFramebuffer(compositionFramebuffer);if(compositionTexture!=0)GL.DeleteTexture(compositionTexture);if(compositionVao!=0)GL.DeleteVertexArray(compositionVao);if(compositionProgram!=0)GL.DeleteProgram(compositionProgram);compositionFramebuffer=compositionTexture=compositionVao=compositionProgram=compositionWidth=compositionHeight=0;
+  ReleaseCompositionTargets();if(compositionVao!=0)GL.DeleteVertexArray(compositionVao);if(compositionProgram!=0)GL.DeleteProgram(compositionProgram);compositionVao=compositionProgram=0;
  }
 }

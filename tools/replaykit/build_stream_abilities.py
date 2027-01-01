@@ -27,6 +27,7 @@ MAX_ROWS = 20_000
 MAX_OUTPUT = 8 << 20
 STREAM_LIMIT = 8 << 30
 PREFIXES = (b"valorant_flash_", b"valorant_wall_", b"valorant_nearsight_")
+PREFIXES_RE = re.compile(b"|".join(re.escape(p) for p in PREFIXES))
 IDENTITY = {"type", "time_ms", "packet_id"}
 CASTER = {"caster_character_net_guid", "caster_player_state_net_guid"}
 FLASH = {"flash_actor_net_guid", "flash_kind"}
@@ -179,6 +180,7 @@ def selected_rows(path, expected_events, statistics):
     opener = gzip.open if path.suffix == ".gz" else open
     budget, digest = Budget(), hashlib.sha256()
     total, count = 0, 0
+    prefix_search = PREFIXES_RE.search
     with opener(path, "rb") as stream:
         for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b""), 1):
             total += len(line)
@@ -187,7 +189,7 @@ def selected_rows(path, expected_events, statistics):
             digest.update(line)
             if count % 4096 == 0:
                 budget.check()
-            if any(prefix in line for prefix in PREFIXES):
+            if prefix_search(line) is not None:
                 row = json.loads(line)
                 need(isinstance(row, dict), "typed source row must be an object")
                 row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}

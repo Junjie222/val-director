@@ -12,13 +12,19 @@ sealed record GameInstall(string Folder, string FoundBy)
  internal string Paks => Path.Combine(Folder, "ShooterGame", "Content", "Paks");
 }
 
-// Finds the installed game from files and one registry entry. It starts nothing, looks at no process and writes nothing.
-// Order: Riot's own install records, the Windows uninstall entry, common folders. FromChoice checks a folder the user picked.
+// Finds the installed game from a saved user choice, files, and one registry entry. It starts nothing and looks at no process.
+// Order: saved user choice, Riot's own install records, the Windows uninstall entry, common folders. FromChoice checks a folder the user picked.
 static class GameInstallFinder
 {
- internal sealed record Places(string ProgramData, Func<IReadOnlyList<string>> UninstallFolders, Func<IReadOnlyList<string>> Drives)
+ internal sealed record Places(string ProgramData, Func<IReadOnlyList<string>> UninstallFolders, Func<IReadOnlyList<string>> Drives, string? ChoiceFile = null)
  {
-  internal static Places System { get; } = new(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Uninstall, FixedDrives);
+  internal static Places System => new(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Uninstall, FixedDrives, SavedChoicePath);
+ }
+ internal static string SavedChoicePath { get; set; } = DefaultChoicePath();
+ static string DefaultChoicePath()
+ {
+  var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+  return string.IsNullOrWhiteSpace(local) ? "" : Path.Combine(local, "VALORANT Movie Maker", "valorant-install.txt");
  }
  const string Product = "valorant.live", BuildPrefix = "++Ares-Core+release-";
  const long MaxRecordBytes = 4 << 20;
@@ -28,10 +34,37 @@ static class GameInstallFinder
  {
   places ??= Places.System; var found = new List<GameInstall>(); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   void Add(string? folder, string by) { if (Usable(folder) is { } live && seen.Add(live)) found.Add(new(live, by)); }
+  if (SavedChoice(places.ChoiceFile) is { } saved) Add(saved, "chosen by you");
   foreach (var folder in RiotRecords(places.ProgramData)) Add(folder, "Riot install record");
   foreach (var folder in places.UninstallFolders()) Add(folder, "Windows app list");
   foreach (var drive in places.Drives()) foreach (var parent in new[] { "", "Games", "Program Files", "Program Files (x86)" }) Add(Path.Combine(drive, parent, "Riot Games", "VALORANT", "live"), "common folder");
   return found;
+ }
+ // Persists a validated VALORANT install folder so non-default installs are found automatically across sessions.
+ internal static void SaveChoice(string root)
+ {
+  if (FromChoice(root, out _) is not { } valid) return;
+  var path = SavedChoicePath;
+  if (string.IsNullOrWhiteSpace(path)) return;
+  var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+  try
+  {
+   Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+   File.WriteAllText(temporary, valid.Folder, new UTF8Encoding(false));
+   File.Move(temporary, path, true);
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
+  finally
+  {
+   try { if (File.Exists(temporary)) File.Delete(temporary); }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+  }
+ }
+ static string? SavedChoice(string? path)
+ {
+  if (string.IsNullOrWhiteSpace(path) || Text(path) is not { } saved) return null;
+  var line = saved.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+  return string.IsNullOrWhiteSpace(line) ? null : line;
  }
  // Accepts the live folder, a folder around it (VALORANT, Riot Games) or a folder inside it.
  internal static GameInstall? FromChoice(string? folder, out string problem)

@@ -23,8 +23,10 @@ SUPPORTED PATCHES
 
 Replay preparation is tested with these VALORANT patches:
   12.08, 12.10, 12.11, 13.00, 13.01, 13.08, 13.09, 13.11
-Other older patches may also be read and are marked "Not tested with this game
-version". Replays newer than 13.11 stay unsupported until the decoder is updated.
+Other patches -- including newer patches -- are tried automatically with the
+nearest known transform. If a replay passes every check it opens as "Not tested
+with this game version"; if the game's format changed it is rejected with the
+patch name until the decoder is updated.
 
 
 WHAT YOU NEED
@@ -55,10 +57,26 @@ FROM A REPLAY TO A CLIP
 6. Render: choose a format and a folder.
 
 
+UPDATING
+
+There is no automatic updater (Setup > Look for updates opens the releases page).
+1. Close Valorant Director and delete the old app folder (e.g. C:\Valorant Director).
+2. Download the new release zip, verify its .sha256, and unzip it into a fresh
+   folder instead of overwriting the old folder in place.
+3. If SmartScreen blocks the new copy or hides "Run anyway", unblock the zip
+   before unzipping (Properties > Unblock, or in PowerShell:
+   Unblock-File Valorant-Director-*.zip).
+
+Your projects (Documents\VALORANT Movie Maker) and prepared maps, agents, skins,
+abilities, sounds and replays (%LOCALAPPDATA%\VALORANT Movie Maker) stay safe.
+
+
 KNOWN LIMITATIONS
 
-- Replays newer than patch 13.11 are not supported until the decoder is updated.
-  Not every older patch has been tested with a whole match.
+- Replays from patches newer than 13.11 are tried automatically with the nearest
+  known transform (marked "Not tested with this game version" if compatible), and
+  rejected if the format changed until the decoder is updated. Not every older
+  patch has been tested with a whole match.
 - Deathmatch and matches with more than ten players cannot be prepared.
 - Preparing maps, agents, guns, skins, effects and sounds needs VALORANT
   installed on the same PC, with the game closed.
@@ -73,7 +91,7 @@ KNOWN LIMITATIONS
 - H.265, ProRes and videos on in-world screens need your own ffmpeg
   (Setup > Locate ffmpeg). MP4 and PNG/EXR work without it.
 - "Play yourself" needs val-sim, a separate program that is not out yet.
-- There is no automatic update. Setup > Updates opens the release page.
+- There is no automatic update. Setup > Look for updates opens the release page.
 
 
 IF SOMETHING GOES WRONG

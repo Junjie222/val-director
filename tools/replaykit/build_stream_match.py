@@ -48,15 +48,34 @@ class Budget:
     def check(self):
         self.peak=max(self.peak,working_set());need(self.peak<=MEMORY_LIMIT,'working set exceeds 350 MiB')
 
+def compile_needles(needles):
+    if needles is None: return None
+    if isinstance(needles, re.Pattern): return needles
+    return re.compile(b'|'.join(re.escape(n) for n in needles))
+
+MATCH_EVENT_NEEDLES_RE = compile_needles((
+    b'"actor_spawned"', b'"actor_closed"', b'"valorant_shot_received"',
+    b'"PlayerState"', b'"Controller"', b'"CrouchHeld"',
+    b'"PossessedCharacter"', b'"SpawnedCharacter"',
+    b'CurrentEquippable', b'"Instigator"',
+    b'CombatReport', b'"AssignedTeamState"', b'"Subject"', b'"RoundResults"', b'BaseTeamState',
+    b'"ClientGamePhaseBegin"', b'"MulticastNotifyKilledEnemy"',
+    b'"MulticastNotifyDamage_Point"', b'"MulticastNotifyDamage_Base"',
+    b'"BombPlantedRPC"', b'"BombDefusedRPC"',
+    b'"BombPickedUpRPC"', b'"BombPlantStartRPC"', b'"BombDefuseStartRPC"',
+    b'"ReplayPlayContinuousEffectAtLocation"', b'"MulticastSectionLifeChange"',
+))
+
 def stream(path,stats,budget,needles=None):
     h=hashlib.sha256();stats.update(lines=0,bytes=0,path=str(path),compressed=path.suffix=='.gz')
+    matcher=compile_needles(needles).search if needles is not None else None
     with (gzip.open if path.suffix=='.gz' else open)(path,'rb') as f:
         while True:
             line=f.readline(MAX_LINE+1)
             if not line: break
             need(len(line)<=MAX_LINE,'NDJSON line exceeds 16 MiB');h.update(line);stats['lines']+=1;stats['bytes']+=len(line)
             if stats['lines']%4096==0: budget.check()
-            if needles is not None and not any(needle in line for needle in needles): continue
+            if matcher is not None and matcher(line) is None: continue
             yield json.loads(line)
     stats.update(uncompressed_sha256=h.hexdigest(),sha256=sha(path),file_bytes=path.stat().st_size,completed=True)
 
@@ -612,7 +631,7 @@ def main():
     instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};shot_class={};odd=collections.Counter();recorded=RecordedTeams()
     rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC',*SPIKE_RPCS,'ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
     alive_again=collections.defaultdict(list);unread=unread_fields(man)
-    for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget):
+    for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget,needles=MATCH_EVENT_NEEDLES_RE):
         kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
         if kind=='export_group_received':recorded.read(r,t,g,p)
         if man['schema_version']==9: p=payload_guids(p)
@@ -685,38 +704,47 @@ def main():
     supplemental_raw=supplemental_path.open('wb');supplemental=gzip.GzipFile(filename='',mode='wb',fileobj=supplemental_raw,compresslevel=3,mtime=0)
     teleport_sq=(TELEPORT_CM*100)**2
     n_starts=len(starts);round_idx={g:0 for g in chars};crouch_idx={g:0 for g in slot};crouch_len={g:len(crouch_times[g]) for g in slot}
+    isfinite=math.isfinite;round_=round
+    track_cols={g:(tracks[g]['t'],tracks[g]['tick'],tracks[g]['x'],tracks[g]['y'],tracks[g]['z'],tracks[g]['yaw'],tracks[g]['pitch'],tracks[g]['flags']) for g in chars}
+    crouch_vals={g:[x[1] for x in crouch[g]] for g in slot}
+    lifecycle_end={g:lc['destroyed_ms'] for g,lc in lifecycle.items()}
+    gen_start={g:gen['start_ms'] for g,gen in generations.items()}
     try:
         for r in stream(source_stream(export,'movement.ndjson'),inputs.setdefault('movement',{}),budget):
             g=r['shooter_character_net_guid']
-            if g not in slot:
+            root=slot.get(g)
+            if root is None:
                 nonprimary_count+=1;supplemental.write((json.dumps(r,separators=(',',':'),allow_nan=False)+'\n').encode('ascii'));continue
-            root=slot[g];d=tracks[root];t=r['time_ms'];p=r['position'];px,py,pz=p['x'],p['y'],p['z']
-            qx,qy,qz=round(px*100),round(py*100),round(pz*100);tick=r['timestamp'];dt=d['t']
+            dt,dtick,dx_arr,dy_arr,dz_arr,dyaw,dpitch,dflags=track_cols[root]
+            t=r['time_ms'];p=r['position'];px,py,pz=p['x'],p['y'],p['z']
+            qx,qy,qz=round_(px*100),round_(py*100),round_(pz*100);tick=r['timestamp']
             if dt and t<=dt[-1]: raise ValueError('movement time not strictly increasing')
-            if g in lifecycle and t>lifecycle[g]['destroyed_ms']: raise ValueError('unsupported replay layout: movement after terminal Destroyed')
-            if g in generations and t<generations[g]['start_ms']: raise ValueError('unsupported replay layout: movement before primary generation opening')
-            if not (math.isfinite(px) and abs(qx-px*100)<1e-5 and math.isfinite(py) and abs(qy-py*100)<1e-5 and math.isfinite(pz) and abs(qz-pz*100)<1e-5): raise ValueError('position not exact 1/100cm')
+            lc_end=lifecycle_end.get(g)
+            if lc_end is not None and t>lc_end: raise ValueError('unsupported replay layout: movement after terminal Destroyed')
+            gs=gen_start.get(g)
+            if gs is not None and t<gs: raise ValueError('unsupported replay layout: movement before primary generation opening')
+            if not (isfinite(px) and abs(qx-px*100)<1e-5 and isfinite(py) and abs(qy-py*100)<1e-5 and isfinite(pz) and abs(qz-pz*100)<1e-5): raise ValueError('position not exact 1/100cm')
             ry,rp=r['raw_yaw'],r['raw_pitch']
             if r['yaw']!=ry*360/65536 or r['pitch']!=rp*360/65536: raise ValueError('raw angle parity')
-            ri=round_idx[root]
+            prev_ri=ri=round_idx[root]
             while ri<n_starts and starts[ri]<=t: ri+=1
-            prev_ri=round_idx[root];round_idx[root]=ri
-            reasons=[]
-            if g in lifecycle and t==lifecycle[g]['destroyed_ms']:reasons.append('actor_closed')
-            if not dt:reasons.append('first')
-            elif g!=last_pawn[root]:reasons.append('actor_replacement')
+            if ri!=prev_ri: round_idx[root]=ri
+            cut=False
+            if lc_end is not None and t==lc_end: cuts['actor_closed']+=1;cut=True
+            if not dt: cuts['first']+=1;cut=True
+            elif g!=last_pawn[root]: cuts['actor_replacement']+=1;cut=True
             else:
-                if t-dt[-1]>GAP_MS:reasons.append('gap')
-                if tick<=d['tick'][-1]:reasons.append('tick_not_advancing')
-                if ri!=prev_ri:reasons.append('round')
-                dx=qx-d['x'][-1];dy=qy-d['y'][-1];dz=qz-d['z'][-1]
-                if dx*dx+dy*dy+dz*dz>teleport_sq:reasons.append('teleport');teleports.append([g,t])
+                if t-dt[-1]>GAP_MS: cuts['gap']+=1;cut=True
+                if tick<=dtick[-1]: cuts['tick_not_advancing']+=1;cut=True
+                if ri!=prev_ri: cuts['round']+=1;cut=True
+                ddx=qx-dx_arr[-1];ddy=qy-dy_arr[-1];ddz=qz-dz_arr[-1]
+                if ddx*ddx+ddy*ddy+ddz*ddz>teleport_sq: cuts['teleport']+=1;teleports.append([g,t]);cut=True
             ci=crouch_idx[g];ct=crouch_times[g];cl=crouch_len[g]
-            while ci<cl and ct[ci]<=t: ci+=1
-            crouch_idx[g]=ci
-            flag=(1 if ci>0 and crouch[g][ci-1][1] else 0)|(2 if reasons else 0)
-            if reasons: cuts.update(reasons)
-            dt.append(t);d['tick'].append(tick);d['x'].append(qx);d['y'].append(qy);d['z'].append(qz);d['yaw'].append(ry);d['pitch'].append(rp);d['flags'].append(flag)
+            if ci<cl and ct[ci]<=t:
+                while ci<cl and ct[ci]<=t: ci+=1
+                crouch_idx[g]=ci
+            flag=(1 if ci>0 and crouch_vals[g][ci-1] else 0)|(2 if cut else 0)
+            dt.append(t);dtick.append(tick);dx_arr.append(qx);dy_arr.append(qy);dz_arr.append(qz);dyaw.append(ry);dpitch.append(rp);dflags.append(flag)
             last_pawn[root]=g
     finally:
         supplemental.close();supplemental_raw.close()

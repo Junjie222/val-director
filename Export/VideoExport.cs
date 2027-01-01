@@ -131,8 +131,19 @@ sealed class VideoExport : IAsyncDisposable
  public long FramesWritten=>frames;
  public string OutputPath=>outputPath;
  public VideoEncoding Encoding=>encoding;
+ static readonly object encoderCacheGate=new();
+ static bool encoderCacheKnown;
+ static string? encoderCachePath;
+ internal static void InvalidateEncoderCache(){lock(encoderCacheGate){encoderCacheKnown=false;encoderCachePath=null;}}
  // media\ffmpeg.exe beside the app, else the one chosen in Setup, else the first ffmpeg.exe on PATH; null when there is none.
- internal static string? TryFindEncoder()=>Environment.GetEnvironmentVariable("MVM_FFMPEG_OFF")=="1"?null:TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"),new PhotographicSettings().LoadFfmpeg());
+ // Result is cached across UI updates; MVM_FFMPEG_OFF is always checked live so runtime overrides take effect immediately.
+ internal static string? TryFindEncoder()
+ {
+  if(Environment.GetEnvironmentVariable("MVM_FFMPEG_OFF")=="1")return null;
+  lock(encoderCacheGate){if(encoderCacheKnown)return encoderCachePath;}
+  var found=TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"),new PhotographicSettings().LoadFfmpeg());
+  lock(encoderCacheGate){encoderCachePath=found;encoderCacheKnown=true;return found;}
+ }
  internal static string? TryFindEncoder(string baseDirectory,string? path,string? chosen=null)
  {
   var bundled=Path.Combine(baseDirectory,"media","ffmpeg.exe");if(File.Exists(bundled))return bundled;if(chosen is not null&&Path.IsPathFullyQualified(chosen)&&File.Exists(chosen))return chosen;

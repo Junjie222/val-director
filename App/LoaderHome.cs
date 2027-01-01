@@ -94,7 +94,7 @@ sealed partial class LoaderWindow
  }
  static readonly SolidColorBrush RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
  Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";Action<bool>? tabButtons;
- FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
+ FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;Pressable? queuePauseButton;string? transientStatus;DateTime transientStatusUntil;int transientStatusVersion;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
  Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
  [
   new("Name",2.06,p=>p.Name,p=>p.Name,Note:p=>p.IsRecovery?"Recovered copy":null),
@@ -104,7 +104,7 @@ sealed partial class LoaderWindow
   new("Edited",1,p=>Ago(p.ModifiedUtc),p=>p.ModifiedUtc,MostFirst:true)
  ]);
  internal void PickDemo(DemoInfo? demo){if(demo is not null)DemoTable.Choose(demo);}
- Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.CanStart)StartFrom(d);else if(d is {Supported:true,Prepared:false})PrepareMatch(d);},
+ Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.CanStart)StartFrom(d);else if(d is {Supported:true,Prepared:false} or {PreparationState:ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets})PrepareMatch(d);},
  [
   new("Map",1.1,MapOf,MapOf),
   new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
@@ -145,7 +145,7 @@ sealed partial class LoaderWindow
  }
  FrameworkElement BuildHome()
  {
-  named.Clear();homeSearch="";homePicture=mapPicture=null;
+  named.Clear();homeSearch="";homePicture=mapPicture=null;transientStatus=null;
   var root=new Grid{Background=ContentB};root.ColumnDefinitions.Add(new());root.ColumnDefinitions.Add(new(){Width=new(320)});
   var main=new Grid();foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),new GridLength(28)})main.RowDefinitions.Add(new(){Height=height});root.Children.Add(main);
   noticeHost=new Border();main.Children.Add(new ScrollViewer{Content=noticeHost,MaxHeight=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});NoticesLoading=FillNoticesAsync(noticeHost);
@@ -156,44 +156,90 @@ sealed partial class LoaderWindow
   var create=Primary("New project","new-project");create.ToolTip="Ctrl+N. Needs a match that is prepared.";ToolTipService.SetShowOnDisabled(create,true);create.Click+=()=>ShowNewProject(homeTab=="demos"&&DemoTable.Chosen is {CanStart:true} demo?demo:null);createButton=create;
   var open=Secondary("Open project",null,"open-project");open.ToolTip="Ctrl+O";open.Click+=()=>OpenProject(null);
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
-  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
+  var queuePause=Secondary("Pause queue",null,"queue-pause");queuePause.Visibility=Visibility.Collapsed;queuePause.Click+=()=>{AutomaticReplayImport.SetUserPaused(!AutomaticReplayImport.UserPaused);UpdateQueuePauseButton();UpdateDemoCount();};queuePauseButton=queuePause;
+  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse,queuePause}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
   // Each tab shows only its own buttons; a match offers New project beside its details.
-  tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;};
+  tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;UpdateQueuePauseButton();};
   var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
   ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),AutomaticReplayImport.FileName(d.Path),StatusOf(d));
   ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};
   projectView=ProjectTable.Build();demoView=DemoTable.Build();(homeTab=="demos"?projectView:demoView).Visibility=Visibility.Collapsed;var lists=new Grid{Children={projectView,demoView}};Grid.SetRow(lists,2);main.Children.Add(lists);
   var queueTick=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromSeconds(1)};
-  queueTick.Tick+=(_,_)=>{if(homeTab!="demos"||AutomaticReplayImport.QueueSummary() is null)return;DemoTable.RefreshCells();UpdateDemoCount();};
+  queueTick.Tick+=(_,_)=>{if(homeTab!="demos")return;UpdateQueuePauseButton();if(AutomaticReplayImport.QueueSummary() is null&&!AutomaticReplayImport.UserPaused)return;DemoTable.RefreshCells();UpdateDemoCount();};
   root.Loaded+=(_,_)=>queueTick.Start();root.Unloaded+=(_,_)=>queueTick.Stop();
   homeCount=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);homeCount.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);
   var foot=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Margin=new(12,0,12,0),Children={version,homeCount}}};Grid.SetRow(foot,3);main.Children.Add(foot);
   homePanel=new StackPanel();var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=homePanel,Padding=new(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
   RecentShown=[];recentsRead=false;homeToken=root;FillDemos();ApplyTab();LoadRecents(root);return root;
  }
+ void UpdateQueuePauseButton()
+ {
+  if(queuePauseButton is not { } button)return;
+  var paused=AutomaticReplayImport.UserPaused;
+  var show=homeTab=="demos"&&(AutomaticReplayImport.QueueSummary() is not null||paused);
+  button.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+  if(!show)return;
+  if(button.Child is Panel panel&&panel.Children.OfType<TextBlock>().LastOrDefault() is { } label)label.Text=paused?"Resume queue":"Pause queue";
+  button.ToolTip=paused?"Resume reading queued replays":"Pause automatic replay reading";
+ }
  string DemoCount()=>DemoInfo.Count(demos);
  void FillDemos()
  {
-  if(homePanel is null)return;DemoTable.Show(demos,()=>Empty("No demos yet","Download a match replay in VALORANT and it appears here by itself. Browse demo opens a .vrf file from another folder."));
+  if(homePanel is null)return;named.Remove("demos-empty-browse");DemoTable.Show(demos,EmptyDemos);UpdateQueuePauseButton();
   FillProjects();
+ }
+ FrameworkElement EmptyDemos()
+ {
+  var stack=(StackPanel)Empty("No demos yet","In VALORANT, go to Career → Match History → Download Replay and the match will appear here automatically. You can also browse for any .vrf replay file on this PC.");
+  var browse=Secondary("Browse demo",null,"demos-empty-browse");browse.HorizontalAlignment=HorizontalAlignment.Left;browse.Margin=new(0,12,0,0);browse.Click+=BrowseDemo;
+  stack.Children.Add(browse);return stack;
  }
  // With a match chosen, New project is about that match; it never starts with another one instead.
  bool CanCreate=>homeTab=="demos"&&DemoTable.Chosen is { } chosen?chosen.CanStart:demos.Any(d=>d.CanStart);
  // A project's map and length come from its demo, so its line is written again when the demos change.
- void FillProjects()=>ProjectTable.Show(RecentShown,()=>!recentsRead?new Border():Empty("No projects yet","Prepare a match under Demos, then press New project. Projects are saved in Documents\\VALORANT Movie Maker\\Projects."));
+ void FillProjects(){named.Remove("projects-go-demos");ProjectTable.Show(RecentShown,EmptyProjects);}
+ FrameworkElement EmptyProjects()
+ {
+  if(!recentsRead)return new Border();
+  var stack=(StackPanel)Empty("No projects yet","Prepare a match under Demos, then press New project. Your Valorant Director projects will appear here.");
+  var go=Primary("Open Demos","projects-go-demos");go.HorizontalAlignment=HorizontalAlignment.Left;go.Margin=new(0,12,0,0);go.Click+=()=>ShowTab("demos");
+  stack.Children.Add(go);return stack;
+ }
  void FillPanel()
  {
   if(homePanel is not { } panel)return;panel.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("chosen-",StringComparison.Ordinal)).ToArray())named.Remove(key);
   if(homeTab=="demos")DemoDetails(panel);else ProjectDetails(panel);if(createButton is not null)createButton.IsEnabled=CanCreate;
-  if(homeCount is null)return;var total=RecentShown.Count;
-  if(homeTab=="demos")UpdateDemoCount();
-  else homeCount.Text=homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
+  if(homeCount is null)return;
+  if(homeTab=="demos")UpdateDemoCount();else UpdateProjectCount();
+ }
+ void UpdateProjectCount()
+ {
+  if(homeCount is null||homeTab=="demos")return;
+  if(ShowActiveTransientStatus())return;
+  var total=RecentShown.Count;
+  homeCount.Foreground=DimB;homeCount.Text=homeSearch.Length>0?$"{ProjectTable.Shown} of {total} projects":total==0?"":total==1?"1 project":$"{total} projects";
  }
  void UpdateDemoCount()
  {
   if(homeCount is null||homeTab!="demos")return;
-  var left=AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
-  homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
+  if(ShowActiveTransientStatus())return;
+  var left=AutomaticReplayImport.UserPaused?"Queue paused":AutomaticReplayImport.QueueSummary() is { } q&&q.TotalLeft>TimeSpan.Zero?Approx(q.TotalLeft)+" left":null;
+  homeCount.Foreground=DimB;homeCount.Text=string.Join("  ·  ",new[]{DemoCount(),left,discoveryStatus}.Where(t=>!string.IsNullOrEmpty(t)));
+ }
+ bool ShowActiveTransientStatus()
+ {
+  if(transientStatus is null||DateTime.UtcNow>=transientStatusUntil){transientStatus=null;return false;}
+  if(homeCount is not null){homeCount.Text=transientStatus;homeCount.Foreground=AmberB;}
+  return true;
+ }
+ void ShowTransientStatus(string text,int seconds=5)
+ {
+  var version=++transientStatusVersion;
+  transientStatus=text;transientStatusUntil=DateTime.UtcNow.AddSeconds(seconds);
+  if(homeCount is not null){homeCount.Text=text;homeCount.Foreground=AmberB;}
+  var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromSeconds(seconds)};
+  timer.Tick+=(_,_)=>{timer.Stop();if(closed||transientStatusVersion!=version)return;transientStatus=null;if(PageName=="home"){if(homeTab=="demos")UpdateDemoCount();else UpdateProjectCount();}};
+  timer.Start();
  }
  void Facts(StackPanel panel,IEnumerable<(string Label,string Value,Brush Ink)> facts,Brush? statusDot=null)
  {
@@ -262,7 +308,7 @@ sealed partial class LoaderWindow
   if(demo.PreparationState is { } preparation)
   {
    var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>PrepareMatch(demo);
-   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
+   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start&&demo.Note is not null)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
    if(!ok)
    {
     if(estimate is {Active:false,Position:>1})Add(Secondary("Read next",null,"chosen-prioritize"),()=>AutomaticReplayImport.Prioritize(demo.Path));
@@ -272,7 +318,7 @@ sealed partial class LoaderWindow
   }
   if((ok||demo.NeedsAssets)&&demo.CanPrepareAgain&&demo.Sha256 is { } again)Add(ok?Secondary("Prepare again",null,"chosen-again"):Primary("Set up","chosen-again"),()=>AutomaticReplayImport.PrepareAgain(demo.Path,again));
   Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));
-  if(demo.PreparationState is not null)Add(Secondary("Copy details",null,"chosen-details"),()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(ExternalException){}});
+  if(demo.PreparationState is not null){var detailsButton=Secondary("Copy details",null,"chosen-details");Add(detailsButton,()=>{try{Clipboard.SetText(CrashReporter.RedactPaths(AutomaticReplayImport.Details(demo.Path)));FlashCopied(detailsButton);}catch(ExternalException){}});}
  }
  // How far the reading of this match is, with a time estimate. It moves by itself; the rest of the panel stays as it is.
  FrameworkElement ReadingBar(string path,ReplayPreparationEstimate now)
@@ -321,10 +367,10 @@ sealed partial class LoaderWindow
  {
   var folder=Path.GetDirectoryName(path)??"";
   var target=await ExistsAsync(()=>File.Exists(path)) is true?path:await ExistsAsync(()=>Directory.Exists(folder)) is true?folder:null;if(closed)return;
-  if(target is null){if(homeCount is not null)homeCount.Text="This file and its folder are no longer there.";return;}
+  if(target is null){ShowTransientStatus("This file and its folder are no longer there.");return;}
   if(RevealForChecks is { } seen){seen(target);return;}if(NativePlacement.Offscreen)return;
   try{Process.Start(new ProcessStartInfo("explorer.exe",target==path?$"/select,\"{path}\"":$"\"{folder}\""){UseShellExecute=true})?.Dispose();}
-  catch(Exception error)when(error is IOException or System.ComponentModel.Win32Exception){if(homeCount is not null)homeCount.Text="Explorer could not open the folder. "+error.Message;}
+  catch(Exception error)when(error is IOException or System.ComponentModel.Win32Exception){ShowTransientStatus("Explorer could not open the folder. "+error.Message);}
  }
  // ---------- recent projects ----------
  // The list is read (and pruned) off the UI thread: File.Exists on a slow or offline share must never freeze the screen.

@@ -403,5 +403,17 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'correlated.*terminal|death.*terminal'):
             self.run_validator()
 
+    def test_prefiltered_irrelevant_events_still_enforce_time_bounds_and_count(self):
+        self.fixture.setUp();self.fixture.build(death_case='rpc');self.root=self.fixture.base/'match'
+        for bad_time in (-1, 100.5, 1002):
+            with self.subTest(bad_time=bad_time):
+                events=self.source_events()
+                events.append(dict(type='export_group_received',time_ms=bad_time,actor_net_guid=9999,object_net_guid=9999,
+                    export_group_path='/Script/Fixture.UnrelatedComponent',payload=dict(UnrelatedValue=1)))
+                self.save_source(events);self.repin()
+                with self.assertRaisesRegex(ValueError,'source event time bounds'):
+                    self.run_validator()
+                events.pop();self.save_source(events);self.repin()
+
 
 if __name__=='__main__':unittest.main()

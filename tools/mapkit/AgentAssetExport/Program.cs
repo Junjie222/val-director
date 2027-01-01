@@ -164,7 +164,6 @@ internal sealed class ItemRow
 
 internal static class Adapter
 {
-    private static readonly string[] Containers = ["global.utoc", "pakchunk0-WindowsClient.utoc", "pakchunk1-WindowsClient.utoc", "pakchunk2-WindowsClient.utoc", "pakchunk10-WindowsClient.utoc"];
     private static bool ValorantRunning() => NativeSafety.GameRunning();
     public static async Task<int> Run(string[] args)
     {
@@ -189,6 +188,8 @@ internal static class Adapter
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
         var rows = new List<ItemRow>();
         var stamps = new List<ContainerStamp>();
+        var encrypted = new List<string>();
+        var enumerated = false;
         string? fatal = null;
         var exitCode = 0;
         var mounted = -1;
@@ -197,8 +198,15 @@ internal static class Adapter
         Directory.CreateDirectory(output);
         try
         {
-            // All flags/hashes are checked before mounting anything. No .pak files or encryption-key APIs are used.
-            foreach (var name in Containers) stamps.Add(ReadStamp(Path.Combine(paks, name)));
+            // Every unencrypted IoStore container in the folder is checked and mounted; encrypted ones are left closed and recorded. No .pak files or encryption-key APIs are used.
+            foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                if (TryReadStamp(path, out var stamp) && stamp is not null) stamps.Add(stamp);
+                else encrypted.Add(Path.GetFileName(path));
+            }
+            if (!stamps.Any(s => s.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("REFUSED: missing readable global.utoc container.");
+            enumerated = true;
             var empty = Path.Combine(output, "empty-provider-root");
             Directory.CreateDirectory(empty);
             using var provider = new DefaultFileProvider(empty, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
@@ -230,7 +238,7 @@ internal static class Adapter
         catch (Exception error) { fatal = error.GetBaseException().Message; exitCode = fatal.Contains("REFUSED", StringComparison.Ordinal) || fatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1; Console.Error.WriteLine(fatal); }
         try
         {
-            unchanged = stamps.Count == Containers.Length && stamps.All(before => before == ReadStamp(before.Path));
+            unchanged = enumerated && stamps.Count > 0 && stamps.All(before => TryReadStamp(before.Path, out var after) && before == after);
             if (!unchanged) { fatal = (fatal is null ? "" : fatal + "; ") + "Source archive metadata changed or was not fully verified."; exitCode = 6; }
         }
         catch (Exception error) { fatal = (fatal is null ? "" : fatal + "; ") + error.GetBaseException().Message; exitCode = 6; }
@@ -244,7 +252,7 @@ internal static class Adapter
             Schema = "agent-asset-export-provenance/1", Adapter = "mapkit-local-offline-20261023", StartedUtc = started, FinishedUtc = DateTime.UtcNow,
             Seconds = watch.Elapsed.TotalSeconds, ExitCode = exitCode, FatalError = fatal, ItemCount = items.Length, ItemsPassed = rows.Count(row => row.Passed),
             OutputBytes = outputs.Sum(row => row.Bytes), OutputCount = outputs.Length, Job = jobPath, JobSha256 = JsonTools.Sha(jobPath), MappingSha256 = JsonTools.Sha(mapping),
-            RepositoryRoot = root, Bundle = Program.Bundle, MountedContainers = mounted, ProviderPaths = indexed, Containers = stamps, ContainersUnchanged = unchanged,
+            RepositoryRoot = root, Bundle = Program.Bundle, MountedContainers = mounted, ProviderPaths = indexed, Containers = stamps, EncryptedContainersLeftClosed = encrypted, ContainersUnchanged = unchanged,
             Items = rows, Outputs = outputs, NetworkEnabled = false, AdditionalDownloads = 0, GameLaunched = false, EncryptionKeysUsed = 0,
             MaxDegreeOfParallelism = FastPictures.AtOnce, PerObjectTimeoutSeconds = 90, GarbageCollectionBetweenItems = "every 160 MB",
             TextureDecoder = "AssetRipper (UseAssetRipperTextureDecoder=true)"
@@ -254,17 +262,20 @@ internal static class Adapter
         return exitCode;
     }
 
-    private static ContainerStamp ReadStamp(string path)
+    private static bool TryReadStamp(string path, out ContainerStamp? stamp)
     {
+        stamp = null;
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var magic = new byte[16];
         if (stream.Read(magic, 0, 16) != 16 || Encoding.ASCII.GetString(magic) != "-==--==--==--==-") throw new InvalidDataException("REFUSED: not an IoStore TOC: " + Path.GetFileName(path));
         var version = stream.ReadByte(); stream.Position = 80; var flags = stream.ReadByte();
-        if (flags < 0 || (flags & 2) != 0) throw new InvalidDataException("REFUSED: encrypted or invalid archive: " + Path.GetFileName(path));
+        if (flags < 0) throw new InvalidDataException("REFUSED: invalid archive header: " + Path.GetFileName(path));
+        if ((flags & 2) != 0) return false;
         var info = new FileInfo(path);
         var ucas = new FileInfo(Path.ChangeExtension(path, ".ucas"));
         if (!ucas.Exists) throw new InvalidDataException("Missing archive data: " + ucas.FullName);
-        return new ContainerStamp(info.Name, path, JsonTools.Sha(path), info.Length, info.LastWriteTimeUtc, version, flags, ucas.Length, ucas.LastWriteTimeUtc);
+        stamp = new ContainerStamp(info.Name, path, JsonTools.Sha(path), info.Length, info.LastWriteTimeUtc, version, flags, ucas.Length, ucas.LastWriteTimeUtc);
+        return true;
     }
 
     private static string Destination(string output, string relative)

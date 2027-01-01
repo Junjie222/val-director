@@ -157,6 +157,7 @@ def main(argv=None):
     ap.add_argument('--sky-dome-owner', help='assemble: native owner of the sky dome (default: the largest sky placement); every other sky placement becomes a separate sky-part product')
     ap.add_argument('--far-vistas', help='verify: hash-pinned authorization for exact far-vista world GLB nodes')
     ap.add_argument('--atlas-max', type=int, default=16384, help='lightmaps: largest atlas edge (the app loader accepts up to 16384)')
+    ap.add_argument('--lighting-preview', action='store_true', help='lighting-verify: also write a debug DXT5 colour-endpoint preview PNG')
     ap.add_argument('--reference-lightmaps', help="lighting-compare: the app's existing source-lightmaps folder for the reference scene")
     ap.add_argument('--reference-volume', help="lighting-compare: the app's existing source-volume folder")
     ap.add_argument('--reference-builtdata', nargs='*', help='lighting-compare: folders of an earlier registry/mip dump to compare the new dump with')
@@ -237,7 +238,7 @@ def stages(args, out, code, checks):
             mk_lighting.volume(out, args.map)
         if args.stage in ('lighting-verify', 'lighting', 'run'):
             progress('Checking the baked light')
-            checks.add(mk_lighting.verify(out, args.map), 'lighting')
+            checks.add(mk_lighting.verify(out, args.map, write_preview=args.lighting_preview), 'lighting')
     env_tag = args.tag if args.tag and args.stage in ('env', 'environment', 'env-verify', 'env-compare') else 'env'
     if args.stage in ('env', 'envdump', 'environment', 'env-verify', 'run'):
         import mk_env

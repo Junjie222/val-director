@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -241,9 +242,10 @@ sealed partial class GpuReplayViewport : Grid
  TraceJob? traceJob;
  bool TracerInUse=>traceJob is not null||tracePasses is not null||viewportTrace is not null;
  // Asked every few seconds while the Studio does nothing; the deletion itself waits for a draw, which has the GL context.
- readonly Stopwatch tracerUnused=Stopwatch.StartNew();bool tracerReleaseRequested;internal bool TracerHeld=>renderer.TracerHeld;
+ readonly Stopwatch tracerUnused=Stopwatch.StartNew();bool tracerReleaseRequested,exportTargetsReleaseRequested;internal bool TracerHeld=>renderer.TracerHeld;
  internal void GiveBackTracer(ulong? available){if(TracerInUse){tracerUnused.Restart();return;}if(renderer.TracerHeld&&TraceInitialization.GiveBack(tracerUnused.Elapsed,available))RequestTracerRelease();}
  internal void RequestTracerRelease(){tracerReleaseRequested=true;Invalidate();}
+ internal void RequestExportTargetRelease(){exportTargetsReleaseRequested=true;Invalidate();}
  internal bool TraceBusy=>traceJob is not null;
  internal double TraceFocusCm=>renderer.TraceFocusCm;internal double TraceLensRadiusCm=>renderer.TraceLensRadiusCm; internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceCompileMs=>renderer.TraceMetrics.CompileMs;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
@@ -519,7 +521,7 @@ sealed partial class GpuReplayViewport : Grid
  void EnsureDeepFramebuffer(int width,int height,FrameDepth depth)
  {
   if(deepFramebuffer!=0&&deepWidth==width&&deepHeight==height&&deepFormat==depth)return;
-  if(deepFramebuffer!=0){GL.DeleteFramebuffer(deepFramebuffer);GL.DeleteRenderbuffer(deepDepth);GL.DeleteTexture(deepTexture);}
+  DeleteDeepFramebuffer();
   var linear=depth==FrameDepth.SceneLinear;deepTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,deepTexture);
   GL.TexImage2D(TextureTarget.Texture2D,0,linear?PixelInternalFormat.Rgba16f:PixelInternalFormat.Rgba16,width,height,0,OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,linear?PixelType.Float:PixelType.UnsignedShort,IntPtr.Zero);
   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
@@ -529,12 +531,26 @@ sealed partial class GpuReplayViewport : Grid
   if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Deep offscreen GL framebuffer is incomplete.");
   deepWidth=width;deepHeight=height;deepFormat=depth;
  }
+ void DeleteDeepFramebuffer()
+ {
+  if(deepFramebuffer!=0)GL.DeleteFramebuffer(deepFramebuffer);
+  if(deepDepth!=0)GL.DeleteRenderbuffer(deepDepth);
+  if(deepTexture!=0)GL.DeleteTexture(deepTexture);
+  deepFramebuffer=deepDepth=deepTexture=deepWidth=deepHeight=0;
+ }
  void DeleteExportFramebuffer()
  {
   if(exportFramebuffer!=0)GL.DeleteFramebuffer(exportFramebuffer);
   if(exportDepth!=0)GL.DeleteRenderbuffer(exportDepth);
   if(exportTexture!=0){if(exportTextureIsRenderbuffer)GL.DeleteRenderbuffer(exportTexture);else GL.DeleteTexture(exportTexture);}
   exportFramebuffer=exportDepth=exportTexture=allocatedWidth=allocatedHeight=0;
+ }
+ void ReleaseExportTargetsOnGl()
+ {
+  DeleteExportFramebuffer();
+  DeleteDeepFramebuffer();
+  DeletePassFramebuffer();
+  renderer.ReleaseExportTargets();
  }
 
  public GpuReplayViewport(GltfScene source,bool authoredCamera=false)
@@ -650,6 +666,11 @@ sealed partial class GpuReplayViewport : Grid
    if(TracerInUse)tracerUnused.Restart();else if(tracerReleaseRequested)renderer.ReleaseTracer();
    tracerReleaseRequested=false;
    ReleaseAbandonedTracePasses();
+   if(exportTargetsReleaseRequested&&requestedExport is null&&requestedDeep is null&&requestedMotionBlur is null&&requestedPasses is null)
+   {
+    exportTargetsReleaseRequested=false;
+    ReleaseExportTargetsOnGl();
+   }
    var nowMs=callbackClock.Elapsed.TotalMilliseconds;LastCallbackGapMs=nowMs-lastCallbackMs;lastCallbackMs=nowMs;
    if(gpuQuery==0)gpuQuery=GL.GenQuery();
    if(gpuQueryPending){GL.GetQueryObject(gpuQuery,GetQueryObjectParam.QueryResultAvailable,out int ready);if(ready!=0){GL.GetQueryObject(gpuQuery,GetQueryObjectParam.QueryResult,out long ns);LastGpuFrameMs=ns/1e6;gpuQueryPending=false;}}
@@ -903,8 +924,23 @@ sealed partial class GpuReplayViewport : Grid
   if(failed)return;failed=true;requestedPasses?.Result.TrySetException(error);requestedPasses=null;AbandonTracePasses(error);traceJob?.Error(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedMotionBlur?.Error(error);requestedMotionBlur=null;requestedDeep?.TrySetException(error);requestedDeep=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
  }
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
+ [DllImport("opengl32.dll")] static extern nint wglGetCurrentContext();
  public void Stop()
  {
-  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedMotionBlur?.Cancel();requestedMotionBlur=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;if(gl is IDisposable disposable)disposable.Dispose();
+  if(stopped)return;stopped=true;sharpen?.Stop();requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedMotionBlur?.Cancel();requestedMotionBlur=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;
+  if(wglGetCurrentContext()!=0)
+  {
+   try
+   {
+    ReleaseExportTargetsOnGl();
+    if(gpuQuery!=0){GL.DeleteQuery(gpuQuery);gpuQuery=0;gpuQueryPending=false;}
+    renderer.ReleaseMotionBlur();
+    renderer.ReleaseComposition();
+    renderer.ReleaseTracer();
+    renderer.DisposePlayers();
+   }
+   catch(Exception){}
+  }
+  if(gl is IDisposable disposable)disposable.Dispose();
  }
 }

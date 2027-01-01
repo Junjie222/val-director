@@ -10,9 +10,9 @@
   </PropertyGroup>
   <Target Name="RequireBundle" BeforeTargets="ResolveReferences"><Error Condition="'$(MvmBundle)'==''" Text="Set MvmBundle to explicitly supplied dependency directory." /></Target>
   <ItemGroup>
-    <Reference Include="CUE4Parse"><HintPath>$(MvmBundle)/CUE4Parse.dll</HintPath></Reference>
-    <Reference Include="CUE4Parse-Conversion"><HintPath>$(MvmBundle)/CUE4Parse-Conversion.dll</HintPath></Reference>
-    <Reference Include="OffiUtils"><HintPath>$(MvmBundle)/OffiUtils.dll</HintPath></Reference>
-    <Reference Include="Newtonsoft.Json"><HintPath>$(MvmBundle)/Newtonsoft.Json.dll</HintPath></Reference>
+    <Reference Include="CUE4Parse"><HintPath>$(MvmBundle)/CUE4Parse.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CUE4Parse-Conversion"><HintPath>$(MvmBundle)/CUE4Parse-Conversion.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="OffiUtils"><HintPath>$(MvmBundle)/OffiUtils.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(MvmBundle)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

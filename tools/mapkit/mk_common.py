@@ -117,6 +117,44 @@ class Stopped(SystemExit):
     """Something outside the run ended it: the game was started, the PC is full or busy. The same command goes on later."""
 
 
+def move_aside(path):
+    """Rename an incomplete file or folder aside as <name>.incomplete-<n> so a stage can resume cleanly."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    n = 1
+    while path.with_name(f'{path.name}.incomplete-{n}').exists():
+        n += 1
+    aside = path.with_name(f'{path.name}.incomplete-{n}')
+    path.rename(aside)
+    return aside
+
+
+def refusal_lines(lines):
+    return [line.strip() for line in lines if 'REFUSED' in line]
+
+
+def non_retryable_refusal(code, lines):
+    """Return the exact refusal message for immediate non-retryable exits (4: path/reparse, 6: container/encryption), else None."""
+    if code not in (4, 6):
+        return None
+    found = refusal_lines(lines)
+    if found:
+        return found[-1]
+    tail = [line.strip() for line in lines if line.strip() and not line.strip().startswith(('exit=', 'GUARD: '))]
+    return tail[-1] if tail else f'refused (exit {code})'
+
+
+def is_game_refusal(code, lines):
+    """True only when a tool refused because VALORANT was running (exit 3, or explicit running-game text)."""
+    if code in (4, 6):
+        return False
+    if code == 3:
+        return True
+    return any(('VALORANT process' in line or 'VALORANT game' in line or 'the game is running' in line)
+               for line in refusal_lines(lines))
+
+
 # What the guard says when it did not start a program or ended it, and what that means to the person waiting.
 OUTSIDE = (('VALORANT game', 'VALORANT is running. Close the game first.'), ('physical RAM', 'The PC has too little free memory.'),
            ('offline/GPU mutex', 'Another map tool or a render is still working on this PC.'), ('free disk space', 'The drive has too little free space.'))

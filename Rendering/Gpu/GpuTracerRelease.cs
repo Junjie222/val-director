@@ -12,16 +12,32 @@ sealed partial class GpuWorldRenderer
   if(!traceInitialization.IsReady)return;
   CancelTraceChunks();DrainTraceSampleQuery();EndTracePasses();DeleteTraceScene();DeleteTraceTargets();traceInitialization.Reset();
  }
+ void ReleaseBindlessHandles()
+ {
+  if(handles.Count==0)return;
+  GL.Finish();
+  foreach(var handle in handles.Values)GL.Arb.MakeTextureHandleNonResident(handle);
+  handles.Clear();
+ }
+ void DeleteTraceTexture(int t)
+ {
+  if(t==0)return;
+  if(handles.Remove(t,out var handle))GL.Arb.MakeTextureHandleNonResident(handle);
+  GL.DeleteTexture(t);
+ }
  void DeleteTraceScene()
  {
+  ReleaseBindlessHandles();
   foreach(var buffer in new[]{traceNodes,traceWideNodes,traceVerts,traceTris,traceMats,traceIntersections,traceLamps,traceCells,traceLampIndex,traceMatGroups})if(buffer!=0)GL.DeleteBuffer(buffer);
   traceNodes=traceWideNodes=traceVerts=traceTris=traceMats=traceIntersections=traceLamps=traceCells=traceLampIndex=traceMatGroups=0;
   traceMatIndex=null;traceMatList=null;traceWorldMatRecords=[];TraceEmissiveMaterials=0;traceProgram=0;
  }
  void DeleteTraceTargets()
  {
-  foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
-  out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=0;traceW=traceH=0;
+  foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex,skyDomeBgTex,shaftMapTex})DeleteTraceTexture(t);
+  if(skyDomeBgDepth!=0)GL.DeleteRenderbuffer(skyDomeBgDepth);
+  if(skyDomeBgFbo!=0)GL.DeleteFramebuffer(skyDomeBgFbo);
+  out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=skyDomeBgTex=skyDomeBgDepth=skyDomeBgFbo=skyDomeBgW=skyDomeBgH=shaftMapTex=shaftMapSize=0;traceW=traceH=0;
   traceTextureStorage.Clear();
  }
 }

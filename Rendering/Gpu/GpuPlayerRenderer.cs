@@ -38,6 +38,7 @@ sealed partial class GpuWorldRenderer
  sealed class PlayerGpu
  {
   internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;
+  internal int VertexCapacity,IndexCapacity;
   internal float[]? BoundsVertices;internal Point3D BoundsRoot;internal double BoundsYaw;internal GpuBounds WorldBounds;
  }
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
@@ -93,12 +94,24 @@ sealed partial class GpuWorldRenderer
   if(!playerGpu.TryGetValue(key,out var cached))
   {
    var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);Attributes();GL.BindVertexArray(0);
-   var mesh=new GpuMesh(vao,vbo,ebo,part.Indices.Length,PlayerMaterial(part,instance.Opacity,instance.Effect),part.DoubleSided,new(0,0,100,120,120,180,false));playerGpu.Add(key,cached=new(){Mesh=mesh,Vertices=part.Vertices,Indices=part.Indices});
+   var mesh=new GpuMesh(vao,vbo,ebo,part.Indices.Length,PlayerMaterial(part,instance.Opacity,instance.Effect),part.DoubleSided,new(0,0,100,120,120,180,false));playerGpu.Add(key,cached=new(){Mesh=mesh,Vertices=part.Vertices,Indices=part.Indices,VertexCapacity=part.Vertices.Length,IndexCapacity=part.Indices.Length});
   }
   else
   {
-   if(!ReferenceEquals(cached.Vertices,part.Vertices)){GL.BindBuffer(BufferTarget.ArrayBuffer,cached.Mesh.VertexBuffer);GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);cached.Vertices=part.Vertices;}
-   if(!ReferenceEquals(cached.Indices,part.Indices)){GL.BindVertexArray(cached.Mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,cached.Mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);cached.Indices=part.Indices;}
+   if(!ReferenceEquals(cached.Vertices,part.Vertices))
+   {
+    GL.BindBuffer(BufferTarget.ArrayBuffer,cached.Mesh.VertexBuffer);
+    if(part.Vertices.Length<=cached.VertexCapacity)GL.BufferSubData(BufferTarget.ArrayBuffer,IntPtr.Zero,part.Vertices.Length*sizeof(float),part.Vertices);
+    else{GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);cached.VertexCapacity=part.Vertices.Length;}
+    cached.Vertices=part.Vertices;
+   }
+   if(!ReferenceEquals(cached.Indices,part.Indices))
+   {
+    GL.BindVertexArray(cached.Mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,cached.Mesh.IndexBuffer);
+    if(part.Indices.Length<=cached.IndexCapacity)GL.BufferSubData(BufferTarget.ElementArrayBuffer,IntPtr.Zero,part.Indices.Length*sizeof(int),part.Indices);
+    else{GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);cached.IndexCapacity=part.Indices.Length;}
+    GL.BindVertexArray(0);cached.Indices=part.Indices;
+   }
    cached.Mesh=cached.Mesh with{Indices=part.Indices.Length,Material=PlayerMaterial(part,instance.Opacity,instance.Effect),DoubleSided=part.DoubleSided};
   }
   return cached.Mesh;
@@ -195,5 +208,24 @@ sealed partial class GpuWorldRenderer
   return false;
  }
  internal void DisposePlayers()
- {foreach(var entry in playerGpu.Values){GL.DeleteVertexArray(entry.Mesh.VertexArray);GL.DeleteBuffer(entry.Mesh.VertexBuffer);GL.DeleteBuffer(entry.Mesh.IndexBuffer);}playerGpu.Clear();playerVolumeSamples.Clear();}
+ {
+  foreach(var entry in playerGpu.Values){GL.DeleteVertexArray(entry.Mesh.VertexArray);GL.DeleteBuffer(entry.Mesh.VertexBuffer);GL.DeleteBuffer(entry.Mesh.IndexBuffer);}
+  playerGpu.Clear();playerVolumeSamples.Clear();
+  if(characterMaterialTextures.Count>0)
+  {
+   var textures=new HashSet<int>();
+   foreach(var (normal,mra) in characterMaterialTextures.Values){if(normal!=0&&normal!=whiteTexture)textures.Add(normal);if(mra!=0&&mra!=whiteTexture)textures.Add(mra);}
+   var anyResident=false;
+   foreach(var tex in textures)if(handles.ContainsKey(tex)){anyResident=true;break;}
+   if(anyResident)GL.Finish();
+   foreach(var tex in textures)
+   {
+    if(handles.Remove(tex,out var handle))GL.Arb.MakeTextureHandleNonResident(handle);
+    GL.DeleteTexture(tex);
+    foreach(var k in bitmapTextures.Where(p=>p.Value==tex).Select(p=>p.Key).ToArray())bitmapTextures.Remove(k);
+   }
+   characterMaterialTextures.Clear();
+  }
+  playerMaterialVariants.Clear();
+ }
 }

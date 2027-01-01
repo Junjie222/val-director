@@ -50,6 +50,29 @@ class AgentKitTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as stop: agentkit.run('Phoenix', out)
             self.assertIn('running', str(stop.exception)); self.assertFalse(out.exists())
 
+    def test_stage_agent_batches_normal_maps_into_one_textool_call(self):
+        import stage_agent
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            a, b = root / 'a.png', root / 'b.png'
+            a.write_bytes(b'raw-a')
+            b.write_bytes(b'raw-b')
+            calls = []
+
+            def fake_run(cmd, capture_output=True, text=True):
+                calls.append(cmd)
+                self.assertEqual(cmd[1], 'normal')
+                job = json.loads(Path(cmd[2]).read_text(encoding='utf-8'))
+                for item in job['items']:
+                    Path(item['dst']).write_bytes(b'conv:' + Path(item['png']).read_bytes())
+                return mock.Mock(returncode=0, stdout='', stderr='')
+
+            with mock.patch.dict(os.environ, {'MVM_TEXTOOL': 'fake-textool.exe'}), \
+                 mock.patch.object(stage_agent.subprocess, 'run', side_effect=fake_run):
+                result = stage_agent.normal_pngs([a, b, a])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(result, {a: b'conv:raw-a', b: b'conv:raw-b'})
+
 
 if __name__ == '__main__':
     unittest.main()

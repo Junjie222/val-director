@@ -66,7 +66,6 @@ sealed class RefusedException(string message):Exception(message);
 
 static partial class Census
 {
- static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk2-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
  const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
  static DefaultFileProvider Provider=null!;
  static readonly Dictionary<FIoContainerHeader,Dictionary<FPackageId,FPackageId[]>> StoreTables=new();
@@ -188,7 +187,7 @@ static partial class Census
   try{bindingProbe=ReadBindingOwnerProbe(args,map,output);}catch(Exception e){Console.Error.WriteLine("Invalid binding owner probe: "+e.GetBaseException().Message);return 2;}
   Process.GetCurrentProcess().PriorityClass=ProcessPriorityClass.BelowNormal;
   Directory.CreateDirectory(output);var empty=Path.Combine(output,"empty-provider-root");Directory.CreateDirectory(empty);
-  var containers=new List<Dictionary<string,object?>>();string? refused=null,fatal=null;var exit=0;int mounted=-1,indexed=-1;
+  var containers=new List<Dictionary<string,object?>>();var encrypted=new List<string>();string? refused=null,fatal=null;var exit=0;int mounted=-1,indexed=-1;
   var levels=new List<object>();var components=new List<object>();var meshes=new SortedDictionary<string,object>(StringComparer.Ordinal);var closure=new List<object>();var errors=new List<object>();
   // Which vertices belong to which section, for the colours painted on one placement; read once per painted mesh.
   var painted=new Dictionary<string,(int Min,int Max)[]>(StringComparer.Ordinal);
@@ -209,20 +208,22 @@ static partial class Census
    using var provider=new DefaultFileProvider(empty,SearchOption.TopDirectoryOnly,new VersionContainer(EGame.GAME_Valorant),StringComparer.OrdinalIgnoreCase);
    Provider=provider;provider.OnDemandOptions=null;provider.CustomEncryption=null;provider.UseLazyPackageSerialization=false;
    provider.MappingsContainer=new FileUsmapTypeMappingsProvider(mappingPath);provider.Initialize();
-   foreach(var name in Containers)
+   foreach(var path in Directory.GetFiles(paks,"*.utoc").OrderBy(p=>p,StringComparer.OrdinalIgnoreCase))
    {
-    var path=Path.Combine(paks,name);int flags,version;var magic=new byte[16];
+    var name=Path.GetFileName(path);int flags,version;var magic=new byte[16];
     using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
     {
      if(stream.Read(magic,0,16)!=16||Encoding.ASCII.GetString(magic)!="-==--==--==--==-")throw new RefusedException("Not an IoStore TOC: "+name);
      version=stream.ReadByte();stream.Position=80;flags=stream.ReadByte();
     }
-    if(flags<0||(flags&2)!=0)throw new RefusedException("Encrypted container refused: "+name);
+    if(flags<0)throw new RefusedException("Invalid archive header: "+name);
+    if((flags&2)!=0){encrypted.Add(name);continue;}
     var info=new FileInfo(path);var ucas=new FileInfo(Path.ChangeExtension(path,".ucas"));
     containers.Add(new Dictionary<string,object?>{["Name"]=name,["Path"]=path,["TocSha256"]=Sha(path),["TocBytes"]=info.Length,["TocLastWriteUtc"]=info.LastWriteTimeUtc,
      ["TocVersion"]=version,["TocFlags"]=flags,["EncryptedFlag"]=false,["UcasBytes"]=ucas.Exists?ucas.Length:null,["UcasLastWriteUtc"]=ucas.Exists?ucas.LastWriteTimeUtc:null});
     provider.RegisterVfs(path);
    }
+   if(!containers.Any(c=>string.Equals(c["Name"] as string,"global.utoc",StringComparison.OrdinalIgnoreCase)))throw new RefusedException("Missing readable global.utoc container");
    mounted=provider.Mount();
    if(provider.Keys.Count!=0||provider.RequiredKeys.Count!=0)throw new RefusedException("Unexpected encryption key surface");
    indexed=provider.Files.Count;
@@ -341,7 +342,7 @@ static partial class Census
    Tool=new{Name="MapCensus",Dll=self,DllSha256=Sha(self),Runtime=RuntimeInformation.FrameworkDescription},
    Bundle=new{Path=Program.Bundle,Cue4ParseSha256=Sha(Path.Combine(Program.Bundle,"CUE4Parse.dll")),LoadedNativeLibraries=Program.NativeLoads.Distinct().ToArray()},
    Mapping=new{Path=mappingPath,Sha256=Sha(mappingPath)},
-   Archives=new{Folder=paks,Containers=containers,MountedContainers=mounted,IndexedPaths=indexed,PakFilesRegistered=0,UnencryptedOnly=refused==null,Refused=refused,Fatal=fatal},
+   Archives=new{Folder=paks,Containers=containers,EncryptedContainersLeftClosed=encrypted,MountedContainers=mounted,IndexedPaths=indexed,PakFilesRegistered=0,UnencryptedOnly=refused==null,Refused=refused,Fatal=fatal},
    Units="UE centimetres, left-handed Z-up; quaternion X,Y,Z,W; InstanceMatrices are row-major UE FMatrix rows (local to the component)",
    Counts=new{Levels=levels.Count,Components=components.Count,Meshes=meshes.Count,Materials=materialPaths.Count,ClosurePackages=closure.Count,Errors=errors.Count},
    Levels=levels,Components=components,Meshes=meshes,OverrideAndSlotMaterials=materialPaths.ToArray(),Closure=closure,Errors=errors,

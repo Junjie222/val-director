@@ -14,6 +14,8 @@ import time
 import uuid
 
 
+PACK_FORMAT_VERSION = 'mvm-replay-pack-format-1'
+
 SCRIPTS = (
     'prepare_replay.py', 'prepare_match.py', 'build_stream_match.py', 'validate_stream_match.py',
     'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py', 'build_stream_abilities_layer.py', 'build_stream_layers.py', 'build_stream_cosmetics.py', 'stage_replay_pack.py',
@@ -117,6 +119,7 @@ def package(out, decoder_dir, python, scripts_dir=None, *, python_dir=None, work
         version = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         manifest = {
             'schema': 'mvm-replay-preparation-tools-1', 'version': version,
+            'format_version': PACK_FORMAT_VERSION,
             'python': python_pin, 'worker': pins['prepare_replay.py'],
             'decoder': pins['decoder/BoundedReplayDecoder.exe'], 'files': files,
         }

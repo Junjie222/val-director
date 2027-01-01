@@ -22,7 +22,7 @@ import time
 from array import array
 from pathlib import Path
 
-from mk_common import HERE, TASK5, log, read_json, run_locked, run_native, sha256, valorant_named_processes, valorant_running, write_json
+from mk_common import HERE, TASK5, Stopped, is_game_refusal, log, move_aside, non_retryable_refusal, read_json, run_locked, run_native, sha256, valorant_named_processes, valorant_running, write_json
 
 MAP_BUILTDATA = Path(os.environ.get('MVM_MAP_BUILTDATA', str(HERE / 'MapBuiltData' / 'bin' / 'Release' / 'net10.0' / 'MapBuiltData.exe')))
 ATLAS_CHECK = Path(os.environ.get('MVM_ATLAS_CHECK', str(HERE / 'AtlasCheck' / 'bin' / 'Release' / 'net10.0' / 'AtlasCheck.exe')))
@@ -68,11 +68,15 @@ def builtdata(out, map_path):
             raise SystemExit(f'{request} lists other levels than the census; move it aside')
     else:
         write_json(request, dict(schema='mapkit-builtdata-levels/1', map=map_path, levels=levels))
+    fatal_refusal = None
     for attempt in range(4):
         # run_locked queues on the machine-wide mutex the Studio checks also hold, so normally no app runs once it starts. The
         # tool still refuses any *VALORANT* process (e.g. an app started outside the mutex): then wait for it and retry.
         code, lines = run_native(MAP_BUILTDATA, [request, target], 30)
-        if not any('REFUSED' in l for l in lines) or valorant_running():
+        fatal_refusal = non_retryable_refusal(code, lines)
+        if fatal_refusal is not None:
+            break
+        if not is_game_refusal(code, lines) or valorant_running():
             break
         if target.exists() and not (target / 'builtdata.json').exists():
             target.rename(out / f'builtdata.refused-{attempt + 1}-{int(time.time())}')
@@ -85,6 +89,10 @@ def builtdata(out, map_path):
     while (out / f'builtdata-run-{n}.log').exists():
         n += 1
     (out / f'builtdata-run-{n}.log').write_text('\n'.join(lines), encoding='utf-8')
+    if fatal_refusal is not None:
+        raise SystemExit(f'builtdata failed (exit {code}): {fatal_refusal}; see {out / f"builtdata-run-{n}.log"}')
+    if is_game_refusal(code, lines) and valorant_running():
+        raise Stopped('VALORANT is running. Close the game first.')
     if not (target / 'builtdata.json').exists():
         raise SystemExit(f'builtdata failed (exit {code}); see {out / f"builtdata-run-{n}.log"}')
     doc = read_json(target / 'builtdata.json')
@@ -516,7 +524,7 @@ def volume(out, map_path):
         log('volume exists:', read_json(target / 'volume-manifest.json')['Samples'])
         return
     if target.exists():
-        raise SystemExit(f'{target} exists without a manifest; move it aside')
+        log('preserved incomplete volume output in', move_aside(target).name)
     src = Sources(out)
     plan = {l['package']: l for l in read_json(out / 'plan' / 'levels.json')}
     rows, levels, excluded = [], {}, {}
@@ -633,7 +641,7 @@ def only_strays(distances_m, samples):
     return sum(d < 100 for d in distances_m) <= samples / 200
 
 
-def verify(out, map_path):
+def verify(out, map_path, *, write_preview=False):
     """lighting-verify: re-reads both products and checks them against the app loader's rules, the dumped sources and the scene."""
     out = Path(out).resolve()
     code = map_path.rstrip('/').split('/')[-1]
@@ -752,13 +760,15 @@ def verify(out, map_path):
     add('volume: samples outside the scene bounds (+10 m) are at least 100 m from the scene box, or a few strays',
         only_strays([o['distance_to_scene_box_m'] for o in outside], n), dict(outside=len(outside), samples=n, nearest_m=min([o['distance_to_scene_box_m'] for o in outside], default=None),
                                                                      by_level={l: sum(1 for o in outside if o['level'] == l) for l in {o['level'] for o in outside}}, rows=outside[:12]))
-    # visual check of the raw blocks (colour endpoints only)
-    preview_level = min(4, b['Atlas']['Levels'] - 1)
-    preview = out / 'lighting' / f'atlas-level{preview_level}-dxt5-rgb.png'
-    if not preview.exists():
-        dxt5_png(levels[preview_level], w >> preview_level, h >> preview_level, preview)
+    # visual check of the raw blocks (colour endpoints only); opt-in because pure-Python decoding is slow
+    preview = None
+    if write_preview or os.environ.get('MVM_LIGHTING_PREVIEW') == '1':
+        preview_level = min(4, b['Atlas']['Levels'] - 1)
+        preview = out / 'lighting' / f'atlas-level{preview_level}-dxt5-rgb.png'
+        if not preview.exists():
+            dxt5_png(levels[preview_level], w >> preview_level, h >> preview_level, preview)
     result = dict(schema='mapkit-lighting-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), of=len(checks), skipped=skipped, coverage=coverage,
-                  lights=mobility, preview_png=str(preview), checks=checks)
+                  lights=mobility, preview_png=str(preview) if preview is not None else None, checks=checks)
     path = out / 'lighting' / 'verification.json'
     write_json(path, result, overwrite=True)  # the current verdict (like the geometry verify); rerun after any change
     if result['passed'] == result['of']:

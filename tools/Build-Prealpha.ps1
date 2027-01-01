@@ -102,9 +102,10 @@ function Assert-UnchangedSource($before,$after){
   throw 'Source changed during candidate build; this output is not a verified source-matching candidate. Preserve it for diagnosis and rebuild from stable source.'
  }
 }
+function Write-Utf8([string]$path,[string]$text){[IO.File]::WriteAllText($path,$text,(New-Object Text.UTF8Encoding $false))}
 $sourceBefore=Get-SourceSnapshot $source
 New-Item -ItemType Directory -Path $output | Out-Null
-$sourceBefore | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'source-before.json') -Encoding utf8
+Write-Utf8 (Join-Path $output 'source-before.json') ($sourceBefore | ConvertTo-Json -Depth 5)
 $temp=Join-Path $source '.local/tmp';New-Item -ItemType Directory -Force -Path $temp | Out-Null
 $env:TEMP=$temp;$env:TMP=$temp;$env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false';$env:DOTNET_PROCESSOR_COUNT='1';$env:DOTNET_GCHeapHardLimit='0x70000000'
 $app=Join-Path $output 'app'
@@ -124,7 +125,7 @@ Assert-UnchangedSource $sourceBefore $sourceAfter
 $revision=$sourceAfter.revision
 $dirty=[bool](& git -C $source status --porcelain)
 $sourceFiles=$sourceAfter.files
-$sourceFiles | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'source-files.json') -Encoding utf8
-[ordered]@{schema='valorant-director-prealpha-build-1';source_revision=$revision;source_dirty=$dirty;runtime=$(if($SelfContained){'win-x64-self-contained'}elseif($Runtime){'win-x64-private-runtime'}else{'win-x64-framework-dependent'});requires=$(if($SelfContained -or $Runtime){$null}else{'Microsoft .NET 10 Desktop Runtime (x64)'});preparation_version=$manifest.version;map_tools_version=$(if($mapManifest){$mapManifest.version}else{$null});features_trimmed=$false;validation='not_run';release_ready=$false;files=$files} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'build-info.json') -Encoding utf8
+Write-Utf8 (Join-Path $output 'source-files.json') ($sourceFiles | ConvertTo-Json -Depth 4)
+Write-Utf8 (Join-Path $output 'build-info.json') ([ordered]@{schema='valorant-director-prealpha-build-1';source_revision=$revision;source_dirty=$dirty;runtime=$(if($SelfContained){'win-x64-self-contained'}elseif($Runtime){'win-x64-private-runtime'}else{'win-x64-framework-dependent'});requires=$(if($SelfContained -or $Runtime){$null}else{'Microsoft .NET 10 Desktop Runtime (x64)'});preparation_version=$manifest.version;map_tools_version=$(if($mapManifest){$mapManifest.version}else{$null});features_trimmed=$false;validation='not_run';release_ready=$false;files=$files} | ConvertTo-Json -Depth 8)
 Copy-Item -LiteralPath $DecoderBuildReceipt -Destination (Join-Path $output 'decoder-build-receipt.json')
 Write-Output 'Candidate built. No feature trimming, asset bundling, installation or publication performed. Clean-room and map/replay parity checks are still required.'

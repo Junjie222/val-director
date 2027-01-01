@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, Stopped, log, progress, read_json, run_native, side_by_side, valorant_named_processes, valorant_running, write_json
+from mk_common import AGENT_EXPORT, Stopped, is_game_refusal, log, non_retryable_refusal, progress, read_json, run_native, side_by_side, valorant_named_processes, valorant_running, write_json
 
 
 def read_provenance(folder):
@@ -57,7 +57,9 @@ def run_job(target, job, timeout_minutes, refusal_retries):
             continue
         tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
         log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
-        refused = any('REFUSED' in l for l in lines)
+        if non_retryable_refusal(code, lines) is not None:
+            return code, lines, False
+        refused = is_game_refusal(code, lines)
         if not refused or valorant_running() or attempt == refusal_retries:
             break
         # The exporter refuses any process named *VALORANT*, which includes the Studio app (VALORANT-MVM-*.exe) while
@@ -105,6 +107,11 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
     def ended(job, result):
         nonlocal finished
         code, lines, refused = result
+        fatal_refusal = non_retryable_refusal(code, lines)
+        if fatal_refusal is not None:
+            status[job.stem] = dict(exit=code, error=fatal_refusal, tail=lines[-20:])
+            write_json(status_path, status, overwrite=True)
+            raise SystemExit(f'export failed at {job.stem} (exit {code}): {fatal_refusal}')
         if refused:
             raise Refused
         folder = target / job.stem

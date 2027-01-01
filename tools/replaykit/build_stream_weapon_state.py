@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from build_stream_match import payload_guids
 import native_weapon_states
 
@@ -139,7 +140,7 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
     peak = working_set()
     opener = gzip.open if event_path.suffix == '.gz' else open
     line_number = 0
-    EXPORT_NEEDLES = (b'AresInventory', b'AmmoComponent', b'ZoomMultiplierComponent', b'EquippableStateMachineComponent')
+    EXPORT_NEEDLES_SEARCH = re.compile(b'AresInventory|AmmoComponent|ZoomMultiplierComponent|EquippableStateMachineComponent').search
     with opener(event_path, 'rb') as stream:
         for line_number, line in enumerate(iter(lambda: stream.readline(16 << 20), b''), 1):
             need(len(line) < 16 << 20, 'event line exceeds 16 MiB bounded-reader limit')
@@ -154,7 +155,7 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                 if raw_kind == b'rpc_received':
                     types['rpc_received'] += 1
                     continue
-                if raw_kind == b'export_group_received' and not any(needle in line for needle in EXPORT_NEEDLES):
+                if raw_kind == b'export_group_received' and EXPORT_NEEDLES_SEARCH(line) is None:
                     types['export_group_received'] += 1
                     continue
             event = json.loads(line)

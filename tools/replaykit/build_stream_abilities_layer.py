@@ -58,6 +58,7 @@ KINDS = ('equipment', 'iso_orb', 'iso_shield', 'iso_arena', 'iso_cover', 'projec
 EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect')
 NEEDLES = (b'"actor_spawned"', b'"actor_closed"', b'"valorant_shot_received"', b'"Instigator"', b'CurrentEquippable',
            b'"MulticastPlayContinuousEffect"', b'"MulticastPlayOneShotEffect"')
+NEEDLES_RE = re.compile(b'|'.join(re.escape(n) for n in NEEDLES))
 SPAWN_FIELDS = ('time_ms', 'actor_net_guid', 'archetype_path', 'replication_class_path', 'location', 'rotation', 'scale')
 ZERO = {'pitch': 0, 'yaw': 0, 'roll': 0}
 RECORDED_ROTATION, OMITTED_ROTATION = 'recorded_spawn_rotation', 'omitted_by_the_network_means_zero'
@@ -216,6 +217,7 @@ def observe(path, expected_events, pawns, statistics):
     contexts, names, instigators, reused = collections.defaultdict(set), {}, {}, []
     arena_plays = []
     total, count = 0, 0
+    needles_search = NEEDLES_RE.search
     with opener(path, 'rb') as stream:
         for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
             total += len(line)
@@ -224,7 +226,7 @@ def observe(path, expected_events, pawns, statistics):
             hasher.update(line)
             if count % 4096 == 0:
                 budget.check()
-            if not any(needle in line for needle in NEEDLES):
+            if needles_search(line) is None:
                 continue
             row = json.loads(line)
             kind = row.get('type')

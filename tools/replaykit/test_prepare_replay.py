@@ -605,9 +605,11 @@ class PipelineTests(unittest.TestCase):
                 evidence=dict(file=evidence.name, sha256=self.worker.sha(evidence))))))
         return original | {'manifest_path': str(manifest), 'manifest_sha256': self.worker.sha(manifest)}
 
-    def prepare(self, suffix=''):
+    def prepare(self, suffix='', *, format_version=None):
         self.request['attempt_root'] = str(self.root/('attempt'+suffix))
         fake_tools = self.fixture_tools()
+        if format_version is not None:
+            fake_tools['format_version'] = format_version
         with patch.object(self.worker, 'toolchain', return_value=(fake_tools, Path('fixture-native-decoder'))), \
              patch.object(self.worker, 'Runner', self.runner_type):
             return self.worker.prepare(self.request, self.tools, Path(self.request['attempt_root'])/'status.json',
@@ -981,8 +983,9 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         first = self.prepare()
         self.assertEqual(first['status'], 'ready', first)
         path = Path(first['published_manifest_path'])
-        # Rewrite the publication into what the earlier tools produced: no ability products, abilities declared absent.
+        # Rewrite the publication into what the earlier format produced: older format ABI, no ability products, abilities declared absent.
         old = self.worker.load(path)
+        old['format_version'] = 'mvm-replay-pack-format-0'
         for name in ('abilities', 'ability_presentation'):
             del old['layers'][name], old['preparation']['coverage'][name]
         old['absent_layers']['abilities'] = 'No generic native ability reduction is installed; match ultimate markers are retained.'
@@ -990,12 +993,13 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         shutil.rmtree(path.parent/'source-abilities')
         path.write_text(json.dumps(old))
         self.assertNotIn('abilities', self.worker.verify_pack(path, self.request)['layers'])
-        unchanged = self.prepare('-same-old-tools')
+        unchanged = self.prepare('-same-old-tools', format_version='mvm-replay-pack-format-0')
         self.assertEqual((unchanged['status'], unchanged['cache_reused'], unchanged['stages']), ('ready', True, []), unchanged)
         self.assertIn('abilities', unchanged['unavailable_layers'])
-        # New tools mean a new version and a new producer recipe, so the old checkpoint key no longer matches.
+        # New tools mean a new version, format ABI and producer recipe, so the old checkpoint key no longer matches.
         prepared = Path(first['prepared_manifest_path']).parent
-        prepared.rename(prepared.with_name('prep-v2-'+'0'*64))
+        stale = prepared.with_name('prep-v2-'+'0'*64)
+        prepared.rename(stale)
         self.request['tool_version'] = 'fixture-with-ability-layer'
         upgraded = self.prepare('-new-tools')
         self.assertEqual(upgraded['status'], 'ready', upgraded)
@@ -1004,9 +1008,11 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         self.assertTrue({'decode', 'build_ability_layer', 'stage_pack'} <= set(stages), stages)
         published = self.worker.load(path)
         self.assertEqual(published['tool_version'], 'fixture-with-ability-layer')
+        self.assertEqual(published['format_version'], self.worker.PACK_FORMAT_VERSION)
         self.assertEqual(published['layers']['abilities']['counts']['objects'], 2)
         self.assertNotIn('abilities', published['absent_layers'])
         self.assertEqual(len(list((Path(self.request['publish_root']).parent/'history').rglob('replay-manifest.json'))), 1)
+        self.assertFalse(stale.exists())
 
     def test_movement_layer_is_generated_pinned_staged_and_cache_reused(self):
         path=self.fixture.export/'events.ndjson'
@@ -1818,13 +1824,75 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         preferred.write_bytes(saved)
         upgraded = self.prepare('-routing-update-repaired')
         self.assertEqual(upgraded['status'], 'ready', upgraded)
+        self.assertTrue(upgraded['cache_reused'])
+        self.assertEqual(upgraded['stages'], [])
+        published = self.worker.load(path)
+        self.assertEqual(published['tool_version'], 'fixture-routing-v2')
+        self.assertEqual(published['format_version'], self.worker.PACK_FORMAT_VERSION)
+        self.assertEqual(published['preparation']['agent_inventory'], original['preparation']['agent_inventory'])
+        self.assertEqual(published['files'], original['files'])
+
+    def test_format_version_bump_rebuilds_and_retains_exact_agent_binding(self):
+        preferred = self.preferred_body()
+        self.preferred_body('different-exact-body')
+        first = self.prepare()
+        self.assertEqual(first['status'], 'ready', first)
+        path = Path(first['published_manifest_path'])
+        original = self.worker.load(path)
+        self.request.update(tool_version='fixture-format-v2')
+        self.request['inventory']['agents'].reverse()
+        saved = preferred.read_bytes()
+        preferred.unlink()
+        blocked = self.prepare('-format-bump-needs-repair', format_version='mvm-replay-pack-format-2')
+        self.assertEqual(blocked['status'], 'needs_agent_assets', blocked)
+        self.assertEqual(blocked['stages'], [])
+        self.assertEqual(self.worker.sha(path), first['published_manifest_sha256'])
+        preferred.write_bytes(saved)
+        upgraded = self.prepare('-format-bump-repaired', format_version='mvm-replay-pack-format-2')
+        self.assertEqual(upgraded['status'], 'ready', upgraded)
         self.assertFalse(upgraded['cache_reused'])
         self.assertTrue(upgraded['prepared_match_reused'])
         self.assertEqual([s['stage'] for s in upgraded['stages']], ['stage_pack'])
         published = self.worker.load(path)
-        self.assertEqual(published['tool_version'], 'fixture-routing-v2')
+        self.assertEqual(published['tool_version'], 'fixture-format-v2')
+        self.assertEqual(published['format_version'], 'mvm-replay-pack-format-2')
         self.assertEqual(published['preparation']['agent_inventory'], original['preparation']['agent_inventory'])
         self.assertEqual(published['files'], original['files'])
+
+    def test_same_format_tool_update_reuses_pack_and_stand_in_pack_without_decode(self):
+        # Routine app updates change tool_version and checkpoint recipe, but keep format_version.
+        first = self.prepare()
+        self.assertEqual(first['status'], 'ready', first)
+        path = Path(first['published_manifest_path'])
+        # Simulate a legacy pack produced before format_version existed, with no matching checkpoint.
+        legacy = self.worker.load(path)
+        legacy.pop('format_version', None)
+        path.write_text(json.dumps(legacy))
+        shutil.rmtree(Path(first['prepared_manifest_path']).parent)
+        self.request['tool_version'] = 'fixture-routine-patch-1'
+        reused = self.prepare('-routine-patch')
+        self.assertEqual((reused['status'], reused['cache_reused'], reused['stages']), ('ready', True, []), reused)
+        published = self.worker.load(path)
+        self.assertEqual((published['tool_version'], published['format_version']), ('fixture-routine-patch-1', self.worker.PACK_FORMAT_VERSION))
+        # Stand-in packs also reuse across routine tool_version updates without re-decoding.
+        self.request.update(inventory=self.stand_in_inventory(maps=[]), publish_root=str(self.root/'cache-standin/packs'), tool_version='fixture-standin-v1')
+        flat = self.prepare('-standin-v1')
+        self.assertEqual(flat['status'], 'ready', flat)
+        shutil.rmtree(Path(flat['prepared_manifest_path']).parent)
+        self.request['tool_version'] = 'fixture-standin-v2'
+        flat_reused = self.prepare('-standin-v2')
+        self.assertEqual((flat_reused['status'], flat_reused['cache_reused'], flat_reused['stages']), ('ready', True, []), flat_reused)
+        self.assertEqual(self.worker.load(flat_reused['published_manifest_path'])['tool_version'], 'fixture-standin-v2')
+
+    def test_publish_pack_gc_keeps_single_rollback_backup(self):
+        first = self.prepare()
+        self.assertEqual(first['status'], 'ready', first)
+        history = Path(self.request['publish_root']).parent / 'history'
+        for index in range(1, 4):
+            self.request['tool_version'] = f'fixture-format-gc-{index}'
+            upgraded = self.prepare(f'-gc-{index}', format_version=f'mvm-replay-pack-format-{index + 1}')
+            self.assertEqual(upgraded['status'], 'ready', upgraded)
+            self.assertEqual(len(list(history.rglob('replay-manifest.json'))), 1)
 
     def test_version_upgrade_does_not_adopt_unproven_legacy_checkpoint(self):
         import hashlib

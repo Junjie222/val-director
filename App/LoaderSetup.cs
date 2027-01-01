@@ -23,7 +23,7 @@ sealed partial class LoaderWindow
   ("Photographic GPU stills",new("Realistic pictures","Stills with Blender's materials and light","\uE706",false))
  ];
  static SetupWords WordsFor(string feature)=>setupWords.FirstOrDefault(w=>w.Feature==feature).Words??new(feature,"Found when Director started","\uE7BA",true);
- ReadinessSession? setupSession;StackPanel? setupRows,setupPanel,setupFacts;TextBlock? setupStatus,setupTitle,setupNote,setupMark;Border? setupBadge;Pressable? setupCopy;string setupDiagnostics="",setupChosen="";bool setupPicked,setupFresh;int setupRun;
+ ReadinessSession? setupSession;StackPanel? setupRows,setupPanel,setupFacts;TextBlock? setupStatus,setupTitle,setupNote,setupMark;Border? setupBadge,setupContinueHost;Pressable? setupCopy;string setupDiagnostics="",setupChosen="";bool setupPicked,setupFresh;int setupRun;
  readonly List<(ReadinessItem Item,Pressable Row,Action Mark)> setupLines=[];
  // For --check-start: the check that is running and what it showed.
  internal Task? SetupChecking {get;private set;}internal ReadinessSnapshot? SetupShown {get;private set;}
@@ -37,7 +37,16 @@ sealed partial class LoaderWindow
  {
   var run=setupRun;return ReleaseReadiness.Default().SnapshotAsync(stop,setupFresh,item=>Dispatcher.BeginInvoke(()=>{if(closed||run!=setupRun||setupSession is null)return;setupSeen[item.Feature]=item;if(SetupShown is null)SetupRows();}));
  }
- void CheckSetupAgain(){setupFresh=true;SetupShown=null;setupSeen.Clear();SetupHead("Checking this PC","This can take a minute","\uE895",MutedB,RaisedB);SetupRows();SetupChecking=RecheckSetupAsync();}
+ void CheckSetupAgain(){setupFresh=true;SetupShown=null;setupSeen.Clear();SetSetupContinue(false);SetupHead("Checking this PC","This can take a minute","\uE895",MutedB,RaisedB);SetupRows();SetupChecking=RecheckSetupAsync();}
+ void SetSetupContinue(bool primary)
+ {
+  if(setupContinueHost is not { } continueHost)return;
+  named.Remove("setup-continue");
+  var button=primary?Primary("Go to Demos","setup-continue"):Secondary("Go to Demos",null,"setup-continue");
+  button.ToolTip="Open Demos to view and prepare your replays";
+  button.Click+=()=>ShowTab("demos");
+  continueHost.Child=button;
+ }
  void SetupHead(string title,string note,string mark,System.Windows.Media.SolidColorBrush ink,System.Windows.Media.SolidColorBrush behind)
  {
   if(setupTitle is null||setupNote is null||setupMark is null||setupBadge is null)return;setupTitle.Text=title;setupNote.Text=note;setupMark.Text=mark;setupMark.Foreground=ink;setupBadge.Background=behind;
@@ -55,13 +64,16 @@ sealed partial class LoaderWindow
   // How it stands, in one line, with the check beside it.
   setupMark=Glyph("\uE895",15,MutedB);setupMark.HorizontalAlignment=HorizontalAlignment.Center;setupBadge=new Border{Width=36,Height=36,CornerRadius=new(18),Background=RaisedB,Child=setupMark,Margin=new(0,0,14,0)};
   setupTitle=Txt("Checking this PC",15,TextB,FontWeights.SemiBold);setupNote=At(Txt("This takes a few seconds",12,MutedB),0,2);var again=Secondary("Check again",null,"setup-check");again.VerticalAlignment=VerticalAlignment.Center;again.ToolTip="Looks at every file again instead of only the changed ones";again.Click+=CheckSetupAgain;
-  DockPanel.SetDock(setupBadge,Dock.Left);DockPanel.SetDock(again,Dock.Right);var head=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=new DockPanel{Margin=new(20,16,20,16),Children={setupBadge,again,new StackPanel{VerticalAlignment=VerticalAlignment.Center,Children={setupTitle,setupNote}}}}};
+  setupContinueHost=new Border{Margin=new(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};SetSetupContinue(false);
+  var headActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Children={again,setupContinueHost}};
+  DockPanel.SetDock(setupBadge,Dock.Left);DockPanel.SetDock(headActions,Dock.Right);var head=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=new DockPanel{Margin=new(20,16,20,16),Children={setupBadge,headActions,new StackPanel{VerticalAlignment=VerticalAlignment.Center,Children={setupTitle,setupNote}}}}};
   DockPanel.SetDock(head,Dock.Top);main.Children.Add(head);
   setupStatus=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);setupStatus.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);
   var foot=new Border{Height=28,Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Margin=new(20,0,12,0),Children={version,setupStatus}}};DockPanel.SetDock(foot,Dock.Bottom);main.Children.Add(foot);
   setupRows=new StackPanel{Margin=new(0,4,0,12)};main.Children.Add(new ScrollViewer{Content=setupRows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
   setupPanel=new StackPanel();setupFacts=new StackPanel{Margin=new(0,22,0,0)};var tools=new StackPanel{Margin=new(0,12,0,0)};setupCopy=Wide(Secondary("Copy details",null,"setup-copy"),0,CopySetup);setupCopy.ToolTip="What each check found, to send with a question";
-  var updates=Wide(Secondary("Look for updates",null,"updates"),8,()=>CrashReporter.OpenReport(AppVersion.ReleasesPage));updates.ToolTip="Opens the download page in your browser";tools.Children.Add(setupCopy);tools.Children.Add(updates);setupCopy.IsEnabled=SetupShown is not null;
+  var report=Wide(Secondary("Report a bug",null,"setup-report"),8,()=>CrashReporter.OpenReport(AppVersion.IssuesPage));report.ToolTip="Opens the issue tracker in your browser. Copy details first to include them.";
+  var updates=Wide(Secondary("Look for updates",null,"updates"),8,()=>CrashReporter.OpenReport(AppVersion.ReleasesPage));updates.ToolTip="Opens the download page in your browser";tools.Children.Add(setupCopy);tools.Children.Add(report);tools.Children.Add(updates);setupCopy.IsEnabled=SetupShown is not null;
   var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=new StackPanel{Margin=new(16),Children={setupPanel,setupFacts,tools}},VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
   _=FillPcAsync(setupFacts);if(SetupShown is { } last)FillSetup(last);else SetupRows();return root;
  }
@@ -85,15 +97,17 @@ sealed partial class LoaderWindow
  {
   if(setupSession is not { } session)return;setupRun++;SetupNote("Checking");
   try{await session.RecheckAsync(snapshot=>{if(closed||setupSession!=session)return;SetupShown=snapshot;setupSeen.Clear();foreach(var item in snapshot.Items)setupSeen[item.Feature]=item;FillSetup(snapshot);});}
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException or ArgumentException){if(setupSession==session){setupDiagnostics="Setup check failed: "+error;if(setupCopy is not null)setupCopy.IsEnabled=true;SetupNote("");SetupHead("The check did not finish","Check again, or copy the details","\uE7BA",AmberB,Solid(0xE0A84F,0x24));}}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException or ArgumentException){if(setupSession==session){setupDiagnostics=CrashReporter.RedactPaths(CrashReporter.SystemSummary()+Environment.NewLine+Environment.NewLine+"Setup check failed: "+error);if(setupCopy is not null)setupCopy.IsEnabled=true;SetupNote("");SetSetupContinue(false);SetupHead("The check did not finish","Check again, or copy the details","\uE7BA",AmberB,Solid(Amber,0x24));}}
  }
  void FillSetup(ReadinessSnapshot snapshot)
  {
-  SetupNote("");setupDiagnostics="Valorant Director "+AppVersion.Text+Environment.NewLine+Environment.NewLine+string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{WordsFor(item.Feature).Name}: {SetupState(item).Text}\n{SetupText(item)}\n{item.Diagnostics}".TrimEnd()));if(setupCopy is not null)setupCopy.IsEnabled=true;
+  SetupNote("");var body=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{WordsFor(item.Feature).Name}: {SetupState(item).Text}\n{SetupText(item)}\n{item.Diagnostics}".TrimEnd()));
+  setupDiagnostics=CrashReporter.RedactPaths(CrashReporter.SystemSummary()+Environment.NewLine+Environment.NewLine+body);if(setupCopy is not null)setupCopy.IsEnabled=true;
   var open=snapshot.Items.Where(i=>WordsFor(i.Feature).Needed&&i.State!=ReadinessState.Ready&&!NoMapTools(i)).ToArray();var spare=snapshot.Items.Count(i=>!WordsFor(i.Feature).Needed&&i.State!=ReadinessState.Ready);var blocked=open.Any(i=>i.State is ReadinessState.Error or ReadinessState.Unsupported&&!i.TimedOut);
   var note=open.Length>0?string.Join(", ",open.Select(i=>WordsFor(i.Feature).Name)):snapshot.Items.Any(NoMapTools)?"New maps cannot be made with this copy":spare==0?"Everything is set up":spare==1?"One extra is not set up":$"{spare} extras are not set up";
-  if(open.Length==0)SetupHead("Ready to use",note,"\uE73E",ReadyB,Solid(0x4CC25A,0x24));
-  else SetupHead(open.All(i=>i.TimedOut)?"The check did not finish":open.Length==1?"One thing needs a look":$"{open.Length} things need a look",note,"\uE7BA",blocked?DangerB:AmberB,Solid(blocked?Danger:0xE0A84F,0x24));
+  SetSetupContinue(open.Length==0);
+  if(open.Length==0)SetupHead("Ready to use",note,"\uE73E",ReadyB,Solid(Ready,0x24));
+  else SetupHead(open.All(i=>i.TimedOut)?"The check did not finish":open.Length==1?"One thing needs a look":$"{open.Length} things need a look",note,"\uE7BA",blocked?DangerB:AmberB,Solid(blocked?Danger:Amber,0x24));
   SetupRows();
  }
  // Without the tools the maps that are already here work as before, so this is a limit of the copy and not a fault.
@@ -137,7 +151,7 @@ sealed partial class LoaderWindow
  void ChooseSetup(string feature)
  {
   setupChosen=feature;foreach(var line in setupLines)line.Mark();if(setupPanel is not { } panel||setupLines.FirstOrDefault(l=>l.Item.Feature==feature).Item is not { } item)return;
-  panel.Children.Clear();foreach(var key in new[]{"setup-prepare","setup-ffmpeg","setup-blender"})named.Remove(key);var (state,ink)=SetupState(item);
+  panel.Children.Clear();foreach(var key in new[]{"setup-prepare","setup-tools-guide","setup-ffmpeg","setup-blender"})named.Remove(key);var (state,ink)=SetupState(item);
   panel.Children.Add(Txt(WordsFor(feature).Name,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(state,12,ink),0,2,0,9));panel.Children.Add(Txt(SetupText(item),12,TextB,null,double.PositiveInfinity,true));
   if(SetupPlace(item) is { } place){var text=At(Txt(place,11.5,MutedB,null,double.PositiveInfinity,true),0,8);panel.Children.Add(text);}
   var ready=item.State==ReadinessState.Ready;Pressable Act(string label,string name)=>ready?Secondary(label,null,name):Primary(label,name);
@@ -171,7 +185,7 @@ sealed partial class LoaderWindow
   {Feature:"Photographic GPU stills",State:ReadinessState.Error}=>"Blender did not answer as expected. All other stills and movies work.",
   _=>item.Explanation
  };
- void CopySetup(){try{Clipboard.SetText(setupDiagnostics);SetupNote("Details copied.");}catch(ExternalException){SetupNote("The details could not be copied. Try again.");}}
+ void CopySetup(){try{Clipboard.SetText(setupDiagnostics);SetupNote("Details copied.");FlashCopied(setupCopy);}catch(ExternalException){SetupNote("The details could not be copied. Try again.");}}
  async void ChooseBlender()
  {
   var dialog=new OpenFileDialog{Title="Locate Blender",Filter="Blender (blender.exe)|blender.exe",CheckFileExists=true,Multiselect=false};if(dialog.ShowDialog(this)!=true||PageName!="setup")return;

@@ -1237,6 +1237,54 @@ sealed partial class GpuWorldRenderer
  static double TraceSunAngle()=>double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_SUN_ANGLE"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var a)?a:0.5357;
  public int TraceSamplesDone {get;private set;}
  bool traceForceFixedSampling;
+ int AllocateTraceTarget(SizedInternalFormat format,string name,List<int> created,int levels=1)
+ {
+  var id=GL.GenTexture();created.Add(id);GL.BindTexture(TextureTarget.Texture2D,id);
+  GL.TexStorage2D(TextureTarget2d.Texture2D,levels,format,traceW,traceH);
+  RequireTraceTextureStorage(id,traceW,traceH,name);return id;
+ }
+ void EnsureAdaptiveTargets()
+ {
+  if(sampleCountsTex!=0&&varianceTex!=0)return;
+  var created=new List<int>();
+  try
+  {
+   if(sampleCountsTex==0)sampleCountsTex=AllocateTraceTarget(SizedInternalFormat.R32f,"per-pixel sample counts",created);
+   if(varianceTex==0)varianceTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"variance",created);
+   var zero=new float[4];
+   GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);
+   GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
+   RequireTraceCommand("initializing adaptive targets");
+  }
+  catch
+  {
+   foreach(var texture in created)GL.DeleteTexture(texture);
+   if(created.Contains(sampleCountsTex))sampleCountsTex=0;
+   if(created.Contains(varianceTex))varianceTex=0;
+   traceTextureStorage.RemoveAll(item=>created.Contains(item.Texture));
+   throw;
+  }
+ }
+ void EnsureDenoiserTargets()
+ {
+  if(demodTex!=0&&demod2Tex!=0&&geomTex!=0)return;
+  var created=new List<int>();
+  try
+  {
+   if(demodTex==0)demodTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"denoiser input",created);
+   if(demod2Tex==0)demod2Tex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"denoiser output",created);
+   if(geomTex==0)geomTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"denoiser geometry",created);
+  }
+  catch
+  {
+   foreach(var texture in created)GL.DeleteTexture(texture);
+   if(created.Contains(demodTex))demodTex=0;
+   if(created.Contains(demod2Tex))demod2Tex=0;
+   if(created.Contains(geomTex))geomTex=0;
+   traceTextureStorage.RemoveAll(item=>created.Contains(item.Texture));
+   throw;
+  }
+ }
  public void BeginTrace(int width,int height,bool forceFixedSampling=false)
  {
   if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
@@ -1248,14 +1296,15 @@ sealed partial class GpuWorldRenderer
   if(accumTex==0||traceW!=width||traceH!=height)
   {
    oneTimeClock.Start();
-   DeleteTraceTargets();var created=new List<int>();
-   int Make(SizedInternalFormat f,string name,int levels=1){var id=GL.GenTexture();created.Add(id);GL.BindTexture(TextureTarget.Texture2D,id);GL.TexStorage2D(TextureTarget2d.Texture2D,levels,f,width,height);RequireTraceTextureStorage(id,width,height,name);return id;}
+   DeleteTraceTargets();var created=new List<int>();traceW=width;traceH=height;
    try
    {
-    accumTex=Make(SizedInternalFormat.Rgba32f,"accumulation");accumBgTex=Make(SizedInternalFormat.Rgba32f,"background counts");primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f,"additive light");
-    auxTex=Make(SizedInternalFormat.Rgba32f,"albedo and depth");aux2Tex=Make(SizedInternalFormat.Rgba32f,"normal");demodTex=Make(SizedInternalFormat.Rgba32f,"denoiser input");demod2Tex=Make(SizedInternalFormat.Rgba32f,"denoiser output");geomTex=Make(SizedInternalFormat.Rgba32f,"denoiser geometry");sampleCountsTex=Make(SizedInternalFormat.R32f,"per-pixel sample counts");varianceTex=Make(SizedInternalFormat.Rgba32f,"variance");
-    hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=Make(SizedInternalFormat.Rgba16f,"HDR resolve",hdrLevels);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
-    outTex=Make(SizedInternalFormat.Rgba8,"display resolve");traceW=width;traceH=height;traceOneTimeMs=oneTimeClock.Elapsed.TotalMilliseconds;
+    // accumBgTex keeps Rgba32f because shaders use all four channels: .x sky hit count, .y denoiser luma mean, .zw atmosphere sky R/G.
+    // Adaptive (sampleCountsTex, varianceTex) and denoiser (demodTex, demod2Tex, geomTex) targets allocate lazily when enabled.
+    accumTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"accumulation",created);accumBgTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"background counts",created);primaryAdditiveTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"additive light",created);
+    auxTex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"albedo and depth",created);aux2Tex=AllocateTraceTarget(SizedInternalFormat.Rgba32f,"normal",created);
+    hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=AllocateTraceTarget(SizedInternalFormat.Rgba16f,"HDR resolve",created,hdrLevels);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+    outTex=AllocateTraceTarget(SizedInternalFormat.Rgba8,"display resolve",created);traceOneTimeMs=oneTimeClock.Elapsed.TotalMilliseconds;
    }
    catch
    {
@@ -1265,7 +1314,8 @@ sealed partial class GpuWorldRenderer
    }
   }
   var zero=new float[4];GL.ClearTexImage(accumTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(accumBgTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(primaryAdditiveTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(auxTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(aux2Tex,0,GlPixelFormat.Rgba,PixelType.Float,zero);TraceSamplesDone=0;
-  GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
+  if(sampleCountsTex!=0)GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);
+  if(varianceTex!=0)GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
   RequireTraceCommand("initializing render samples");
   tracePrepareMs=prepareClock.Elapsed.TotalMilliseconds;if(cold&&traceOneTimeMs==0)traceOneTimeMs=oneTimeClock.Elapsed.TotalMilliseconds;
  }
@@ -1285,8 +1335,8 @@ sealed partial class GpuWorldRenderer
   var lens=FocusTracking.Apply(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.Camera,frame.SampleTimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
   if(TraceSamplesDone==0){traceAdaptiveSampling=!traceForceFixedSampling&&lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_NOISE"),System.Globalization.CultureInfo.InvariantCulture,out var noiseOverride)?noiseOverride:lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
    if(TraceConverged)return true;
-  // A fixed render has no dependency on the adaptive estimator/reduction programs.
-  if(traceAdaptiveSampling&&traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
+  // A fixed render has no dependency on the adaptive estimator/reduction programs or targets.
+  if(traceAdaptiveSampling){EnsureAdaptiveTargets();if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);}
   var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
   var inRealm=RealmLit(frame);traceInRealm=inRealm;
   var atmosphere=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
@@ -1451,11 +1501,12 @@ sealed partial class GpuWorldRenderer
   DrainTraceSampleQuery();var resolveClock=Stopwatch.StartNew();
   if(traceAdaptiveSampling)ReadAdaptiveStatistics();
   if(Environment.GetEnvironmentVariable("MVM_TRACE_DUMP_BUFFERS") is {Length:>0} dump)DumpTraceBuffers(dump);
-  TraceDenoised=Environment.GetEnvironmentVariable("MVM_TRACE_DENOISE")!="0";var gx=(traceW+7)/8;var gy=(traceH+7)/8;var finalDemod=demodTex;
+  TraceDenoised=Environment.GetEnvironmentVariable("MVM_TRACE_DENOISE")!="0";var gx=(traceW+7)/8;var gy=(traceH+7)/8;var finalDemod=0;
   if(TraceDenoised)
   {
+   EnsureDenoiserTargets();
    GL.UseProgram(prepProgram);GL.Uniform2(GL.GetUniformLocation(prepProgram,"uSize"),traceW,traceH);GL.Uniform1(GL.GetUniformLocation(prepProgram,"uSamples"),(float)TraceSamplesDone);
-   GL.Uniform1(TraceUniform(prepProgram,"uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
+   GL.Uniform1(TraceUniform(prepProgram,"uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,traceAdaptiveSampling?sampleCountsTex:0,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
    GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(4,aux2Tex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);
    GL.BindImageTexture(5,demodTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,geomTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba32f);
    GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit);
@@ -1476,9 +1527,9 @@ sealed partial class GpuWorldRenderer
    GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);GL.Uniform1(Hu("uSheets"),9);GL.Uniform1(Hu("uSheetsAmount"),sheets);GL.ActiveTexture(TextureUnit.Texture9);GL.BindTexture(TextureTarget.Texture2D,sheets>0?surfaceTex:0);GL.Uniform1(Hu("uThrough"),8);GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,sheets>0?surfaceThroughTex:0);GL.ActiveTexture(TextureUnit.Texture0);
    // Scene-linear frames leave here, so they take the nearsight in this pass; display frames take it after the tonemap.
    NearsightUniforms(hdrProgram,depth==FrameDepth.SceneLinear?traceBlind:default,true);
-   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
+   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,traceAdaptiveSampling?sampleCountsTex:0,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
    GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
-   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
+   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,TraceDenoised?finalDemod:0,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
    GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
    RequireTraceCommand("HDR resolve");
   }
@@ -1499,7 +1550,7 @@ sealed partial class GpuWorldRenderer
   if(deep&&out16Tex==0){out16Tex=GL.GenTexture();try{GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba16,traceW,traceH);RequireTraceTextureStorage(out16Tex,traceW,traceH,"16-bit display resolve");}catch{GL.DeleteTexture(out16Tex);out16Tex=0;throw;}}
   var resolver=deep?resolve16Program:resolveProgram;
   GL.UseProgram(resolver);int U(string n)=>GL.GetUniformLocation(resolver,n);GL.Uniform1(U("uSheets"),9);GL.Uniform1(U("uThrough"),8);GL.Uniform1(U("uSheetsAmount"),sheets);
-  GL.Uniform1(U("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
+  GL.Uniform1(U("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,traceAdaptiveSampling?sampleCountsTex:0,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
   // Explicit composition owns bloom once, in the common final grade. Legacy diagnostic
   // calls may still request their historical resolve bloom through the environment.
   var bloom=composition is not null?0:double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_BLOOM"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var bl)?bl:0.25;

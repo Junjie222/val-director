@@ -33,6 +33,7 @@ LIFETIME = {"actor_spawned", "actor_closed"}
 ATTACHMENT_FIELDS = {"AttachParent", "AttachComponent", "LocationOffset", "RotationOffset", "RelativeScale3D", "Owner", "Instigator"}
 RESOURCE = "/Script/ShooterGame.BlueprintResourceVisualizationComponent"
 NEEDLES = tuple(name.encode("ascii") for name in RPCS | LIFETIME | ATTACHMENT_FIELDS | {RESOURCE})
+NEEDLES_RE = re.compile(b"|".join(re.escape(n) for n in NEEDLES))
 PACKAGE = re.compile(r"/Game/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+")
 LAYER_LIMIT = 16 << 20
 STREAM_LIMIT = 8 << 30
@@ -593,6 +594,7 @@ def selected_rows(path, expected_events, statistics):
     budget, digest = Budget(), hashlib.sha256()
     total_bytes = 0
     count = 0
+    needles_search = NEEDLES_RE.search
     with opener(path, "rb") as stream:
         for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b""), 1):
             total_bytes += len(line)
@@ -601,7 +603,7 @@ def selected_rows(path, expected_events, statistics):
             digest.update(line)
             if count % 4096 == 0:
                 budget.check()
-            if any(needle in line for needle in NEEDLES):
+            if needles_search(line) is not None:
                 row = json.loads(line)
                 row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}
                 yield row

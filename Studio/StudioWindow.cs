@@ -56,6 +56,8 @@ sealed partial class StudioWindow : Window
  readonly SceneKeyEditor sceneKeys=new();bool loadingKeys;readonly EditorHistoryOrder historyOrder=new();List<int> undoOrder=>historyOrder.Undo;List<int> redoOrder=>historyOrder.Redo;int seenCampathEdits,seenSceneEdits;
  readonly List<MovementPresetValues> movementUndo=[],movementRedo=[];MovementPresetBar movementPresets=null!;StackPanel movementPresetHost=null!;
  readonly List<(PresetKind Kind,CompositionSettings Values)> presetUndo=[],presetRedo=[];
+ readonly List<int> compoundSceneUndo=[],compoundSceneRedo=[];bool groupingSceneEdits;int groupedSceneEdits;
+ sealed record CameraDefaultsState(EffectSwitch Blinds,PovFeelSettings Feel,SmoothViewSettings Smooth,double PlayerFov,bool ResetFree,CameraPose FreePose);
  internal MovementPresetBar MovementPresetsBar=>movementPresets;
  readonly ListBox objectList=new(){Name="SceneObjectOutliner",MaxHeight=210,BorderThickness=new(0),Margin=new(4)};readonly StackPanel objectsPage=new(){Name="ObjectsPage"};SceneObjectsPanel? objectPanel;SceneObjectGizmo? objectGizmo;
  // The combined undo order before the latest step (a cancelled drag withdraws its step) and whether the project was unsaved before a drag.
@@ -126,7 +128,8 @@ sealed partial class StudioWindow : Window
    Item("Work area start at playhead",G(KeyAction.SetWorkAreaStart),()=>seq.SetWorkAreaStart(time)),Item("Work area end at playhead",G(KeyAction.SetWorkAreaEnd),()=>seq.SetWorkAreaEnd(time)),Item("Work area: whole replay","",seq.ResetWorkArea),new Separator(),SlowKillsMenu());
   timelineMenu.SubmenuOpened+=(s,e)=>loopItem.IsChecked=seq.LoopEnabled;
   renderMenu=Top("Render",Item("Render…","F12",()=>RenderAsync().Forget(this)),Item("Render current frame (last settings)","Ctrl+F12",()=>RenderStillAsync().Forget(this)),Item("Render clips…","",()=>RenderClipsAsync().Forget(this)),Item("Photographic still…","",()=>RenderPhotographicStillAsync().Forget(this)),renderMenuLine=new Separator());renderMenu.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==renderMenu)FillRenderMenu();};FillRenderMenu();
-  Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("What this match shows","",()=>MatchGapsWindow.Open(this)),Item("Replay info and limits","I",ShowInfo));
+  Top("Help",Item(FindCommandLabel,G(KeyAction.FindCommand),FindCommand),Item("Controls & keybinds","F1",ShowKeybinds),Item("What this match shows","",()=>MatchGapsWindow.Open(this)),Item("Replay info and limits","I",ShowInfo),new Separator(),
+   Item("Copy diagnostic details","",CopyDiagnosticDetails),Item("Open logs folder","",OpenLogsFolder),Item("Report a bug…","",ReportBug),new Separator(),Item("About Valorant Director","",ShowAbout));
   // ---- top bar: menu, search, view and Render in one row
   var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};
   // In the bar at the bottom: what this match lacks. A scene without a match has nothing to say.
@@ -349,7 +352,7 @@ sealed partial class StudioWindow : Window
   if(CompositionState.Read(p.Composition) is { } savedLook)RenderSettings.RestoreComposition(savedLook);LookShaders.Use(p.LookShader);lookShaderPanel?.Sync();
   RenderSettings.Composition=RenderSettings.Composition with{Objects=SceneObjects.Copy(p.SceneObjects)};
   if(RecordedPovRange() is { } recorded&&!recorded.ContainsFrame(time))time=recorded.Restart(p.WorkArea);
-  loadingKeys=true;try{sceneKeys.MaxTimeMs=match.DurationMs;sceneKeys.Load(p.SceneKeys);RenderSettings.SceneKeys=sceneKeys.Animation;}finally{loadingKeys=false;}historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();ClearSpeedHistory();SyncHidden();movementPresets?.ForgetActive();seenSceneEdits=sceneKeys.Edits;
+  loadingKeys=true;try{sceneKeys.MaxTimeMs=match.DurationMs;sceneKeys.Load(p.SceneKeys);RenderSettings.SceneKeys=sceneKeys.Animation;}finally{loadingKeys=false;}historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();compoundSceneUndo.Clear();compoundSceneRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();ClearSpeedHistory();SyncHidden();movementPresets?.ForgetActive();seenSceneEdits=sceneKeys.Edits;
   if(p.SelectedActorId is { } initId&&RenderSettings.Composition.Objects?.FirstOrDefault(o=>o.Id==initId&&!o.Hidden&&o.Kind=="actor") is { } initialActor)freePose=SceneActors.CameraFor(initialActor,editor.Shots,time,p.ShotCameraFov);
   composition.Refresh();sceneEnvironment.RestoreProjectSettings();
   objectPanel?.ProjectChanged();skinPanel?.Sync();
@@ -514,7 +517,14 @@ sealed partial class StudioWindow : Window
  {if(rendering)return;dirty=true;lookPreview?.Cancel();composition.Refresh();seq.SetSceneKeys(SceneLanes());gpu.Invalidate();UpdateReadouts();UpdateViewportTrace(true);status.Text=sceneEnvironment.SelectedElement switch{0=>"Sun updated.",1=>"Fog updated.",_=>"Air updated (Lit previews shafts and dust; Rendered refines their lighting)."}+" Save the project to keep it.";}
  void OnSceneKeysChanged()
  {
-  RenderSettings.SceneKeys=sceneKeys.Animation;SyncMatchFeed();objectPanel?.Refresh();objectGizmo?.InvalidateVisual();if(sceneKeys.Edits!=seenSceneEdits){if(sceneKeys.Edits>seenSceneEdits)NoteUndoable(1);else WithdrawUndoable();seenSceneEdits=sceneKeys.Edits;}
+  RenderSettings.SceneKeys=sceneKeys.Animation;SyncMatchFeed();objectPanel?.Refresh();objectGizmo?.InvalidateVisual();
+  if(sceneKeys.Edits!=seenSceneEdits)
+  {
+   if(groupingSceneEdits){if(sceneKeys.Edits>seenSceneEdits)groupedSceneEdits+=sceneKeys.Edits-seenSceneEdits;}
+   else if(sceneKeys.Edits>seenSceneEdits)NoteUndoable(1);
+   else WithdrawUndoable();
+   seenSceneEdits=sceneKeys.Edits;
+  }
   composition.Refresh();sceneEnvironment.Refresh();effectsPanel.Refresh();seq.SetSceneKeys(SceneLanes());if(rendering)return;
   if(!loadingKeys){dirty=true;if(sceneKeys.LastMessage.Length>0)status.Text=sceneKeys.LastMessage;}SyncSmooth();feelPanel.Sync();lookPreview?.Cancel();if(!loadingKeys)Refresh();gpu.Invalidate();UpdateViewportTrace(true);UpdateReadouts();
  }
@@ -538,19 +548,31 @@ sealed partial class StudioWindow : Window
  {
   if(presetRedo.Count==0)return;var next=presetRedo[^1];presetUndo.Add((next.Kind,RenderSettings.CaptureComposition()));presetRedo.RemoveAt(presetRedo.Count-1);RestoreCompositionPreset(next);Note("Preset restored.");
  }
+ void UndoCompoundScene()
+ {
+  if(compoundSceneUndo.Count==0)return;var count=compoundSceneUndo[^1];compoundSceneUndo.RemoveAt(compoundSceneUndo.Count-1);compoundSceneRedo.Add(count);
+  for(var i=0;i<count&&sceneKeys.CanUndo;i++)sceneKeys.Undo();
+  Note(sceneKeys.LastMessage);
+ }
+ void RedoCompoundScene()
+ {
+  if(compoundSceneRedo.Count==0)return;var count=compoundSceneRedo[^1];compoundSceneRedo.RemoveAt(compoundSceneRedo.Count-1);compoundSceneUndo.Add(count);
+  for(var i=0;i<count&&sceneKeys.CanRedo;i++)sceneKeys.Redo();
+  Note(sceneKeys.LastMessage);
+ }
  internal void UndoAny()
  {
   if(rendering)return;
   // Each history keeps its own recent steps: an entry whose step that history has since dropped is skipped, so Undo goes straight on
   // to the other history instead of answering "Nothing to undo".
-  if(historyOrder.TakeUndo(s=>s switch{6=>speedUndo.Count>0,5=>visibilityUndo.Count>0,4=>skinUndo.Count>0,3=>presetUndo.Count>0,2=>movementUndo.Count>0,1=>sceneKeys.CanUndo,_=>editor.CanUndo}) is not { } source){status.Text="Nothing to undo.";return;}
-  if(source==6)UndoSpeed();else if(source==5)UndoVisibility();else if(source==4)UndoSkins();else if(source==3)UndoCompositionPreset();else if(source==2)UndoMovementPreset();else if(source==1){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}
+  if(historyOrder.TakeUndo(s=>s switch{7=>compoundSceneUndo.Count>0&&sceneKeys.CanUndo,6=>speedUndo.Count>0,5=>visibilityUndo.Count>0,4=>skinUndo.Count>0,3=>presetUndo.Count>0,2=>movementUndo.Count>0,1=>sceneKeys.CanUndo,_=>editor.CanUndo}) is not { } source){status.Text="Nothing to undo.";return;}
+  if(source==7)UndoCompoundScene();else if(source==6)UndoSpeed();else if(source==5)UndoVisibility();else if(source==4)UndoSkins();else if(source==3)UndoCompositionPreset();else if(source==2)UndoMovementPreset();else if(source==1){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}
  }
  internal void RedoAny()
  {
   // Only the combined history knows which redo branch is still valid after a different kind of edit.
-  if(rendering)return;if(historyOrder.TakeRedo(s=>s switch{6=>speedRedo.Count>0,5=>visibilityRedo.Count>0,4=>skinRedo.Count>0,3=>presetRedo.Count>0,2=>movementRedo.Count>0,1=>sceneKeys.CanRedo,_=>editor.CanRedo}) is not { } source){status.Text="Nothing to redo.";return;}
-  if(source==6)RedoSpeed();else if(source==5)RedoVisibility();else if(source==4)RedoSkins();else if(source==3)RedoCompositionPreset();else if(source==2)RedoMovementPreset();else if(source==1){sceneKeys.Redo();Note(sceneKeys.LastMessage);}else{editor.Redo();Note(editor.LastMessage);}
+  if(rendering)return;if(historyOrder.TakeRedo(s=>s switch{7=>compoundSceneRedo.Count>0&&sceneKeys.CanRedo,6=>speedRedo.Count>0,5=>visibilityRedo.Count>0,4=>skinRedo.Count>0,3=>presetRedo.Count>0,2=>movementRedo.Count>0,1=>sceneKeys.CanRedo,_=>editor.CanRedo}) is not { } source){status.Text="Nothing to redo.";return;}
+  if(source==7)RedoCompoundScene();else if(source==6)RedoSpeed();else if(source==5)RedoVisibility();else if(source==4)RedoSkins();else if(source==3)RedoCompositionPreset();else if(source==2)RedoMovementPreset();else if(source==1){sceneKeys.Redo();Note(sceneKeys.LastMessage);}else{editor.Redo();Note(editor.LastMessage);}
  }
  // Ctrl+K (rebindable): key every animated property at the playhead with the value shown.
  internal void KeyAllScene(){if(rendering)return;if(!movementKeys.KeyAll())status.Text="Nothing is animated yet: click ◇ beside a Scene, Look or Camera property to animate it.";}
@@ -725,11 +747,61 @@ sealed partial class StudioWindow : Window
   followPath=false;pathPlayback=false;cinematicReturn=null;freePose=level;RefreshCameraPose();UpdateReadouts();
   status.Text=$"View levelled: roll 0°, {CineProject.DefaultFov:0.#}° lens (was {shown.Roll:0.#}°, {shown.Fov:0.#}°). No key or undo step.";
  }
+ const string BugReportUrl="https://github.com/Junjie222/val-director/issues/new/choose";
+ void CopyDiagnosticDetails()
+ {
+  var details=CrashReporter.RedactPaths(CrashReporter.SystemSummary()+Environment.NewLine+"Replay: "+CrashReporter.ReplayText);
+  CrashReporter.Copy(details);status.Text="Diagnostic details copied (paths redacted).";Toast("Diagnostic details copied");
+ }
+ void OpenLogsFolder()
+ {
+  var folder=CrashReporter.LogsFolder;
+  try{Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo(folder){UseShellExecute=true})?.Dispose();status.Text="Opened logs folder.";}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException){status.Text="Could not open logs folder: "+error.Message;}
+ }
+ void ReportBug()
+ {
+  try{Process.Start(new ProcessStartInfo(BugReportUrl){UseShellExecute=true})?.Dispose();status.Text="Opened bug report page.";}
+  catch(Exception error)when(error is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException){status.Text="Could not open browser: "+error.Message;}
+ }
+ void ShowAbout()
+ {
+  var rev=CrashReporter.ReleaseRevision();var version=rev is null?AppVersion.Text:$"{AppVersion.Text} ({rev})";
+  var text=$"Valorant Director {version}{Environment.NewLine}{Environment.NewLine}{CrashReporter.RedactPaths(CrashReporter.SystemSummary())}";
+  if(NativePlacement.Offscreen){status.Text="Valorant Director "+version;return;}
+  MessageBox.Show(this,text,"About Valorant Director",MessageBoxButton.OK,MessageBoxImage.Information);
+ }
+ void ApplyCameraDefaultsState(CameraDefaultsState v)
+ {
+  EffectSwitches.Current=EffectSwitches.Current with{Blinds=v.Blinds};
+  project.PovFeel=v.Feel.ToStored();
+  project.SmoothView=new CineSmoothView{Enabled=v.Smooth.Enabled,Tightness=v.Smooth.Tightness,Stabilization=v.Smooth.Stabilization,StrafeTilt=v.Smooth.StrafeTiltDeg,TrueAimCrosshair=v.Smooth.TrueAimCrosshair};
+  project.PlayerCameraFov=v.PlayerFov;
+  if(v.ResetFree)RestoreShotPose(v.FreePose);
+  else dirty=true;
+  effectsPanel.Refresh();OnMovementEdited();
+ }
  internal void ResetCameraDefaults()
  {
-  if(rendering)return;foreach(var track in sceneKeys.Tracks.Where(t=>t.Property.StartsWith("smooth.",StringComparison.Ordinal)||t.Property.StartsWith("pov.",StringComparison.Ordinal)||t.Property.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)).ToArray())sceneKeys.RemoveTrack(track.Property);effectsPanel.ResetBlinds();
-  EditFeel(f=>f.ResetRange(0,PovFeelSettings.Enable),"Camera back to default.");var d=SmoothViewSettings.Default;EditSmooth(x=>{x.Enabled=d.Enabled;x.Tightness=d.Tightness;x.Stabilization=d.Stabilization;x.StrafeTilt=d.StrafeTiltDeg;x.TrueAimCrosshair=d.TrueAimCrosshair;});
-  sceneKeys.ChangeValue(project.PlayerCameraFov,DefaultCameraFov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player view lens reset.");if(tab==0)sceneKeys.ChangeValue(ShownPose(),ShownPose() with{Fov=DefaultCameraFov,Roll=0},RestoreShotPose,"Free camera lens and roll reset.");OnMovementEdited();status.Text="Camera back to default.";
+  if(rendering)return;
+  var cameraKeys=sceneKeys.Tracks
+   .Where(t=>t.Property.StartsWith("smooth.",StringComparison.Ordinal)||t.Property.StartsWith("pov.",StringComparison.Ordinal)||t.Property.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal))
+   .SelectMany(t=>t.Keys.Select(k=>(t.Property,k.TimeMs)))
+   .ToArray();
+  var resetFree=tab==0;var beforePose=resetFree?ShownPose():freePose;var afterPose=resetFree?beforePose with{Fov=DefaultCameraFov,Roll=0}:freePose;
+  var beforeState=new CameraDefaultsState(EffectSwitches.Current.Blinds,FeelSettings,SmoothSettings,project.PlayerCameraFov,resetFree,beforePose);
+  var afterState=new CameraDefaultsState(EffectSwitches.Default.Blinds,FeelSettings.ResetRange(0,PovFeelSettings.Enable),SmoothViewSettings.Default,DefaultCameraFov,resetFree,afterPose);
+  groupingSceneEdits=true;groupedSceneEdits=0;
+  try
+  {
+   if(cameraKeys.Length>0)sceneKeys.DeleteMany(cameraKeys);
+   if(beforeState!=afterState)sceneKeys.ChangeValue(beforeState,afterState,ApplyCameraDefaultsState,"Camera back to default.");
+  }
+  finally{groupingSceneEdits=false;}
+  if(groupedSceneEdits==1)NoteUndoable(1);
+  else if(groupedSceneEdits>1){compoundSceneUndo.Add(groupedSceneEdits);if(compoundSceneUndo.Count>100)compoundSceneUndo.RemoveAt(0);compoundSceneRedo.Clear();NoteUndoable(7);}
+  groupedSceneEdits=0;
+  OnMovementEdited();status.Text="Camera back to default.";
  }
  internal void SetLens(double fov)
  {
@@ -1107,7 +1179,8 @@ sealed partial class StudioWindow : Window
   // A captured edit is one transaction. Do not insert camera/menu commands halfway through it; undo cancels that transaction.
   if(DragCancel.Active){if(Keybinds.Fired(key,mods,false).Any(a=>a is KeyAction.Undo or KeyAction.Redo))DragCancel.CancelActive();return true;}
   if(!Typing&&!repeat&&!looking&&!flyMode&&SceneKeyShortcut(key,mods))return true;
-   if(key==Key.Space&&mods==ModifierKeys.None&&!looking&&!flyMode)
+  var spacePlayPause=tab==1||!Keybinds.Fired(Key.Space,ModifierKeys.None,false).Any(a=>a!=KeyAction.PlayPause);
+  if(key==Key.Space&&mods==ModifierKeys.None&&!looking&&!flyMode&&spacePlayPause)
   {
     // The fly timer can still be enabled for one tick after key-up; only active navigation reserves Space for ascent.
    // A numeric draft commits before playback. Ordinary text fields retain text-editing shortcuts.
@@ -1601,7 +1674,7 @@ sealed partial class StudioWindow : Window
  }
  // Screen media and own models live next to the open project file (the projects folder until it has one).
  void UseScreenFolder()=>ScreenMedia.ProjectFolder=session is { } open?Path.GetDirectoryName(Path.GetFullPath(open.PathName)):store.ProjectsFolder;
- void Rebind(CineProjectSession? s,CineProject p){checkpoints?.Reset();editor.Changed-=OnEditorChanged;session=s;project=p;UseScreenFolder();editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;seenCampathEdits=editor.Edits;historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();ClearSpeedHistory();SyncHidden();movementPresets.ForgetActive();}
+ void Rebind(CineProjectSession? s,CineProject p){checkpoints?.Reset();editor.Changed-=OnEditorChanged;session=s;project=p;UseScreenFolder();editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;seenCampathEdits=editor.Edits;historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();compoundSceneUndo.Clear();compoundSceneRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();ClearSpeedHistory();SyncHidden();movementPresets.ForgetActive();}
  internal CineProject SnapshotForChecks(){var s=project.Copy();Capture(s);return s;}
  // For a crash (CrashReporter): the open project with the editor's visible state as Save would write it (on this window's thread), and
  // the document as it is when that thread does not answer.
@@ -1797,9 +1870,21 @@ sealed partial class StudioWindow : Window
  }
  bool CommitEnvironmentEdits()
  {var worldReady=sceneEnvironment.CommitPendingEdits();if(worldReady&&(objectPanel?.Commit()??true))return true;properties.Select(worldReady?"objects":"scene");status.Text="Check the highlighted value on the "+(worldReady?"Objects":"World")+" page before saving or rendering.";return false;}
- void EndRender(string message,bool success,bool folder){progressOverlay.Hint=null;rendering=false;LookShaders.Held=false;AutomaticReplayImport.SetRendering(false);if(objectGizmo is not null)objectGizmo.IsEnabled=true;gpu.EndExposureSequence();renderCts?.Dispose();renderCts=null;foreach(var c in lockable)c.IsEnabled=true;SyncNativeAudioMenu();gpu.AuthoredCamera=tab==0;progressOverlay.End(message,success,folder);status.Text=message;Refresh();
+ void EndRender(string message,bool success,bool folder){progressOverlay.Hint=null;rendering=false;LookShaders.Held=false;AutomaticReplayImport.SetRendering(false);if(objectGizmo is not null)objectGizmo.IsEnabled=true;gpu.EndExposureSequence();gpu.RequestExportTargetRelease();renderCts?.Dispose();renderCts=null;foreach(var c in lockable)c.IsEnabled=true;SyncNativeAudioMenu();gpu.AuthoredCamera=tab==0;progressOverlay.End(message,success,folder);status.Text=message;Refresh();
   if(pendingThumbnails.Count>0){SaveThumbnailsAsync([..pendingThumbnails]).Forget(this);pendingThumbnails.Clear();}
   else EnsureProjectThumbnail();}
+ void SetRenderFailureActions(int generation,CineProject origin,Action? retry,string heading,string message,string? details)
+ {
+  Action? safeRetry=retry is null?null:()=>
+  {
+   if(rendering||progressOverlay.JobGeneration!=generation)return;
+   if(!ReferenceEquals(project,origin)){status.Text="The source project changed. Render again from the current project.";return;}
+   retry();
+  };
+  var cleanMessage=CrashReporter.RedactPaths(message);
+  var cleanDetails=CrashReporter.RedactPaths(string.IsNullOrWhiteSpace(details)?CrashReporter.SystemSummary():CrashReporter.SystemSummary()+Environment.NewLine+Environment.NewLine+details);
+  progressOverlay.SetFailureActions(generation,safeRetry,()=>ErrorDialog.Show(this,heading,cleanMessage,cleanDetails));
+ }
  TimeSpan? Remaining(TimeSpan elapsed,double done,double total){renderEta.Observe((int)done,(int)total,elapsed);return renderEta.Remaining(elapsed);}
  string SampleHint(int frame,int frames,int sample,int spp,TimeSpan elapsed){if(RenderSettings.Composition.AdaptiveSampling)return $"Frame {frame+1} of {frames} · adaptive pass {sample} · maximum {spp}";var left=renderEta.Remaining(elapsed);return $"Frame {frame+1} of {frames} · sample {sample} of {spp}"+(left is { } l?$" · about {RenderSettings.Duration(l.TotalSeconds)} left":"");}
  RenderLog BeginRenderLog(string path,object job)
@@ -1836,6 +1921,7 @@ sealed partial class StudioWindow : Window
   var frame=FrameAt(time);var stillTab=tab;var stillTime=time;var cross=(withCrosshair??project.Crosshair.Enabled)&&stillTab==1&&frame.Pov!=PovKind.None;int w=RenderSettings.ExportWidth,h=RenderSettings.ExportHeight;var spp=RenderSettings.Samples;
   var format=RenderSettings.StillFormat;var info=ExportFormats.Of(format);var transparent=RenderSettings.TransparentFor(format);var cameraData=RenderSettings.CameraData;
   if(!BeginRender("Rendering still",$"{Clock(stillTime)} · {(stillTab==0?editor.Active.Name:(SelectedActor?.Name??match.Players[player].Label))} · {w}×{h} · {RenderLabel}",RenderSettings.PathTraced?"Sample":"Frame"))return;
+  var generation=progressOverlay.JobGeneration;var origin=project;
   var watch=Stopwatch.StartNew();RenderLog? renderLog=null;
   try
   {
@@ -1863,12 +1949,23 @@ sealed partial class StudioWindow : Window
    string? stillPassRoot=null;
    if(cross)DrawCrosshair(pixels,w,h,frame);DrawTitles(pixels,w,h,Titles,stillTime,TitlesPlayer);
    if(stillPasses is not null){stillPassRoot=Path.ChangeExtension(file,null)+" passes";var writer=new RenderPassWriter(stillPassRoot,RenderSettings.Passes,w,h,1);await writer.WriteFrameAsync(0,stillTime,stillPasses,EncodePng,renderCts!.Token);writer.Complete(new{Kind="still",MainOutput=Path.GetFileName(file),Camera=stillTab==0?"shot":"player",TimeMs=stillTime,Renderer=RenderSettings.PathTraced?"software_compute_path_tracer":"raster",Samples=spp,Composition=RenderSettings.CaptureComposition(),Effects=EffectSwitches.Current,Crosshair="never drawn on passes"});}
-   File.WriteAllBytes(file+".tmp",EncodePng(pixels,w,h));File.Move(file+".tmp",file);LastRenderPath=file;if(cameraData)CameraDataExport.Write(RenderSettings.OutputFolder,Path.GetFileNameWithoutExtension(file)+".",Path.GetFileNameWithoutExtension(file),[new(0,stillTime,frame.Camera)],w,h,RenderSettings.FrameRate);
+   var encodedPng=await Task.Run(()=>EncodePng(pixels,w,h),renderCts!.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(encodedPng));LastRenderPath=file;if(cameraData)CameraDataExport.Write(RenderSettings.OutputFolder,Path.GetFileNameWithoutExtension(file)+".",Path.GetFileNameWithoutExtension(file),[new(0,stillTime,frame.Camera)],w,h,RenderSettings.FrameRate);
    renderLog.Frame(0,stillTime,frame,RenderCompositionLog(evaluated),RenderFrameMeasurements(frame,evaluated,RenderSettings.PathTraced,weapon,info.Depth));renderLog.Finish("complete",file,new{FileBytes=new FileInfo(file).Length,RenderSeconds=watch.Elapsed.TotalSeconds});
    progressOverlay.Report(1,1,"Frame",watch.Elapsed,TimeSpan.Zero,pixels,w,h);EndRender($"Still saved in {Format(watch.Elapsed)}: {file}"+RenderLogWarning(renderLog),true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(file);
   }
-  catch(OperationCanceledException){gpu.CancelTrace();renderLog?.Finish("cancelled");EndRender("Still render cancelled."+RenderLogWarning(renderLog),false,false);}
-  catch(Exception error){renderLog?.Finish("failed",result:RenderSettings.PathTraced?new{TraceTextures=gpu.TraceTextureAllocations,TraceReadbacks=gpu.TraceOutputReadbacks}:null,error:error);EndRender("Still render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog),false,false);}
+  catch(OperationCanceledException)
+  {
+   gpu.CancelTrace();renderLog?.Finish("cancelled");var msg="Still render cancelled."+RenderLogWarning(renderLog);
+   EndRender(msg,false,false);
+   SetRenderFailureActions(generation,origin,()=>RenderStillAsync(withCrosshair).Forget(this),"Still render cancelled",msg,null);
+  }
+  catch(Exception error)
+  {
+   renderLog?.Finish("failed",result:RenderSettings.PathTraced?new{TraceTextures=gpu.TraceTextureAllocations,TraceReadbacks=gpu.TraceOutputReadbacks}:null,error:error);
+   var msg="Still render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog);
+   EndRender(msg,false,false);
+   SetRenderFailureActions(generation,origin,()=>RenderStillAsync(withCrosshair).Forget(this),"Still render diagnostics",msg,error.ToString());
+  }
  }
  // Exports use the same recovered player presentation as the viewport. Tags remain an editor overlay.
  CampathRenderInfo CampathInfo(long start,long end)
@@ -1887,6 +1984,7 @@ sealed partial class StudioWindow : Window
   var passes=RenderSettings.Passes;var withPasses=!passes.IsEmpty;if(withPasses)kind+=" + passes";
   var blurBanner=blurSamples>1?$" · {MotionBlurSettings.PresetLabel(blurSamples,shutterAngle)} motion blur":"";
   if(!BeginRender(clipJob is null?"Rendering work area":$"Clip {clipJob.Number} of {clipJob.Total}",$"{label} · {Clock(start)}–{Clock(end)} · {times.Length} frames · {rate} fps{(clipSpeed==1?"":" · "+ReplaySpeed.Display(clipSpeed))}{blurBanner}{(curve is null?"":" · speed ramp")}{(freezes is null?"":" · frozen moments")} · {w}×{h} · {kind} · {RenderLabel}","Frame"))return null;
+  var generation=progressOverlay.JobGeneration;var origin=project;
   var watch=Stopwatch.StartNew();string? output=null,audioPath=null,screenAudioPath=null,slowAudioPath=null,warpAudioPath=null,finalAudioPath=null,passRoot=null;bool keepNativeMaster=false;VideoExport? encoder=null;RenderPassWriter? passWriter=null;RenderLog? renderLog=null;Task? pendingWrite=null;var done=0;var smoothing=!authored&&(SmoothSettings.Active||SmoothSettings.Enabled&&HasMovementKeys("smooth."));var feeling=!authored&&(FeelSettings.Active||FeelSettings.Enabled&&HasMovementKeys("pov."));var aims=new List<int[]?>();
   try
   {
@@ -2065,8 +2163,23 @@ sealed partial class StudioWindow : Window
    renderLog.Finish("complete",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds,FramesPerSecond=done/Math.Max(.0001,watch.Elapsed.TotalSeconds),AudioSource=audioSource});
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}"+RenderLogWarning(renderLog),true,true);if(clipJob is null&&RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;
   }
-  catch(OperationCanceledException){clipCancelled=true;gpu.CancelTrace();renderLog?.Finish("cancelled",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds});LastRenderPath=!video?output:null;EndRender((video?$"Render cancelled. No incomplete {(format==ExportFormat.H264?"MP4":"movie")} was published.":$"Render cancelled. Finished {(format==ExportFormat.Exr?"EXR":"PNG")} frames are kept.")+RenderLogWarning(renderLog),false,!video&&output is not null);return null;}
-  catch(Exception error){renderLog?.Finish("failed",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds,Trace=RenderSettings.PathTraced?new{Textures=gpu.TraceTextureAllocations,Readbacks=gpu.TraceOutputReadbacks}:null},error);LastRenderPath=output is not null&&(File.Exists(output)||Directory.Exists(output))?output:null;EndRender("Render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog),false,LastRenderPath is not null);return null;}
+  catch(OperationCanceledException)
+  {
+   clipCancelled=true;gpu.CancelTrace();renderLog?.Finish("cancelled",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds});LastRenderPath=!video?output:null;
+   var msg=(video?$"Render cancelled. No incomplete {(format==ExportFormat.H264?"MP4":"movie")} was published.":$"Render cancelled. Finished {(format==ExportFormat.Exr?"EXR":"PNG")} frames are kept.")+RenderLogWarning(renderLog);
+   EndRender(msg,false,!video&&output is not null);
+   SetRenderFailureActions(generation,origin,clipJob is null?()=>RenderSequenceAsync(authored,withCrosshair).Forget(this):null,"Render cancelled",msg,null);
+   return null;
+  }
+  catch(Exception error)
+  {
+   renderLog?.Finish("failed",output,new{Frames=done,RenderSeconds=watch.Elapsed.TotalSeconds,Trace=RenderSettings.PathTraced?new{Textures=gpu.TraceTextureAllocations,Readbacks=gpu.TraceOutputReadbacks}:null},error);
+   LastRenderPath=output is not null&&(File.Exists(output)||Directory.Exists(output))?output:null;
+   var msg="Render stopped: "+LowMemory.Plain(error)+RenderLogWarning(renderLog);
+   EndRender(msg,false,LastRenderPath is not null);
+   SetRenderFailureActions(generation,origin,clipJob is null?()=>RenderSequenceAsync(authored,withCrosshair).Forget(this):null,"Render diagnostics",msg,error.ToString());
+   return null;
+  }
   finally{if(pendingWrite is not null)try{await pendingWrite;}catch(Exception){}if(encoder is not null)await encoder.DisposeAsync();if(!keepNativeMaster&&audioPath is not null&&File.Exists(audioPath))File.Delete(audioPath);foreach(var extra in new[]{screenAudioPath,slowAudioPath,warpAudioPath,finalAudioPath})if(extra is not null&&File.Exists(extra))File.Delete(extra);}
  }
  internal async Task<string?> RenderCampathAsync()
@@ -2162,15 +2275,17 @@ static class StudioLauncher
   return new StudioWindow(ReplayClip.MatchOnly(map,scene.ScopeNote),pack.SourceMatch!,scene,store,session,session.Project);
  }
  // The replay pack for a path: the bundled first replay by path (no hashing on the default start), otherwise by the file's SHA-256.
- internal static ReplayPack ResolvePack(string replayPath)
+ internal static ReplayPack ResolvePack(string replayPath)=>ResolvePackVerified(replayPath,null);
+ internal static ReplayPack ResolvePackVerified(string replayPath,string? verifiedSha)
  {
   if(string.Equals(Path.GetFullPath(replayPath),Path.GetFullPath(ReplayPacks.Pearl.ReplayPath),StringComparison.OrdinalIgnoreCase))return ReplayPacks.Pearl;
-  return ReplayPacks.ForSha(ProjectSession.Hash(replayPath))??throw new InvalidDataException("This replay has no validated data pack. Wait for preparation before opening it.");
+  var sha=verifiedSha??ProjectSession.Hash(replayPath);
+  return ReplayPacks.ForSha(sha)??throw new InvalidDataException("This replay has no validated data pack. Wait for preparation before opening it.");
  }
- internal static async Task<StudioWindow> CreateAsync(string replayPath,CineProjectStore store,CineProjectSession? session,string? importShot=null)
+ internal static async Task<StudioWindow> CreateAsync(string replayPath,CineProjectStore store,CineProjectSession? session,string? importShot=null,ReplayPack? resolvedPack=null,string? verifiedSha=null)
  {
-  var pack=ResolvePack(replayPath);ReplayPacks.Activate(pack);CrashReporter.NoteReplay(pack);
-  if(!pack.BuiltIn)return await CreatePackAsync(pack,replayPath,store,session);
+  var pack=resolvedPack??ResolvePackVerified(replayPath,verifiedSha);ReplayPacks.Activate(pack);CrashReporter.NoteReplay(pack);
+  if(!pack.BuiltIn)return await CreatePackAsync(pack,replayPath,store,session,verifiedSha);
   System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   // Parallel startup (startup pass): the GLB import, actor and renderer inputs start before the replay check; MVM_STARTUP_LEGACY=1 = old order.
   InitProfile.Mark("open replay");var import=ReplayViewerLauncher.StartLoads(true);var clip=await ReplayClip.OpenReplayAsync(replayPath);InitProfile.Mark("replay opened");
@@ -2181,14 +2296,19 @@ static class StudioLauncher
   return window;
  }
  // Another replay (no owned first-person clip): its map pack's scene, match data and fail-soft layers; the "clip" is match-only.
- static async Task<StudioWindow> CreatePackAsync(ReplayPack pack,string replayPath,CineProjectStore store,CineProjectSession? session)
+ static async Task<StudioWindow> CreatePackAsync(ReplayPack pack,string replayPath,CineProjectStore store,CineProjectSession? session,string? verifiedSha=null)
  {
   System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   var map=ReplayPacks.MapFor(pack)??throw new InvalidDataException($"The {pack.MapName} map ({pack.MapCodename}) is not built yet: no map pack was found.");
   InitProfile.Mark("open replay");
-  await Task.Run(()=>{using(var source=new FileStream(replayPath,FileMode.Open,FileAccess.Read,FileShare.Read)){if(source.Length!=pack.ReplayBytes)throw new InvalidDataException("This replay file does not match its data pack.");}if(ProjectSession.Hash(replayPath)!=pack.ReplaySha256)throw new InvalidDataException("This replay file does not match its data pack.");});
+  await Task.Run(()=>
+  {
+   using(var source=new FileStream(replayPath,FileMode.Open,FileAccess.Read,FileShare.Read)){if(source.Length!=pack.ReplayBytes)throw new InvalidDataException("This replay file does not match its data pack.");}
+   var sha=verifiedSha??ProjectSession.Hash(replayPath);
+   if(!string.Equals(sha,pack.ReplaySha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("This replay file does not match its data pack.");
+  });
   InitProfile.Mark("replay opened");
-  var matchTask=Task.Run(MatchData.LoadBundled);var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);InitProfile.Mark("scene loaded");var match=await matchTask;InitProfile.Mark("match data loaded");
+  var matchTask=Task.Run(MatchData.LoadBundled);var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);InitProfile.Mark("scene loaded");GpuWorldRenderer.PrefetchLeaves(scene);var match=await matchTask;InitProfile.Mark("match data loaded");
   var clip=ReplayClip.MatchOnly(map,scene.ScopeNote);
   var project=session?.Project??CineProject.CreateNew("Untitled project",pack.ReplaySha256,replayPath);
   var window=new StudioWindow(clip,match,scene,store,session,project);InitProfile.Mark("viewer built");return window;
@@ -2263,9 +2383,10 @@ static class StudioStartup
 {
  // A project named on the start screen is written at once, so it exists (and stays in Recent) even if the editor is closed unedited.
  // A new project starts with the default Look and Scene presets when the user chose them (Look > Preset menu); otherwise it is unchanged.
- internal static CineProjectSession CreateProject(CineProjectStore store,string folder,string name,string demoPath)
+ internal static CineProjectSession CreateProject(CineProjectStore store,string folder,string name,string demoPath)=>CreateProjectWithPack(store,folder,name,demoPath,StudioLauncher.ResolvePack(demoPath));
+ internal static CineProjectSession CreateProjectWithPack(CineProjectStore store,string folder,string name,string demoPath,ReplayPack pack)
  {
-  var pack=StudioLauncher.ResolvePack(demoPath);var s=store.Create(folder,name,pack.ReplaySha256,demoPath,pack.DurationMs);var (look,applied,problems)=LookPresets.NewProjectDefaults();
+  var s=store.Create(folder,name,pack.ReplaySha256,demoPath,pack.DurationMs);var (look,applied,problems)=LookPresets.NewProjectDefaults();
   s.Project.PovFeel=PovFeelSettings.NewProjectDefault.ToStored();
   if(applied.Count>0)s.Project.Composition=CompositionState.Merge(s.Project.Composition,look);s.Save(DateTimeOffset.Now);
   LookPresets.LastNewProjectNote=problems.Count>0?"Default preset not applied: "+string.Join("; ",problems):applied.Count>0?"New project uses the default "+string.Join(" and ",applied.Select(a=>a.Replace(":"," preset “",StringComparison.Ordinal)+"”"))+".":null;return s;
@@ -2349,7 +2470,7 @@ static class StudioStartup
    {
     CineProjectSession? session=null;
     var saved=choice.ProjectPath is null?null:CineProjectStore.Read(choice.ProjectPath);
-    ReplayPack pack;
+    ReplayPack pack;string? verifiedSha=null;
     if(saved?.Demo.SourceTake is { } binding)
     {
      pack=await Task.Run(()=>SourceTakeSession.Open(saved,choice.ProjectPath!));LowMemory.RequireRoom(pack,choice.DemoPath);
@@ -2359,18 +2480,18 @@ static class StudioStartup
     else
     {
      var demo=StudioLauncher.Inspect(choice.DemoPath);if(!demo.Supported)throw new InvalidDataException(demo.UnsupportedReason??"This demo is not supported.");
-     pack=StudioLauncher.ResolvePack(choice.DemoPath);LowMemory.RequireRoom(pack,choice.DemoPath);
+     verifiedSha=demo.Sha256;pack=StudioLauncher.ResolvePackVerified(choice.DemoPath,verifiedSha);LowMemory.RequireRoom(pack,choice.DemoPath);
      if(choice.ProjectPath is not null)
      {
       session=store.Open(choice.ProjectPath,pack.DurationMs);
       if(session.Project.Demo.Sha256!=pack.ReplaySha256)throw new InvalidDataException("This project belongs to a different demo.");
      }
-     else if(choice.NewProjectName is not null)session=CreateProject(store,choice.NewProjectFolder??store.ProjectsFolder,choice.NewProjectName,choice.DemoPath);
+     else if(choice.NewProjectName is not null)session=CreateProjectWithPack(store,choice.NewProjectFolder??store.ProjectsFolder,choice.NewProjectName,choice.DemoPath,pack);
     }
     CrashReporter.Note(choice.ProjectPath is not null?"Home: open project "+choice.ProjectPath:choice.NewProjectName is not null?"Home: new project "+choice.NewProjectName:"Home: open replay "+choice.DemoPath);
     LoaderLaunch.BeginLoading(session?.Project.Name??"Opening the replay");
     if(pack.SourceMap is not null)window=await StudioLauncher.CreateSourceAsync(pack,store,session!);
-    else window=await StudioLauncher.CreateAsync(choice.DemoPath,store,session,shotArg);
+    else window=await StudioLauncher.CreateAsync(choice.DemoPath,store,session,shotArg,pack,verifiedSha);
     shotArg=null;
     if(NativePlacement.Offscreen){window.ShowActivated=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=NativePlacement.Left;window.Top=NativePlacement.Top;}else window.WindowStartupLocation=WindowStartupLocation.CenterScreen;
     var closed=new TaskCompletionSource();window.Closed+=(s,e)=>{openEditor=null;closed.TrySetResult();};openEditor=window;

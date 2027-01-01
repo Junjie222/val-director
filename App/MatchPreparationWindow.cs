@@ -1,7 +1,11 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
 using static ValorantMvm.LoaderTheme;
 
 namespace ValorantMvm;
@@ -16,7 +20,7 @@ static class MatchNeeds
   bool? effectsReady = null; IReadOnlyCollection<string>? effectsWanted = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
   if (pack is not null)
   {
-   var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Package.EndsWith("/" + pack.MapCodename, StringComparison.OrdinalIgnoreCase)); if (known.Package is not null) map = known;
+   if (MapPreparationMatch.MapForCodename(pack.MapCodename) is { } known) map = known;
    var used = ReplayPacks.MapFor(pack);
    // A map from the installed game is the newest this PC can make, also for a replay of another version.
    mapReady = used is { Placeholder: false, Flat: false } && (ReplayPacks.MapSupports(used, pack.Build) || build is null || ReplayPacks.MapSupports(used, build));
@@ -122,58 +126,215 @@ sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayP
 // the installed game could not give whole says why and can be tried again.
 sealed class MatchPreparationWindow : Window
 {
- readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"); readonly Pressable run, close; readonly TextBlock runLabel;
- readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle; GameInstall? game; string? build; CancellationTokenSource? running; bool closeAfterPause; readonly string? match;
- readonly Dictionary<string, (TextBlock Name, TextBlock Text, System.Windows.Shapes.Rectangle Bar, Border Track)> shown = [];
+ sealed class StepRow(TextBlock name, TextBlock text, TextBlock percent, Border bar, Border track)
+ {
+  internal readonly TextBlock Name = name, Text = text, Percent = percent;
+  internal readonly Border Bar = bar, Track = track;
+  internal double Fraction;
+ }
+ readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"), elapsed = MapPreparationWindow.Note("");
+ readonly Pressable run, locate, copyDetails, openLogs, close; readonly TextBlock runLabel, copyLabel;
+ readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle;
+ readonly string matchTitle; readonly string? match;
+ readonly Dictionary<string, StepRow> shown = [];
+ GameInstall? game; string? build, lastRunError; volatile string? lastDetailsDirectory; IReadOnlyList<MatchStep> lastSteps = [];
+ CancellationTokenSource? running; Stopwatch? runWatch; DispatcherTimer? elapsedTimer; bool closeAfterPause, closed;
 
  internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, new MatchReading(() => demo.Sha256 is { } sha ? ReplayPacks.ForSha(sha) : null, demo)) { match = demo.Sha256; }
  internal MatchPreparationWindow(Window? owner, string match, MatchReading reading) : this(owner, match, (game, build) => reading.Facts(game?.Folder ?? "", build, game is not null), reading.SettleAsync) { }
  internal MatchPreparationWindow(Window? owner, string title, Func<GameInstall?, string?, MatchFacts> read, Func<Action<string>, CancellationToken, Task<string?>>? settle = null)
  {
-  this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+  matchTitle = title; this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
   Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   var page = new StackPanel { Margin = new Thickness(28) };
   page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(title); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
-  page.Children.Add(rows); status.Margin = new Thickness(0, 18, 0, 18); page.Children.Add(status);
-  run = MapPreparationWindow.Push("Prepare", true, out runLabel); close = MapPreparationWindow.Push("Close", false, out _); run.IsEnabled = false; page.Children.Add(new WrapPanel { Children = { run, close } });
+  page.Children.Add(rows);
+  elapsed.Margin = new Thickness(12, 0, 0, 0); elapsed.Foreground = DimB; elapsed.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(elapsed, Dock.Right);
+  page.Children.Add(new DockPanel { Margin = new Thickness(0, 18, 0, 18), Children = { elapsed, status } });
+  locate = MapPreparationWindow.Push("Locate VALORANT…", true, out _); locate.Visibility = Visibility.Collapsed;
+  run = MapPreparationWindow.Push("Prepare", true, out runLabel); run.IsEnabled = false;
+  copyDetails = MapPreparationWindow.Push("Copy details", false, out copyLabel); copyDetails.Visibility = Visibility.Collapsed;
+  openLogs = MapPreparationWindow.Push("Open logs", false, out _); openLogs.Visibility = Visibility.Collapsed;
+  close = MapPreparationWindow.Push("Close", false, out _);
+  page.Children.Add(new WrapPanel { Children = { locate, run, copyDetails, openLogs, close } });
+  locate.Click += async () => await LocateGameAsync();
   run.Click += async () => { if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; } else await RunAsync(); };
-  close.Click += Close; Closing += Leaving; Loaded += async (_, _) => await LookAsync(); Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+  copyDetails.Click += CopyDetails;
+  openLogs.Click += OpenLogs;
+  close.Click += Close; Closing += Leaving; Closed += (_, _) => { closed = true; elapsedTimer?.Stop(); }; Loaded += async (_, _) => await LookAsync();
+  Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+ }
+ async Task LocateGameAsync()
+ {
+  if (running is not null) return;
+  var dialog = new OpenFolderDialog { Title = "Choose the folder VALORANT is installed in", Multiselect = false };
+  if (dialog.ShowDialog(this) != true) return;
+  if (GameInstallFinder.FromChoice(dialog.FolderName, out var problem) is not { } chosen) { status.Text = problem; return; }
+  GameInstallFinder.SaveChoice(chosen.Folder);
+  status.Text = "Checking this match with your VALORANT folder…";
+  await LookAsync();
  }
  async Task LookAsync()
  {
   try
   {
    var steps = await Task.Run(() => { game = GameInstallFinder.Find(); build = game is null ? null : MatchReadiness.BuildOf(game.Executable); return MapPreparationMatch.Steps(read(game, build)); });
-   Show(steps); status.Text = MapPreparationMatch.Summary(steps); Offer(steps);
+   if (closed) return;
+   lastRunError = null; Show(steps); status.Text = MapPreparationMatch.Summary(steps); Offer(steps);
   }
-  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.SecurityException) { status.Text = "This match could not be checked: " + error.Message; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.SecurityException) { lastRunError = error.Message; status.Text = "This match could not be checked: " + error.Message; Offer(lastSteps); }
  }
  async Task RunAsync()
  {
-  using var stop = new CancellationTokenSource(); running = stop; runLabel.Text = "Pause"; status.Text = "Preparing. VALORANT has to stay closed.";
+  using var stop = new CancellationTokenSource(); running = stop; lastRunError = null;
+  locate.Visibility = Visibility.Collapsed; copyDetails.Visibility = openLogs.Visibility = Visibility.Collapsed;
+  runLabel.Text = "Pause"; status.Text = "Preparing. VALORANT has to stay closed.";
+  runWatch = Stopwatch.StartNew(); elapsed.Text = "Elapsed 0:00";
+  elapsedTimer?.Stop();
+  elapsedTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+  elapsedTimer.Tick += (_, _) => { if (runWatch is { } watch) elapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); };
+  elapsedTimer.Start();
   try
   {
    var service = new MapPreparationService(MapPreparationWindow.Options());
-   var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)), (selection, progress, token) => service.RunAsync(selection, progress, token), steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle));
-   Show(steps); status.Text = result.Message; Offer(steps); if (!result.Stopped && match is { } sha && ReplayPacks.ForSha(sha) is not null) MatchReadiness.Live.Remember(sha); if (result.Stopped) runLabel.Text = "Resume";
+   var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)),
+    (selection, progress, token) => service.RunAsync(selection, p => { if (p.DetailsDirectory is { } dir) lastDetailsDirectory = dir; progress(p); }, token),
+    steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle));
+   if (result.DetailsDirectory is { } detailsDir) lastDetailsDirectory = detailsDir;
+   running = null; Show(steps); status.Text = result.Message; Offer(steps);
+   if (!result.Stopped && match is { } sha && ReplayPacks.ForSha(sha) is not null) MatchReadiness.Live.Remember(sha);
+   if (result.Stopped) runLabel.Text = "Resume";
   }
-  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception) { status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; }
-  finally { running = null; if (closeAfterPause) Close(); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception)
+  { running = null; lastRunError = error.Message; status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; Offer(lastSteps); }
+  finally
+  {
+   elapsedTimer?.Stop(); if (runWatch is { } watch) { watch.Stop(); elapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); }
+   running = null; if (closeAfterPause) Close();
+  }
  }
- void Offer(IReadOnlyList<MatchStep> steps) { var again = MapPreparationMatch.CanTryAgain(steps); runLabel.Text = again ? "Try again" : "Prepare"; run.IsEnabled = again || steps.Any(s => s.State is MatchStepState.Paused or MatchStepState.Needed); }
+ void Offer(IReadOnlyList<MatchStep> steps)
+ {
+  var again = MapPreparationMatch.CanTryAgain(steps);
+  runLabel.Text = again ? "Try again" : "Prepare";
+  run.IsEnabled = again || steps.Any(s => s.State is MatchStepState.Paused or MatchStepState.Needed);
+  locate.Visibility = running is null && game is null ? Visibility.Visible : Visibility.Collapsed;
+  var failed = steps.Any(s => s.State == MatchStepState.Failed) || lastRunError is not null;
+  copyDetails.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+  openLogs.Visibility = failed && ResolveLogsDirectory() is not null ? Visibility.Visible : Visibility.Collapsed;
+ }
+ void CopyDetails()
+ {
+  var lines = new List<string>
+  {
+   CrashReporter.SystemSummary(), "",
+   "Match: " + matchTitle,
+   "VALORANT: " + (game is null ? "not found" : $"{game.Folder} (version {GameInstallFinder.VersionText(build)}, {game.FoundBy})"),
+   "Status: " + status.Text
+  };
+  if (lastRunError is not null) lines.Add("Error: " + lastRunError);
+  if (ResolveLogsDirectory() is { } logsDir) lines.Add("Logs: " + logsDir);
+  if (lastSteps.Count > 0)
+  {
+   lines.Add("");
+   foreach (var step in lastSteps) lines.Add($"{step.Name} ({step.State}): {step.Text}");
+  }
+  try
+  {
+   Clipboard.SetText(CrashReporter.RedactPaths(string.Join(Environment.NewLine, lines)));
+   FlashCopied(copyLabel, "Copy details");
+  }
+  catch (ExternalException) { }
+ }
+ void OpenLogs()
+ {
+  if (ResolveLogsDirectory() is not { } dir) return;
+  try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true })?.Dispose(); }
+  catch (Exception error) when (error is IOException or Win32Exception) { status.Text = "Explorer could not open the logs folder. " + error.Message; }
+ }
+ string? ResolveLogsDirectory()
+ {
+  if (lastDetailsDirectory is { Length: > 0 } dir && Directory.Exists(dir)) return dir;
+  try
+  {
+   var prep = Path.Combine(PreparationStorage.ResolveRoot(AppContext.BaseDirectory), ".map-preparation");
+   if (Directory.Exists(prep)) return prep;
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException) { }
+  return Directory.Exists(CrashReporter.LogsFolder) ? CrashReporter.LogsFolder : null;
+ }
+ void FlashCopied(TextBlock label, string original)
+ {
+  var gen = (label.Tag is int n ? n : 0) + 1; label.Tag = gen; label.Text = "Copied";
+  var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(1500) };
+  timer.Tick += (_, _) => { timer.Stop(); if (!closed && label.Tag is int cur && cur == gen) label.Text = original; };
+  timer.Start();
+ }
+ static string FormatElapsed(TimeSpan span)
+ {
+  var total = Math.Max(0, (int)span.TotalSeconds);
+  return total >= 3600 ? $"{total / 3600}:{total % 3600 / 60:00}:{total % 60:00}" : $"{total / 60}:{total % 60:00}";
+ }
  void Leaving(object? sender, CancelEventArgs args) { if (running is not { } now) return; args.Cancel = true; closeAfterPause = true; now.Cancel(); run.IsEnabled = close.IsEnabled = false; status.Text = "Pausing before closing…"; }
  internal void Show(IReadOnlyList<MatchStep> steps)
  {
+  lastSteps = steps;
   foreach (var step in steps)
   {
    if (!shown.TryGetValue(step.Key, out var row))
    {
-    var name = new TextBlock { Foreground = TextB, FontWeight = FontWeights.SemiBold, Width = 170, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 14, 0) }; var text = MapPreparationWindow.Note("");
-    var bar = new System.Windows.Shapes.Rectangle { Fill = AccentB, HorizontalAlignment = HorizontalAlignment.Left, Width = 0 }; var track = new Border { Height = 2, Background = LineB, Margin = new Thickness(0, 10, 0, 0), Child = bar };
-    DockPanel.SetDock(name, Dock.Left); rows.Children.Add(new StackPanel { Name = "Part_" + step.Key, Margin = new Thickness(0, 0, 0, 14), Children = { new DockPanel { Children = { name, text } }, track } }); shown[step.Key] = row = (name, text, bar, track);
+    var name = new TextBlock { Foreground = TextB, FontWeight = FontWeights.SemiBold, Width = 170, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 14, 0) };
+    var text = MapPreparationWindow.Note("");
+    var percent = new TextBlock { Width = 44, TextAlignment = TextAlignment.Right, Foreground = MutedB, FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, Style = new Style(typeof(TextBlock)) };
+    var bar = new Border { Background = AccentB, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Width = 0 };
+    var track = new Border { Height = 4, Background = RaisedB, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 8, 0, 0), Child = bar };
+    row = new StepRow(name, text, percent, bar, track);
+    track.SizeChanged += (_, _) => SizeBar(row);
+    DockPanel.SetDock(name, Dock.Left); DockPanel.SetDock(percent, Dock.Right);
+    rows.Children.Add(new StackPanel { Name = "Part_" + step.Key, Margin = new Thickness(0, 0, 0, 14), Children = { new DockPanel { Children = { name, percent, text } }, track } });
+    shown[step.Key] = row;
    }
-   row.Name.Text = step.Name; row.Text.Text = step.Text; row.Name.Foreground = step.State == MatchStepState.Unavailable ? DimB : TextB; row.Text.Foreground = step.State == MatchStepState.Failed ? TextB : MutedB;
-   row.Bar.Width = Math.Max(0, 584 * (step.State is MatchStepState.Ready or MatchStepState.Done ? 1 : step.Progress));
+   row.Name.Text = step.Name; row.Text.Text = step.Text;
+   row.Name.Foreground = step.State == MatchStepState.Unavailable ? DimB : TextB;
+   row.Text.Foreground = step.State switch
+   {
+    MatchStepState.Failed => DangerB,
+    MatchStepState.Ready or MatchStepState.Done => ReadyB,
+    MatchStepState.Paused => AmberB,
+    _ => MutedB
+   };
+   row.Bar.Background = step.State switch
+   {
+    MatchStepState.Ready or MatchStepState.Done => ReadyB,
+    MatchStepState.Working => AccentB,
+    MatchStepState.Paused => AmberB,
+    MatchStepState.Failed => DangerB,
+    MatchStepState.Unavailable => DimB,
+    _ => AccentB
+   };
+   row.Fraction = step.State switch
+   {
+    MatchStepState.Ready or MatchStepState.Done => 1,
+    MatchStepState.Working or MatchStepState.Paused => Math.Clamp(step.Progress, 0, 1),
+    MatchStepState.Failed => step.Progress > 0 ? Math.Clamp(step.Progress, 0, 1) : 1,
+    _ => 0
+   };
+   row.Percent.Text = step.State switch
+   {
+    MatchStepState.Working => $"{Math.Floor(row.Fraction * 100 + 1e-6):0}%",
+    MatchStepState.Paused when row.Fraction > 0 => $"{Math.Floor(row.Fraction * 100 + 1e-6):0}%",
+    MatchStepState.Done => "100%",
+    _ => ""
+   };
+   row.Percent.Foreground = step.State switch
+   {
+    MatchStepState.Working => AccentTextB,
+    MatchStepState.Done => ReadyB,
+    MatchStepState.Paused => AmberB,
+    _ => MutedB
+   };
+   SizeBar(row);
   }
+  static void SizeBar(StepRow row) => row.Bar.Width = Math.Max(0, row.Track.ActualWidth * row.Fraction);
  }
 }

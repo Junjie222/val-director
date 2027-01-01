@@ -962,7 +962,12 @@ sealed partial class SequencerTimeline : FrameworkElement
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(gesture!=Gesture.None&&PointerForChecks is null)EndGesture();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(gesture==Gesture.None&&hover is not null){hover=null;RenderOverlay();}}
  void EndGesture(){scrubPanTimer.Stop();var redraw=gesture is Gesture.DragKey or Gesture.DragScene or Gesture.Marquee or Gesture.DragSpeed;DragCancel.End(this);DropSpeed();cancellable=false;gesture=Gesture.None;gestureMarker=null;gestureMoment=null;contextMoment=null;gestureIndex=-1;gestureKey=null;gestureScene=null;sceneRightHit=false;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
- protected override void OnMouseWheel(MouseWheelEventArgs e){Zoom(Pos(e),e.Delta);e.Handled=true;}
+ protected override void OnMouseWheel(MouseWheelEventArgs e)
+ {
+  var p=Pos(e);
+  if(p.X<HeaderWidth||(Keyboard.Modifiers&ModifierKeys.Shift)!=0){base.OnMouseWheel(e);return;}
+  Zoom(p,e.Delta);e.Handled=true;
+ }
  void Zoom(Point p,int delta)
  {
   if(delta==0||ViewEnd<=ViewStart||Max-Min<=100)return;var px=X(playhead);var at=Math.Abs(p.X-px)<=8&&playhead>=ViewStart&&playhead<=ViewEnd?playhead:Math.Clamp(Ms(Math.Max(HeaderWidth,p.X)),ViewStart,ViewEnd);

@@ -7,13 +7,18 @@ namespace ValorantMvm;
 // The only process launcher: an explicitly pinned local Python and worker, with owned-tree cancellation.
 sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IReplayPreparationWorker
 {
+ readonly record struct FileStamp(string Path, long Bytes, long Modified, long Created);
+ sealed record VerifiedBundle(string ManifestPath, string Version, string Python, string Worker, FileStamp[] Stamps);
+ readonly object verifySync = new();
+ VerifiedBundle? verifiedBundle;
+
  public async Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request, Action<string, string> status, CancellationToken cancellationToken)
  {
   var workspace = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
   if (!string.Equals(Path.GetFullPath(request.AppRoot), Path.GetFullPath(options.AppRoot), StringComparison.OrdinalIgnoreCase) ||
       !string.Equals(Path.GetFullPath(request.OutputRoot), workspace, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Preparation request roots differ from the configured installation/workspace.");
   PreparationStorage.ValidateOutputs(options.AppRoot, workspace, request.AttemptRoot, request.PublishRoot, request.Inventory.ReadOnlyRoots.Concat(request.ReadOnlyRoots));
-  var (python, worker) = await VerifyToolsAsync(request.ToolVersion, cancellationToken).ConfigureAwait(false);
+  var (python, worker) = await VerifyToolsCoreAsync(request.ToolVersion, allowSessionCache: true, cancellationToken).ConfigureAwait(false);
   foreach (var output in new[] { request.AttemptRoot, Path.GetDirectoryName(request.PublishRoot)! })
    PreparationStorage.Disjoint(output, Path.GetDirectoryName(python)!);
   var attempt = PreparationStorage.Output(workspace, request.AttemptRoot);
@@ -56,32 +61,87 @@ sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IRepla
    outputStop.Cancel(); await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
   }
  }
- internal async Task<(string Python, string Worker)> VerifyToolsAsync(string version, CancellationToken cancellationToken)
+ internal Task<(string Python, string Worker)> VerifyToolsAsync(string version, CancellationToken cancellationToken) =>
+  VerifyToolsCoreAsync(version, allowSessionCache: false, cancellationToken);
+ async Task<(string Python, string Worker)> VerifyToolsCoreAsync(string version, bool allowSessionCache, CancellationToken cancellationToken)
  {
   var manifestPath = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
+  if (allowSessionCache && TryReuseVerifiedBundle(manifestPath, version, out var cached)) return cached;
+  var stamps = new Dictionary<string, FileStamp>(StringComparer.OrdinalIgnoreCase)
+  {
+   [manifestPath] = ReadFileStamp(manifestPath)
+  };
   using var document = ReplayPreparationPaths.ReadJson(manifestPath, 256 * 1024); var manifest = document.RootElement;
   if (ToolVersion(manifest) != version) throw new InvalidDataException("Preparation tool version changed; restart to use the new bundle");
   var bundleRoot = Path.GetDirectoryName(manifestPath)!;
   var pythonPin = manifest.GetProperty("python"); var python = PythonPath(options, manifestPath, manifest);
-  await VerifyPinAsync(python, pythonPin, cancellationToken).ConfigureAwait(false);
+  stamps[python] = await VerifyPinAsync(python, pythonPin, cancellationToken).ConfigureAwait(false);
   var workerPin = manifest.GetProperty("worker"); var worker = ReplayPreparationPaths.Inside(bundleRoot, workerPin.GetProperty("path").GetString() ?? "");
-  await VerifyPinAsync(worker, workerPin, cancellationToken).ConfigureAwait(false);
+  stamps[worker] = await VerifyPinAsync(worker, workerPin, cancellationToken).ConfigureAwait(false);
   var files = manifest.GetProperty("files"); if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > 4096) throw new InvalidDataException("Preparation bundle has no bounded dependency pins");
   var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   foreach (var pin in files.EnumerateArray())
   {
    var path = ReplayPreparationPaths.Inside(bundleRoot, pin.GetProperty("path").GetString() ?? "");
    if (!seen.Add(path)) throw new InvalidDataException("Preparation dependency pin is duplicated");
-   await VerifyPinAsync(path, pin, cancellationToken).ConfigureAwait(false);
+   stamps[path] = await VerifyPinAsync(path, pin, cancellationToken).ConfigureAwait(false);
+  }
+  if (allowSessionCache)
+  {
+   var ordered = stamps.Values.OrderBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+   if (ordered.All(MatchesStamp))
+   {
+    lock (verifySync) verifiedBundle = new(manifestPath, version, python, worker, ordered);
+   }
   }
   return (python, worker);
  }
+ bool TryReuseVerifiedBundle(string manifestPath, string version, out (string Python, string Worker) verified)
+ {
+  VerifiedBundle? snapshot;
+  lock (verifySync) snapshot = verifiedBundle;
+  if (snapshot is not null &&
+      string.Equals(snapshot.ManifestPath, manifestPath, StringComparison.OrdinalIgnoreCase) &&
+      snapshot.Version == version &&
+      snapshot.Stamps.All(MatchesStamp))
+  {
+   verified = (snapshot.Python, snapshot.Worker);
+   return true;
+  }
+  verified = default;
+  return false;
+ }
+ static FileStamp ReadFileStamp(string path)
+ {
+  ReplayPreparationPaths.NoReparse(path);
+  var info = new FileInfo(path);
+  if (!info.Exists) throw new FileNotFoundException("Preparation bundle file is missing", path);
+  return new(path, info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks);
+ }
+ static bool MatchesStamp(FileStamp expected)
+ {
+  try { return ReadFileStamp(expected.Path) == expected; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+ }
+ internal const string DefaultFormatVersion = "mvm-replay-pack-format-1";
+ internal static bool IsValidToken(string? value) =>
+  value is { Length: >= 1 and <= 128 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
  internal static string ToolVersion(JsonElement manifest)
  {
   if(manifest.GetProperty("schema").GetString()!="mvm-replay-preparation-tools-1")throw new InvalidDataException("Unsupported preparation tool manifest");
   var version=manifest.GetProperty("version").GetString()??throw new InvalidDataException("Missing tool version");
-  if(version.Length is <1 or >128||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))throw new InvalidDataException("Invalid tool version");
+  if(!IsValidToken(version))throw new InvalidDataException("Invalid tool version");
   return version;
+ }
+ internal static string FormatVersion(JsonElement manifest)
+ {
+  if (manifest.TryGetProperty("format_version", out var value) && value.ValueKind == JsonValueKind.String)
+  {
+   var format = value.GetString();
+   if (!IsValidToken(format)) throw new InvalidDataException("Invalid preparation format version");
+   return format!;
+  }
+  return DefaultFormatVersion;
  }
  // Shared with constructor preflight: qualification of a path grants no output ownership.
  internal static string PythonPath(ReplayPreparationOptions options, string manifestPath, JsonElement manifest)
@@ -103,10 +163,14 @@ sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IRepla
   else ReplayPreparationPaths.Inside(options.AppRoot, python);
   ReplayPreparationPaths.NoReparse(python); return python;
  }
- static async Task VerifyPinAsync(string path, JsonElement pin, CancellationToken cancellationToken)
+ static async Task<FileStamp> VerifyPinAsync(string path, JsonElement pin, CancellationToken cancellationToken)
  {
+  var before = ReadFileStamp(path);
   var sha = pin.GetProperty("sha256").GetString();
   if (!ReplayPreparationPaths.IsSha(sha) || !string.Equals(await ReplayPreparationPaths.HashAsync(path, cancellationToken).ConfigureAwait(false), sha, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Preparation tool/dependency pin does not match: " + Path.GetFileName(path));
+  var after = ReadFileStamp(path);
+  if (after != before) throw new InvalidDataException("Preparation tool/dependency changed during verification: " + Path.GetFileName(path));
+  return after;
  }
  static void ReadStatus(string path, Action<string, string> status)
  {

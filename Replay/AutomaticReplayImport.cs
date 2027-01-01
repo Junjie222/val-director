@@ -13,7 +13,7 @@ static class AutomaticReplayImport
  internal static bool MissingTools=>!File.Exists(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"));
  internal static string? UnavailableReason=>service is null?(unavailable??(MissingTools?MissingToolsReason:null)):null;
  static long revision;
- static int rendering, pauses;
+ static int rendering, pauses, userPaused;
  static string? unavailable;
  static CancellationTokenSource? recoveryStop;
  static Task cacheRecovery=Task.CompletedTask;
@@ -62,7 +62,7 @@ static class AutomaticReplayImport
     {accepted.TryRemove(new KeyValuePair<string,string>(manifest,pin));return;}
     ReplayPacks.RediscoverInventory();Interlocked.Increment(ref revision);
    };
-   service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
+   service=worker;if(UserPaused)worker.SetUserPaused(true);recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
    cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
@@ -238,16 +238,31 @@ static class AutomaticReplayImport
    if(!ReplayPreparationPaths.IsSha(sha)||!string.Equals(directory,Path.Combine(CacheRoot,"packs",sha),StringComparison.OrdinalIgnoreCase))return null;
    using var bundle=ReplayPreparationPaths.ReadJson(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"),256*1024);
    var version=bundle.RootElement.GetProperty("version").GetString();
-   if(string.IsNullOrEmpty(version)||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))return null;
-   var receipt=Path.Combine(CacheRoot,"records",sha+"-"+version+".json");
+   if(!ReplayPreparationProcess.IsValidToken(version))return null;
+   var formatVersion=ReplayPreparationProcess.FormatVersion(bundle.RootElement);
+   var bytes=ReplayPreparationPaths.ReadBytes(manifest,4*1024*1024);
+   if(!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)),pin,StringComparison.OrdinalIgnoreCase))return null;
+   string packVersion;
+   using(var packDoc=JsonDocument.Parse(bytes,new(){MaxDepth=48}))
+   {
+    var packRoot=packDoc.RootElement;
+    if(!ReplayPreparationService.IsCompatiblePackFormat(packRoot,formatVersion))return null;
+    if(!packRoot.TryGetProperty("source_sha256",out var srcSha)||srcSha.ValueKind!=JsonValueKind.String||!string.Equals(srcSha.GetString(),sha,StringComparison.OrdinalIgnoreCase)||
+     !packRoot.TryGetProperty("replay_sha256",out var repSha)||repSha.ValueKind!=JsonValueKind.String||!string.Equals(repSha.GetString(),sha,StringComparison.OrdinalIgnoreCase)||
+     !packRoot.TryGetProperty("parser_completed",out var parsed)||parsed.ValueKind!=JsonValueKind.True||
+     !packRoot.TryGetProperty("parser_diagnostics",out var diag)||diag.ValueKind!=JsonValueKind.Number||diag.GetInt32()!=0||
+     !packRoot.TryGetProperty("tool_version",out var toolElement)||toolElement.ValueKind!=JsonValueKind.String||!ReplayPreparationProcess.IsValidToken(toolElement.GetString()))return null;
+    packVersion=toolElement.GetString()!;
+   }
+   var records=Path.Combine(CacheRoot,"records");
+   var receiptVersion=string.Equals(packVersion,version,StringComparison.Ordinal)?version!:packVersion;
+   var receipt=ReplayPreparationPaths.Inside(records,sha+"-"+receiptVersion+".json");
    using var document=ReplayPreparationPaths.ReadJson(receipt,128*1024);
    var result=document.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options);
-   if(result is not {Status:"ready",ParserCompleted:true,ParserDiagnostics:0}||result.ToolVersion!=version||result.SourceSha256!=sha||
+   if(result is not {Status:"ready",ParserCompleted:true,ParserDiagnostics:0}||result.ToolVersion!=receiptVersion||result.SourceSha256!=sha||
     !string.Equals(Path.GetFullPath(result.PublishedManifestPath??""),manifest,StringComparison.OrdinalIgnoreCase)||
     !string.Equals(result.PublishedManifestSha256,pin,StringComparison.OrdinalIgnoreCase))return null;
-   var bytes=ReplayPreparationPaths.ReadBytes(manifest,4*1024*1024);
-   return string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)),pin,StringComparison.OrdinalIgnoreCase)&&
-    TryGetAcceptedPin(manifest,out var current)&&string.Equals(current,pin,StringComparison.OrdinalIgnoreCase)?bytes:null;
+   return TryGetAcceptedPin(manifest,out var current)&&string.Equals(current,pin,StringComparison.OrdinalIgnoreCase)?bytes:null;
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return null;}
  }
@@ -309,6 +324,15 @@ static class AutomaticReplayImport
   if(item.LogPaths is { } logs)lines.AddRange(logs.Select(log=>"Log: "+log));
   if(item.UnavailableLayers is { } layers)lines.AddRange(layers.Select(layer=>"Unavailable: "+layer));
   return string.Join(Environment.NewLine,lines);
+ }
+ internal static bool UserPaused=>Volatile.Read(ref userPaused)!=0;
+ internal static void SetUserPaused(bool paused)
+ {
+  var next=paused?1:0;
+  var changed=Interlocked.Exchange(ref userPaused,next)!=next;
+  service?.SetUserPaused(paused);
+  if(changed)Interlocked.Increment(ref revision);
+  if(!paused)service?.Refresh();
  }
  internal static bool Rendering=>Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0;
  internal static void SetRendering(bool value)=>Interlocked.Exchange(ref rendering,value?1:0);

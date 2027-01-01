@@ -12,7 +12,7 @@ body:
     attributes:
       label: App version
       description: At the bottom of the start screen. If you built it yourself, add the commit.
-      placeholder: 0.1.0 pre-alpha
+      placeholder: 0.1.0-alpha.1
     validations:
       required: true
   - type: input
@@ -55,7 +55,7 @@ body:
       label: Log
       description: |
         Paste the text from one of these places.
-        Setup > Copy diagnostics on the start screen.
+        Setup > Copy details on the start screen.
         Copy details on the replay, in Prepare map or on an error message.
         After a crash, the newest crash-*.txt in %LOCALAPPDATA%\VALORANT Movie Maker\logs.
       render: text

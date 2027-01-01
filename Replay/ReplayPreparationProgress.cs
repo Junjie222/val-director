@@ -11,7 +11,7 @@ sealed class ReplayPreparationProgress(long bytes, DateTime started)
   ("metadata", .005), ("decode", .22), ("envelope", .005), ("build_match", .22), ("validate_match", .12), ("build_weapon_state", .08), ("build_recorded_effects", .06),
   ("build_movement_state", .07), ("build_typed_abilities", .03), ("build_ability_layer", .04), ("build_layers", .12), ("build_cosmetics", .02), ("stage_pack", .01)
  ];
- internal const double DefaultSecondsPerMegabyte = 6;
+ internal const double DefaultSecondsPerMegabyte = 3.2;
  string stage = ""; double before, share, counted, shown, pace = Math.Max(20, bytes / 1048576d * DefaultSecondsPerMegabyte); DateTime since;
  internal void Report(string next, string message, DateTime now)
  {

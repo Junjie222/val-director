@@ -58,14 +58,113 @@ static class CrashReporter
  internal static string LastActionText(DateTimeOffset now){lock(gate){if(lastAction is null)return "none recorded";var s=Math.Max(0,(now-lastActionUtc).TotalSeconds);return $"{lastAction} ({s.ToString("0.0",CultureInfo.InvariantCulture)} s before)";}}
  internal static string Utc(DateTimeOffset t)=>t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture);
  static string ComputeBuildHash(){var path=typeof(CrashReporter).Assembly.Location;return File.Exists(path)?Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant():"unknown (no assembly file)";}
+ static readonly Lazy<string?> releaseRevision=new(ReadReleaseRevision);
+ internal static string? ReleaseRevision()=>releaseRevision.Value;
+ static string? ReadReleaseRevision()
+ {
+  try
+  {
+   var list=Path.Combine(AppContext.BaseDirectory,PcChecks.ReleaseList);
+   if(!File.Exists(list))return null;
+   using var json=ReplayPreparationPaths.ReadJson(list,4*1024*1024);
+   if(!json.RootElement.TryGetProperty("schema",out var schema)||schema.GetString()!=PcChecks.ReleaseSchema)return null;
+   if(json.RootElement.TryGetProperty("source_revision",out var rev)&&rev.ValueKind==JsonValueKind.String&&rev.GetString() is {Length:>0} text)return text.Trim();
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException){}
+  return null;
+ }
  internal static string BuildText()
  {
   var assembly=typeof(CrashReporter).Assembly;string hash;
   try{var pending=buildHash;hash=pending is {IsCompletedSuccessfully:true}?pending.Result:ComputeBuildHash();}catch(Exception error)when(error is IOException or UnauthorizedAccessException){hash="unknown ("+error.Message+")";}
-  return $"{assembly.GetName().Name} {assembly.GetName().Version} · module {assembly.ManifestModule.ModuleVersionId} · SHA-256 {hash}";
+  var rev=ReleaseRevision();var commit=rev is null?"":$" · commit {rev}";
+  return $"{assembly.GetName().Name} {AppVersion.Text}{commit} · module {assembly.ManifestModule.ModuleVersionId} · SHA-256 {hash}";
  }
  internal static string OsText=>$"{RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}, process {RuntimeInformation.ProcessArchitecture}) · {RuntimeInformation.FrameworkDescription}";
  static string MemoryText(){try{return HostMemory.Read() is { } m?$"{MemoryWatchdog.Gb(m.Available)} available of {MemoryWatchdog.Gb(m.Total)}":"unknown";}catch(Exception){return "unknown";}}
+ static string GpuSummary()
+ {
+  string? known;
+  lock(gate)known=gpu is null?null:gpuSource=="renderer"?gpu+" (Studio renderer)":gpu+" (startup check)";
+  if(known is not null)return known;
+  try
+  {
+   var cards=PcChecks.Cards();
+   if(cards.Count>0)return string.Join(", ",cards.OrderByDescending(c=>c.DedicatedBytes).Select(c=>$"{c.Name} ({Math.Round(c.DedicatedBytes/1073741824d):0} GB)"));
+  }
+  catch(Exception error)when(error is COMException or DllNotFoundException or EntryPointNotFoundException or InvalidCastException){}
+  return GpuText;
+ }
+ internal static string SystemSummary()
+ {
+  var rev=ReleaseRevision();var version=rev is null?AppVersion.Text:$"{AppVersion.Text} ({rev})";
+  return string.Join(Environment.NewLine,["Valorant Director "+version,"OS: "+OsText,"GPU: "+GpuSummary(),"RAM: "+MemoryText()]);
+ }
+ // Replaces user profile and LocalAppData roots with environment-variable placeholders so copied diagnostics and crash reports do not expose the Windows username.
+ internal static string RedactPaths(string text)
+ {
+  if(string.IsNullOrEmpty(text))return text??"";
+  var pairs=new List<(string Root,string Token)>();
+  void Add(string? root,string token)
+  {
+   if(string.IsNullOrWhiteSpace(root))return;
+   var clean=Path.TrimEndingDirectorySeparator(root.Trim());
+   if(clean.Length<4)return;
+   pairs.Add((clean,token));
+   var slash=clean.Replace('\\','/');if(slash!=clean)pairs.Add((slash,token));
+   var escaped=clean.Replace("\\","\\\\",StringComparison.Ordinal);if(escaped!=clean)pairs.Add((escaped,token));
+  }
+  Add(LinkPaths.Local,"%LOCALAPPDATA%");
+  Add(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"%LOCALAPPDATA%");
+  Add(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"%LOCALAPPDATA%");
+  var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+  if(!string.IsNullOrWhiteSpace(profile))Add(LinkPaths.Real(profile),"%USERPROFILE%");
+  Add(profile,"%USERPROFILE%");
+  Add(Environment.GetEnvironmentVariable("USERPROFILE"),"%USERPROFILE%");
+  var result=text;
+  foreach(var (root,token) in pairs.DistinctBy(p=>p.Root,StringComparer.OrdinalIgnoreCase).OrderByDescending(p=>p.Root.Length))
+  {
+   var idx=0;
+   while((idx=result.IndexOf(root,idx,StringComparison.OrdinalIgnoreCase))>=0)
+   {
+    var end=idx+root.Length;
+    if(end<result.Length&&IsPathWordContinuation(result,end)){idx=end;continue;}
+    result=string.Concat(result.AsSpan(0,idx),token,result.AsSpan(end));
+    idx+=token.Length;
+   }
+  }
+  return result;
+  static bool IsPathWordContinuation(string s,int index)=>s[index] switch
+  {
+   '.'=>index+1<s.Length&&(char.IsLetterOrDigit(s[index+1])||s[index+1] is '_' or '-'),
+   var c=>char.IsLetterOrDigit(c)||c is '_' or '-'
+  };
+ }
+ static string ExpandRedactedPath(string value)
+ {
+  if(value.StartsWith("%LOCALAPPDATA%",StringComparison.OrdinalIgnoreCase))
+  {
+   var tail=value["%LOCALAPPDATA%".Length..].TrimStart('\\','/');
+   foreach(var root in new[]{LinkPaths.Local,Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)}.Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+   {
+    var candidate=tail.Length==0?root:Path.Combine(root,tail);
+    if(File.Exists(candidate))return candidate;
+   }
+   return tail.Length==0?LinkPaths.Local:Path.Combine(LinkPaths.Local,tail);
+  }
+  if(value.StartsWith("%USERPROFILE%",StringComparison.OrdinalIgnoreCase))
+  {
+   var tail=value["%USERPROFILE%".Length..].TrimStart('\\','/');
+   var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+   foreach(var root in new[]{profile,string.IsNullOrWhiteSpace(profile)?"":LinkPaths.Real(profile)}.Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+   {
+    var candidate=tail.Length==0?root:Path.Combine(root,tail);
+    if(File.Exists(candidate))return candidate;
+   }
+   return string.IsNullOrWhiteSpace(profile)?value:(tail.Length==0?profile:Path.Combine(profile,tail));
+  }
+  return value;
+ }
  // The facts every report and every "Copy details" carries.
  internal static IReadOnlyList<(string Key,string Value)> Facts(DateTimeOffset now)=>[("Build",BuildText()),("OS",OsText),("GPU",GpuText),("Replay",ReplayText),("Last action",LastActionText(now)),("Memory",MemoryText())];
  internal static string EnvironmentLines(DateTimeOffset now)=>string.Join(Environment.NewLine,Facts(now).Select(f=>f.Key+": "+f.Value));
@@ -91,7 +190,7 @@ static class CrashReporter
   lock(gate)
   {
    path=marker;markerDirty=false;if(path is null)return;var start=sessionStartUtc;
-   doc=new{Format="mvm-session-1",Pid=Environment.ProcessId,ProcessStartUtc=Utc(ProcessStart()),StartedUtc=Utc(start),Build=buildHash is {IsCompletedSuccessfully:true} b?b.Result:null,Gpu=gpu,Replay=replay,LastAction=lastAction,LastActionUtc=lastAction is null?null:Utc(lastActionUtc)};
+   doc=new{Format="mvm-session-1",Pid=Environment.ProcessId,ProcessStartUtc=Utc(ProcessStart()),StartedUtc=Utc(start),Version=AppVersion.Text,Commit=ReleaseRevision(),Build=buildHash is {IsCompletedSuccessfully:true} b?b.Result:null,Gpu=gpu,Replay=replay,LastAction=lastAction,LastActionUtc=lastAction is null?null:Utc(lastActionUtc)};
   }
   try{Directory.CreateDirectory(Path.GetDirectoryName(path)!);var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";File.WriteAllBytes(temp,JsonSerializer.SerializeToUtf8Bytes(doc,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,path,true);}
   catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
@@ -133,7 +232,7 @@ static class CrashReporter
    text.AppendLine("Project: "+ProjectText());text.AppendLine("Recovery copy: "+(recovery??recoveryNote));
    text.AppendLine("Session started (UTC): "+Utc(sessionStartUtc==default?ProcessStart():sessionStartUtc));text.AppendLine("Process: "+Environment.ProcessId);
    text.AppendLine();text.AppendLine("Exception:");text.AppendLine(error.ToString());
-   var path=WriteReport(LogsFolder,now,text.ToString());
+   var path=WriteReport(LogsFolder,now,RedactPaths(text.ToString()));
    if(fatal)EndSession();// the report replaces the marker
    return path;
   }
@@ -181,7 +280,7 @@ static class CrashReporter
   var at=text.IndexOf("\nException:",StringComparison.Ordinal);var first=at<0?"":text[(at+11)..].TrimStart('\r','\n').Split('\n')[0].TrimEnd('\r');
   var summary=recorded?(first.Length>0?first:kind??"Unknown error"):"No details were recorded (a driver or native crash, power loss, or a forced close)";
   if(summary.Length>240)summary=summary[..240]+"…";
-  var recovery=f.TryGetValue("Recovery copy",out var r)&&CineProjectStore.IsRecoveryFile(r)&&File.Exists(r)?r:null;
+  var recovery=f.TryGetValue("Recovery copy",out var r)&&ExpandRedactedPath(r) is { } expanded&&CineProjectStore.IsRecoveryFile(expanded)&&File.Exists(expanded)?expanded:null;
   return new(path,time,summary,recovery,recorded,text);
  }
  internal static bool IsFatal(string text)=>Fields(text).TryGetValue("Fatal",out var v)&&v=="yes";
@@ -202,11 +301,15 @@ static class CrashReporter
     var now=DateTimeOffset.UtcNow;var lastWrite=new DateTimeOffset(File.GetLastWriteTimeUtc(file),TimeSpan.Zero);
     var text=new StringBuilder();text.AppendLine("Valorant Director crash report");
     text.AppendLine("Time (UTC): "+Utc(lastWrite));text.AppendLine("Kind: "+UnrecordedKind+" (found at the next start, "+Utc(now)+"; the time above is the session's last update)");text.AppendLine("Fatal: yes");
-    text.AppendLine("Build: SHA-256 "+(S("Build")??"unknown"));text.AppendLine("OS: "+OsText);text.AppendLine("GPU: "+(S("Gpu")??"not known (no OpenGL context had started)"));
+    var buildParts=new List<string>();
+    if(S("Version") is {Length:>0} ver)buildParts.Add("Valorant-Director "+ver);
+    if(S("Commit") is {Length:>0} rev)buildParts.Add("commit "+rev);
+    buildParts.Add("SHA-256 "+(S("Build")??"unknown"));
+    text.AppendLine("Build: "+string.Join(" · ",buildParts));text.AppendLine("OS: "+OsText);text.AppendLine("GPU: "+(S("Gpu")??"not known (no OpenGL context had started)"));
     text.AppendLine("Replay: "+(S("Replay")??"none open"));text.AppendLine("Last action: "+(S("LastAction") is { } a?a+" (at "+S("LastActionUtc")+")":"none recorded"));
     text.AppendLine("Recovery copy: Not written: the app could not run its crash handler.");text.AppendLine("Session started (UTC): "+(S("StartedUtc")??"unknown"));text.AppendLine("Process: "+pid);
     text.AppendLine();text.AppendLine("Exception:");text.AppendLine("(none recorded) The session marker was left behind: the app did not close normally and its crash handler did not run.");
-    var report=WriteReport(folder,lastWrite,text.ToString());File.SetLastWriteTimeUtc(report,lastWrite.UtcDateTime);File.Delete(file);
+    var report=WriteReport(folder,lastWrite,RedactPaths(text.ToString()));File.SetLastWriteTimeUtc(report,lastWrite.UtcDateTime);File.Delete(file);
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or FormatException or InvalidOperationException){}
   }

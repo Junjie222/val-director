@@ -65,7 +65,7 @@ sealed partial class StudioWindow
   if(sandboxFeed is null)foreach(var p in match.Players)yield return new(MatchMoments.Name(match,p.Index),"Player","",()=>Act(()=>SelectPlayer(p.Index)));
   else for(var i=0;i<sandboxFeed.Actors.Count;i++){var index=i;yield return new(sandboxFeed.Name(i),"Actor","",()=>Act(()=>SelectSandboxActor(index)));}
   foreach(var r in match.Rounds)yield return new("Round "+r.Number,"Go to",TimelineInk.Clock(r.StartMs),()=>Act(()=>SeekTo(r.StartMs)));
-  foreach(var shot in editor.Shots.ToArray())yield return new(shot.Name,"Camera","",()=>Act(()=>editor.Select(shot.Id)));
+  foreach(var shot in editor.Shots.ToArray())yield return new(shot.Name,"Camera","",()=>Act(()=>OpenCamera(shot.Id)));
  }
  const string FindCommandLabel="Find a command";
 }

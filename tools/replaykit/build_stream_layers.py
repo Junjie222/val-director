@@ -29,6 +29,7 @@ STREAM_LIMIT = 8 << 30
 REDUCED, EMPTY, WITHHELD = 'reduced', 'empty', 'withheld'
 ODD = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
 EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect', 'MulticastStopContinuousEffect')
+ACTOR_GUID_RE = re.compile(rb'"actor_net_guid"\s*:\s*(\d+)')
 
 
 def guid(value):
@@ -97,11 +98,16 @@ class World:
         self.planted = [row['time_ms'] for row in match.get('spike_plants') or []]
         self.actors, self.instigators, self.held = {}, {}, collections.defaultdict(list)
         self.tracks = {}
+        self.door_guids = set()
 
     def observe(self, row, line):
         kind, actor = row['type'], guid(row.get('actor_net_guid'))
         if kind == 'actor_spawned':
-            if actor: self.actors.setdefault(actor, []).append(Actor(row, line))
+            if actor:
+                life = Actor(row, line)
+                self.actors.setdefault(actor, []).append(life)
+                if life.static and 'Door' in leaf(life.path): self.door_guids.add(actor)
+                else: self.door_guids.discard(actor)
         elif kind == 'actor_closed':
             lives = self.actors.get(actor)
             if lives and lives[-1].close is None:
@@ -725,7 +731,7 @@ class MapObjects(Layer):
     pack = 'source-map-objects/map-objects.json'
     basis = ('Recorded map actors. An orb goes when it is picked up, when the spike is planted and when the round is decided; picked_up_ms '
              'is the recorded call or, with pickup_basis orb_gone_during_round, its end away from those moments. broken_ms is set by the same rule. A door is listed only when the replay holds changes for it.')
-    NEEDLES = (b'"OrbPickedUpRPC"', b'"export_group_received"', b'"MulticastNotifyDamage_', b'"MulticastNotifyHeal"', b'"MulticastPlayContinuousEffect"', b'"MulticastStopContinuousEffect"')
+    NEEDLES = (b'"OrbPickedUpRPC"', b'"MulticastNotifyDamage_', b'"MulticastNotifyHeal"', b'"MulticastPlayContinuousEffect"', b'"MulticastStopContinuousEffect"')
     MAX_CHANGES = 20_000
     # A wall or door of the level itself has no class or position in the replay, only its name; `breaks` holds [broken_ms, whole_again_ms or null]
     # from its recorded life, and `moves` holds [start_ms, stop_ms or null] of the effect a door plays while it moves.
@@ -1059,8 +1065,12 @@ def reduce_export(export, match, statistics, match_path=None):
     world, budget, results = World(match), Budget(), {}
     layers = [layer(world) for layer in LAYERS]
     motion = next(layer for layer in layers if isinstance(layer, AbilityMotion))
+    map_objects = next(layer for layer in layers if isinstance(layer, MapObjects))
     readers = [(world, World.NEEDLES)] + [(layer, layer.NEEDLES) for layer in layers if layer.NEEDLES]
     needles = tuple({needle for _, names in readers for needle in names})
+    any_search = re.compile(b'|'.join(re.escape(n) for n in needles)).search
+    reader_matchers = [(reader, re.compile(b'|'.join(re.escape(n) for n in names)).search) for reader, names in readers]
+    actor_guid_search = ACTOR_GUID_RE.search
 
     def feed(reader, call, *args):
         if reader is not world and reader.name in results: return
@@ -1073,13 +1083,23 @@ def reduce_export(export, match, statistics, match_path=None):
     statistics['odd_rows'] = collections.Counter()
     events = statistics.setdefault('events', {})
     for count, line in lines(source_stream(export, 'events.ndjson'), (manifest.get('counts') or {}).get('events'), events, budget):
-        if not any(needle in line for needle in needles): continue
+        matched = any_search(line) is not None
+        door_export = False
+        if not matched:
+            if not world.door_guids or b'"export_group_received"' not in line: continue
+            found_guid = actor_guid_search(line)
+            if found_guid is None or int(found_guid.group(1)) not in world.door_guids: continue
+            door_export = True
         row = json.loads(line)
         if type(row.get('time_ms')) is not int or not 0 <= row['time_ms'] <= world.duration:
             statistics['odd_rows']['outside_replay_time'] += 1
             continue
-        for reader, names in readers:
-            if any(needle in line for needle in names): feed(reader, reader.observe, row, count)
+        if door_export:
+            feed(map_objects, map_objects.observe, row, count)
+        else:
+            for reader, search in reader_matchers:
+                if search(line) is not None or (reader is map_objects and world.door_guids and row.get('type') == 'export_group_received' and guid(row.get('actor_net_guid')) in world.door_guids):
+                    feed(reader, reader.observe, row, count)
     nonprimary = match_path.parent / 'nonprimary-movement.ndjson.gz' if match_path is not None else None
     movement_path, movement_expected = (nonprimary, None) if nonprimary is not None and nonprimary.is_file() else (source_stream(export, 'movement.ndjson'), (manifest.get('counts') or {}).get('movement'))
     for count, line in lines(movement_path, movement_expected, statistics.setdefault('movement', {}), budget):

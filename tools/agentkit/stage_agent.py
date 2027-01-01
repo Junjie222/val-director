@@ -48,6 +48,24 @@ def export_file(root, game_path, suffix):
     return root / 'export' / ('ShooterGame/Content/' + package[6:] + suffix)
 
 
+def normal_pngs(paths):
+    """Convert unique DirectX normal PNGs to glTF normal PNGs in one TexTool batch when MVM_TEXTOOL is set."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    if os.environ.get('MVM_TEXTOOL'):  # the map tools' own program; the Python shipped with them has no Pillow
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job, report = root / 'job.json', root / 'report.json'
+            targets = {path: root / f'normal-{i:04d}.png' for i, path in enumerate(unique)}
+            items = [{'key': f'{i}:{path.name}', 'png': str(path), 'dst': str(targets[path])} for i, path in enumerate(unique)]
+            job.write_text(json.dumps({'items': items}), encoding='utf-8')
+            done = subprocess.run([os.environ['MVM_TEXTOOL'], 'normal', str(job), str(report)], capture_output=True, text=True)
+            assert done.returncode == 0, (unique, report.read_text(encoding='utf-8') if report.is_file() else done.stderr)
+            return {path: targets[path].read_bytes() for path in unique}
+    return {path: normal_png(path) for path in unique}
+
+
 def normal_png(path):
     """Match CUE4Parse's glTF material conversion, not its raw PNG texture export.
 
@@ -56,12 +74,7 @@ def normal_png(path):
     https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse-Conversion/Textures/MaterialTextureConverter.cs
     """
     if os.environ.get('MVM_TEXTOOL'):  # the map tools' own program; the Python shipped with them has no Pillow
-        with tempfile.TemporaryDirectory() as folder:
-            job, report, target = (Path(folder) / name for name in ('job.json', 'report.json', 'normal.png'))
-            job.write_text(json.dumps({'items': [{'key': path.name, 'png': str(path), 'dst': str(target)}]}), encoding='utf-8')
-            done = subprocess.run([os.environ['MVM_TEXTOOL'], 'normal', str(job), str(report)], capture_output=True, text=True)
-            assert done.returncode == 0, (path, report.read_text(encoding='utf-8') if report.is_file() else done.stderr)
-            return target.read_bytes()
+        return normal_pngs([path])[path]
     from PIL import Image
     with Image.open(path) as image:
         assert image.format == 'PNG' and 0 < image.width <= 4096 and 0 < image.height <= 4096, path
@@ -256,6 +269,7 @@ def material_carrier(doc, blob, materials, code):
         carrier['textures'].append({'source': image_index, 'sampler': 0})
         return texture_index
 
+    converted_normals = normal_pngs([row['normal'] for row in materials if row.get('normal') is not None])
     normal_images, mask_images = {}, {}
     for row in materials:
         material = {'name': row['name'], 'doubleSided': row['double_sided'],
@@ -264,7 +278,7 @@ def material_carrier(doc, blob, materials, code):
         if row.get('normal') is not None:
             normal = row['normal']
             if normal not in normal_images:
-                normal_images[normal] = embed(normal_png(normal))
+                normal_images[normal] = embed(converted_normals[normal])
             material['normalTexture'] = {'index': normal_images[normal]}
         if row.get('packed_mask') is not None:
             assert row.get('packed_mask_layout') == 'cue-mra', 'An explicit packed-mask interpretation is required'

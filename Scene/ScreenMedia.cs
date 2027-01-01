@@ -110,24 +110,125 @@ static class ScreenMedia
    return [..list];
   }
  }
- static readonly Dictionary<string,Video> videos=new(StringComparer.OrdinalIgnoreCase);
+ readonly record struct ProbeKey(string Path,long LastWriteUtcTicks,string FfmpegPath);
+ sealed class ProbeKeyComparer : IEqualityComparer<ProbeKey>
+ {
+  public static readonly ProbeKeyComparer Instance=new();
+  public bool Equals(ProbeKey x,ProbeKey y)=>x.LastWriteUtcTicks==y.LastWriteUtcTicks&&StringComparer.OrdinalIgnoreCase.Equals(x.Path,y.Path)&&StringComparer.OrdinalIgnoreCase.Equals(x.FfmpegPath,y.FfmpegPath);
+  public int GetHashCode(ProbeKey obj)=>HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Path),obj.LastWriteUtcTicks,StringComparer.OrdinalIgnoreCase.GetHashCode(obj.FfmpegPath));
+ }
+ internal enum ProbeStatus{Ready,Pending,Failed}
+ static readonly TimeSpan ProbeTimeout=TimeSpan.FromSeconds(10);
+ static readonly object probeGate=new();
+ static readonly Dictionary<ProbeKey,Video> videos=new(ProbeKeyComparer.Instance);
+ static readonly Dictionary<ProbeKey,(string Kind,string Message)> probeFailures=new(ProbeKeyComparer.Instance);
+ static readonly HashSet<ProbeKey> probePending=new(ProbeKeyComparer.Instance);
+ static readonly Dictionary<ProbeKey,List<Action>> probeCallbacks=new(ProbeKeyComparer.Instance);
+ static ProbeKey ProbeKeyOf(string path)
+ {
+  string full;try{full=Path.GetFullPath(path);}catch(Exception e)when(e is ArgumentException or NotSupportedException or PathTooLongException){full=path;}
+  long mtime=0;try{if(File.Exists(full))mtime=File.GetLastWriteTimeUtc(full).Ticks;}catch(IOException){}catch(UnauthorizedAccessException){}
+  return new(full,mtime,VideoExport.TryFindEncoder()??"");
+ }
+ static Exception RebuildProbeFailure((string Kind,string Message) fail)=>fail.Kind switch{"data"=>new InvalidDataException(fail.Message),"missing"=>new FileNotFoundException(fail.Message),_=>new IOException(fail.Message)};
+ static void CacheProbeFailure(ProbeKey key,Exception error)
+ {
+  var kind=error is InvalidDataException?"data":error is FileNotFoundException?"missing":"io";
+  lock(probeGate){if(probeFailures.Count>=256)probeFailures.Clear();probeFailures[key]=(kind,error.Message);}
+ }
+ static void TryKill(Process p){try{if(!p.HasExited)p.Kill(entireProcessTree:true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
+ static async Task<string> ReadBoundedAsync(StreamReader reader,int maxChars,CancellationToken ct)
+ {
+  var sb=new System.Text.StringBuilder();var buf=new char[4096];int n;
+  while((n=await reader.ReadAsync(buf.AsMemory(),ct).ConfigureAwait(false))>0)
+  {
+   if(maxChars<=0)continue;
+   if(sb.Length+n<=maxChars)sb.Append(buf,0,n);
+   else
+   {
+    var headLen=Math.Min(sb.Length,maxChars/2);var tailBudget=maxChars-headLen;
+    var tail=sb.ToString(headLen,sb.Length-headLen)+new string(buf,0,n);
+    sb.Length=headLen;sb.Append(tail.Length>tailBudget?tail[^tailBudget..]:tail);
+   }
+  }
+  return sb.ToString();
+ }
+ // Non-blocking probe lookup for UI refresh loops: returns cached metadata/error immediately, or starts one deduplicated background probe.
+ internal static ProbeStatus TryProbeNonBlocking(string path,out Video? video,out string? error,Action? onComplete=null)
+ {
+  var key=ProbeKeyOf(path);
+  lock(probeGate)
+  {
+   if(videos.TryGetValue(key,out video)){error=null;return ProbeStatus.Ready;}
+   if(probeFailures.TryGetValue(key,out var fail)){video=null;error=fail.Message;return ProbeStatus.Failed;}
+   if(onComplete is not null){if(!probeCallbacks.TryGetValue(key,out var list))probeCallbacks[key]=list=[];list.Add(onComplete);}
+   if(probePending.Add(key))
+   {
+    Task.Run(()=>
+    {
+     try{Probe(path);}
+     catch(Exception e)when(e is IOException or InvalidDataException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){}
+     finally
+     {
+      List<Action>? callbacks=null;
+      lock(probeGate){probePending.Remove(key);if(probeCallbacks.Remove(key,out var list))callbacks=list;}
+      if(callbacks is not null)foreach(var cb in callbacks)cb();
+      FrameDecoded?.Invoke();
+     }
+    });
+   }
+  }
+  video=null;error=null;return ProbeStatus.Pending;
+ }
  // ffmpeg reports the first video stream's size and rate and whether there is audio; a stream copy to null counts the video frames.
  internal static Video Probe(string path)
  {
-  lock(videos)if(videos.TryGetValue(path,out var hit))return hit;
-  var info=new ProcessStartInfo(Encoder()){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};foreach(var a in new[]{"-hide_banner","-nostdin","-i",path,"-map","0:v:0","-c","copy","-f","null","-"})info.ArgumentList.Add(a);
-  using var p=Process.Start(info)??throw new IOException("Could not start ffmpeg.");var text=p.StandardError.ReadToEnd();p.StandardOutput.ReadToEnd();p.WaitForExit();
-  var video=text.Split('\n').FirstOrDefault(l=>l.Contains("Stream #",StringComparison.Ordinal)&&l.Contains(": Video:",StringComparison.Ordinal))??throw new InvalidDataException("The file has no video stream.");
-  var size=Regex.Match(video,@"[ ,](\d{2,5})x(\d{2,5})[ ,\]]");var rate=Regex.Match(video,@"([\d.]+) fps");if(!rate.Success)rate=Regex.Match(video,@"([\d.]+) tbr");var dur=Regex.Match(text,@"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)");
-  if(!size.Success||!rate.Success)throw new InvalidDataException("ffmpeg could not read the video's size or rate.");
-  int w=int.Parse(size.Groups[1].Value,CultureInfo.InvariantCulture),h=int.Parse(size.Groups[2].Value,CultureInfo.InvariantCulture);
-  if(Regex.Match(text,@"rotation of (-?[\d.]+)") is {Success:true} rot&&Math.Abs(Math.Abs(double.Parse(rot.Groups[1].Value,CultureInfo.InvariantCulture))-90)<1)(w,h)=(h,w);
-  var (num,den)=Rate(double.Parse(rate.Groups[1].Value,CultureInfo.InvariantCulture));
-  var seconds=dur.Success?int.Parse(dur.Groups[1].Value,CultureInfo.InvariantCulture)*3600+int.Parse(dur.Groups[2].Value,CultureInfo.InvariantCulture)*60+double.Parse(dur.Groups[3].Value,CultureInfo.InvariantCulture):0;
-  // The video stream's own frame count (a stream copy counts its packets); the container duration also covers longer audio.
-  var counted=Regex.Matches(text,@"frame=\s*(\d+)");var frames=counted.Count>0?long.Parse(counted[^1].Groups[1].Value,CultureInfo.InvariantCulture):0;if(frames<=0)frames=Math.Max(1,(long)Math.Round(seconds*num/den));
-  var result=new Video{Path=path,Width=w,Height=h,FpsNumerator=num,FpsDenominator=den,Frames=frames,DurationSeconds=frames*(double)den/num,HasAudio=text.Contains(": Audio:",StringComparison.Ordinal)};
-  if(w is <2 or >16384||h is <2 or >16384||num<=0)throw new InvalidDataException("Unsupported video size or rate.");lock(videos)videos[path]=result;return result;
+  var key=ProbeKeyOf(path);
+  lock(probeGate)
+  {
+   if(videos.TryGetValue(key,out var hit))return hit;
+   if(probeFailures.TryGetValue(key,out var fail))throw RebuildProbeFailure(fail);
+  }
+  try
+  {
+   if(string.IsNullOrEmpty(key.FfmpegPath))throw new FileNotFoundException("This needs ffmpeg. Open Setup on the start screen and choose Locate ffmpeg.");
+   if(!File.Exists(path))throw new FileNotFoundException("The media file was not found.",path);
+   var info=new ProcessStartInfo(key.FfmpegPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};foreach(var a in new[]{"-hide_banner","-nostdin","-i",path,"-map","0:v:0","-c","copy","-f","null","-"})info.ArgumentList.Add(a);
+   using var p=Process.Start(info)??throw new IOException("Could not start ffmpeg.");
+   using var cts=new CancellationTokenSource(ProbeTimeout);
+   string text;
+   try
+   {
+    var errTask=ReadBoundedAsync(p.StandardError,512*1024,cts.Token);
+    var outTask=ReadBoundedAsync(p.StandardOutput,0,cts.Token);
+    var exitTask=p.WaitForExitAsync(cts.Token);
+    Task.WhenAll(errTask,outTask,exitTask).GetAwaiter().GetResult();
+    text=errTask.Result;
+   }
+   catch(OperationCanceledException)
+   {
+    TryKill(p);
+    throw new IOException("ffmpeg timed out while reading the video.");
+   }
+   var video=text.Split('\n').FirstOrDefault(l=>l.Contains("Stream #",StringComparison.Ordinal)&&l.Contains(": Video:",StringComparison.Ordinal))??throw new InvalidDataException("The file has no video stream.");
+   var size=Regex.Match(video,@"[ ,](\d{2,5})x(\d{2,5})[ ,\]]");var rate=Regex.Match(video,@"([\d.]+) fps");if(!rate.Success)rate=Regex.Match(video,@"([\d.]+) tbr");var dur=Regex.Match(text,@"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)");
+   if(!size.Success||!rate.Success)throw new InvalidDataException("ffmpeg could not read the video's size or rate.");
+   int w=int.Parse(size.Groups[1].Value,CultureInfo.InvariantCulture),h=int.Parse(size.Groups[2].Value,CultureInfo.InvariantCulture);
+   if(Regex.Match(text,@"rotation of (-?[\d.]+)") is {Success:true} rot&&Math.Abs(Math.Abs(double.Parse(rot.Groups[1].Value,CultureInfo.InvariantCulture))-90)<1)(w,h)=(h,w);
+   var (num,den)=Rate(double.Parse(rate.Groups[1].Value,CultureInfo.InvariantCulture));
+   var seconds=dur.Success?int.Parse(dur.Groups[1].Value,CultureInfo.InvariantCulture)*3600+int.Parse(dur.Groups[2].Value,CultureInfo.InvariantCulture)*60+double.Parse(dur.Groups[3].Value,CultureInfo.InvariantCulture):0;
+   // The video stream's own frame count (a stream copy counts its packets); the container duration also covers longer audio.
+   var counted=Regex.Matches(text,@"frame=\s*(\d+)");var frames=counted.Count>0?long.Parse(counted[^1].Groups[1].Value,CultureInfo.InvariantCulture):0;if(frames<=0)frames=Math.Max(1,(long)Math.Round(seconds*num/den));
+   var result=new Video{Path=path,Width=w,Height=h,FpsNumerator=num,FpsDenominator=den,Frames=frames,DurationSeconds=frames*(double)den/num,HasAudio=text.Contains(": Audio:",StringComparison.Ordinal)};
+   if(w is <2 or >16384||h is <2 or >16384||num<=0)throw new InvalidDataException("Unsupported video size or rate.");
+   lock(probeGate){probeFailures.Remove(key);videos[key]=result;}
+   return result;
+  }
+  catch(Exception e)when(e is IOException or InvalidDataException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+  {
+   CacheProbeFailure(key,e);
+   throw;
+  }
  }
  // NTSC rates come back rounded; everything else as an exact thousandth.
  internal static (int Num,int Den) Rate(double fps)

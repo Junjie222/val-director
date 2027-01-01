@@ -86,3 +86,31 @@ class LightmapRegistryScopeTests(unittest.TestCase):
         self.assertTrue(only_strays([38.3] * 8, 5643))
         self.assertTrue(only_strays([250] * 400, 1000))
         self.assertFalse(only_strays([38.3] * 400, 1000))  # the volume does not lie on the scene
+
+    def test_volume_moves_aside_incomplete_folder_without_manifest(self):
+        import mk_lighting
+        self.write_dump({LEVEL_A: {}})
+        (self.dump / 'Test_A.json').write_text(json.dumps({
+            'MeshBuildData': {},
+            'LevelPrecomputedLightVolumeBuildData': {
+                'v0': {'NumSHSamples': 9, 'HighQualitySamples': [
+                    {'Position': {'X': 1.0, 'Y': 2.0, 'Z': 3.0}, 'Radius': 50.0, 'Lighting': [[0.1] * 9, [0.2] * 9, [0.3] * 9]}
+                ]}
+            }
+        }), encoding='utf-8')
+        plan = self.out / 'plan'
+        plan.mkdir()
+        (plan / 'levels.json').write_text(json.dumps([{'package': LEVEL_A, 'include': True, 'cls': 'art'}]), encoding='utf-8')
+        incomplete = self.out / 'lighting' / 'source-volume'
+        incomplete.mkdir(parents=True)
+        (incomplete / 'partial.bin').write_bytes(b'interrupted')
+        mk_lighting.volume(self.out, '/Game/Maps/Test/Test')
+        self.assertTrue((self.out / 'lighting' / 'source-volume.incomplete-1' / 'partial.bin').is_file())
+        manifest = json.loads((self.out / 'lighting' / 'source-volume' / 'volume-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['Samples'], 1)
+
+    def test_lighting_verify_dxt5_preview_is_opt_in(self):
+        import inspect, mk_lighting
+        sig = inspect.signature(mk_lighting.verify)
+        self.assertIn('write_preview', sig.parameters)
+        self.assertIs(sig.parameters['write_preview'].default, False)

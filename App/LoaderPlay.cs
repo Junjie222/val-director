@@ -91,6 +91,12 @@ sealed partial class LoaderWindow
    session is {State:PlayState.Failed} failed?(failed.Message.Length>0?failed.Message:"val-sim could not start.",true):playExe is null?(NoPlayer,false):("",false);
   PlayStatusText=text;if(text.Length>0){var line=Txt(text,12,bad?DangerB:MutedB,null,double.PositiveInfinity,true);line.Margin=new(0,10,0,0);panel.Children.Add(line);}
   if(playExe is null&&!running&&PlayYourself.Released){var locate=Link("Locate val-sim",null,"play-locate");locate.Margin=new(0,4,0,0);locate.Click+=LocatePlayer;panel.Children.Add(locate);}
+  var browseTake=Link("Open a .take.json file…",null,"play-browse-take");browseTake.Margin=new(0,10,0,0);browseTake.Click+=BrowseTake;panel.Children.Add(browseTake);
+ }
+ void BrowseTake()
+ {
+  var dialog=new Microsoft.Win32.OpenFileDialog{Title="Open recorded take",Filter="Recorded takes (*.take.json)|*.take.json|All files (*.*)|*.*",InitialDirectory=Directory.Exists(PlayYourself.TakesFolder)?PlayYourself.TakesFolder:LinkPaths.Documents};
+  if(dialog.ShowDialog(this)==true)_=OpenTakeAsync(dialog.FileName);
  }
  void LocatePlayer()
  {

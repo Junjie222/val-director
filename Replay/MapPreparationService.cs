@@ -76,8 +76,19 @@ sealed class MapPreparationService(MapPreparationOptions options)
    var pictures = options.MapPicturesWanted(); var index = 0; var count = (assets is null ? 6 : 2) + (bundle.NeedsMappings ? 1 : 0) + (pictures ? 1 : 0);
    if (bundle.NeedsMappings)
    {
-    await Step(MapPreparationPlan.Mappings(bundle, attempt)).ConfigureAwait(false);
-    await bundle.UseMappingsAsync(MapPreparationPlan.MappingsFile(attempt), token).ConfigureAwait(false);
+    var reused = await MappingsStep().ConfigureAwait(false);
+    try { await bundle.UseMappingsAsync(MapPreparationPlan.MappingsFile(attempt), token).ConfigureAwait(false); }
+    catch (InvalidDataException) when (reused)
+    {
+     // Cached mappings failed validation; remove the stale cache entry and regenerate cleanly once.
+     TryDeleteFile(MappingsCacheFile());
+     var mappingsStep = MapPreparationPlan.Mappings(bundle, attempt);
+     MapPreparationAttempt.MoveAside(mappingsStep.Outputs);
+     var label = $"stage-{index:00}" + (run > 1 ? "-run-" + run : "") + "-regen";
+     await MapPreparationProcess.RunAsync(mappingsStep, bundle.Environment, attempt, label, CheckRunning, token, text => progress(new("preparing", mappingsStep.Name, $"Step {index} of {count}: {text}.", attempt))).ConfigureAwait(false);
+     SaveCachedMappings(MapPreparationPlan.MappingsFile(attempt), MappingsCacheFile());
+     await bundle.UseMappingsAsync(MapPreparationPlan.MappingsFile(attempt), token).ConfigureAwait(false);
+    }
    }
    support = bundle.Support; tested = bundle.Tested;
    await File.WriteAllTextAsync(Path.Combine(attempt, "request.json"), JsonSerializer.Serialize(new
@@ -133,6 +144,35 @@ sealed class MapPreparationService(MapPreparationOptions options)
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or ArgumentException)
     { await File.WriteAllTextAsync(Path.Combine(attempt, "map-pictures-skipped.txt"), error.Message, token).ConfigureAwait(false); }
    }
+   string MappingsCacheFile()
+   {
+    var exeKey = bundle.ExecutableSha256.Length >= 24 ? bundle.ExecutableSha256[..24] : bundle.ExecutableSha256;
+    var toolKey = bundle.MappingsToolSha256.Length >= 24 ? bundle.MappingsToolSha256[..24] : bundle.MappingsToolSha256;
+    return MapPreparationFiles.Inside(work, $"mappings-{exeKey}-{toolKey}.usmap");
+   }
+   async Task<bool> MappingsStep()
+   {
+    var step = MapPreparationPlan.Mappings(bundle, attempt);
+    stage = step.Name; index++; if (owned!.Finished(step.Name)) return false;
+    CheckRunning(); token.ThrowIfCancellationRequested(); MapPreparationAttempt.MoveAside(step.Outputs);
+    void Show(string text) => progress(new("preparing", step.Name, $"Step {index} of {count}: {text}.", attempt));
+    Show(stage);
+    CheckRunning(); token.ThrowIfCancellationRequested();
+    var target = MapPreparationPlan.MappingsFile(attempt);
+    var cached = MappingsCacheFile();
+    var label = $"stage-{index:00}" + (run > 1 ? "-run-" + run : "");
+    if (bundle.ExecutableSha256.Length == 64 && bundle.MappingsToolSha256.Length == 64 && TryReuseCachedMappings(cached, target))
+    {
+     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stdout.log"), $"Reused cached mappings ({Path.GetFileName(cached)}).\n", CancellationToken.None).ConfigureAwait(false);
+     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stderr.log"), "", CancellationToken.None).ConfigureAwait(false);
+     owned.Finish(step.Name);
+     return true;
+    }
+    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, label, CheckRunning, token, Show).ConfigureAwait(false);
+    if (bundle.ExecutableSha256.Length == 64 && bundle.MappingsToolSha256.Length == 64) SaveCachedMappings(target, cached);
+    owned.Finish(step.Name);
+    return false;
+   }
    async Task Step(MapPreparationStep step)
    {
     stage = step.Name; index++; if (owned!.Finished(step.Name)) return;
@@ -171,6 +211,45 @@ sealed class MapPreparationService(MapPreparationOptions options)
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException) { }
   }
  }
+ static bool TryReuseCachedMappings(string cached, string target)
+ {
+  var partial = target + ".partial";
+  try
+  {
+   MapPreparationFiles.LocalPath(cached);
+   var info = new FileInfo(cached);
+   if (!info.Exists || info.Length == 0 || (info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+   File.Copy(cached, partial, overwrite: true);
+   File.Move(partial, target, overwrite: false);
+   return true;
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+  {
+   TryDeleteFile(partial);
+   TryDeleteFile(target);
+   return false;
+  }
+ }
+ static void SaveCachedMappings(string source, string cached)
+ {
+  var partial = cached + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+  try
+  {
+   MapPreparationFiles.LocalPath(cached);
+   if (!File.Exists(source) || new FileInfo(source).Length == 0) return;
+   File.Copy(source, partial, overwrite: true);
+   File.Move(partial, cached, overwrite: true);
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+  {
+   TryDeleteFile(partial);
+  }
+ }
+ static void TryDeleteFile(string path)
+ {
+  try { if (File.Exists(path)) File.Delete(path); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException) { }
+ }
 }
 
 static class MapPreparationPublication
@@ -194,23 +273,38 @@ static class MapPreparationPublication
    foreach (var key in made)
    {
     string from = Path.Combine(staged, key), target = MapPreparationFiles.Inside(maps, key);
-    if (!Directory.Exists(target)) Directory.Move(from, target); else if (accepts?.Invoke(target) == false) Replace(from, target);
+    if (!Directory.Exists(target)) MoveDirectory(from, target); else if (accepts?.Invoke(target) == false) Replace(from, target);
    }
    // What the run could not make is remembered with its reason, so it is not asked for again with the same game version unless the user wants to.
-   File.Move(list, MapPreparationFiles.Inside(maps, "list-" + id + ".json"));
+   MoveFile(list, MapPreparationFiles.Inside(maps, "list-" + id + ".json"));
    return made.Length == 0 ? null : Path.Combine(maps, made[0], "cosmetic-manifest.json");
   }
   var destination = MapPreparationFiles.Inside(maps, "generated-" + id);
   // The packager detached its hardlinks. Same-volume rename publishes the complete validated pack.
-  Directory.Move(staged, destination); return Path.Combine(destination, assets?.Manifest ?? "map-manifest.json");
+  MoveDirectory(staged, destination); return Path.Combine(destination, assets?.Manifest ?? "map-manifest.json");
  }
  // The folder in the way keeps its files until the new one is in its place. Its other name is no skin's, so nothing reads it if a part of it cannot be deleted.
  static void Replace(string from, string target)
  {
-  var before = target + ".before-" + Guid.NewGuid().ToString("N")[..8]; Directory.Move(target, before);
-  try { Directory.Move(from, target); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Directory.Move(before, target); throw; }
+  var before = target + ".before-" + Guid.NewGuid().ToString("N")[..8]; MoveDirectory(target, before);
+  try { MoveDirectory(from, target); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { MoveDirectory(before, target); throw; }
   MapPreparationAttempt.Discard(before);
  }
+ static void MoveDirectory(string from, string to) => RetryMove(() => Directory.Move(from, to));
+ static void MoveFile(string from, string to) => RetryMove(() => File.Move(from, to));
+ static void RetryMove(Action move)
+ {
+  // Windows Defender or an index scanner can briefly hold a handle on newly validated files.
+  int[] delaysMs = [100, 250, 500, 1000, 2000];
+  for (var attempt = 0; ; attempt++)
+  {
+   try { move(); return; }
+   catch (Exception error) when (attempt < delaysMs.Length && IsTransientMoveError(error)) { Thread.Sleep(delaysMs[attempt]); }
+  }
+ }
+ static bool IsTransientMoveError(Exception error) =>
+  error is UnauthorizedAccessException ||
+  error is IOException io && io.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021);
  static void LeaveOut(string list, IEnumerable<string> keys)
  {
   var root = JsonNode.Parse(File.ReadAllBytes(list))!.AsObject(); if (root["left_out"] is not JsonArray left) root["left_out"] = left = new JsonArray();

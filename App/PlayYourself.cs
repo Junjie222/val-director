@@ -106,12 +106,23 @@ static class PlayYourself
 
  // ---------- takes ----------
  static readonly Dictionary<string,(long Bytes,DateTime Modified,TakeInfo? Info)> glances=new(StringComparer.OrdinalIgnoreCase);
- // The newest takes in the folder. Unreadable files are left out; a file that has not changed is read once.
+ // The newest takes in the folder (and, when using the default folder, val-sim's save/recent folders too). Unreadable files are left out; unchanged files are read once.
  internal static IReadOnlyList<TakeInfo> Takes(int limit=24)
  {
-  if(!Directory.Exists(TakesFolder))return [];
+  var defaultFolder=Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Takes");
+  var isDefault=string.Equals(Path.TrimEndingDirectorySeparator(TakesFolder),Path.TrimEndingDirectorySeparator(defaultFolder),StringComparison.OrdinalIgnoreCase);
+  var roaming=isDefault?Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData):"";
+  IEnumerable<string> rawFolders=isDefault
+   ?[TakesFolder,Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Projects"),Path.Combine(LinkPaths.Documents,"cs-sim","Takes"),
+     string.IsNullOrEmpty(roaming)?"":Path.Combine(roaming,"valorant-source","Recent takes"),
+     string.IsNullOrEmpty(roaming)?"":Path.Combine(roaming,"cs-sim","Recent takes")]
+   :[TakesFolder];
+  var folders=rawFolders.Where(d=>!string.IsNullOrEmpty(d)&&Directory.Exists(d)).Distinct(StringComparer.OrdinalIgnoreCase);
+  var files=folders.SelectMany(d=>{try{return new DirectoryInfo(d).EnumerateFiles("*"+SourceTakeFile.Extension);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){return [];}})
+   .DistinctBy(f=>f.FullName,StringComparer.OrdinalIgnoreCase)
+   .OrderByDescending(f=>f.LastWriteTimeUtc);
   var found=new List<TakeInfo>();
-  foreach(var file in new DirectoryInfo(TakesFolder).EnumerateFiles("*"+SourceTakeFile.Extension).OrderByDescending(f=>f.LastWriteTimeUtc))
+  foreach(var file in files)
   {
    if(found.Count==limit)break;
    (long Bytes,DateTime Modified,TakeInfo? Info) seen;lock(glances)glances.TryGetValue(file.FullName,out seen);
@@ -146,7 +157,11 @@ sealed class PlaySession:IDisposable
     if(exited)
     {
      if(State is not (PlayState.Closed or PlayState.Failed))
-     {State=State==PlayState.Playing||NewTakes.Count>0?PlayState.Closed:PlayState.Failed;Message=State==PlayState.Failed?"val-sim closed before the map was ready.":"";}
+     {
+      var cleanExit=State==PlayState.Playing||NewTakes.Count>0||(Running.TotalSeconds>=2&&process.ExitCode==0);
+      State=cleanExit?PlayState.Closed:PlayState.Failed;
+      Message=State==PlayState.Failed?"val-sim closed before the map was ready.":"";
+     }
      Changed?.Invoke(this);return;
     }
     if(old!=(State,Message,NewTakes.Count))Changed?.Invoke(this);

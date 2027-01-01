@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -16,6 +18,8 @@ sealed class MapPreparationBundle : IDisposable
  internal static readonly string[] RequiredTools = ["mappings", "mapkit", "package_map", "build_scan", "archive_sample", "compatibility", "export", "guard", "census", "builtdata", "environment", "scene_check", "texture", "atlas_check", "characters", "character_export", "animation_export"];
  // Scripts a copy may lack; what they make is then not offered.
  internal static readonly string[] OptionalTools = ["effects", "effect_export", "cosmetics", "sounds", "sound_export"];
+ readonly record struct VerifiedStamp(long Bytes, long LastWriteUtcTicks, long CreationUtcTicks);
+ static readonly ConcurrentDictionary<string, (VerifiedStamp Stamp, string Sha256)> verifiedFiles = new(StringComparer.OrdinalIgnoreCase);
  readonly List<FileStream> leases = [];
  readonly HashSet<string> pinned = new(StringComparer.OrdinalIgnoreCase);
  JsonElement supported;
@@ -26,6 +30,7 @@ sealed class MapPreparationBundle : IDisposable
  internal string Executable { get; private set; } = "";
  internal string ReplayBuild { get; private set; } = "";
  internal string ExecutableSha256 { get; private set; } = "";
+ internal string MappingsToolSha256 { get; private set; } = "";
  internal string MappingsSha256 { get; private set; } = "";
  internal string QualificationReceipt { get; private set; } = "";
  internal bool Tested { get; private set; }
@@ -51,20 +56,42 @@ sealed class MapPreparationBundle : IDisposable
    if (bundle.Version.Length is < 1 or > 128) throw new InvalidDataException("Map-tools version is missing or too long.");
    var files = manifest.GetProperty("files");
    if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > 8192) throw new InvalidDataException("Map-tools needs a bounded, complete file pin list.");
+   var pinShas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+   var nowTicks = DateTime.UtcNow.Ticks;
    foreach (var pin in files.EnumerateArray())
    {
     var path = MapPreparationFiles.Relative(bundle.Root, pin.GetProperty("path").GetString() ?? "");
     if (!bundle.pinned.Add(path) || path.Equals(manifestPath, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Map-tools file pin is duplicated or self-referential.");
+    var expectedBytes = pin.GetProperty("bytes").GetInt64();
+    var expectedSha = pin.GetProperty("sha256").GetString();
     if (!contents)
     {
      var file = new FileInfo(path);
-     if (!file.Exists || file.Length != pin.GetProperty("bytes").GetInt64()) throw new InvalidDataException("Map-tools file is missing or has another size: " + Path.GetFileName(path));
+     if (!file.Exists || file.Length != expectedBytes) throw new InvalidDataException("Map-tools file is missing or has another size: " + Path.GetFileName(path));
+     if (expectedSha is not null) pinShas[path] = expectedSha;
      continue;
     }
     var lease = bundle.Lock(path);
-    var digest = await SHA256.HashDataAsync(lease, token).ConfigureAwait(false);
-    if (lease.Length != pin.GetProperty("bytes").GetInt64() || !MapPreparationFiles.SameSha(Convert.ToHexStringLower(digest), pin.GetProperty("sha256").GetString()))
-     throw new InvalidDataException("Map-tools file pin does not match: " + Path.GetFileName(path));
+    if (lease.Length != expectedBytes) throw new InvalidDataException("Map-tools file pin does not match: " + Path.GetFileName(path));
+    var stamp = new VerifiedStamp(lease.Length, File.GetLastWriteTimeUtc(lease.SafeFileHandle).Ticks, File.GetCreationTimeUtc(lease.SafeFileHandle).Ticks);
+    // Reuse in-process verified digests only for settled files (>1s old) so rapid same-tick writes cannot collide.
+    var settled = nowTicks - stamp.LastWriteUtcTicks > TimeSpan.TicksPerSecond;
+    string verifiedSha;
+    if (settled && verifiedFiles.TryGetValue(path, out var cached) && cached.Stamp == stamp && MapPreparationFiles.SameSha(cached.Sha256, expectedSha))
+     verifiedSha = cached.Sha256;
+    else
+    {
+     var digest = await SHA256.HashDataAsync(lease, token).ConfigureAwait(false);
+     verifiedSha = Convert.ToHexStringLower(digest);
+     if (!MapPreparationFiles.SameSha(verifiedSha, expectedSha))
+      throw new InvalidDataException("Map-tools file pin does not match: " + Path.GetFileName(path));
+     if (settled)
+     {
+      if (verifiedFiles.Count >= 16384) verifiedFiles.Clear();
+      verifiedFiles[path] = (stamp, verifiedSha);
+     }
+    }
+    pinShas[path] = verifiedSha;
    }
    // Reject newly dropped native libraries/scripts, including files in Python's search path.
    foreach (var path in MapPreparationFiles.Tree(bundle.Root))
@@ -72,6 +99,13 @@ sealed class MapPreparationBundle : IDisposable
    bundle.Python = bundle.Pinned(manifest.GetProperty("python").GetString() ?? "");
    if (!Path.GetFileName(bundle.Python).Equals("python.exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Map-tools requires its bundled Python runtime.");
    foreach (var role in RequiredTools) bundle.Tools[role] = bundle.Pinned(manifest.GetProperty("tools").GetProperty(role).GetString() ?? "");
+   if (pinShas.TryGetValue(bundle.Tools["mappings"], out var mappingsExeSha))
+   {
+    var mappingsDll = Path.ChangeExtension(bundle.Tools["mappings"], ".dll");
+    bundle.MappingsToolSha256 = pinShas.TryGetValue(mappingsDll, out var mappingsDllSha)
+     ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(mappingsExeSha + ":" + mappingsDllSha)))
+     : mappingsExeSha;
+   }
    foreach (var role in OptionalTools) if (manifest.GetProperty("tools").TryGetProperty(role, out var script)) bundle.Tools[role] = bundle.Pinned(script.GetString() ?? "");
    foreach (var (name, key) in new[] { ("MVM_BUNDLE", "dependency_root"), ("MVM_APP_BIN", "renderer_root") })
    {
@@ -101,7 +135,7 @@ sealed class MapPreparationBundle : IDisposable
    bundle.Executable = MapPreparationFiles.Inside(selection.InstallRoot, "ShooterGame/Binaries/Win64/VALORANT-Win64-Shipping.exe");
    var paks = MapPreparationFiles.Inside(selection.InstallRoot, "ShooterGame/Content/Paks");
    if (!Directory.Exists(paks) || !File.Exists(bundle.Executable)) throw new InvalidDataException("VALORANT was not found in this folder. Choose the folder that contains ShooterGame, normally Riot Games\\VALORANT\\live.");
-   bundle.ExecutableSha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(bundle.Lock(bundle.Executable), token).ConfigureAwait(false));
+   bundle.ExecutableSha256 = await HashExecutableAsync(bundle.Executable, token).ConfigureAwait(false);
    bundle.Environment["MVM_PAKS"] = paks; bundle.selection = selection;
    if (!string.IsNullOrWhiteSpace(selection.MappingsFile)) await bundle.UseMappingsAsync(selection.MappingsFile, token).ConfigureAwait(false);
    return bundle;
@@ -159,6 +193,22 @@ sealed class MapPreparationBundle : IDisposable
   if (!pinned.Contains(path)) throw new InvalidDataException("Map-tools role is not pinned: " + relative);
   return path;
  }
+ static async Task<string> HashExecutableAsync(string path, CancellationToken token)
+ {
+  // Do not hold an open FileShare.Read lease on VALORANT-Win64-Shipping.exe across multi-hour runs so Riot Client can patch;
+  // build_scan and archive_sample verify executable and container integrity against this digest.
+  MapPreparationFiles.LocalPath(path);
+  try
+  {
+   await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+   return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+  }
+  catch (IOException error) when (IsSharingViolation(error))
+  {
+   throw new MapPreparationStopped("VALORANT appears to be updating in Riot Client. Wait for the update to finish and try again.");
+  }
+ }
+ internal static bool IsSharingViolation(IOException error) => error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
  FileStream Lock(string path) { MapPreparationFiles.LocalPath(path); var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan); leases.Add(stream); return stream; }
  async Task<byte[]> ReadLockedAsync(string path, int max, CancellationToken token)
  {

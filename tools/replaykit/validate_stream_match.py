@@ -4,10 +4,21 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
-import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, struct
-from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, shot_fault, unread_fields
+import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, re, struct
+from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, compile_needles, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, shot_fault, unread_fields
 
 WORKSPACE = None
+TIME_MS_RE = re.compile(rb'"time_ms"\s*:\s*(\d+)\s*[,}]')
+VALIDATE_BASE_NEEDLES = (
+    b'"actor_spawned"', b'"actor_closed"', b'"valorant_shot_received"',
+    b'"PlayerState"', b'"SpawnedCharacter"', b'"PossessedCharacter"',
+    b'CombatReport', b'"AssignedTeamState"', b'"Subject"', b'"RoundResults"', b'BaseTeamState',
+    b'"ClientGamePhaseBegin"', b'"MulticastNotifyKilledEnemy"',
+    b'"MulticastNotifyDamage_Point"', b'"MulticastNotifyDamage_Base"',
+    b'"BombPickedUpRPC"', b'"BombPlantStartRPC"', b'"BombDefuseStartRPC"',
+)
+VALIDATE_BASE_RE = compile_needles(VALIDATE_BASE_NEEDLES)
+VALIDATE_GEN_RE = compile_needles(VALIDATE_BASE_NEEDLES + (b'CurrentEquippable', b'"ReplayPlayContinuousEffectAtLocation"'))
 
 def sha(p):
     h=hashlib.sha256()
@@ -196,9 +207,24 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     source_shots=[];shot_context={}
     equipment_by_pawn={g:{} for g in generations}
     unread=unread_fields(source)
-    for event_count,row in enumerate(source_rows(event_path),1):
+    max_time=d['duration_ms']+1
+    event_search=(VALIDATE_GEN_RE if generations else VALIDATE_BASE_RE).search
+    time_ms_search=TIME_MS_RE.search
+    with (gzip.open if event_path.suffix=='.gz' else open)(event_path,'rb') as estream:
+      while True:
+        line=estream.readline((16<<20)+1)
+        if not line:break
+        if len(line)>16<<20:raise ValueError('source evidence line exceeds16MiB')
+        event_count+=1
+        if event_search(line) is None:
+            m=time_ms_search(line)
+            if m is not None:
+                t=int(m.group(1))
+                require(0<=t<=max_time,'source event time bounds')
+                continue
+        row=json.loads(line)
         kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid')
-        require(type(t) is int and 0<=t<=d['duration_ms']+1,'source event time bounds')  # The last frame's time is rounded up, the duration is not.
+        require(type(t) is int and 0<=t<=max_time,'source event time bounds')  # The last frame's time is rounded up, the duration is not.
         if kind=='actor_spawned':
             if g in primary:
                 spawned[g].append(dict(time_ms=t,channel=row.get('channel'),event_line=event_count));spawn_classes[g]=row.get('replication_class_path')

@@ -163,7 +163,7 @@ static class LoaderLaunch
    var ui=new Thread(()=>
    {
     created=Dispatcher.CurrentDispatcher;SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(created));
-    created.UnhandledException+=(_,e)=>{e.Handled=true;try{Current?.ShowError("The start screen hit an unexpected problem: "+e.Exception.Message,e.Exception.ToString());}catch(Exception){}};
+    created.UnhandledException+=(_,e)=>{e.Handled=true;if(CrashReporter.Enabled(NativePlacement.Offscreen,CrashReporter.Installed))CrashReporter.Report(e.Exception,"Unhandled exception on the start screen",false);try{Current?.ShowError("The start screen hit an unexpected problem: "+e.Exception.Message,e.Exception.ToString(),"Start screen error");}catch(Exception){}};
     ready.Set();Dispatcher.Run();
    }){IsBackground=true,Name="MVM loader UI"};
    ui.SetApartmentState(ApartmentState.STA);ui.Start();ready.Wait();

@@ -273,15 +273,15 @@ sealed partial class LoaderWindow : Window
   return bar;
  }
  readonly List<(string Name,Pressable Tab,Action<bool> Mark)> tabs=[];
- // A tab for something that is not out yet is faint, has a small x and does nothing.
+ // A tab for something that is not out yet is faint, has a small clock icon and does nothing.
  Pressable Tab(string label,string name,Action go,bool soon=false)
  {
   var bg=Live(Ink,0);var text=Txt(label,12,MutedB);text.VerticalAlignment=VerticalAlignment.Center;text.Margin=new(14,0,14,1);
   var on=false;var tab=new Pressable{Height=36,Background=bg,Child=text,Cursor=Cursors.Arrow};WindowChrome.SetIsHitTestVisibleInChrome(tab,true);
   if(soon)
   {
-   var faint=Solid(0x5C5C5C);text.Foreground=faint;text.Margin=new(6,0,14,1);var cross=Glyph("\uE711",8,faint);cross.Margin=new(14,1,0,0);tab.Child=null;
-   tab.Child=new StackPanel{Orientation=Orientation.Horizontal,Children={cross,text}};tab.Focusable=false;tab.ToolTip="Coming soon";tabs.Add((name,tab,_=>{}));return tab;
+   var faint=Solid(0x5C5C5C);text.Foreground=faint;text.Margin=new(6,0,14,1);var badge=Glyph("\uE823",10,faint);badge.Margin=new(14,1,0,0);tab.Child=null;
+   tab.Child=new StackPanel{Orientation=Orientation.Horizontal,Children={badge,text}};tab.Focusable=false;tab.ToolTip="Coming soon";tabs.Add((name,tab,_=>{}));return tab;
   }
   void Paint(){bg.Color=on?Rgb(Ink):tab.Hot||tab.IsKeyboardFocused?Rgb(Raised):Rgb(Ink,0);text.Foreground=on?Solid(White):tab.Hot?TextB:MutedB;}
   tab.Restyle=_=>Paint();tab.Click+=go;tabs.Add((name,tab,value=>{on=value;Paint();}));return tab;
@@ -427,8 +427,9 @@ sealed partial class LoaderWindow : Window
  }
  // ---------- notices: the last session's crash and the startup checks ----------
  // Above the lists, only when there is something to say: "Last session closed unexpectedly" (Open report, Copy details, Open
- // recovered copy, dismiss; offered once: shown = marked seen) and each startup issue (OpenGL in red, warnings in amber). A passing
- // PC with no crash shows nothing and the area takes no space. Startup issues arrive when their checks finish (CrashReporter, StartupChecks).
+ // recovered copy, dismiss; marked seen when acted on or dismissed so crashes are not swallowed on quick close) and each startup
+ // issue (OpenGL in red, warnings in amber). A passing PC with no crash shows nothing and the area takes no space. Startup issues
+ // arrive when their checks finish (CrashReporter, StartupChecks).
  Border? noticeHost;readonly List<string> noticeIds=[];readonly Dictionary<string,string> noticeTexts=new(StringComparer.Ordinal);
  internal Task? NoticesLoading {get;private set;}
  internal IReadOnlyList<string> NoticeIds=>noticeIds;
@@ -451,29 +452,29 @@ sealed partial class LoaderWindow : Window
    var open=Link("Open recovered copy",null,id+"-open");var discard=Link("Discard checkpoint",null,id+"-discard");
    open.Click+=()=>_=RecoverCheckpointAsync(checkpointStore!,checkpoint,open,discard);
    discard.Click+=()=>_=DiscardCheckpointAsync(checkpointStore!,checkpoint,open,discard);
-   var card=Notice(id,"Unsaved project checkpoint",body,0xE0A84F,"\uE8A5",[open,discard]);stack.Children.Add(card);
+   var card=Notice(id,"Unsaved project checkpoint",body,Amber,"\uE8A5",[open,discard]);stack.Children.Add(card);
   }
   if(CrashReporter.Previous is { } crash)
   {
    var when=crash.TimeUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm",CultureInfo.InvariantCulture);
    var body=$"{when} · {crash.Summary}. "+(crash.RecoveryPath is null?"":"Unsaved changes were kept in a recovered copy. ")+"A report was saved on this PC.";
    var links=new List<Pressable>{Link("Open report","","crash-open-report"),Link("Copy details","","crash-copy-details")};
-   links[0].Click+=()=>CrashReporter.OpenReport(crash.ReportPath);links[1].Click+=()=>CrashReporter.Copy(crash.Text);
-   if(crash.RecoveryPath is { } recovery){var open=Link("Open recovered copy","","crash-open-recovery");open.Click+=()=>_=OpenProjectAsync(recovery);links.Add(open);}
-   var dismiss=Link("Dismiss",null,"crash-dismiss");dismiss.Click+=()=>{CrashReporter.Previous=null;if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);};links.Add(dismiss);
+   links[0].Click+=()=>{CrashReporter.MarkSeen(crash);CrashReporter.OpenReport(crash.ReportPath);};
+   links[1].Click+=()=>{CrashReporter.Copy(crash.Text);FlashCopied(links[1]);};
+   if(crash.RecoveryPath is { } recovery){var open=Link("Open recovered copy","","crash-open-recovery");open.Click+=()=>{CrashReporter.MarkSeen(crash);_=OpenProjectAsync(recovery);};links.Add(open);}
+   var dismiss=Link("Dismiss",null,"crash-dismiss");dismiss.Click+=()=>{CrashReporter.MarkSeen(crash);CrashReporter.Previous=null;if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);};links.Add(dismiss);
    var card=Notice("crash","Last session closed unexpectedly",body,Danger,"",links);stack.Children.Add(card);
-   CrashReporter.MarkSeen(crash);
   }
   foreach(var issue in issues)
   {
    var links=new List<Pressable>();
-   if(issue.Id=="ffmpeg"){var locate=Link("Locate ffmpeg",null,"startup-ffmpeg-locate");locate.Click+=async()=>{if(await FfmpegLocator.AskAsync(this) is not { } answer||closed)return;if(answer.Found){StartupChecks.Settle("ffmpeg");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);}else ShowError(answer.Text);};links.Add(locate);}
+   if(issue.Id=="ffmpeg"){var locate=Link("Locate ffmpeg",null,"startup-ffmpeg-locate");locate.Click+=async()=>{if(await FfmpegLocator.AskAsync(this) is not { } answer||closed)return;if(answer.Found){StartupChecks.Settle("ffmpeg");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);}else ShowError(answer.Text,null,"Could not use ffmpeg");};links.Add(locate);}
    if(issue.Id=="card"&&Environment.ProcessPath is { } exe)
    {
     var prefer=Link("Use the faster card",null,"startup-card-prefer");
-    prefer.Click+=()=>{try{PcChecks.PreferFastCard(exe);StartupChecks.Settle("card");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){ShowError("Windows did not save the choice. "+error.Message);}};links.Add(prefer);
+    prefer.Click+=()=>{try{PcChecks.PreferFastCard(exe);StartupChecks.Settle("card");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){ShowError("Windows did not save the choice. "+error.Message,null,"Could not save graphics preference");}};links.Add(prefer);
    }
-   var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",links);stack.Children.Add(card);
+   var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:Amber,issue.Blocking?"":"",links);stack.Children.Add(card);
   }
   target.Child=stack.Children.Count==0?null:stack;
  }
@@ -486,14 +487,14 @@ sealed partial class LoaderWindow : Window
    if(closed)return;
    await OpenProjectAsync(path);
   }
-  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint is still available. "+e.Message,Details(e));}
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint is still available. "+e.Message,Details(e),"Could not recover checkpoint");}
   finally{open.IsEnabled=discard.IsEnabled=true;}
  }
  async Task DiscardCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)
  {
   open.IsEnabled=discard.IsEnabled=false;
   try{await Task.Run(()=>checkpoints.Discard(summary));if(!closed&&noticeHost is { } host)await (NoticesLoading=FillNoticesAsync(host));}
-  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint could not be discarded. "+e.Message,Details(e));}
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint could not be discarded. "+e.Message,Details(e),"Could not discard checkpoint");}
   finally{open.IsEnabled=discard.IsEnabled=true;}
  }
  FrameworkElement Notice(string id,string title,string body,uint tone,string glyph,IReadOnlyList<Pressable> links)
@@ -539,6 +540,8 @@ sealed partial class LoaderWindow : Window
   }
   var words=(demo.UnsupportedReason??"").Split([' ','.',',',';',':'],StringSplitOptions.RemoveEmptyEntries);
   foreach(var map in MapPreparationPlan.Maps)if(words.Contains(map.Package[(map.Package.LastIndexOf('/')+1)..],StringComparer.OrdinalIgnoreCase))return($"The match is read. It was played on {map.Name}, which has to be prepared once from your game.",map);
+  if(System.Text.RegularExpressions.Regex.Match(demo.UnsupportedReason??"",@"required for ([A-Za-z0-9_]{1,64})(?:[\s.,;:]|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase) is {Success:true} match&&MapPreparationMatch.MapForCodename(match.Groups[1].Value) is { } unknownMap)
+   return($"The match is read. It was played on {unknownMap.Name}, which has to be prepared once from your game.",unknownMap);
   return("The match is read. Its map has to be prepared once from your game.",null);
  }
  // ---------- open / browse ----------
@@ -818,16 +821,27 @@ sealed partial class LoaderWindow : Window
   Motion.Run(frame,OpacityProperty,0,300);
   await Task.Delay(340);Close();
  }
- // ---------- error ----------
- internal void ShowError(string message,string? details=null)
+ void FlashCopied(Pressable? button,string original="Copy details")
  {
-  ticker?.Stop();busy=false;preparationCancel=null;named.Clear();ErrorText=message;ErrorDetails=details is null?message:message+Environment.NewLine+Environment.NewLine+details;var copied=ErrorDetails;
+  if(button?.Child is not Panel panel||panel.Children.OfType<TextBlock>().LastOrDefault() is not { } label)return;
+  var gen=(label.Tag is int n?n:0)+1;label.Tag=gen;label.Text="Copied";
+  var timer=new DispatcherTimer(DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromMilliseconds(1500)};
+  timer.Tick+=(_,_)=>{timer.Stop();if(!closed&&label.Tag is int cur&&cur==gen)label.Text=original;};
+  timer.Start();
+ }
+ // ---------- error ----------
+ internal void ShowError(string message,string? details=null,string heading="Could not open")
+ {
+  ticker?.Stop();busy=false;preparationCancel=null;named.Clear();ErrorText=message;
+  var raw=details is null?message:message+Environment.NewLine+Environment.NewLine+details;
+  ErrorDetails=CrashReporter.RedactPaths(CrashReporter.SystemSummary()+Environment.NewLine+Environment.NewLine+raw);var copied=ErrorDetails;
   var column=new StackPanel{Width=560,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,0,40)};
-  var icon=Glyph("\uE783",16,DangerB);icon.Margin=new(0,2,9,0);column.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={icon,Txt("Could not open",16,TextB,FontWeights.SemiBold)}});
+  var icon=Glyph("\uE783",16,DangerB);icon.Margin=new(0,2,9,0);column.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={icon,Txt(heading,16,TextB,FontWeights.SemiBold)}});
   column.Children.Add(new Border{Background=InkB,BorderBrush=LineB,BorderThickness=new(1),CornerRadius=new(3),Padding=new(12,9,12,10),Margin=new(0,12,0,14),Child=Txt(message,12,TextB,null,double.PositiveInfinity,true)});
   var back=Secondary("Back",null,"back","Esc");back.Click+=GoHome;
-  var copy=Secondary("Copy details",null,"copy");copy.Margin=new(8,0,0,0);copy.Click+=()=>{try{Clipboard.SetText(copied);}catch(ExternalException){}};
-  column.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={back,copy}});Navigate(new Grid{Background=ContentB,Children={column}},"error");
+  var copy=Secondary("Copy details",null,"copy");copy.Margin=new(8,0,0,0);copy.Click+=()=>{try{Clipboard.SetText(copied);FlashCopied(copy);}catch(ExternalException){}};
+  var report=Secondary("Report a bug",null,"report-bug");report.Margin=new(8,0,0,0);report.ToolTip="Opens the issue tracker in your browser. Copy details first to include them.";report.Click+=()=>CrashReporter.OpenReport(AppVersion.IssuesPage);
+  column.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={back,copy,report}});Navigate(new Grid{Background=ContentB,Children={column}},"error");
  }
  // ---------- checks only ----------
  internal void Press(string name){if(named.TryGetValue(name,out var e)&&e is Pressable p)p.Invoke();else throw new InvalidOperationException($"No control \"{name}\" on page \"{PageName}\".");}

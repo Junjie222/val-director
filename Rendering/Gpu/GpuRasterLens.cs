@@ -76,6 +76,23 @@ sealed partial class GpuWorldRenderer
  internal static double ShaftGain(double amount)=>double.TryParse(Environment.GetEnvironmentVariable("MVM_SHAFT_GAIN"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var g)?g:amount<=1?1:1+(amount-1)*7.5;
  int rasterViewmodelDepthTexture,rasterViewmodelDepthFramebuffer,rasterViewmodelDepthWidth,rasterViewmodelDepthHeight;SizedInternalFormat rasterViewmodelDepthFormat;
 
+ internal void ReleaseRasterLensTargets()
+ {
+  foreach(var target in fxTargets.Values)
+  {
+   if(target.Framebuffer!=0)GL.DeleteFramebuffer(target.Framebuffer);
+   if(target.Texture!=0)GL.DeleteTexture(target.Texture);
+  }
+  fxTargets.Clear();
+  if(depthCopyFramebuffer!=0){GL.DeleteFramebuffer(depthCopyFramebuffer);depthCopyFramebuffer=0;}
+  if(depthCopyTexture!=0){GL.DeleteTexture(depthCopyTexture);depthCopyTexture=0;}
+  depthCopyWidth=depthCopyHeight=0;
+  if(rasterViewmodelDepthFramebuffer!=0){GL.DeleteFramebuffer(rasterViewmodelDepthFramebuffer);rasterViewmodelDepthFramebuffer=0;}
+  if(rasterViewmodelDepthTexture!=0){GL.DeleteTexture(rasterViewmodelDepthTexture);rasterViewmodelDepthTexture=0;}
+  rasterViewmodelDepthWidth=rasterViewmodelDepthHeight=0;
+  rasterWorldDepthReady=rasterFocusReady=rasterViewmodelDepthReady=focusDepthReady=false;
+ }
+
  void RasterDepthUniforms(int program,int width,int height,int texture,double near,double far,LookSun sun)
  {
   GL.ActiveTexture(TextureUnit.Texture1);GL.BindTexture(TextureTarget.Texture2D,texture);GL.Uniform1(GL.GetUniformLocation(program,"uDepth"),1);GL.Uniform2(GL.GetUniformLocation(program,"uRasterSize"),width,height);GL.Uniform3(GL.GetUniformLocation(program,"uRasterSun"),sun.U,sun.V,sun.Visibility);
