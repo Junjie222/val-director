@@ -22,6 +22,8 @@ static class BodyAnimationVerification
   Check(BodyMotion.FireImpulseWeight(999,1)<BodyMotion.FireImpulseWeight(950,1)&&BodyMotion.FireImpulseWeight(950,1)<1,"Native firing impulse releases smoothly at the source clip end.");
   var match=MatchData.LoadBundled();var source=RecordedPlayers.LoadBundled();var shots=ShotEvents.LoadBundled();
   Check(source.CorrectedDefaultScaleBones>0,"Exact all-frame constant double-reference additive scale artifacts are corrected.");
+  var twistBind=System.Numerics.Quaternion.Identity;var twistPose=System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitX,MathF.PI/2);var twistAngle=RecordedPlayers.TwistAngle(twistBind,twistPose,.7f);
+  Check(Math.Abs(twistAngle-MathF.PI*.35f)<1e-4f&&source.TwistBindingCount>0,$"Third-person twist helper bones load and follow their drivers' local twist ({source.TwistBindingCount} bindings, 90° driver gives {twistAngle:0.###} rad).");
   foreach(var bone in new[]{"Spine4","R_Hand","L_Hand","R_Index3","R_WeaponMaster"})
   {var scale=source.JointScaleForChecks(4,59439,bone);Check(Math.Abs(scale-1)<.001,$"Recorded Sage Sheriff/downward-aim {bone} preserves body proportions (global scale {scale:F5}).");}
   var probes=new List<RecordedPlayers.AnimationState>();

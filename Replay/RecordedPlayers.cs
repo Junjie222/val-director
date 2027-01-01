@@ -41,7 +41,7 @@ sealed partial class RecordedPlayers
  {
   internal required string Code;internal required string[] Names;internal required int[] Parents,Joints,Core;internal required Trs[] Bind;
   internal required Matrix4x4[] InverseBind;internal required string[] Modes;internal required bool[] Face;internal required Primitive[] Primitives;
-  internal required Matrix4x4[] BindMatrices;
+  internal required Matrix4x4[] BindMatrices;internal required TwistBinding[] Twists;internal required int[] TwistOrder;
   internal readonly Dictionary<string,(Part[] Parts,Matrix4x4 Socket)> Cache=new();internal readonly Queue<string> Order=new();
  }
  readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
@@ -61,6 +61,7 @@ sealed partial class RecordedPlayers
  internal static RecordedPlayers LoadBundled()=>bundled.Get(_=>new(Path.Combine(AppContext.BaseDirectory,"source-players"),MatchData.LoadBundled()));
  internal int AgentCount=>rigs.Count;internal int WeaponCount=>weapons.Count;internal int CachedPoses=>rigs.Values.Sum(x=>x.Cache.Count);
  internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Values.Sum(x=>x.Count(v=>v));
+ internal int TwistBindingCount=>rigs.Values.Sum(r=>r.Twists.Length);
  internal int CachedCosmeticWeapons=>cosmeticWeapons.Count;
  internal int LastCosmeticWeaponsDrawn {get;private set;}
  internal int LastDefaultWeaponFallbacks {get;private set;}
@@ -148,7 +149,7 @@ sealed partial class RecordedPlayers
      if(rigs.ContainsKey(code))continue;
      var like=rigs.GetValueOrDefault(ReplayStandInRig.Code)??ReplayStandInRig.Shapes(replay.Build,pack=>pack.Players).Where(s=>rigs.ContainsKey(s.Code)||TryBody(s.Root,s.Entry)).Select(s=>rigs[s.Code]).FirstOrDefault()??throw new InvalidDataException(ReplayStandInRig.None);
      if(rigs.ContainsKey(code))continue;
-     rigs.Add(code,new(){Code=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Core=like.Core,Bind=like.Bind,BindMatrices=like.BindMatrices,InverseBind=like.InverseBind,Modes=like.Modes,Face=like.Face,
+     rigs.Add(code,new(){Code=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Core=like.Core,Bind=like.Bind,BindMatrices=like.BindMatrices,InverseBind=like.InverseBind,Modes=like.Modes,Face=like.Face,Twists=like.Twists,TwistOrder=like.TwistOrder,
       Primitives=like.Primitives.Where(p=>!p.Appearance.Blend||p.Appearance.OpaqueAlpha).Select(p=>p with{Appearance=new(ReplayStandInRig.Grey,p.Appearance.DoubleSided,false,false)}).ToArray()});
     }
   }
@@ -232,7 +233,8 @@ sealed partial class RecordedPlayers
    if(positions.Length*4!=j.Length||j.Any(x=>x<0||x>=joints.Length)||positions.Length!=normals.Length)throw new InvalidDataException("Body skin weights are invalid: "+code);primitives.Add(new(positions,normals,uv,j,w,indices,app));
   }
   var face=new bool[nodes.Length];var head=Array.IndexOf(names,"Head");for(var i=0;i<nodes.Length;i++){var at=parents[i];while(at>=0){if(at==head){face[i]=true;break;}at=parents[at];}}
-  return new(){Code=code,Names=names,Parents=parents,Joints=joints,Core=names.Select(n=>Array.IndexOf(coreNames,n)).ToArray(),Bind=bind,BindMatrices=bind.Select(t=>t.Matrix).ToArray(),InverseBind=ib,Modes=modes,Face=face,Primitives=primitives.ToArray()};
+  var (twists,twistOrder)=BuildTwists(names,parents,bind);
+  return new(){Code=code,Names=names,Parents=parents,Joints=joints,Core=names.Select(n=>Array.IndexOf(coreNames,n)).ToArray(),Bind=bind,BindMatrices=bind.Select(t=>t.Matrix).ToArray(),InverseBind=ib,Modes=modes,Face=face,Primitives=primitives.ToArray(),Twists=twists,TwistOrder=twistOrder};
  }
  void IdentifyDefaultScaleFaults()
  {
@@ -557,6 +559,7 @@ sealed partial class RecordedPlayers
     RecordedHandIk.ApplyLeft(rig.Names,rig.Parents,global,target);
    }
   }
+  ApplyTwists(rig,local,global);
   return global;
  }
  readonly Dictionary<string,Matrix4x4[]> boneGlobals=new(StringComparer.Ordinal);readonly Queue<string> boneGlobalOrder=new();
