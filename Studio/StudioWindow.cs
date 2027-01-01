@@ -2325,7 +2325,7 @@ static class StudioLauncher
   IReadOnlyList<(string,bool)> layers=[("Movement",true),("Shots",true),("Abilities",pack.Abilities is not null),("Death animations",pack.Deaths is not null),("Game sounds",pack.NativeAudio is not null)];
   var automatic=pack.Root is { } root&&AutomaticReplayImport.IsCached(root);
   string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):
-   !hasMap?(ReplayPacks.MapFor(pack.MapCodename) is {Placeholder:false}?"This match was read with other map files.":$"The {pack.MapName} map is not on this PC yet."):
+   !hasMap?(ReplayPacks.MapFor(pack.MapCodename) is {Placeholder:false} existingMap&&File.Exists(existingMap.ScenePath)?"This match was read with other map files.":$"The {pack.MapName} map is not on this PC yet."):
    !File.Exists(map!.ScenePath)?$"Files of the {pack.MapName} map are missing.":null;
   var older=reason is null?AutomaticReplayImport.Older(pack):(null,false);if(exists&&!hasMap){var setUp=AutomaticReplayImport.SetUp(pack);reason+=setUp.Text;older=(null,setUp.CanPrepare);}var note=reason is null?string.Join(" ",new[]{StandInNote(pack,map!),older.Note}.OfType<string>()):"";
   return new DemoInfo(path,title,$"Game version {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Map=pack.MapName,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=note.Length>0?note:null,CanPrepareAgain=older.CanPrepare,NeedsAssets=exists&&reason is not null};
@@ -2457,6 +2457,7 @@ static class StudioStartup
    {
     var demos=StudioLauncher.Cards();
     var requested=demoArg is not null&&!demos.Any(d=>string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(d.Path),ic))?StudioLauncher.Inspect(demoArg):null;
+    if(requested is {NeedsRead:true}){AutomaticReplayImport.Read(requested.Path);requested=AutomaticReplayImport.Update(requested);}
     try{var shown=LoaderLaunch.ShowAsync(demos,StudioLauncher.Inspect,requested);if(pendingError is not null){LoaderLaunch.Fail(pendingError);pendingError=null;}choice=await shown;}
     catch(OperationCanceledException){return;}
     catch(InvalidOperationException error)

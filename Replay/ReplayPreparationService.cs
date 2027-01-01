@@ -15,6 +15,7 @@ sealed class ReplayPreparationService : IDisposable
  readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> again = new(StringComparer.OrdinalIgnoreCase);
+ readonly Dictionary<string, int> requestedPriority = new(StringComparer.OrdinalIgnoreCase);
  int nextPriority;
  Task? loop;
  Task pendingCompletion=Task.CompletedTask;
@@ -154,23 +155,42 @@ sealed class ReplayPreparationService : IDisposable
   }
  }
  internal void Refresh() { lock (sync) if (disposed) return; _ = RefreshAsync(); }
- internal void Enqueue(string path) => EnqueueInput(path, null);
- internal void EnqueueSavedReplay(string path, string verifiedSha) => EnqueueInput(path, verifiedSha);
- void EnqueueInput(string path, string? verifiedSha)
+ internal void Enqueue(string path) => EnqueueInput(path, null, false, false);
+ internal void RequestRead(string path, bool prioritize = true) => EnqueueInput(path, null, prioritize, true);
+ internal void EnqueueSavedReplay(string path, string verifiedSha) => EnqueueInput(path, verifiedSha, true, true);
+ void EnqueueInput(string path, string? verifiedSha, bool prioritize, bool seedObservation)
  {
   path = Path.GetFullPath(path);
   if (!string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) return;
-  bool retry = false;
+  bool changed = false;
+  Stamp? initialStamp = null;
+  if (seedObservation) initialStamp = TryReadStamp(path);
   lock (sync)
   {
    if (disposed) return;
    manual.Add(path);
+   var priority = prioritize ? ++nextPriority : 0;
+   if (prioritize) requestedPriority[path] = priority;
+   if (seedObservation && initialStamp is { Bytes: > 0 } stamp && !observations.ContainsKey(path))
+   {
+    var now = options.UtcNow();
+    var modifiedUtc = new DateTime(stamp.Modified, DateTimeKind.Utc);
+    var settled = now - modifiedUtc >= options.StableFor;
+    observations[path] = new(stamp, settled ? now - options.StableFor : now) { Message = settled ? "Queued to read" : "Waiting for the file to finish writing" };
+    changed = true;
+   }
+   foreach (var entry in Matching(path))
+   {
+    if (prioritize && !ReferenceEquals(active?.Entry, entry)) { entry.Priority = priority; changed = true; }
+    if (seedObservation && !ReferenceEquals(active?.Entry, entry) && entry.State is ReplayPreparationState.Cancelled or ReplayPreparationState.Failed)
+    { QueueRetry(entry); changed = true; }
+   }
    // Reopening a saved project with a freshly verified source is an explicit retry of a failure.
    // Background discovery, cancellations and unresolved asset/build requirements keep their states.
-   if (verifiedSha is not null && entries.TryGetValue(verifiedSha + "-" + version, out var entry) && entry.State == ReplayPreparationState.Failed)
-   { QueueRetry(entry); retry = true; }
+   if (verifiedSha is not null && entries.TryGetValue(verifiedSha + "-" + version, out var savedEntry) && savedEntry.State == ReplayPreparationState.Failed)
+   { QueueRetry(savedEntry); changed = true; }
   }
-  if (retry) Notify();
+  if (changed) Notify();
   Refresh();
  }
  internal string ToolVersion => version;
@@ -391,9 +411,16 @@ sealed class ReplayPreparationService : IDisposable
  {
   var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   lock (sync) foreach (var path in manual) paths.Add(path);
-  try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = userPaused ? "Replay preparation paused" : "Watching for stable replay files"; }
-  catch (DirectoryNotFoundException) { lock (sync) status = "VALORANT Demos folder was not found; checking automatically"; }
-  catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) status = "Demos folder is temporarily unavailable; checking automatically"; return; }
+  if (options.AutoQueueNewFiles)
+  {
+   try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = userPaused ? "Replay preparation paused" : "Watching for stable replay files"; }
+   catch (DirectoryNotFoundException) { lock (sync) status = "VALORANT Demos folder was not found; checking automatically"; }
+   catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) status = "Demos folder is temporarily unavailable; checking automatically"; return; }
+  }
+  else
+  {
+   lock (sync) status = userPaused ? "Replay preparation paused" : "Ready to read replays on demand";
+  }
   lock (sync)
   {
    // Prefer a watched original. Keep a verified publication's own replay available when the original moves.
@@ -437,6 +464,7 @@ sealed class ReplayPreparationService : IDisposable
      if (stamp.Modified > entry.Modified) entry.Modified = stamp.Modified;
      if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
     }
+    if (requestedPriority.Remove(path, out var priority) && priority > entry.Priority) entry.Priority = priority;
    }
    if (added && options.IsInstalledReplaySha(sha)) lock (sync) if (!again.Contains(sha)) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
    // A match whose files or assets changed since it was accepted: the pinned worker's cheap existing-pack branch re-resolves current

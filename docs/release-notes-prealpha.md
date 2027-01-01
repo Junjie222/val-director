@@ -2,7 +2,7 @@
 
 This is the first public alpha release, for Windows x64. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools** and the **map tools** included.
 
-Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break. While replays are read, Demos shows color-coded status dots, live percentages, time estimates, newest-first ordering, and a **Read next** action for waiting replays.
+Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break. Unread replays in your `Demos` folder stay **Not read yet** until you pick one and choose **Read replay** (or use **Read all**), so Director does not tie up your PC decoding old games before the match you want. While replays are read, Demos shows color-coded status dots, live percentages, time estimates, **Read next**, and **Pause/Resume queue**.
 
 ## Supported patches
 
@@ -35,7 +35,7 @@ No game files, maps, agents, sounds or replays are in the download. The replay a
 2. Open `Valorant-Director.exe`. The .NET runtime is included, so nothing has to be installed or downloaded.
 3. Windows may warn about an unknown publisher because the app is not signed. Choose **More info**, then **Run anyway**. If that button is missing, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it again.
 4. Look at **Setup** on the start screen. It shows whether replay preparation and the working folder are ready.
-5. Choose your replay. Replays in VALORANT's `Demos` folder appear on the start screen, and **Browse demo** opens one from anywhere else. The replay tools read the header and prepare the match data under `%LOCALAPPDATA%\VALORANT Movie Maker`.
+5. Choose your replay. Replays in VALORANT's `Demos` folder appear on the start screen as **Not read yet** with their saved date and file size. Select the match you want and press **Read replay** (or double-click it) to prepare it under `%LOCALAPPDATA%\VALORANT Movie Maker`, or use **Browse demo** to open and read a `.vrf` from another folder. Previously prepared matches restore immediately.
 6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. That can take hours; you can pause it and resume later.
 7. Open a ready match, create a project and render.
 
@@ -52,7 +52,7 @@ Your saved projects (`Documents\VALORANT Movie Maker`) and prepared matches, map
 ## What was tested
 
 - **Clean setup:** the release zip was unpacked into a new folder with spaces and non-English letters in an empty Windows user profile, marked as downloaded from the internet, and run with only Windows on `PATH`. The app started on the bundled .NET runtime, the bundled Python and replay decoder ran, Setup accepted the replay tools and map tools and found VALORANT on the PC (Map preparation was **Ready**), the first screens opened without a crash, the app folder stayed unchanged, and the file list matched every file's SHA-256 (32 checks passed).
-- **Supported replay:** the clean-setup check was run with a VALORANT 13.11 replay in the test profile's Demos folder. The start screen listed the replay with its SHA-256. With enough free memory (above the app's 800 MB preparation threshold), it read the replay header and reported **Agent assets needed**: "Agents and guns are not prepared on this PC. Prepare them first. The match is read after that." With less than 800 MB free on a retry, the same check showed **Waiting for resources** instead. The clean test does not press Prepare this match or run map extraction, so no match was opened. Running the bundled replay decoder directly on the same 13.11 replay reported `++Ares-Core+release-13.11` with status `Supported`.
+- **Supported replay:** the clean-setup check was run with a VALORANT 13.11 replay in the test profile's Demos folder. The start screen listed the replay with its saved date, file size, SHA-256, and **Not read yet** status waiting for **Read replay** (without auto-decoding it on startup). Running the bundled replay decoder directly on the same 13.11 replay reported `++Ares-Core+release-13.11` with status `Supported`.
 - **Content check:** `tools/release/check_release.py` accepted the unpacked files; no game files, replays, local paths, personal names, e-mail addresses or keys are included.
 - **Source build:** the release was built from the tagged source on `main` with `tools/Build-Release.ps1` and the map tools made by `tools/Build-Exporters.ps1` and `tools/Build-MapTools.ps1`.
 - **Limits of these checks:** the clean test cannot copy another Windows version, another graphics card, SmartScreen's own window, or a second PC. A full run from a fresh download to a rendered clip with maps and agents made on that same PC was not part of these checks.

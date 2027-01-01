@@ -650,7 +650,7 @@ sealed partial class LoaderWindow : Window
   try{info=await Task.Run(()=>inspector(path));}
   catch(Exception error)when(error is not OutOfMemoryException){info=new DemoInfo(path,Path.GetFileName(path),"Could not read this file",[],false,error.Message);}
   finally{busy=false;}
-  if(closed)return;manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.CanStart)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
+  if(closed)return;if(info.NeedsRead&&liveRegistry){AutomaticReplayImport.Read(info.Path);info=AutomaticReplayImport.Update(info);}manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.CanStart)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
  }
  // ---------- new project ----------
  void ShowNewProject(DemoInfo? demo)

@@ -37,11 +37,12 @@ static class AutomaticReplayInventory
   lock (gate)
   {
    var files = Manifests(appRoot);
-   var fileStamps = files.ToDictionary(path => path, Stamp, StringComparer.OrdinalIgnoreCase);
+   string StampForApp(string path) => Stamp(path, appRoot);
+   var fileStamps = files.ToDictionary(path => path, StampForApp, StringComparer.OrdinalIgnoreCase);
    cache.TryGetValue(appRoot, out var previous);
    // Explicit validators are scoped to this call and never consume or populate the default cache.
    if (lightmapValidator is not null) previous = null;
-   var generation = Generation(files, previous?.Dependencies ?? [], path => fileStamps.TryGetValue(path, out var stamp) ? stamp : Stamp(path));
+   var generation = Generation(files, previous?.Dependencies ?? [], path => fileStamps.TryGetValue(path, out var stamp) ? stamp : StampForApp(path));
    if (previous is { RetryLightmaps: false } && previous.Generation == generation) return previous.Inventory;
    var maps = new List<ReplayPreparationMap>();
    var agents = new List<ReplayPreparationAgent>();
@@ -83,7 +84,7 @@ static class AutomaticReplayInventory
     return sha == pin;
    }
    AddPitt(appRoot, maps, dependencies, CheckLightmaps);
-   foreach (var pittReceipt in PreparationStorage.PittReceiptPaths(appRoot)) fileStamps[pittReceipt] = Stamp(pittReceipt);
+   foreach (var pittReceipt in PreparationStorage.PittReceiptPaths(appRoot)) fileStamps[pittReceipt] = StampForApp(pittReceipt);
    foreach (var path in files)
    {
     try
@@ -175,15 +176,22 @@ static class AutomaticReplayInventory
   return files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
  }
 
- static string Stamp(string path)
+ static string Stamp(string path) => Stamp(path, null);
+ static string Stamp(string path, string? appRoot)
  {
+  var key = path;
+  if (appRoot is { Length: > 0 })
+  {
+   var prefix = appRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+   if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) key = "<app>\\" + path[prefix.Length..];
+  }
   try
   {
    ReplayPreparationPaths.NoReparse(path);
    var file = new FileInfo(path);
-   return path + "|" + (file.Exists ? $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.CreationTimeUtc.Ticks}" : "missing");
+   return key + "|" + (file.Exists ? $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.CreationTimeUtc.Ticks}" : "missing");
   }
-  catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return path + "|unavailable"; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return key + "|unavailable"; }
  }
 
  internal static (JsonDocument Manifest, string Sha256) ReadAgentManifest(string path) => ReadManifest(path, 4 * 1024 * 1024);

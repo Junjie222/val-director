@@ -33,7 +33,7 @@ static class ReplayPreparationCommand
   var clock = Stopwatch.StartNew(); string? failure = null; ReplayPreparationItem? item = null; ReplayPack? pack = null; var opened = false; double? openSeconds = null;
   try
   {
-   var sha = await ReplayPreparationPaths.HashAsync(source, CancellationToken.None); AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(source, sha);
+   var sha = await ReplayPreparationPaths.HashAsync(source, CancellationToken.None); AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(source, sha, enqueue: true);
    // An installed match that lacks its map is read again, as Set up on the Demos page does.
    static bool Opens(ReplayPack? p) => p is not null && ReplayPacks.MapFor(p) is not null; if (ReplayPacks.ForSha(sha) is { } installed && !Opens(installed)) AutomaticReplayImport.PrepareAgain(source, sha);
    for (var last = ""; clock.Elapsed < wait; await Task.Delay(250))

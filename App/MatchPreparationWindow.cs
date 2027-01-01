@@ -107,7 +107,8 @@ sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayP
  internal static async Task<string?> UntilReadAsync(string replay, string sha, Action<string> say, bool again, CancellationToken token)
  {
   static bool Refused(ReplayPreparationItem? item) => item?.State is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;
-  if (again) { say("Reading the match"); if (Refused(AutomaticReplayImport.Find(replay))) AutomaticReplayImport.Retry(replay); }
+  if (again) { say("Reading the match"); var existing = AutomaticReplayImport.Find(replay); if (existing is null) AutomaticReplayImport.Read(replay); else if (Refused(existing)) AutomaticReplayImport.Retry(replay); }
+  else if (AutomaticReplayImport.Find(replay) is null) AutomaticReplayImport.Read(replay);
   var end = DateTime.UtcNow.AddHours(1); DateTime? refused = null;
   for (var last = ""; DateTime.UtcNow < end; await Task.Delay(250, CancellationToken.None).ConfigureAwait(false))
   {

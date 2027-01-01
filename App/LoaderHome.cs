@@ -94,7 +94,7 @@ sealed partial class LoaderWindow
  }
  static readonly SolidColorBrush RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
  Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";Action<bool>? tabButtons;
- FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;Pressable? queuePauseButton;string? transientStatus;DateTime transientStatusUntil;int transientStatusVersion;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
+ FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;Pressable? readAllButton,queuePauseButton;string? transientStatus;DateTime transientStatusUntil;int transientStatusVersion;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
  Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
  [
   new("Name",2.06,p=>p.Name,p=>p.Name,Note:p=>p.IsRecovery?"Recovered copy":null),
@@ -104,7 +104,7 @@ sealed partial class LoaderWindow
   new("Edited",1,p=>Ago(p.ModifiedUtc),p=>p.ModifiedUtc,MostFirst:true)
  ]);
  internal void PickDemo(DemoInfo? demo){if(demo is not null)DemoTable.Choose(demo);}
- Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.CanStart)StartFrom(d);else if(d is {Supported:true,Prepared:false} or {PreparationState:ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets})PrepareMatch(d);},
+ Table<DemoInfo> DemoTable=>demoTable??=new(this,"demo",d=>d.Path,d=>{if(d.CanStart)StartFrom(d);else if(d.NeedsRead)StartReadingDemo(d);else if(d is {Supported:true,Prepared:false} or {PreparationState:ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets})PrepareMatch(d);},
  [
   new("Map",1.1,MapOf,MapOf),
   new("Match length",1,LengthOf,d=>LengthOrder(d),MostFirst:true),
@@ -117,18 +117,19 @@ sealed partial class LoaderWindow
  static string MapOf(DemoInfo? demo)=>demo is null?"–":demo.Map??FactOf(demo,"Map")??(demo.PreparationState==ReplayPreparationState.NeedsMapAssets?Needs(demo).Map?.Name:null)??"–";
  static string LengthOf(DemoInfo? demo)=>FactOf(demo,"Length")??(demo?.DurationMs>0?Clock(demo.DurationMs/1000d):"–");
  static int LengthOrder(DemoInfo? demo)=>LengthOf(demo).Split(':') is [var m,var s]&&int.TryParse(m,out var minutes)&&int.TryParse(s,out var seconds)?minutes*60+seconds:-1;
- static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.NeedsTools?"Replay tools missing":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):demo.NeedsAssets?"Needs setup":"Not supported yet";
+ static string StatusOf(DemoInfo demo)=>demo.IsChecking?"Checking":demo.Supported?demo.Prepared switch{true=>"Ready",false=>"Not prepared",_=>"Checking"}:demo.NeedsTools?"Replay tools missing":demo.NeedsRead?"Not read yet":demo.PreparationState is { } state?(state==ReplayPreparationState.Ready?"Finishing":AutomaticReplayImport.Badge(state)):demo.NeedsAssets?"Needs setup":"Not supported yet";
  static string StatusCell(DemoInfo demo)
  {
   if(!demo.Supported&&demo.PreparationState is ReplayPreparationState.Preparing or ReplayPreparationState.Queued&&AutomaticReplayImport.Estimate(demo.Path) is { } e)
    return e.Active?$"Preparing {Math.Floor(e.Done*100+1e-6):0}%":e.Position>0?$"Queued #{e.Position}":"Queued";
   return StatusOf(demo);
  }
- static int StatusRank(DemoInfo demo)=>demo.CanStart?0:demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?1:demo.Supported&&demo.Prepared==false?2:demo.NeedsAssets||demo.PreparationState is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets?3:demo.NeedsTools?4:demo.PreparationState==ReplayPreparationState.WaitingForResources?5:demo.PreparationState==ReplayPreparationState.Queued&&!demo.IsChecking?6:demo.IsChecking||demo.Prepared is null||demo.PreparationState==ReplayPreparationState.WaitingForFile?7:demo.PreparationState==ReplayPreparationState.Cancelled?8:9;
+ static int StatusRank(DemoInfo demo)=>demo.CanStart?0:demo.PreparationState is ReplayPreparationState.Preparing or ReplayPreparationState.Ready&&!demo.IsChecking?1:demo.Supported&&demo.Prepared==false?2:demo.NeedsAssets||demo.PreparationState is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets?3:demo.PreparationState==ReplayPreparationState.WaitingForResources?4:demo.PreparationState==ReplayPreparationState.Queued&&!demo.IsChecking?5:demo.IsChecking||demo.Prepared is null||demo.PreparationState==ReplayPreparationState.WaitingForFile?6:demo.NeedsRead?7:demo.NeedsTools?8:demo.PreparationState==ReplayPreparationState.Cancelled?9:10;
  static Brush StatusInk(DemoInfo demo)=>demo.CanStart?ReadyB
   :demo.PreparationState==ReplayPreparationState.Preparing&&!demo.IsChecking?AccentTextB
   :demo.NeedsTools||demo.NeedsAssets||(demo.Supported&&demo.Prepared==false)||demo.PreparationState is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets or ReplayPreparationState.WaitingForResources?AmberB
-  :demo.IsChecking||(demo.Supported&&demo.Prepared is null)||demo.PreparationState is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForFile?QueueB
+  :demo.IsChecking||(demo.Supported&&demo.Prepared is null)||demo.PreparationState is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForFile or ReplayPreparationState.Ready?QueueB
+  :demo.NeedsRead?MutedB
   :demo.PreparationState==ReplayPreparationState.Cancelled?DimB
   :DangerB;
  bool Found(params string?[] texts)=>homeSearch.Length==0||texts.Any(t=>t?.Contains(homeSearch,StringComparison.CurrentCultureIgnoreCase)==true);
@@ -156,21 +157,28 @@ sealed partial class LoaderWindow
   var create=Primary("New project","new-project");create.ToolTip="Ctrl+N. Needs a match that is prepared.";ToolTipService.SetShowOnDisabled(create,true);create.Click+=()=>ShowNewProject(homeTab=="demos"&&DemoTable.Chosen is {CanStart:true} demo?demo:null);createButton=create;
   var open=Secondary("Open project",null,"open-project");open.ToolTip="Ctrl+O";open.Click+=()=>OpenProject(null);
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
+  var readAll=Secondary("Read all",null,"read-all");readAll.ToolTip="Queue all unread replays (newest first)";readAll.Visibility=Visibility.Collapsed;readAll.Click+=ReadAllUnreadDemos;readAllButton=readAll;
   var queuePause=Secondary("Pause queue",null,"queue-pause");queuePause.Visibility=Visibility.Collapsed;queuePause.Click+=()=>{AutomaticReplayImport.SetUserPaused(!AutomaticReplayImport.UserPaused);UpdateQueuePauseButton();UpdateDemoCount();};queuePauseButton=queuePause;
-  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse,queuePause}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
+  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse,readAll,queuePause}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
   // Each tab shows only its own buttons; a match offers New project beside its details.
-  tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;UpdateQueuePauseButton();};
+  tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;UpdateDemoToolbarButtons();};
   var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
   ProjectTable.Match=p=>Found(p.Name,MapOf(DemoOf(p)));DemoTable.Match=d=>Found(d.Title,MapOf(d),AutomaticReplayImport.FileName(d.Path),StatusOf(d));
   ProjectTable.Changed=()=>{if(homeTab!="demos")FillPanel();};DemoTable.Changed=()=>{if(homeTab=="demos")FillPanel();};
   projectView=ProjectTable.Build();demoView=DemoTable.Build();(homeTab=="demos"?projectView:demoView).Visibility=Visibility.Collapsed;var lists=new Grid{Children={projectView,demoView}};Grid.SetRow(lists,2);main.Children.Add(lists);
   var queueTick=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background,Dispatcher){Interval=TimeSpan.FromSeconds(1)};
-  queueTick.Tick+=(_,_)=>{if(homeTab!="demos")return;UpdateQueuePauseButton();if(AutomaticReplayImport.QueueSummary() is null&&!AutomaticReplayImport.UserPaused)return;DemoTable.RefreshCells();UpdateDemoCount();};
+  queueTick.Tick+=(_,_)=>{if(homeTab!="demos")return;UpdateDemoToolbarButtons();if(AutomaticReplayImport.QueueSummary() is null&&!AutomaticReplayImport.UserPaused)return;DemoTable.RefreshCells();UpdateDemoCount();};
   root.Loaded+=(_,_)=>queueTick.Start();root.Unloaded+=(_,_)=>queueTick.Stop();
   homeCount=Txt("",11.5,DimB);var version=Txt("Version "+AppVersion.Text,11.5,DimB);homeCount.VerticalAlignment=version.VerticalAlignment=VerticalAlignment.Center;version.Margin=new(12,0,0,0);DockPanel.SetDock(version,Dock.Right);
   var foot=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,1,0,0),Child=new DockPanel{Margin=new(12,0,12,0),Children={version,homeCount}}};Grid.SetRow(foot,3);main.Children.Add(foot);
   homePanel=new StackPanel();var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=homePanel,Padding=new(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
   RecentShown=[];recentsRead=false;homeToken=root;FillDemos();ApplyTab();LoadRecents(root);return root;
+ }
+ void UpdateDemoToolbarButtons()
+ {
+  if(readAllButton is { } readAll)
+   readAll.Visibility=homeTab=="demos"&&AutomaticReplayImport.Running&&demos.Any(d=>d.NeedsRead)?Visibility.Visible:Visibility.Collapsed;
+  UpdateQueuePauseButton();
  }
  void UpdateQueuePauseButton()
  {
@@ -180,12 +188,26 @@ sealed partial class LoaderWindow
   button.Visibility=show?Visibility.Visible:Visibility.Collapsed;
   if(!show)return;
   if(button.Child is Panel panel&&panel.Children.OfType<TextBlock>().LastOrDefault() is { } label)label.Text=paused?"Resume queue":"Pause queue";
-  button.ToolTip=paused?"Resume reading queued replays":"Pause automatic replay reading";
+  button.ToolTip=paused?"Resume reading queued replays":"Pause replay reading queue";
+ }
+ void StartReadingDemo(DemoInfo demo)
+ {
+  AutomaticReplayImport.Read(demo.Path);
+  if(discovery is { } worker)_=worker.ScanOnceAsync();
+  RefreshDemoList();
+ }
+ void ReadAllUnreadDemos()
+ {
+  var unread=demos.Where(d=>d.NeedsRead).Select(d=>d.Path).ToArray();
+  if(unread.Length==0)return;
+  AutomaticReplayImport.ReadBatch(unread);
+  if(discovery is { } worker)_=worker.ScanOnceAsync();
+  RefreshDemoList();
  }
  string DemoCount()=>DemoInfo.Count(demos);
  void FillDemos()
  {
-  if(homePanel is null)return;named.Remove("demos-empty-browse");DemoTable.Show(demos,EmptyDemos);UpdateQueuePauseButton();
+  if(homePanel is null)return;named.Remove("demos-empty-browse");DemoTable.Show(demos,EmptyDemos);UpdateDemoToolbarButtons();
   FillProjects();
  }
  FrameworkElement EmptyDemos()
@@ -287,7 +309,11 @@ sealed partial class LoaderWindow
   var estimate=!ok&&demo.PreparationState!=ReplayPreparationState.WaitingForResources?AutomaticReplayImport.Estimate(demo.Path):null;
   if(estimate is {Active:true} active)panel.Children.Add(ReadingBar(demo.Path,active));
   else if(estimate is {Active:false} queued)panel.Children.Add(QueueLine(demo.Path,queued));
-  else if(!ok&&!demo.InspectionPending)panel.Children.Add(At(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12,MutedB,null,double.PositiveInfinity,true),0,10));
+  else if(!ok&&!demo.InspectionPending)
+  {
+   var reasonText=demo.PreparationState==ReplayPreparationState.Ready?"Finishing replay validation…":Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.";
+   panel.Children.Add(At(Txt(reasonText,12,MutedB,null,double.PositiveInfinity,true),0,10));
+  }
   if(!ok&&!demo.InspectionPending&&demo.NeedsTools)
    panel.Children.Add(At(Txt("This is not a problem with the replay itself. Director has not read it because the tools that read replays are not in this copy of the app.",12,MutedB,null,double.PositiveInfinity,true),0,6));
   if(ok&&!start)panel.Children.Add(At(Txt(demo.Prepared is null?"Looking at what this match needs…":"Prepare this match before you start a project with it. "+demo.ToPrepare,12,MutedB,null,double.PositiveInfinity,true),0,10));
@@ -304,12 +330,16 @@ sealed partial class LoaderWindow
    Add(Primary("Open Setup","chosen-tools-setup"),()=>ShowSetup());
    Add(Secondary("Replay tools guide",null,"chosen-tools-guide"),()=>CrashReporter.OpenReport(AppVersion.BuildingPage));
   }
+  else if(demo.NeedsRead&&!ok)
+  {
+   Add(Primary("Read replay","chosen-read"),()=>StartReadingDemo(demo));
+  }
   if(start)Add(Primary("New project","chosen-new"),()=>StartFrom(demo));else if(ok&&demo.Prepared==false)Add(Primary("Prepare this match","chosen-prepare"),()=>PrepareMatch(demo));
   if(demo.PreparationState is { } preparation)
   {
    var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>PrepareMatch(demo);
    if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start&&demo.Note is not null)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
-   if(!ok)
+   if(!ok&&preparation!=ReplayPreparationState.Ready)
    {
     if(estimate is {Active:false,Position:>1})Add(Secondary("Read next",null,"chosen-prioritize"),()=>AutomaticReplayImport.Prioritize(demo.Path));
     var ended=needs||preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion;

@@ -144,6 +144,32 @@ static class PreparationIdleChecks
     check("Clearing user pause resumes queued preparation immediately",!AutomaticReplayImport.UserPaused&&pauseWorker.Calls>0);
    }
    finally{AutomaticReplayImport.SetUserPaused(false);}
+   // On-demand mode (AutoQueueNewFiles = false) leaves unread demos in SourceFolder idle until explicitly requested,
+   // while still restoring already-prepared unchanged matches immediately.
+   {
+    var onDemand=Options("on-demand");
+    onDemand=new(){AppRoot=onDemand.AppRoot,WorkspaceRoot=onDemand.WorkspaceRoot,SourceFolder=onDemand.SourceFolder,CacheRoot=onDemand.CacheRoot,BundleManifestPath=onDemand.BundleManifestPath,StableFor=TimeSpan.Zero,AutoQueueNewFiles=false,InventoryProvider=()=>inventory};
+    Directory.CreateDirectory(onDemand.SourceFolder);
+    var firstVrf=Path.Combine(onDemand.SourceFolder,"first.vrf");var secondVrf=Path.Combine(onDemand.SourceFolder,"second.vrf");
+    File.WriteAllText(firstVrf,"first on-demand replay");File.WriteAllText(secondVrf,"second on-demand replay");
+    var demandWorker=new ReadyWorker();
+    using(var demandService=new ReplayPreparationService(onDemand,demandWorker))
+    {
+     await demandService.RefreshAsync();await demandService.RefreshAsync();
+     check("On-demand mode does not auto-queue unread files in the Demos folder",demandService.Snapshot.Items.Count==0);
+     var published=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);demandService.Published+=(_,_)=>published.TrySetResult();
+     demandService.RequestRead(firstVrf,prioritize:true);
+     await published.Task.WaitAsync(TimeSpan.FromSeconds(3));await Idle(demandService,TimeSpan.FromSeconds(3));
+     check("RequestRead prepares only the requested replay and leaves other unread files untouched",demandService.Snapshot.Items.Count==1&&demandService.Snapshot.Items[0].State==ReplayPreparationState.Ready&&string.Equals(demandService.Snapshot.Items[0].SourcePath,firstVrf,StringComparison.OrdinalIgnoreCase));
+    }
+    var restoreWorker=new CountingWorker();
+    using(var restoreService=new ReplayPreparationService(onDemand,restoreWorker))
+    {
+     var restoredCount=0;restoreService.Published+=(_,_)=>Interlocked.Increment(ref restoredCount);
+     await restoreService.RefreshAsync();await restoreService.RefreshAsync();
+     check("On-demand mode still restores already-prepared unchanged matches immediately",restoredCount==1&&restoreWorker.Calls==0&&restoreService.Snapshot.Items.Single().State==ReplayPreparationState.Ready);
+    }
+   }
   }
   finally{serviceField.SetValue(null,previous);}
  }

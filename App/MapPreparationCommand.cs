@@ -19,7 +19,7 @@ static class MapPreparationCommand
   var empty = Path.Combine(Path.GetTempPath(), "mvm-prepare-map-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(empty);
   try
   {
-   application.Dispatcher.Invoke(() => { AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(replay, sha); });
+   application.Dispatcher.Invoke(() => { AutomaticReplayImport.Start(application, empty); AutomaticReplayImport.Pending(replay, sha, enqueue: true); });
    return await MatchReading.UntilReadAsync(replay, sha, say, false, CancellationToken.None).ConfigureAwait(false);
   }
   finally { try { Directory.Delete(empty); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { say("The empty watch folder stays: " + error.Message); } }

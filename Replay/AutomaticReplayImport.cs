@@ -36,6 +36,7 @@ static class AutomaticReplayImport
    var worker=new ReplayPreparationService(new ReplayPreparationOptions
    {
     AppRoot=AppContext.BaseDirectory,WorkspaceRoot=PreparationStorage.ResolveRoot(AppContext.BaseDirectory),SourceFolder=sourceFolder??DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
+    AutoQueueNewFiles=false,
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
     ValidatePublishedPackAsync=ValidatePackBytesAsync,
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)&&!PreparedByThisVersion(sha)),
@@ -87,7 +88,7 @@ static class AutomaticReplayImport
    {
    var recovery=await ReplayPreparationRecovery.FindCachedSourcesAsync(cache,cache,cancellationToken).ConfigureAwait(false);
    if(cancellationToken.IsCancellationRequested||!ReferenceEquals(service,worker))return;
-   foreach(var source in recovery.Sources)if(cachedSources.TryAdd(source.Sha256,source))worker.Enqueue(source.SourcePath);
+   foreach(var source in recovery.Sources)if(cachedSources.TryAdd(source.Sha256,source)&&!IsCurrentRunAcceptedSha(source.Sha256))worker.Enqueue(source.SourcePath);
    }
    Interlocked.Increment(ref revision);
   }
@@ -213,7 +214,14 @@ static class AutomaticReplayImport
    RecordedEffectEvents=effects?.Effects.Count,RecordedEffectResourceSamples=effects?.Resources.Count,
    Basis="Actual desktop CPU loaders; no pack activation, window, map upload or GPU rendering"};
  });
- internal static ReplayPreparationItem? Find(string path)=>service?.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.SourcePath,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
+ internal static ReplayPreparationItem? Find(string path,string? sha=null)
+ {
+  if(service is null)return null;
+  var items=service.Snapshot.Items;
+  var full=Path.GetFullPath(path);
+  return items.FirstOrDefault(x=>string.Equals(x.SourcePath,full,StringComparison.OrdinalIgnoreCase))??
+   (sha is {Length:>0}?items.FirstOrDefault(x=>string.Equals(x.Sha256,sha,StringComparison.OrdinalIgnoreCase)):null);
+ }
  internal static Func<string,(double Done,string Step)?>? ProgressForChecks {get;set;}
  internal static ReplayPreparationEstimate? Estimate(string path)
  {
@@ -224,9 +232,9 @@ static class AutomaticReplayImport
  internal static (double Done,string Step)? Progress(string path)=>Estimate(path) is {Active:true} now?(now.Done,now.Step):null;
  internal static DemoInfo Update(DemoInfo demo)
  {
-  var item=Find(demo.Path);if(item is null)return demo;
+  var item=Find(demo.Path,demo.Sha256);if(item is null)return demo;
   if(item.Sha256 is { } sha&&ReplayPacks.ForSha(sha) is { } pack)return StudioLauncher.Card(pack,demo.Path);
-  return demo with{Supported=false,UnsupportedReason=item.Message,PreparationState=item.State,InspectionPending=false,Sha256=item.Sha256??demo.Sha256};
+  return demo with{Supported=false,NeedsRead=false,UnsupportedReason=item.Message,PreparationState=item.State,InspectionPending=false,Sha256=item.Sha256??demo.Sha256};
  }
  internal static byte[]? ReadAcceptedPublication(string manifest)
  {
@@ -266,11 +274,50 @@ static class AutomaticReplayImport
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return null;}
  }
- internal static DemoInfo Pending(string path,string sha)
+ internal static DemoInfo Pending(string path,string sha,bool enqueue=false)
  {
-  service?.Enqueue(path);var item=Find(path);var missing=service is null&&MissingTools;
-  return new(path,Path.GetFileName(path),missing?"Replay tools are missing":"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,item?.Message??UnavailableReason??"Waiting for automatic replay preparation.")
-   {Sha256=sha,NeedsTools=missing,PreparationState=item?.State??(service is null?null:ReplayPreparationState.Queued)};
+  if(enqueue)service?.RequestRead(path,prioritize:true);
+  var item=Find(path,sha);var missing=service is null&&MissingTools;
+  var facts=UnreadFacts(path,sha,out var subtitle);
+  if(item is not null)
+   return new(path,Path.GetFileName(path),subtitle,facts,false,item.Message){Sha256=sha,PreparationState=item.State};
+  if(cachedSources.TryGetValue(sha,out var cached))
+   return CheckingCard(cached.SourcePath,sha,null) with{Path=path};
+  if(missing)
+   return new(path,Path.GetFileName(path),"Replay tools are missing",facts,false,UnavailableReason??MissingToolsReason){Sha256=sha,NeedsTools=true};
+  if(service is not null)
+   return new(path,Path.GetFileName(path),subtitle,facts,false,"Not read yet. Choose Read replay to extract rounds, movement and abilities."){Sha256=sha,NeedsRead=true};
+  return new(path,Path.GetFileName(path),subtitle,facts,false,UnavailableReason??"Replay preparation is not running."){Sha256=sha};
+ }
+ static IReadOnlyList<(string Label,string Value)> UnreadFacts(string path,string sha,out string subtitle)
+ {
+  var facts=new List<(string,string)>();subtitle="VALORANT replay";
+  try
+  {
+   var info=new FileInfo(path);
+   if(info.Exists)
+   {
+    var saved=info.LastWriteTime.ToString(info.LastWriteTime.Year==DateTime.Now.Year?"d MMM, HH:mm":"d MMM yyyy, HH:mm",System.Globalization.CultureInfo.InvariantCulture);
+    subtitle=$"VALORANT replay · {saved}";
+    facts.Add(("Saved",saved));
+    facts.Add(("File",$"{info.Length/1048576d:0.0} MB"));
+   }
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException){}
+  facts.Add(("SHA-256",sha[..12]+"…"));
+  return facts;
+ }
+ internal static void Read(string path)
+ {
+  if(UserPaused)SetUserPaused(false);
+  service?.RequestRead(path,prioritize:true);
+  Interlocked.Increment(ref revision);
+ }
+ internal static void ReadBatch(IEnumerable<string> paths)
+ {
+  if(UserPaused)SetUserPaused(false);
+  foreach(var path in paths)service?.RequestRead(path,prioritize:false);
+  Interlocked.Increment(ref revision);
  }
  internal static bool Running=>service is not null;
  internal static string Badge(ReplayPreparationState state)=>state switch
@@ -281,8 +328,8 @@ static class AutomaticReplayImport
   ReplayPreparationState.UnsupportedVersion=>"Unsupported replay",ReplayPreparationState.Failed=>"Preparation failed",
   ReplayPreparationState.Cancelled=>"Cancelled",_=>"Ready"
  };
- internal static void Prioritize(string path){service?.Prioritize(path);Interlocked.Increment(ref revision);}
- internal static void Retry(string path){service?.Retry(path);Interlocked.Increment(ref revision);}
+ internal static void Prioritize(string path){if(UserPaused)SetUserPaused(false);service?.Prioritize(path);Interlocked.Increment(ref revision);}
+ internal static void Retry(string path){if(UserPaused)SetUserPaused(false);service?.Retry(path);Interlocked.Increment(ref revision);}
  // A replay prepared again keeps its receipt, so the next start goes back to it instead of the older installed pack.
  static bool PreparedByThisVersion(string sha)=>service is { } worker&&ReplayPreparationPaths.IsSha(sha)&&File.Exists(Path.Combine(CacheRoot,"records",sha+"-"+worker.ToolVersion+".json"));
  // Replays in the preparation cache are prepared again by themselves after an update; an installed pack is only offered it.
