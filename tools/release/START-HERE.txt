@@ -1,7 +1,10 @@
-VALORANT DIRECTOR {version} (pre-alpha)
+VALORANT DIRECTOR {version}
 
 Turns your own VALORANT replays into cinematic clips. It works on files on
 your PC. It does not start the game or connect to it, and it holds no game files.
+
+This build is self-contained: it carries its own .NET runtime and Python, and
+includes the replay preparation tools and the map tools.
 
 
 START
@@ -13,7 +16,15 @@ START
    Choose "More info", then "Run anyway". If there is no such button, right-click
    the zip, choose Properties, tick Unblock, and unzip it again.
 
-Nothing has to be installed. The zip carries its own .NET runtime and Python.
+Nothing has to be installed.
+
+
+SUPPORTED PATCHES
+
+Replay preparation is tested with these VALORANT patches:
+  12.08, 12.10, 12.11, 13.00, 13.01, 13.08, 13.09, 13.11
+Other older patches may also be read and are marked "Not tested with this game
+version". Replays newer than 13.11 stay unsupported until the decoder is updated.
 
 
 WHAT YOU NEED
@@ -21,30 +32,48 @@ WHAT YOU NEED
 - Windows 10 or 11, 64-bit.
 - A graphics card with OpenGL 4.6 and a current driver from NVIDIA, AMD or
   Intel. Director tells you if yours cannot draw replays.
-- VALORANT installed on this PC, to build maps and agents from. Close
-  the game first.
+- VALORANT installed on this PC, to build maps, agents and other assets from.
+  Close the game first.
+- A replay from a supported patch (a .vrf file saved by VALORANT).
 - 16 GB of memory and 15 GB of free disk space for building a map.
 
 
 FROM A REPLAY TO A CLIP
 
-1. In VALORANT, download a match replay. Director lists it under Demos.
-2. On that replay's row, choose "Prepare this match". It makes the map, the
-   agents and guns, skins, abilities and sounds this PC still lacks. That can
-   take hours. You can stop it; it goes on where it was.
-3. Director prepares the replay by itself. Demos says when it is
-   ready, or what is still missing.
-4. Choose it under Demos and press New project.
+1. Director lists replays from VALORANT's Demos folder under Demos, or use
+   Browse demo to open one from anywhere else.
+2. The replay tools read the replay and prepare its match data under
+   %LOCALAPPDATA%\VALORANT Movie Maker. Demos says when it is ready, or what
+   is still missing.
+3. On that replay's row, choose "Prepare this match". It makes the map, the
+   agents and guns, skins, abilities and sounds this PC still lacks from your
+   VALORANT installation. That can take hours. You can stop it; it goes on
+   where it was.
+4. Choose a ready match and press New project.
 5. Move the camera, and press the middle mouse button to add a camera key. Two
    or more keys make a camera path. F1 lists all keys.
 6. Render: choose a format and a folder.
 
 
-NOT IN THIS VERSION
+KNOWN LIMITATIONS
 
-- "Play yourself" needs val-sim, a separate program that is coming soon.
-- H.265 and ProRes movies need your own ffmpeg (Setup > Locate ffmpeg).
-  MP4 works without it.
+- Replays newer than patch 13.11 are not supported until the decoder is updated.
+  Not every older patch has been tested with a whole match.
+- Deathmatch and matches with more than ten players cannot be prepared.
+- Preparing maps, agents, guns, skins, effects and sounds needs VALORANT
+  installed on the same PC, with the game closed.
+- Some sounds are missing or close rather than exact: voices, the announcer,
+  spike beeps, some kill sounds and sounds only some players hear. The mix is
+  close to the game, not the same.
+- Many agent abilities are missing or simplified. Some skin glows, glass and
+  ability objects are left out. Movement between recorded positions, some
+  reloads and some weapon states are inferred. Materials and light approximate
+  the game.
+- Player names are not read; players are shown by agent.
+- H.265, ProRes and videos on in-world screens need your own ffmpeg
+  (Setup > Locate ffmpeg). MP4 and PNG/EXR work without it.
+- "Play yourself" needs val-sim, a separate program that is not out yet.
+- There is no automatic update. Setup > Updates opens the release page.
 
 
 IF SOMETHING GOES WRONG

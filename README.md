@@ -87,10 +87,14 @@ Everything happens in one window. Cameras, keys, players and scene objects sit o
 
 No game files, maps, agents, sounds or replays are included in this repository or in a download.
 
+## Download
+
+The first public alpha is [0.1.0-alpha.1](https://github.com/Junjie222/val-director/releases/tag/v0.1.0-alpha.1) for Windows x64. The zip is self-contained: it carries its own .NET 10 runtime, Python, the replay preparation tools and the map tools. See the [release notes](docs/release-notes-prealpha.md) for the full list of supported patches and known limitations.
+
 ## First steps
 
-1. Get a build that includes **replay tools** (and map tools to prepare maps, agents and guns). There is no download yet, so [build a full release](#building). **Do not use a plain `dotnet build` to open demos:** it builds only the Studio and has no replay tools, so every demo shows **Replay tools missing** or **Not supported yet** until you make a full build with `tools/Build-Release.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md#release-zip).
-2. Open `Start Valorant Director.cmd`. If Microsoft's .NET 10 Desktop Runtime is missing, it offers to download and install it.
+1. Download the release zip and its `.sha256` from [Releases](https://github.com/Junjie222/val-director/releases), check the hash and unzip the whole folder, for example to `C:\Valorant Director`. **Do not use a plain `dotnet build` to open demos:** it builds only the Studio and has no replay tools, so every demo shows **Replay tools missing** or **Not supported yet** until you make a full build with `tools/Build-Release.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md#release-zip).
+2. Open `Valorant-Director.exe`. The release zip carries its own .NET runtime, so nothing has to be installed. A source build made without a private runtime uses `Start Valorant Director.cmd`, which offers to install Microsoft's .NET 10 Desktop Runtime if it is missing.
 3. Look at **Setup** on the start screen. It lists what is ready and what is missing on your PC.
 4. Choose your replay. Replays in the game's `Demos` folder appear on the start screen by themselves, and **Browse demo** opens one from anywhere else. Director reads the match and shows what it still needs.
 5. Close VALORANT and choose **Prepare this match**. It lists the map, the agents and guns, the skins, the abilities and the sounds this PC still lacks, and makes them from your installation. You can pause it and go on later.
@@ -98,7 +102,7 @@ No game files, maps, agents, sounds or replays are included in this repository o
 A match opens once the agents and guns are made. Without its map it plays on a flat stand-in. In the Studio, **What this match shows** marks every part as exact, best guess or missing.
 
 > [!IMPORTANT]
-> **Every demo says “Replay tools missing” or “Not supported yet”?** That is not the replay's game version. A plain source build has no replay tools, so it has not read the file. Make a full release build with `tools/Build-Release.ps1` (see [Building](#building)); the app's **Open Setup** and **Replay tools guide** buttons explain the same thing.
+> **Every demo says “Replay tools missing” or “Not supported yet”?** That is not the replay's game version. A plain source build has no replay tools, so it has not read the file. Use a release zip or make a full release build with `tools/Build-Release.ps1` (see [Building](#building)); the app's **Open Setup** and **Replay tools guide** buttons explain the same thing.
 
 ## Maps
 
@@ -112,21 +116,22 @@ A match opens once the agents and guns are made. Without its map it plays on a f
 |---|---|
 | **Works today** | The Studio, cameras (camera paths), free and player cameras, scene and look settings, raster preview, path tracing, every export format above. |
 | **Partial** | Animation phases, some visual states and effect placements are inferred rather than recorded. Some moving glows of skins and some ability objects are left out; **What this match shows** names them. |
-| **In progress** | Replay preparation: the tools that turn your install and your replays into the data the Studio opens. They run from the start screen and are tested with patch 13.11. |
+| **In progress** | Replay preparation: the tools that turn your replays into the data the Studio opens. They run from the start screen and are tested with patches 12.08, 12.10, 12.11, 13.00, 13.01, 13.08, 13.09 and 13.11. The 0.1.0-alpha.1 zip includes the replay tools and the map tools that build maps, agents, guns, skins, effects and sounds from an installed game. |
 
 ### What does not work yet
 
-- Replays are read up to patch 13.11. After a game update, replays from the new patch stay unsupported until the decoder is updated. Not every older patch has been tried with a whole match.
+- Replays newer than patch 13.11 stay unsupported until the decoder is updated. Not every older patch has been tested with a whole match; versions outside the tested list are marked **Not tested with this game version**.
 - Matches with more than ten players and deathmatch cannot be prepared.
 - Shots, hits, reloads, drawn guns, footsteps, skins, abilities, the spike (including beep and charge), kill sounds, agent/ability voice lines and the watched side's announcer get the game's own sounds, made on your PC for the matches you prepare. Matches imported before voice lines were added need to be imported again. Sounds only some players hear and unfound events are left out, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
 - Player names are not read. Players are shown by agent.
+- **Play yourself** needs `val-sim`, which is not out yet. There is no automatic update; **Setup > Look for updates** opens the release page.
 
 Moment effects are authored art; only their timing and positions come from the replay. Full scenes need far more memory than the tests; development runs on a 16 GB machine.
 
 ## Offline and local only
 
-Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. The Studio makes no network connections of its own. `Start Valorant Director.cmd` downloads Microsoft's .NET runtime if you agree to it, and **Updates** opens the release page in your browser. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
+Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. The Studio makes no network connections of its own. A source build's `Start Valorant Director.cmd` downloads Microsoft's .NET runtime if you agree to it, the release zip carries its own runtime, and **Updates** opens the release page in your browser. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
 
 ## Blender
 
@@ -147,7 +152,7 @@ That plain build is only for working on the Studio interface. It **cannot read o
 ./tools/Build-Release.ps1 -OutputDirectory .local/release/full -Exporters .local/release/exporters
 ```
 
-Unzip `.local/release/full/Valorant-Director-*-win-x64.zip`, then run `Start Valorant Director.cmd` inside it. A release built without `-Exporters` includes replay tools but no map tools, so it can read a demo only after maps and agents exist on the PC.
+Unzip `.local/release/full/Valorant-Director-*-win-x64.zip`, then run `Valorant-Director.exe` inside it. A release built without `-Exporters` or `-MapTools` includes replay tools but no map tools, so it can read a demo only after maps and agents exist on the PC. The 0.1.0-alpha.1 release includes both replay tools and map tools.
 
 The plain build output is `bin/Release/net10.0-windows/Valorant-Director.exe`. H.264 movies, PNG and EXR sequences need nothing extra. H.265, ProRes and videos on in-world screens need an `ffmpeg.exe` with those encoders: choose it under Setup on the start screen, or have it on `PATH`. Without prepared data the build starts but has no match to open (see [What does not work yet](#what-does-not-work-yet)).
 

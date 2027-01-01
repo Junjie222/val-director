@@ -19,7 +19,7 @@ if($MapTools -and $Exporters){throw 'Use -MapTools or -Exporters, not both.'}
 $revision=(& git -C $repo rev-parse HEAD).Trim();$dirty=[bool](& git -C $repo status --porcelain)
 if($dirty -and !$AllowDirty){throw 'The checkout has changes that are not committed. A release is built from a commit; -AllowDirty makes a trial build.'}
 [xml]$project=[IO.File]::ReadAllText((Join-Path $repo 'ValorantDirector.csproj'));$version=($project.Project.PropertyGroup|ForEach-Object{$_.Version}|Where-Object{$_})|Select-Object -First 1
-if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'ValorantDirector.csproj has no plain version number.'}
+if($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'){throw 'ValorantDirector.csproj has no semantic version number.'}
 $work=Join-Path $out 'work';New-Item -ItemType Directory $work|Out-Null
 function Step([string]$text){Write-Host "== $text"}
 # The scripts below end with an exception when something fails; programs are checked by their exit code.

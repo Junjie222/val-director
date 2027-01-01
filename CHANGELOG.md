@@ -1,8 +1,10 @@
 # Changelog
 
-Valorant Director is a pre-alpha source preview. Entries describe what changed and what was checked; "checked off-screen" means the automated checks and rendered frames in this repository's test runners, not a hands-on session.
+Valorant Director is an alpha project. Entries describe what changed and what was checked; "checked off-screen" means the automated checks and rendered frames in this repository's test runners, not a hands-on session.
 
-## 0.1.0 pre-alpha (unreleased)
+## 0.1.0-alpha.1 (2027-01-01)
+
+First public Windows x64 alpha release: a self-contained zip with a private .NET 10 runtime, Python, the replay preparation tools and the map tools. Supported patches (12.08, 12.10, 12.11, 13.00, 13.01, 13.08, 13.09 and 13.11), known limitations and the clean-setup verification are listed in `docs/release-notes-prealpha.md`. The rest of this entry lists the features and changes in this source snapshot.
 
 ### Added
 

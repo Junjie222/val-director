@@ -1,52 +1,73 @@
-# Valorant Director 0.1.0 pre-alpha
+# Valorant Director 0.1.0-alpha.1
 
-DRAFT. Every [TO CONFIRM] needs a tested answer before this is published. The name in brackets is the work it depends on.
+This is the first public alpha release, for Windows x64. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools** and the **map tools** included.
 
-This is the first public version. Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break.
+Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break.
+
+## Supported patches
+
+The replay preparation tools are tested with these VALORANT patches:
+
+- 12.08
+- 12.10
+- 12.11
+- 13.00
+- 13.01
+- 13.08
+- 13.09
+- 13.11
+
+Other older patches may also be read and are marked **Not tested with this game version** in the app. Replays from patches newer than **13.11** are rejected until the decoder is updated. Not every older patch has been tested with a whole match.
 
 ## What you need
 
-- Windows 10 or 11, 64-bit. [TO CONFIRM, package: tested on Windows ___]
-- A graphics card with OpenGL 4.6. Path tracing also needs bindless textures. [TO CONFIRM, coordinator: tested on ___]
-- [TO CONFIRM, package: ___ GB of memory. Development uses 16 GB.]
-- VALORANT installed on the same PC, and a replay of your own.
-- 15 GB of free disk space to prepare a map.
+- Windows 10 or 11, 64-bit.
+- A graphics card with OpenGL 4.6. Path tracing also needs bindless textures.
+- 16 GB of memory. Preparing a map needs 15 GB of free disk space and can take hours.
+- A replay from a supported patch (a `.vrf` file saved by VALORANT).
+- VALORANT installed on the same PC, with the game closed, to prepare maps, agents, guns, skins, effects and sounds from it. Assets already prepared on the PC are reused.
 
-No game files, maps, agents, sounds or replays are in the download. The app makes what it needs from your own installation, on your PC, with the game closed.
+No game files, maps, agents, sounds or replays are in the download. The replay and map tools make what they need from your own installation and replay on your PC.
 
 ## How to start
 
-1. Unzip the whole folder to a place you can write to. [TO CONFIRM, package: file name ___, size ___, SHA-256 ___]
-2. Open `Start Valorant Director.cmd`. If the .NET 10 Desktop Runtime is missing, it offers to get it from Microsoft. [TO CONFIRM, package: still true, or the runtime is in the download]
-3. Windows may warn about an unknown publisher, because the app is not signed. [TO CONFIRM, package: exact message on a clean PC]
-4. Choose your replay on the start screen. Director reads the match. [TO CONFIRM, coordinator: a match took ___ on ___]
-5. Close VALORANT and choose **Prepare this match**. It makes the map, the agents and guns, the skins, the abilities and the sounds this PC still lacks. [TO CONFIRM, coordinator: each part took ___ on ___]
-6. Open the match, create a project and render.
+1. Download the release zip and its `.sha256` from the releases page, check the SHA-256, and unzip the whole folder to a place you can write to. For example use `C:\Valorant Director`.
+2. Open `Valorant-Director.exe`. The .NET runtime is included, so nothing has to be installed or downloaded.
+3. Windows may warn about an unknown publisher because the app is not signed. Choose **More info**, then **Run anyway**. If that button is missing, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it again.
+4. Look at **Setup** on the start screen. It shows whether replay preparation and the working folder are ready.
+5. Choose your replay. Replays in VALORANT's `Demos` folder appear on the start screen, and **Browse demo** opens one from anywhere else. The replay tools read the header and prepare the match data under `%LOCALAPPDATA%\VALORANT Movie Maker`.
+6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. That can take hours; you can pause it and resume later.
+7. Open a ready match, create a project and render.
 
 ## What was tested
 
-- Maps built from an installed game and opened in the Studio: [TO CONFIRM, maps: list each map with the game patch]. **Prepare map** offers thirteen maps. Any map not in this list is marked as not tested in the app.
-- Replays: [TO CONFIRM, replay: list each patch that was prepared and opened, with the number of matches]. The decoder knows patches up to 13.11.
-- A whole run on a PC that never had the project on it, from the download to a finished clip: [TO CONFIRM, package: yes or no, on what PC].
+- **Clean setup:** the release zip was unpacked into a new folder with spaces and non-English letters in an empty Windows user profile, marked as downloaded from the internet, and run with only Windows on `PATH`. The app started on the bundled .NET runtime, the bundled Python and replay decoder ran, Setup accepted the replay tools and map tools and found VALORANT on the PC (Map preparation was **Ready**), the first screens opened without a crash, the app folder stayed unchanged, and the file list matched every file's SHA-256 (32 checks passed).
+- **Supported replay:** the clean-setup check was run with a VALORANT 13.11 replay in the test profile's Demos folder. The start screen listed the replay with its SHA-256. With enough free memory (above the app's 800 MB preparation threshold), it read the replay header and reported **Agent assets needed**: "Agents and guns are not prepared on this PC. Prepare them first. The match is read after that." With less than 800 MB free on a retry, the same check showed **Waiting for resources** instead. The clean test does not press Prepare this match or run map extraction, so no match was opened. Running the bundled replay decoder directly on the same 13.11 replay reported `++Ares-Core+release-13.11` with status `Supported`.
+- **Content check:** `tools/release/check_release.py` accepted the unpacked files; no game files, replays, local paths, personal names, e-mail addresses or keys are included.
+- **Source build:** the release was built from the tagged source on `main` with `tools/Build-Release.ps1` and the map tools made by `tools/Build-Exporters.ps1` and `tools/Build-MapTools.ps1`.
+- **Limits of these checks:** the clean test cannot copy another Windows version, another graphics card, SmartScreen's own window, or a second PC. A full run from a fresh download to a rendered clip with maps and agents made on that same PC was not part of these checks.
 
-## What does not work yet
+## Known limitations
 
-- After a game update, replays from the new patch do not open until the decoder is updated.
-- Matches with more than ten players and deathmatch cannot be prepared.
-- Shots, hits, reloads, drawn guns, footsteps, skins, abilities and the spike have sounds. Voices, the announcer, spike beeps and the sounds of kills have none. You can add your own audio file.
-- Many agent abilities are missing or simplified. [TO CONFIRM, coordinator: the ones people will notice first]
-- How players move between recorded positions is partly guessed: run cycles, some reloads and some weapon states.
+- Replays newer than patch 13.11 do not open until the decoder is updated. Other older patches may work but are marked as not tested.
+- Deathmatch and matches with more than ten players cannot be prepared.
+- Preparing maps, agents, guns, skins, effects and sounds needs VALORANT installed on the same PC, with the game closed. Preparing a map needs 15 GB of free disk space and can take hours.
+- Sounds are partial: voices, the announcer, spike beeps, some kill sounds and sounds only some players hear are missing or approximate, and the mix is close to the game rather than identical.
+- Many agent abilities are missing or simplified. Some skin glows, glass and ability objects are left out.
+- How players move between recorded positions is partly inferred: run cycles, some reloads and some weapon states.
 - Materials and light come close to the game but do not match it.
-- H.265, ProRes and videos on in-world screens need your own `ffmpeg.exe`. MP4 (H.264), PNG and EXR do not.
-- **Play yourself** needs val-sim, which is not out yet. [TO CONFIRM, package]
-- There is no automatic update. **Setup > Updates** on the start screen opens the release page.
+- Player names are not read; players are shown by agent.
+- Moment effects are authored art; only their timing and positions come from the replay.
+- H.265, ProRes and videos on in-world screens need your own `ffmpeg.exe` (Setup > Locate ffmpeg). MP4 (H.264), PNG and EXR do not need it.
+- **Play yourself** needs `val-sim`, a separate program that is not out yet.
+- There is no automatic update. **Setup > Look for updates** opens the release page in your browser.
 
 ## If something goes wrong
 
-Open a bug report on GitHub with your app version, graphics card, VALORANT patch and the log. The form says where to find each of them. Please do not attach replays, because they hold data about everyone in the match.
+Open a bug report on GitHub with your app version, graphics card, VALORANT patch and the details from **Setup > Copy details**. The issue form says where to find each of them. Please do not attach replays, because they contain data about everyone in the match.
 
 ## Licence
 
-MIT License. The source of this version is [TO CONFIRM, coordinator: tag and commit]. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
+MIT License. The source of this version is tag `v0.1.0-alpha.1` at https://github.com/Junjie222/val-director. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
 
 Valorant Director was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project. It is an independent project and is not affiliated with Riot Games.
