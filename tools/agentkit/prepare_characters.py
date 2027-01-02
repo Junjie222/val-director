@@ -17,13 +17,14 @@ creatures/. Without them this part is skipped. The manifest says under "creature
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
 MVM_ANIMATION_EXPORT, MVM_TEXTOOL. It does not launch the game, use the network or write inside the installation. The pack is game-derived
 data for this PC only."""
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, queue, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 for kit in ('agentkit', 'animkit', 'povkit', 'spikekit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
 import agentkit, animkit, povkit, spikekit, stage_creatures
-from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
+from mk_common import (AT_ONCE, PersistentNativeServer, Stopped, Turn, log, long_path, plain_path, progress, read_json,
+                       run_native, sha256, side_by_side, write_json)
 
 SCHEMA = 'mvm-characters-1'
 AGENT = re.compile(r'ShooterGame/Content/Characters/([A-Za-z0-9]{1,32})/\1_UIData\.uasset\Z')
@@ -57,16 +58,115 @@ def last_words(lines, folder=None):
 class Run:
     def __init__(self, out, native=run_native):
         self.out = long_path(out); self.native = native; self.out.mkdir(parents=True, exist_ok=True)
+        self._pool_lock = threading.Lock()
+        self._pools = {}
+        self._pool_counts = {}
+        self._server_disabled = set()
+        self._max_servers = max(1, min(3, AT_ONCE))
+
+    @property
+    def uses_server(self):
+        return self.native is run_native and os.name == 'nt' and os.environ.get('MVM_USE_PS_GUARD') != '1'
+
+    def _acquire_server(self, tool):
+        key = plain_path(Path(tool).resolve()).lower()
+        with self._pool_lock:
+            if key in self._server_disabled:
+                return None, key
+            pool = self._pools.setdefault(key, queue.LifoQueue())
+            try:
+                srv = pool.get_nowait()
+                if srv.alive:
+                    return srv, key
+                self._pool_counts[key] = max(0, self._pool_counts.get(key, 1) - 1)
+            except queue.Empty:
+                pass
+            if self._pool_counts.get(key, 0) < self._max_servers:
+                # Close idle servers for other tools to keep total RAM low.
+                for other_key, other_pool in list(self._pools.items()):
+                    if other_key == key:
+                        continue
+                    while True:
+                        try:
+                            idle = other_pool.get_nowait()
+                        except queue.Empty:
+                            break
+                        self._pool_counts[other_key] = max(0, self._pool_counts.get(other_key, 1) - 1)
+                        try:
+                            idle.close()
+                        except Exception:
+                            pass
+                self._pool_counts[key] = self._pool_counts.get(key, 0) + 1
+                return PersistentNativeServer(tool, self.out), key
+        # All pooled servers for this tool are busy; wait for one to be returned.
+        srv = pool.get()
+        if srv.alive:
+            return srv, key
+        return PersistentNativeServer(tool, self.out), key
+
+    def _release_server(self, key, srv, failed=False, disable=False):
+        if failed or not srv.alive:
+            try:
+                srv.close()
+            except Exception:
+                pass
+            with self._pool_lock:
+                self._pool_counts[key] = max(0, self._pool_counts.get(key, 1) - 1)
+                if disable:
+                    self._server_disabled.add(key)
+            return
+        with self._pool_lock:
+            pool = self._pools.get(key)
+        if pool is not None:
+            pool.put(srv)
+        else:
+            try:
+                srv.close()
+            except Exception:
+                pass
+
+    def close(self):
+        with self._pool_lock:
+            pools = list(self._pools.values())
+            self._pools.clear()
+            self._pool_counts.clear()
+        for pool in pools:
+            while True:
+                try:
+                    srv = pool.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    srv.close()
+                except Exception:
+                    pass
 
     def export(self, tool, job, folder, minutes=60):
         """One guarded export into a new folder; None when it finished, else what the tool said. A finished one is not made again."""
         if (folder / 'finished').is_file(): return None
         for attempt in range(MEMORY_TRIES):
             move_aside(folder)
-            try: code, lines = self.native(tool, [job, folder, self.out], minutes)
+            srv, key = self._acquire_server(tool) if self.uses_server else (None, None)
+            try:
+                if srv is not None:
+                    try:
+                        code, lines = srv.request({'job': plain_path(job), 'out': plain_path(folder)}, timeout_minutes=minutes)
+                        self._release_server(key, srv)
+                    except RuntimeError:
+                        self._release_server(key, srv, failed=True, disable=True)
+                        move_aside(folder)
+                        code, lines = self.native(tool, [job, folder, self.out], minutes)
+                else:
+                    code, lines = self.native(tool, [job, folder, self.out], minutes)
             except Stopped as stop:
+                if srv is not None:
+                    self._release_server(key, srv, failed=True)
                 if 'memory' not in str(stop) or attempt == MEMORY_TRIES - 1: raise
                 time.sleep(20); continue
+            except BaseException:
+                if srv is not None:
+                    self._release_server(key, srv, failed=True)
+                raise
             if code == 0 and (folder / 'export-results.json').is_file():
                 (folder / 'finished').write_text('', encoding='ascii'); return None
             return last_words(lines, self.out)
@@ -106,6 +206,19 @@ def game_version(scan):
 
 
 def prepare(run, pack, version, character, animation, effects=None):
+    turn = Turn() if getattr(run, 'uses_server', False) and os.environ.get('MVM_GUARD_TURN') != 'held' else None
+    if turn is not None:
+        turn.__enter__()
+    try:
+        return _prepare_body(run, pack, version, character, animation, effects)
+    finally:
+        if hasattr(run, 'close'):
+            run.close()
+        if turn is not None:
+            turn.__exit__(None, None, None)
+
+
+def _prepare_body(run, pack, version, character, animation, effects=None):
     out = run.out
     progress('Listing the agents and guns of the installed game')
     run.need(animation, run.job(out / 'listing.job.json', spikekit.listing_job(animkit.LISTING_PREFIXES)), out / 'listing', 'The game files could not be listed')

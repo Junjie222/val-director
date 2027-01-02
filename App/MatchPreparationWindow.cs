@@ -260,23 +260,30 @@ sealed class MatchPreparationWindow : Window
    var target = PreparationStorage.LocalPath(dialog.FolderName);
    PreparationStorage.Disjoint(target, AppContext.BaseDirectory);
    var moved = false;
-   if (current is not null && !string.Equals(PreparationStorage.LocalPath(current), target, StringComparison.OrdinalIgnoreCase) && PreparationStorage.HasCachedData(current))
+   var stoppedImport = false;
+   try
    {
-    var answer = MessageBox.Show(this, $"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?", "Move cached files?", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-    if (answer == MessageBoxResult.Cancel) return;
-    if (answer == MessageBoxResult.Yes)
+    if (current is not null && !string.Equals(PreparationStorage.LocalPath(current), target, StringComparison.OrdinalIgnoreCase) && PreparationStorage.HasCachedData(current))
     {
-     changeCache.IsEnabled = run.IsEnabled = false;
-     status.Text = "Moving cached maps and replays…";
-     await Task.Run(() => PreparationStorage.MigrateWorkspace(current, target, msg => Dispatcher.BeginInvoke(() => status.Text = msg)));
-     moved = true;
+     var answer = MessageBox.Show(this, $"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?", "Move cached files?", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+     if (answer == MessageBoxResult.Cancel) return;
+     if (answer == MessageBoxResult.Yes)
+     {
+      changeCache.IsEnabled = run.IsEnabled = false;
+      status.Text = "Moving cached maps and replays…";
+      AutomaticReplayImport.Stop(); stoppedImport = true;
+      await Task.Run(() => PreparationStorage.MigrateWorkspace(current, target, msg => Dispatcher.BeginInvoke(() => status.Text = msg)));
+      moved = true;
+     }
     }
+    PreparationStorage.SaveChoice(AppContext.BaseDirectory, target);
+    AutomaticReplayImport.Restart(Application.Current); stoppedImport = false;
+    ReplayPacks.Rediscover();
+    RefreshCacheLine();
+    status.Text = moved ? "Cached files moved and cache folder updated. Checking what this match needs…" : "Cache folder updated. Checking what this match needs…";
+    await LookAsync();
    }
-   PreparationStorage.SaveChoice(AppContext.BaseDirectory, target);
-   ReplayPacks.Rediscover();
-   RefreshCacheLine();
-   status.Text = moved ? "Cached files moved and cache folder updated. Checking what this match needs…" : "Cache folder updated. Checking what this match needs…";
-   await LookAsync();
+   finally { if (stoppedImport) AutomaticReplayImport.Start(Application.Current); }
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
   { RefreshCacheLine(); Offer(lastSteps); status.Text = "Could not use that folder: " + error.Message; }

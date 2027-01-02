@@ -257,21 +257,28 @@ sealed partial class LoaderWindow
    var target=PreparationStorage.LocalPath(dialog.FolderName);
    PreparationStorage.Disjoint(target,AppContext.BaseDirectory);
    var moved=false;
-   if(current is not null&&!Same(current,target)&&PreparationStorage.HasCachedData(current))
+   var stoppedImport=false;
+   try
    {
-    var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
-    if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
-    if(answer==MessageBoxResult.Yes)
+    if(current is not null&&!Same(current,target)&&PreparationStorage.HasCachedData(current))
     {
-     SetupNote("Moving cached maps and replays…");
-     await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,target,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
-     moved=true;
+     var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+     if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
+     if(answer==MessageBoxResult.Yes)
+     {
+      SetupNote("Moving cached maps and replays…");
+      AutomaticReplayImport.Stop();stoppedImport=true;
+      await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,target,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
+      moved=true;
+     }
     }
+    PreparationStorage.SaveChoice(AppContext.BaseDirectory,target);
+    AutomaticReplayImport.Restart(Application.Current);stoppedImport=false;
+    ReplayPacks.Rediscover();
+    await(SetupChecking=RecheckSetupAsync());
+    SetupNote(moved?"Cached files moved and working folder saved.":"Working folder saved. New map preparations use it right away.");
    }
-   PreparationStorage.SaveChoice(AppContext.BaseDirectory,target);
-   ReplayPacks.Rediscover();
-   await(SetupChecking=RecheckSetupAsync());
-   SetupNote(moved?"Cached files moved and working folder saved.":"Working folder saved. New map preparations use it right away.");
+   finally{if(stoppedImport)AutomaticReplayImport.Start(Application.Current);}
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
   {SetupNote("Could not use that folder: "+error.Message);}
@@ -283,21 +290,28 @@ sealed partial class LoaderWindow
    var current=PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
    var defaultRoot=Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","workspace");
    var moved=false;
-   if(current is not null&&!Same(current,defaultRoot)&&PreparationStorage.HasCachedData(current))
+   var stoppedImport=false;
+   try
    {
-    var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them back to the default folder?\n{defaultRoot}","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
-    if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
-    if(answer==MessageBoxResult.Yes)
+    if(current is not null&&!Same(current,defaultRoot)&&PreparationStorage.HasCachedData(current))
     {
-     SetupNote("Moving cached maps and replays…");
-     await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,defaultRoot,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
-     moved=true;
+     var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them back to the default folder?\n{defaultRoot}","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+     if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
+     if(answer==MessageBoxResult.Yes)
+     {
+      SetupNote("Moving cached maps and replays…");
+      AutomaticReplayImport.Stop();stoppedImport=true;
+      await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,defaultRoot,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
+      moved=true;
+     }
     }
+    PreparationStorage.SaveChoice(AppContext.BaseDirectory,null);
+    AutomaticReplayImport.Restart(Application.Current);stoppedImport=false;
+    ReplayPacks.Rediscover();
+    await(SetupChecking=RecheckSetupAsync());
+    SetupNote(moved?"Cached files moved and reset to the default working folder.":"Reset to the default working folder.");
    }
-   PreparationStorage.SaveChoice(AppContext.BaseDirectory,null);
-   ReplayPacks.Rediscover();
-   await(SetupChecking=RecheckSetupAsync());
-   SetupNote(moved?"Cached files moved and reset to the default working folder.":"Reset to the default working folder.");
+   finally{if(stoppedImport)AutomaticReplayImport.Start(Application.Current);}
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
   {SetupNote("Could not reset the working folder: "+error.Message);}

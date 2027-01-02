@@ -580,8 +580,9 @@ sealed class ReplayPreparationService : IDisposable
     if (job.Entry.State == ReplayPreparationState.WaitingForResources) job.Entry.RetryAfter = options.UtcNow() + TimeSpan.FromSeconds(Math.Max(5, options.PollInterval.TotalSeconds * 5));
     if (job.Entry.State == ReplayPreparationState.Ready)
     {
+     PreparationStorage.EnsureDirectory(workspaceRoot, recordsRoot);
      var receipt = PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json"));
-     var temporary = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
+     var temporary = receipt + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
      File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true);
      job.Entry.PublishedPin = result.PublishedManifestSha256;
      job.Entry.HasCachedSource = true;

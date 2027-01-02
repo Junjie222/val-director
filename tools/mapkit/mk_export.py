@@ -488,11 +488,60 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
         finished += 1
         show()
 
+    def work_batch(batch_idx_and_jobs):
+        batch_idx, batch_jobs = batch_idx_and_jobs
+        entries = []
+        for job in batch_jobs:
+            folder = target / job.stem
+            if folder.exists():
+                log('preserved failed or interrupted output in', set_aside(target, folder))
+            run_path = None
+            if job.stem in partial_cache:
+                _, miss_items = partial_cache[job.stem]
+                job_doc, _ = job_docs[job.stem]
+                subset_path = target / f'.cache-miss-{job.stem}.json'
+                _write_json_atomic_unique(subset_path, dict(job_doc, items=miss_items))
+                temp_jobs[job.stem] = subset_path
+                run_path = subset_path
+            entries.append(dict(job=plain_path(run_path or job), out=plain_path(folder)))
+        batch_path = target / f'.batch-{batch_idx}-{os.getpid()}.json'
+        _write_json_atomic_unique(batch_path, dict(schema='mvm-exporter-batch/1', jobs=entries))
+        started = time.time()
+        try:
+            code, lines = run_native(AGENT_EXPORT, ['--batch', batch_path, target.resolve()], timeout_minutes)
+        finally:
+            try:
+                batch_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        log(f'batch-{batch_idx} ({len(batch_jobs)} jobs): exit {code} in {time.time() - started:.0f} s')
+        refused = is_game_refusal(code, lines) and valorant_running()
+        return code, lines, refused
+
+    def ended_batch(batch_idx_and_jobs, result):
+        _, batch_jobs = batch_idx_and_jobs
+        code, lines, refused = result
+        for job in batch_jobs:
+            folder = target / job.stem
+            prov = read_provenance(folder)
+            job_code = prov.get('ExitCode', code) if prov else code
+            ended(job, (job_code, lines, refused and not completed(prov)))
+
     refused = False
     if todo:
         show()
+        use_batch = (len(todo) >= 4 and run_native is mk_common.run_native and os.name == 'nt'
+                     and os.environ.get('MVM_MAP_BATCH_OFF') != '1' and os.environ.get('MVM_USE_PS_GUARD') != '1')
         try:
-            side_by_side(todo, work, ended)
+            if use_batch:
+                n_batches = min(mk_common.AT_ONCE, max(1, (len(todo) + 3) // 4))
+                buckets = [[] for _ in range(n_batches)]
+                for idx, job in enumerate(todo):
+                    buckets[idx % n_batches].append(job)
+                batches = [(i + 1, b) for i, b in enumerate(buckets) if b]
+                side_by_side(batches, work_batch, ended_batch)
+            else:
+                side_by_side(todo, work, ended)
         except Refused:
             log('a VALORANT process is running; stopping the export stage (resume later)')
             refused = True

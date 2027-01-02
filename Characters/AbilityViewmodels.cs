@@ -243,6 +243,12 @@ internal static class AbilityViewmodels
   ["SEQ_DiamondFB_dark_MAT_Inst"]="dark diamond flipbook: grey-transmittance shard cards without the graph's mask cover the hand",
   ["Vampire_Wisp_Smoke_X_Inst"]="grey-transmittance smoke cards darken a hard-edged square around the orb",
   ["wall_stretch"]="wall preview stretch gradient lacks its cross fade: a hard-edged band across the view",
+  ["Paprika_E_BeadGlow_1P_MI"]="Hush wrist bead glow card: grey-transmittance channel-packed pattern without the graph's radial mask draws as a pixelated green square",
+  ["Paprika_E_GlowAura_1P_MI"]="Hush equip glow aura card: grey-transmittance channel-packed pattern without the graph's radial mask draws as a pixelated green square",
+  ["Paprika_E_BrainwaveEquipIdle_MI"]="Hush equip idle wave card: grey-transmittance graph without its mask draws as a flat rectangle",
+  ["Paprika_E_BrainWave_Refract_MI"]="Hush equip swipe refract card: untranslated refraction graph draws as a flat rectangle",
+  ["Paprika_C_BrainShockwave_1PBead_MI"]="Hush C bead shockwave card: untranslated grey-transmittance graph draws as a flat rectangle",
+  ["Paprika_BrainWave_1P_Redirect_BeadSwipe_MI"]="Hush redirect swipe card: untranslated grey-transmittance graph draws as a flat rectangle",
  };
  static readonly List<string> failures=[];
  internal static void NoteFailure(long timeMs,string ability,string message){lock(failures)if(failures.Count<64)failures.Add($"{timeMs} {ability}: {message}");}

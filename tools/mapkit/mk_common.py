@@ -516,12 +516,19 @@ def free_memory():
     return status.free if k32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
 
 
+_turn_local = threading.local()
+
+
 class Turn:
     """Holds the guard's machine-wide mutex for a group of programs of this run. Each still runs under the guard, with its own limits."""
     def __init__(self, seconds=900):
-        self.seconds, self.api, self.lock = seconds, None, None
+        self.seconds, self.api, self.lock, self._owned = seconds, None, None, False
 
     def __enter__(self):
+        depth = getattr(_turn_local, 'depth', 0)
+        if depth > 0:
+            _turn_local.depth = depth + 1
+            return self
         if os.name == 'nt':
             api = ctypes.WinDLL('kernel32', use_last_error=True)
             api.CreateMutexW.restype = ctypes.c_void_p
@@ -535,9 +542,18 @@ class Turn:
                     raise Stopped(OUTSIDE[0][1] if valorant_running() else OUTSIDE[2][1])
             self.api, self.lock = api, lock
         os.environ['MVM_GUARD_TURN'] = 'held'
+        _turn_local.depth = 1
+        self._owned = True
         return self
 
     def __exit__(self, *_):
+        depth = getattr(_turn_local, 'depth', 0)
+        if not self._owned:
+            if depth > 1:
+                _turn_local.depth = depth - 1
+            return
+        self._owned = False
+        _turn_local.depth = 0
         os.environ.pop('MVM_GUARD_TURN', None)
         if self.lock:
             self.api.ReleaseMutex(self.lock)

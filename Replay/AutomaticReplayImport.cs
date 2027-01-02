@@ -81,6 +81,7 @@ static class AutomaticReplayImport
   pin="";return false;
  }
  internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();accepted.Clear();service=null;cachedSources.Clear();ReplayPacks.Rediscover();}
+ internal static void Restart(Application? application){Stop();if(application is not null)Start(application);}
  static async Task RecoverPublishedSourcesAsync(ReplayPreparationService worker,CancellationToken cancellationToken)
  {
   try

@@ -1,19 +1,12 @@
-# Valorant Director 0.1.0-alpha.4
+# Valorant Director 0.1.0-alpha.5
 
 This is a public Windows x64 alpha release. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools**, the **map tools**, and a **built-in automatic updater** included.
 
-### New in 0.1.0-alpha.4
-- **3× faster replay reading:** Reading a full ~48 MB replay drops from ~2m 21s to ~47s (**Building player movement** is 4.3× faster at ~18s vs ~76s), thanks to 1 MiB chunked `zlib` decompression, single-pass SHA-256, an attempt-local compact event stream (skipping 1.9 GB of redundant remote character updates across downstream reducers), faster movement parsing, and async multi-threaded GZip encoding in the decoder.
-- **2×–3× faster match asset preparation:**
-  - **Skins:** ~3× faster (parallel worker pool + fast PNG/BC texture encoding).
-  - **Abilities:** ~1.6× faster with live per-agent progress percentages (`Preparing the abilities, part X of Y`) and cleaner non-flat cubemap/HDRI filtering.
-  - **Sounds:** ~1.8× faster (in-memory Wwise `.pck` scanning + parallel audio conversion).
-  - Removed the confusing *"small pieces could not be read"* warning on normal ready status lines (diagnostics remain in **Copy details**).
-- **Studio UX & actor editing overhaul:**
-  - Custom dark title bar matching the launcher and Studio chrome, and cleaner **Render…** top-bar button without the stray dropdown arrow.
-  - Fixed initial viewport zoom, fixed white center gizmo dot so free-moving actors works smoothly without snapping onto an axis, added **Opacity** keyframing alongside visibility, and improved actor pathing (**Path to view** / **Walk** / **Run**).
-  - Death animations now preview properly even while playback is paused.
-- **Map, audio & ability fixes:** Improved Corrode/map decal & surface normals, restored missing ability/audio bindings (including Hush/Clove and round-start buy-phase barriers), and kept existing `0.1.0-alpha.1`–`0.1.0-alpha.3` installs auto-updating seamlessly to **`v0.1.0-alpha.4`**.
+### New in 0.1.0-alpha.5
+- **Fixed cache folder switch crash:** Switching or migrating the cache folder now cleanly stops and restarts the background replay worker against the new folder, ensures `records` exists before writing, and shortens temporary receipt filenames by 24 characters to prevent Windows `MAX_PATH` errors.
+- **Fixed pixelated green squares on Hush's wrist ability:** Omitted Hush's untranslated grey-transmittance channel-packed 1P card materials (`Paprika_E_BeadGlow_1P_MI`, `Paprika_E_GlowAura_1P_MI`, and equip/wave cards) so the 3D crystal beads and glows render cleanly without blocky green squares.
+- **Faster first-time map & agent preparation:** Added a persistent `--server` worker pool to `prepare_characters.py` (eliminating ~70 separate CUE4Parse mounts during **Agents and guns**) and `AgentAssetExport --batch` grouping in `mk_export.py` (eliminating ~17 separate mounts per fresh map), cutting cold first-time setup time significantly.
+- **Auto-updates automatically:** Existing `0.1.0-alpha.1`–`0.1.0-alpha.4` installs will see the **Update available — v0.1.0-alpha.5** banner in the launcher.
 
 Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break. Unread replays in your `Demos` folder stay **Not read yet** until you pick one and choose **Read replay** (or use **Read all**), so Director does not tie up your PC decoding old games before the match you want. While replays are read, Demos shows color-coded status dots, live percentages, time estimates, **Read next**, and **Pause/Resume queue**.
 
@@ -92,6 +85,6 @@ Open a bug report on GitHub with your app version, graphics card, VALORANT patch
 
 ## Licence
 
-MIT License. The source of this version is tag `v0.1.0-alpha.4` at https://github.com/Junjie222/val-director. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
+MIT License. The source of this version is tag `v0.1.0-alpha.5` at https://github.com/Junjie222/val-director. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
 
 Valorant Director was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project. It is an independent project and is not affiliated with Riot Games.

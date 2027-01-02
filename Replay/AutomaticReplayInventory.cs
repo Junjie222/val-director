@@ -400,7 +400,7 @@ static class AutomaticReplayInventory
     if (previous.AsSpan().SequenceEqual(bytes)) return;
    }
   }
-  var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+  var temporary = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
   try
   {
    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) { output.Write(bytes); output.Flush(true); }
