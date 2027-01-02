@@ -69,6 +69,21 @@ public static class MatchReadinessVerification
    foreach(var name in Directory.GetDirectories(packs).Where(d=>!d.Contains("ffff00")))File.WriteAllText(Path.Combine(name,"replay-manifest.json"),"{}");string? Named(string start)=>PreparedMatch.Prepared(start,[Path.Combine(folder,"space"),Path.Combine(folder,"nowhere")]);
    Require(Named("ABCDEF")=="abcdef"+new string('1',58)&&Named("abcd99")=="abcd99"+new string('1',58),"The start of a hash finds its prepared match");
    Require(Named("abcd")is null&&Named("ffff00")is null&&Named("../../")is null&&Named("123456")is null,"One that is too short, unfinished, no hash or not there finds none");
+   // Auto-updater version ordering and GitHub Releases parsing (supports pre-releases, release tags, and sha256 digest).
+   Require(AutoUpdater.CompareSemVer("0.1.0-alpha.2","0.1.0-alpha.1")>0&&AutoUpdater.CompareSemVer("0.1.0-alpha.10","0.1.0-alpha.2")>0&&AutoUpdater.CompareSemVer("0.1.0","0.1.0-alpha.9")>0&&AutoUpdater.CompareSemVer("0.1.0-alpha.1","0.1.0-alpha.1")==0&&AutoUpdater.CompareSemVer("0.1.0-alpha.1","0.1.0-alpha.2")<0,"AutoUpdater semver comparison orders alpha, numeric prereleases, and full releases");
+   using(var releaseDoc=System.Text.Json.JsonDocument.Parse("""
+   [
+    {"draft":true,"tag_name":"v9.9.9","assets":[{"name":"Valorant-Director-9.9.9-win-x64.zip","browser_download_url":"https://example.invalid/draft.zip","size":100}]},
+    {"draft":false,"prerelease":true,"tag_name":"v0.1.0-alpha.2","name":"Valorant Director 0.1.0-alpha.2","html_url":"https://github.com/Junjie222/val-director/releases/tag/v0.1.0-alpha.2","assets":[
+      {"name":"Valorant-Director-0.1.0-alpha.2-win-x64.zip","browser_download_url":"https://example.invalid/a2.zip","size":123456789,"digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","updated_at":"2027-01-02T01:00:00Z"},
+      {"name":"Valorant-Director-0.1.0-alpha.2-win-x64.zip.sha256","browser_download_url":"https://example.invalid/a2.zip.sha256","size":100}
+    ]}
+   ]
+   """))
+   {
+    var parsed=AutoUpdater.ParseLatestRelease(releaseDoc.RootElement);
+    Require(parsed is {Tag:"v0.1.0-alpha.2",Version:"0.1.0-alpha.2",SizeBytes:123456789,ShaUrl:"https://example.invalid/a2.zip.sha256",AssetDigest:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"AutoUpdater skips drafts and parses prerelease zip, sha256 URL, and digest");
+   }
    return checks;
   }
   finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}

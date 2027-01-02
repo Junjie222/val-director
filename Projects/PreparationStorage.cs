@@ -4,6 +4,52 @@ namespace ValorantMvm;
 // per-user boundary owns preparation attempts, receipts and generated packs.
 static class PreparationStorage
 {
+ internal static bool HasCachedData(string? folder)
+ {
+  if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
+  foreach (var sub in new[] { "packs", "prepared-replays" })
+  {
+   var dir = Path.Combine(folder, sub);
+   try { if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any()) return true; }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+  }
+  return false;
+ }
+ internal static void MigrateWorkspace(string source, string destination, Action<string>? progress = null)
+ {
+  source = LocalPath(source);
+  destination = LocalPath(destination);
+  if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase)) return;
+  Disjoint(destination, source);
+  Directory.CreateDirectory(destination);
+  var sameVolume = string.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase);
+  foreach (var sub in new[] { "packs", "prepared-replays", "compatibility" })
+  {
+   var src = Path.Combine(source, sub);
+   if (!Directory.Exists(src)) continue;
+   var dst = Path.Combine(destination, sub);
+   progress?.Invoke($"Moving {sub}…");
+   if (sameVolume && !Directory.Exists(dst))
+   {
+    try { Directory.Move(src, dst); continue; }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+   }
+   CopyDirectoryMerge(src, dst);
+   try { Directory.Delete(src, recursive: true); }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+  }
+ }
+ static void CopyDirectoryMerge(string src, string dst)
+ {
+  Directory.CreateDirectory(dst);
+  foreach (var file in Directory.EnumerateFiles(src))
+  {
+   var destFile = Path.Combine(dst, Path.GetFileName(file));
+   if (!File.Exists(destFile)) File.Copy(file, destFile, overwrite: false);
+  }
+  foreach (var dir in Directory.EnumerateDirectories(src))
+   CopyDirectoryMerge(dir, Path.Combine(dst, Path.GetFileName(dir)));
+ }
  internal static string ChoiceFile => Path.Combine(LinkPaths.Local, "VALORANT Movie Maker", "workspace-location.txt");
  internal static string? SavedChoice()
  {

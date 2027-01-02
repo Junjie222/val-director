@@ -180,7 +180,8 @@ sealed partial class LoaderWindow : Window
   frame=new Border{Background=InkB,Child=grid};Content=frame;
   SourceInitialized+=(_,_)=>RoundCorners();StateChanged+=(_,_)=>OnState();DpiChanged+=(_,_)=>OnState();PreviewKeyDown+=OnKeys;
   OpenableFiles.AcceptDrops(this,()=>!busy&&!closed&&PageName is "home" or "new" or "error" or "play" or "setup",OpenFile);
-  Closed+=(_,_)=>{closed=true;LeaveSetup();projectOpenCancel?.Cancel();preparationCancel?.Invoke();discovery?.Dispose();};
+  AutoUpdater.Changed+=OnUpdateChanged;AutoUpdater.Start();
+  Closed+=(_,_)=>{closed=true;AutoUpdater.Changed-=OnUpdateChanged;LeaveSetup();projectOpenCancel?.Cancel();preparationCancel?.Invoke();discovery?.Dispose();};
  }
  const string Xaml="""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -435,6 +436,16 @@ sealed partial class LoaderWindow : Window
  internal IReadOnlyList<string> NoticeIds=>noticeIds;
  internal string? NoticeText(string id)=>noticeTexts.TryGetValue(id,out var t)?t:null;
  internal double NoticeHostHeight{get{noticeHost?.UpdateLayout();return noticeHost?.ActualHeight??0;}}
+ void OnUpdateChanged()
+ {
+  if(closed||Dispatcher.HasShutdownStarted)return;
+  _=Dispatcher.BeginInvoke(()=>
+  {
+   if(closed)return;
+   if(PageName=="home"&&noticeHost is { } host)NoticesLoading=FillNoticesAsync(host);
+   else if(PageName=="setup")RefreshUpdateButton();
+  });
+ }
  async Task FillNoticesAsync(Border target)
  {
   IReadOnlyList<StartupIssue> issues;try{issues=await StartupChecks.Issues;}catch(Exception){issues=[];}
@@ -442,8 +453,28 @@ sealed partial class LoaderWindow : Window
   var recovered=checkpointStore is null?Array.Empty<CheckpointSummary>():await Task.Run(()=>checkpointStore.Discover().ToArray());
   await Dispatcher.Yield(DispatcherPriority.Normal);// after Navigate has made this page current
   if(closed||noticeHost!=target||PageName!="home")return;
-  foreach(var key in named.Keys.Where(k=>k.StartsWith("crash-",StringComparison.Ordinal)||k.StartsWith("startup-",StringComparison.Ordinal)||k.StartsWith("checkpoint-",StringComparison.Ordinal)).ToList())named.Remove(key);
+  foreach(var key in named.Keys.Where(k=>k.StartsWith("crash-",StringComparison.Ordinal)||k.StartsWith("startup-",StringComparison.Ordinal)||k.StartsWith("checkpoint-",StringComparison.Ordinal)||k.StartsWith("update-",StringComparison.Ordinal)).ToList())named.Remove(key);
   noticeIds.Clear();noticeTexts.Clear();var stack=new StackPanel();
+  var availableUpdate=AutoUpdater.Current;
+  var updating=AutoUpdater.Installing;
+  if(updating||availableUpdate is not null)
+  {
+   var title=updating?"Updating Valorant Director":$"Update available — Valorant Director {availableUpdate!.Tag}";
+   var sizeNote=availableUpdate is {SizeBytes:>0}?$" ({availableUpdate.SizeBytes/1048576d:0.0} MB)":"";
+   var body=updating?(string.IsNullOrWhiteSpace(AutoUpdater.StatusText)?"Downloading update…":AutoUpdater.StatusText):$"A newer build is ready{sizeNote}. Your projects and cached maps stay safe.";
+   var links=new List<Pressable>();
+   if(!updating&&availableUpdate is { } readyUpdate)
+   {
+    var install=Link(AutoUpdater.CanSelfInstall?"Update now":"Download update","\uE896","update-install");
+    install.Click+=async()=>{var err=await AutoUpdater.InstallAsync(readyUpdate);if(err is not null&&!closed)ShowTransientStatus(err,8);else if(!closed)Close();};
+    var release=Link("View release","\uE8A7","update-release");
+    release.Click+=()=>CrashReporter.OpenReport(readyUpdate.ReleaseUrl);
+    var dismiss=Link("Dismiss",null,"update-dismiss");
+    dismiss.Click+=AutoUpdater.DismissCurrent;
+    links.Add(install);links.Add(release);links.Add(dismiss);
+   }
+   var card=Notice("update",title,body,AccentText,"\uE896",links);stack.Children.Add(card);
+  }
   foreach(var checkpoint in recovered)
   {
    var id="checkpoint-"+Path.GetFileNameWithoutExtension(checkpoint.FilePath);

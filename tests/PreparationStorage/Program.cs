@@ -148,6 +148,12 @@ try
 }
 finally{Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",overrideBefore);Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",assetsBefore);}
 var linked=Path.Combine(root,"linked-workspace");Check("Junction fixture created",Run("cmd.exe","/d","/c","mklink","/J",linked,workspace)==0);Refuses("Workspace junction refused",()=>Resolve(linked));
+var migSrc=Path.Combine(root,"migrate-src");var migDst=Path.Combine(root,"migrate-dst");
+Directory.CreateDirectory(Path.Combine(migSrc,"packs","maps","m1"));File.WriteAllText(Path.Combine(migSrc,"packs","maps","m1","a.txt"),"mapdata");
+Directory.CreateDirectory(Path.Combine(migSrc,"prepared-replays","packs","p1"));File.WriteAllText(Path.Combine(migSrc,"prepared-replays","packs","p1","b.txt"),"replaydata");
+Check("HasCachedData detects existing packs and replays",(bool)Call(storage,"HasCachedData",migSrc)!&&!(bool)Call(storage,"HasCachedData",migDst)!);
+Call(storage,"MigrateWorkspace",migSrc,migDst,null);
+Check("MigrateWorkspace moves packs and replays cleanly to the new folder",File.Exists(Path.Combine(migDst,"packs","maps","m1","a.txt"))&&File.Exists(Path.Combine(migDst,"prepared-replays","packs","p1","b.txt"))&&!(bool)Call(storage,"HasCachedData",migSrc)!&&(bool)Call(storage,"HasCachedData",migDst)!);
 File.WriteAllText(Path.Combine(root,"results.json"),JsonSerializer.Serialize(new{Passed=failures==0,Checks=checks},new JsonSerializerOptions{WriteIndented=true}));return failures==0?0:1;
 
 static class Factory { public static Func<T> Provider<T>(object value)=>()=> (T)value; }

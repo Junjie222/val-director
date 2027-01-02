@@ -35,9 +35,10 @@ static class MatchNeeds
   // Without the match's list of players only that there are some can be said.
   effectsReady ??= File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects); var app = AppContext.BaseDirectory; var skins = pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null;
   // A set that was never asked for the effects and skins of this match is made again, for them and for everything it already holds.
-  var soundsReady = GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds); string? soundsList = null;
+  var baseSoundsReady = GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds);
+  var soundsReady = baseSoundsReady; string? soundsList = null;
   if (pack is not null) { var used = SoundWishes.OfSet(GunSoundBank.Find(roots, app)); var wanted = SoundWishes.Of(pack); soundsReady &= used.Covers(wanted); if (!soundsReady) soundsList = wanted.With(used).Json(wanted); }
-  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { EffectsList = effectsWanted is null ? null : EffectSets.List(effectsWanted), EffectsCount = effectsWanted?.Count ?? 0, SoundsList = soundsList, Obstacles = obstacles, Unmade = skins?.Unmade ?? [], Unread = unread && pack is null };
+  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, soundsReady, MapPreparationAssetFiles.Tools(app), gameFound) { EffectsList = effectsWanted is null ? null : EffectSets.List(effectsWanted), EffectsCount = effectsWanted?.Count ?? 0, SoundsList = soundsList, BaseSoundsReady = baseSoundsReady, Obstacles = obstacles, Unmade = skins?.Unmade ?? [], Unread = unread && pack is null };
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
   {
@@ -256,14 +257,29 @@ sealed class MatchPreparationWindow : Window
   if (dialog.ShowDialog(this) != true) return;
   try
   {
-   PreparationStorage.SaveChoice(AppContext.BaseDirectory, dialog.FolderName);
+   var target = PreparationStorage.LocalPath(dialog.FolderName);
+   PreparationStorage.Disjoint(target, AppContext.BaseDirectory);
+   var moved = false;
+   if (current is not null && !string.Equals(PreparationStorage.LocalPath(current), target, StringComparison.OrdinalIgnoreCase) && PreparationStorage.HasCachedData(current))
+   {
+    var answer = MessageBox.Show(this, $"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?", "Move cached files?", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+    if (answer == MessageBoxResult.Cancel) return;
+    if (answer == MessageBoxResult.Yes)
+    {
+     changeCache.IsEnabled = run.IsEnabled = false;
+     status.Text = "Moving cached maps and replays…";
+     await Task.Run(() => PreparationStorage.MigrateWorkspace(current, target, msg => Dispatcher.BeginInvoke(() => status.Text = msg)));
+     moved = true;
+    }
+   }
+   PreparationStorage.SaveChoice(AppContext.BaseDirectory, target);
    ReplayPacks.Rediscover();
    RefreshCacheLine();
-   status.Text = "Cache folder updated. Checking what this match needs…";
+   status.Text = moved ? "Cached files moved and cache folder updated. Checking what this match needs…" : "Cache folder updated. Checking what this match needs…";
    await LookAsync();
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
-  { status.Text = "Could not use that folder: " + error.Message; }
+  { RefreshCacheLine(); Offer(lastSteps); status.Text = "Could not use that folder: " + error.Message; }
  }
  async Task LocateGameAsync()
  {

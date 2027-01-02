@@ -17,6 +17,8 @@ sealed record MatchFacts(string InstallRoot, (string Name, string Package)? Map,
  internal int EffectsCount { get; init; }
  // Which effects and skins the sounds are made for; null = only those of the plain guns and the steps.
  internal string? SoundsList { get; init; }
+ // Base gun and footstep sounds are already prepared; only extra match-specific skin/effect/voice sounds remain.
+ internal bool BaseSoundsReady { get; init; }
  // The skins the installed game could not give, each with the reason.
  internal IReadOnlyList<(PreparationSkin Skin, string Reason)> Unmade { get; init; } = [];
  // The match itself was not read, so its map and skins are not known yet.
@@ -39,8 +41,19 @@ static class MapPreparationMatch
    facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : facts.Unread ? "The map is known once the match is read." : "The map of this match is not known to this version."),
    Assets(MapPreparationAssets.Characters, facts.AgentsReady, AgentsSize),
    Skins(),
-   Assets(MapPreparationAssets.Effects, facts.EffectsReady, facts.EffectsList is null ? EffectsSize : AgentEffectsSize * Math.Max(1, facts.EffectsCount), facts.EffectsList), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList)
+   Assets(MapPreparationAssets.Effects, facts.EffectsReady, facts.EffectsList is null ? EffectsSize : AgentEffectsSize * Math.Max(1, facts.EffectsCount), facts.EffectsList),
+   SoundsStep()
   ];
+  MatchStep SoundsStep()
+  {
+   var kind = MapPreparationAssets.Sounds;
+   if (facts.SoundsReady || !facts.BaseSoundsReady || facts.SoundsList is null)
+    return Assets(kind, facts.SoundsReady, facts.SoundsList is null ? SoundsSize : MatchSoundsSize, facts.SoundsList);
+   var step = Assets(kind, false, MatchSoundsSize - SoundsSize, facts.SoundsList);
+   return step.State == MatchStepState.Needed
+    ? step with { Name = "Match sounds", Text = "Extra skin, ability & voice sounds (base gun sounds ready) · about " + SizeText(MatchSoundsSize - SoundsSize) }
+    : step;
+  }
   MatchStep Skins()
   {
    var kind = MapPreparationAssets.Skins; if (facts.Skins is not { } skins) return new(kind.Word, kind.Name, MatchStepState.Unavailable, facts.Unread ? "The skins are known once the match is read." : "The skins of this replay were not read.");

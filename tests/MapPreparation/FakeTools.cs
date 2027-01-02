@@ -248,6 +248,8 @@ static class FakeTools
    coreFailRan.SequenceEqual([Map])&&!coreFailResult.Completed&&!coreFailResult.Skipped&&coreFailResult.Message=="Not made: Corrode: disk full.");
   var failedAgentsWithOptional=MapPreparationMatch.Steps(facts with{MapReady=true,Obstacles=new Dictionary<string,MatchObstacle>{["agents"]=new("Without Alpha. No mesh.")}});
   check("CanTryAgain respects optional selection",!MapPreparationMatch.CanTryAgain(failedAgentsWithOptional)&&MapPreparationMatch.CanTryAgain(failedAgentsWithOptional,s=>!MapPreparationMatch.IsOptional(s)));
+  var matchSounds=MapPreparationMatch.Steps(facts with{BaseSoundsReady=true,SoundsReady=false,SoundsList="{}"})[4];
+  check("When base sounds are ready and match-specific sounds remain, the step is clearly labelled Match sounds",matchSounds is{Key:"sounds",Name:"Match sounds",State:MatchStepState.Needed,Megabytes:550}&&matchSounds.Text.Contains("base gun sounds ready",StringComparison.OrdinalIgnoreCase));
  }
  sealed record GamePaths(string Folder){internal string Executable=>Path.Combine(Folder,"ShooterGame","Binaries","Win64","VALORANT-Win64-Shipping.exe");internal string Paks=>Path.Combine(Folder,"ShooterGame","Content","Paks");}
 }

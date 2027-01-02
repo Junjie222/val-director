@@ -36,18 +36,20 @@ No game files, maps, agents, sounds or replays are in the download. The replay a
 3. Windows may warn about an unknown publisher because the app is not signed. Choose **More info**, then **Run anyway**. If that button is missing, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it again.
 4. Look at **Setup** on the start screen. It shows whether replay preparation and the working folder are ready.
 5. Choose your replay. Replays in VALORANT's `Demos` folder appear on the start screen as **Not read yet** with their saved date and file size. Select the match you want and press **Read replay** (or double-click it) to prepare it under `%LOCALAPPDATA%\VALORANT Movie Maker`, or use **Browse demo** to open and read a `.vrf` from another folder. Previously prepared matches restore immediately.
-6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. You can choose your **Cache folder** right inside **Prepare this match** (or under **Setup → Working folder**) to store prepared assets on any drive — prepared maps, agents, skins, and abilities are saved once and reused across all future replays. You can also uncheck **Skins**, **Abilities**, or **Sounds** (or click **Map only**) to open a match as soon as its map finishes, and add optional assets later.
+6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. You can choose your **Cache folder** right inside **Prepare this match** (or under **Setup → Working folder**) to store prepared assets on any drive — if you already prepared maps or replays, Director asks if you want to move them to the new folder automatically. Prepared maps, agents, skins, and abilities are saved once and reused across all future replays. You can also uncheck **Skins**, **Abilities**, or **Match sounds** (or click **Map only**) to open a match as soon as its map finishes, and add optional assets later. You can also remove unwanted demos with **Delete demo** (moves the `.vrf` to the Recycle Bin and cleans its cached match data).
 7. Open a ready match, create a project and render.
 
 ## Updating
 
-There is no automatic updater (**Setup > Look for updates** opens the releases page in your browser).
+Valorant Director now includes a **built-in automatic updater**:
 
-1. Close Valorant Director and delete the old app folder (for example `C:\Valorant Director`).
-2. Download the new release zip and its `.sha256`, verify the hash, and unzip it into a fresh folder instead of overwriting the old copy in place.
-3. If Windows SmartScreen blocks the new copy or hides **Run anyway**, unblock the zip before extracting (right-click > **Properties** > **Unblock**, or run `Unblock-File Valorant-Director-*.zip` in PowerShell).
+1. The start screen quietly checks GitHub Releases on startup and every 15 minutes (or immediately via **Setup > Check for updates**).
+2. When a newer release (starting with `v0.1.0-alpha.2`, `v0.1.0-alpha.3`, etc.) is published, an **Update available** banner appears at the top of the launcher.
+3. Click **Update now** — Director downloads the new zip, verifies its SHA-256 checksum, swaps the app files cleanly, and restarts automatically.
 
-Your saved projects (`Documents\VALORANT Movie Maker`) and prepared matches, maps, agents, skins, abilities and sounds (`%LOCALAPPDATA%\VALORANT Movie Maker`) live outside the app folder and stay safe across updates.
+Your saved projects (`Documents\VALORANT Movie Maker`) and prepared matches, maps, agents, skins, abilities and sounds (in `%LOCALAPPDATA%\VALORANT Movie Maker` or your chosen cache folder) live outside the app folder and stay safe across updates.
+
+*(Manual updates still work too: close Director, download and verify the zip, unblock it if SmartScreen asks, and unzip into a fresh folder.)*
 
 ## What was tested
 
@@ -70,7 +72,6 @@ Your saved projects (`Documents\VALORANT Movie Maker`) and prepared matches, map
 - Moment effects are authored art; only their timing and positions come from the replay.
 - H.265, ProRes and videos on in-world screens need your own `ffmpeg.exe` (Setup > Locate ffmpeg). MP4 (H.264), PNG and EXR do not need it.
 - **Play yourself** needs `val-sim`, a separate program that is not out yet.
-- There is no automatic update. **Setup > Look for updates** opens the release page in your browser.
 
 ## If something goes wrong
 

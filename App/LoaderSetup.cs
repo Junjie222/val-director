@@ -23,7 +23,7 @@ sealed partial class LoaderWindow
   ("Photographic GPU stills",new("Realistic pictures","Stills with Blender's materials and light","\uE706",false))
  ];
  static SetupWords WordsFor(string feature)=>setupWords.FirstOrDefault(w=>w.Feature==feature).Words??new(feature,"Found when Director started","\uE7BA",true);
- ReadinessSession? setupSession;StackPanel? setupRows,setupPanel,setupFacts;TextBlock? setupStatus,setupTitle,setupNote,setupMark;Border? setupBadge,setupContinueHost;Pressable? setupCopy;string setupDiagnostics="",setupChosen="";bool setupPicked,setupFresh;int setupRun;
+ ReadinessSession? setupSession;StackPanel? setupRows,setupPanel,setupFacts;TextBlock? setupStatus,setupTitle,setupNote,setupMark;Border? setupBadge,setupContinueHost;Pressable? setupCopy,setupUpdates;string setupDiagnostics="",setupChosen="";bool setupPicked,setupFresh;int setupRun;
  readonly List<(ReadinessItem Item,Pressable Row,Action Mark)> setupLines=[];
  // For --check-start: the check that is running and what it showed.
  internal Task? SetupChecking {get;private set;}internal ReadinessSnapshot? SetupShown {get;private set;}
@@ -73,7 +73,7 @@ sealed partial class LoaderWindow
   setupRows=new StackPanel{Margin=new(0,4,0,12)};main.Children.Add(new ScrollViewer{Content=setupRows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
   setupPanel=new StackPanel();setupFacts=new StackPanel{Margin=new(0,22,0,0)};var tools=new StackPanel{Margin=new(0,12,0,0)};setupCopy=Wide(Secondary("Copy details",null,"setup-copy"),0,CopySetup);setupCopy.ToolTip="What each check found, to send with a question";
   var report=Wide(Secondary("Report a bug",null,"setup-report"),8,()=>CrashReporter.OpenReport(AppVersion.IssuesPage));report.ToolTip="Opens the issue tracker in your browser. Copy details first to include them.";
-  var updates=Wide(Secondary("Look for updates",null,"updates"),8,()=>CrashReporter.OpenReport(AppVersion.ReleasesPage));updates.ToolTip="Opens the download page in your browser";tools.Children.Add(setupCopy);tools.Children.Add(report);tools.Children.Add(updates);setupCopy.IsEnabled=SetupShown is not null;
+  setupUpdates=Wide(Secondary("Check for updates",null,"updates"),8,()=>_=CheckOrInstallUpdateAsync());RefreshUpdateButton();tools.Children.Add(setupCopy);tools.Children.Add(report);tools.Children.Add(setupUpdates);setupCopy.IsEnabled=SetupShown is not null;
   var side=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(1,0,0,0),Child=new ScrollViewer{Content=new StackPanel{Margin=new(16),Children={setupPanel,setupFacts,tools}},VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false}};Grid.SetColumn(side,1);root.Children.Add(side);
   _=FillPcAsync(setupFacts);if(SetupShown is { } last)FillSetup(last);else SetupRows();return root;
  }
@@ -203,6 +203,50 @@ sealed partial class LoaderWindow
  {
   if(await FfmpegLocator.AskAsync(this) is not { } answer||closed||PageName!="setup")return;if(answer.Found)await(SetupChecking=RecheckSetupAsync());else SetupNote(answer.Text);
  }
+ void RefreshUpdateButton()
+ {
+  if(setupUpdates is not { } button)return;
+  var label=button.Child is Panel panel?panel.Children.OfType<TextBlock>().LastOrDefault():null;
+  if(AutoUpdater.Installing)
+  {
+   button.IsEnabled=false;
+   if(label is not null)label.Text="Updating…";
+   button.ToolTip=string.IsNullOrWhiteSpace(AutoUpdater.StatusText)?"Installing update…":AutoUpdater.StatusText;
+   if(!string.IsNullOrWhiteSpace(AutoUpdater.StatusText))SetupNote(AutoUpdater.StatusText);
+   return;
+  }
+  button.IsEnabled=true;
+  if(AutoUpdater.Current is { } ready)
+  {
+   if(label is not null)label.Text=AutoUpdater.CanSelfInstall?$"Update to {ready.Tag}":$"Download {ready.Tag}";
+   button.ToolTip=AutoUpdater.CanSelfInstall?"Download, verify and install the latest build automatically":"Opens the release page in your browser";
+  }
+  else
+  {
+   if(label is not null)label.Text="Check for updates";
+   button.ToolTip="Checks GitHub for a newer release of Valorant Director";
+  }
+ }
+ async Task CheckOrInstallUpdateAsync()
+ {
+  if(AutoUpdater.Installing)return;
+  if(AutoUpdater.Current is { } ready)
+  {
+   SetupNote("Starting update…");
+   RefreshUpdateButton();
+   var err=await AutoUpdater.InstallAsync(ready);
+   if(closed)return;
+   if(err is not null){SetupNote(err);RefreshUpdateButton();}
+   else Close();
+   return;
+  }
+  if(setupUpdates is { } button)button.IsEnabled=false;
+  SetupNote("Checking GitHub for updates…");
+  var (found,message)=await AutoUpdater.CheckNowAsync();
+  if(closed)return;
+  RefreshUpdateButton();
+  SetupNote(found is not null?$"{message} — click {(AutoUpdater.CanSelfInstall?$"Update to {found.Tag}":$"Download {found.Tag}")} to install.":message);
+ }
  async void ChooseWorkspace()
  {
   var current=PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
@@ -210,10 +254,24 @@ sealed partial class LoaderWindow
   if(dialog.ShowDialog(this)!=true||closed||PageName!="setup")return;
   try
   {
-   PreparationStorage.SaveChoice(AppContext.BaseDirectory,dialog.FolderName);
+   var target=PreparationStorage.LocalPath(dialog.FolderName);
+   PreparationStorage.Disjoint(target,AppContext.BaseDirectory);
+   var moved=false;
+   if(current is not null&&!Same(current,target)&&PreparationStorage.HasCachedData(current))
+   {
+    var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them to the new folder so you don't have to prepare them again?","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+    if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
+    if(answer==MessageBoxResult.Yes)
+    {
+     SetupNote("Moving cached maps and replays…");
+     await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,target,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
+     moved=true;
+    }
+   }
+   PreparationStorage.SaveChoice(AppContext.BaseDirectory,target);
    ReplayPacks.Rediscover();
    await(SetupChecking=RecheckSetupAsync());
-   SetupNote("Working folder saved. New map preparations use it right away; restart Director to move replay reading too.");
+   SetupNote(moved?"Cached files moved and working folder saved.":"Working folder saved. New map preparations use it right away.");
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
   {SetupNote("Could not use that folder: "+error.Message);}
@@ -222,12 +280,26 @@ sealed partial class LoaderWindow
  {
   try
   {
+   var current=PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
+   var defaultRoot=Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","workspace");
+   var moved=false;
+   if(current is not null&&!Same(current,defaultRoot)&&PreparationStorage.HasCachedData(current))
+   {
+    var answer=MessageBox.Show(this,$"Existing prepared maps, agents, skins, and replays were found in:\n{current}\n\nMove them back to the default folder?\n{defaultRoot}","Move cached files?",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+    if(answer==MessageBoxResult.Cancel||closed||PageName!="setup")return;
+    if(answer==MessageBoxResult.Yes)
+    {
+     SetupNote("Moving cached maps and replays…");
+     await Task.Run(()=>PreparationStorage.MigrateWorkspace(current,defaultRoot,msg=>Dispatcher.BeginInvoke(()=>SetupNote(msg))));
+     moved=true;
+    }
+   }
    PreparationStorage.SaveChoice(AppContext.BaseDirectory,null);
    ReplayPacks.Rediscover();
    await(SetupChecking=RecheckSetupAsync());
-   SetupNote("Reset to the default working folder.");
+   SetupNote(moved?"Cached files moved and reset to the default working folder.":"Reset to the default working folder.");
   }
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException)
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
   {SetupNote("Could not reset the working folder: "+error.Message);}
  }
 }
