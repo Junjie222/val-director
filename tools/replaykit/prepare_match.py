@@ -110,13 +110,26 @@ def recipe_digest(recipe):
 
 def atomic_json(path, value):
     path = Path(path)
-    pending = path.with_name(path.name + '.pending')
-    with pending.open('w', encoding='utf-8', newline='\n') as stream:
-        json.dump(value, stream, indent=1, ensure_ascii=True, allow_nan=False)
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(pending, path)
+    pending = path.with_name(f'{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.pending')
+    try:
+        with pending.open('w', encoding='utf-8', newline='\n') as stream:
+            json.dump(value, stream, indent=1, ensure_ascii=True, allow_nan=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        delay = 0.015
+        for attempt in range(12):
+            try:
+                os.replace(pending, path)
+                return
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(delay)
+                delay = min(0.15, delay * 1.5)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
 
 
 def bounded(path, root):

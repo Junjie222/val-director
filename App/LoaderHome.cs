@@ -355,6 +355,39 @@ sealed partial class LoaderWindow
   if((ok||demo.NeedsAssets)&&demo.CanPrepareAgain&&demo.Sha256 is { } again)Add(ok?Secondary("Prepare again",null,"chosen-again"):Primary("Set up","chosen-again"),()=>AutomaticReplayImport.PrepareAgain(demo.Path,again));
   Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));
   if(demo.PreparationState is not null){var detailsButton=Secondary("Copy details",null,"chosen-details");Add(detailsButton,()=>{try{Clipboard.SetText(CrashReporter.RedactPaths(AutomaticReplayImport.Details(demo.Path)));FlashCopied(detailsButton);}catch(ExternalException){}});}
+  if(liveRegistry&&!Same(demo.Path,ReplayPacks.Pearl.ReplayPath))
+  {
+   var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
+   var inDemos=Same(Path.GetDirectoryName(demo.Path)??"",folder);
+   var cachedOnly=AutomaticReplayImport.IsCached(demo.Path);
+   var deleteLabel=inDemos||cachedOnly?"Delete demo":"Remove from list";
+   Add(Secondary(deleteLabel,null,"chosen-delete"),()=>_=DeleteDemoAsync(demo,inDemos,cachedOnly));
+  }
+ }
+ async Task DeleteDemoAsync(DemoInfo demo,bool inDemos,bool cachedOnly)
+ {
+  if(busy)return;
+  var name=AutomaticReplayImport.FileName(demo.Path);
+  var prompt=inDemos
+   ?$"Move \"{name}\" to the Recycle Bin and delete its prepared replay cache?\n\nYou can restore the .vrf file from the Recycle Bin later."
+   :cachedOnly
+    ?$"Delete the prepared replay cache for \"{demo.Title}\" ({name})?\n\nThis frees disk space and removes it from Demos."
+    :$"Remove \"{name}\" from Demos and clear its prepared replay cache?\n\nThe original .vrf file stays on your PC.";
+  var title=inDemos||cachedOnly?"Delete demo":"Remove demo";
+  if(MessageBox.Show(this,prompt,title,MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  if(named.TryGetValue("chosen-delete",out var button))button.IsEnabled=false;
+  try
+  {
+   await Task.Run(()=>AutomaticReplayImport.DeleteReplay(demo.Path,demo.Sha256,recycleSourceFile:inDemos));
+   if(closed)return;
+   manualDemos.RemoveAll(d=>Same(d.Path,demo.Path)||(demo.Sha256 is {Length:>0} sha&&string.Equals(d.Sha256,sha,StringComparison.OrdinalIgnoreCase)));
+   if(requestedDemo is { } req&&(Same(req.Path,demo.Path)||(demo.Sha256 is {Length:>0} rsha&&string.Equals(req.Sha256,rsha,StringComparison.OrdinalIgnoreCase))))requestedDemo=null;
+   if(discovery is { } worker)await worker.ScanOnceAsync();
+   if(!closed){RefreshDemoList();ShowTransientStatus(inDemos?"Demo moved to Recycle Bin.":cachedOnly?"Cached demo deleted.":"Demo removed from list.");}
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException)
+  {if(!closed)ShowTransientStatus("Could not delete demo: "+error.Message,8);}
+  finally{if(!closed&&named.TryGetValue("chosen-delete",out var b))b.IsEnabled=true;}
  }
  // How far the reading of this match is, with a time estimate. It moves by itself; the rest of the panel stays as it is.
  FrameworkElement ReadingBar(string path,ReplayPreparationEstimate now)

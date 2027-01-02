@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -360,6 +361,71 @@ static class AutomaticReplayImport
  };
  internal static void PrepareAgain(string path,string sha){service?.PrepareAgain(path,sha);Interlocked.Increment(ref revision);}
  internal static void Cancel(string path){service?.Cancel(path);Interlocked.Increment(ref revision);}
+ internal static void DeleteReplay(string path,string? sha,bool recycleSourceFile)
+ {
+  var full=Path.GetFullPath(path);
+  service?.Forget(full,sha);
+  if(sha is {Length:>0}&&ReplayPreparationPaths.IsSha(sha))
+  {
+   cachedSources.TryRemove(sha,out _);
+   foreach(var publication in accepted)
+    if(string.Equals(Path.GetFileName(Path.GetDirectoryName(publication.Key)),sha,StringComparison.OrdinalIgnoreCase))
+     accepted.TryRemove(publication);
+   if(PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is { } workspace)
+   {
+    var cache=Path.Combine(workspace,"prepared-replays");
+    TryDeleteDir(workspace,Path.Combine(cache,"packs",sha));
+    TryDeleteDir(workspace,Path.Combine(cache,"prepared-matches",sha));
+    TryDeleteMatching(workspace,Path.Combine(cache,"records"),sha+"-*",isDirectory:false);
+    TryDeleteMatching(workspace,Path.Combine(cache,"history"),sha+"-*",isDirectory:true);
+    TryDeleteMatching(workspace,Path.Combine(cache,"attempts"),sha[..12]+"-*",isDirectory:true);
+   }
+  }
+  if(recycleSourceFile&&File.Exists(full))RecycleFile(full);
+  ReplayPacks.Rediscover();
+  Interlocked.Increment(ref revision);
+ }
+ static void TryDeleteDir(string workspace,string path)
+ {
+  if(!Directory.Exists(path))return;
+  var safe=PreparationStorage.Output(workspace,path);
+  for(var i=0;i<6;i++)
+  {
+   try{if(Directory.Exists(safe))Directory.Delete(safe,recursive:true);return;}
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException){if(i==5)return;Thread.Sleep(50*(i+1));}
+  }
+ }
+ static void TryDeleteMatching(string workspace,string folder,string pattern,bool isDirectory)
+ {
+  if(!Directory.Exists(folder))return;
+  try
+  {
+   var entries=isDirectory?Directory.EnumerateDirectories(folder,pattern,SearchOption.TopDirectoryOnly):Directory.EnumerateFiles(folder,pattern,SearchOption.TopDirectoryOnly);
+   foreach(var entry in entries.Take(128))
+   {
+    try
+    {
+     var safe=PreparationStorage.Output(workspace,entry);
+     if(isDirectory)TryDeleteDir(workspace,safe);else File.Delete(safe);
+    }
+    catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException){}
+   }
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
+ }
+ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+ struct ShFileOpStruct
+ {
+  public nint hwnd;public uint wFunc;public string pFrom;public string? pTo;public ushort fFlags;public int fAnyOperationsAborted;public nint hNameMappings;public string? lpszProgressTitle;
+ }
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
+ static extern int SHFileOperation(ref ShFileOpStruct fileOp);
+ static void RecycleFile(string path)
+ {
+  var op=new ShFileOpStruct{wFunc=0x0003,pFrom=path+"\0\0",fFlags=0x0040|0x0010|0x0004|0x0400};
+  var code=SHFileOperation(ref op);
+  if(code!=0&&File.Exists(path))throw new IOException($"Could not move \"{Path.GetFileName(path)}\" to the Recycle Bin (error {code}).");
+ }
  internal static string Details(string path)
  {
   var item=Find(path);if(item is null)return unavailable??"This replay has no preparation attempt yet.";

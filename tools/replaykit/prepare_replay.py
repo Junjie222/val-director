@@ -1170,7 +1170,10 @@ def prepare(request, tools_path, status_path, result_path):
                   match_prepared=False,prepared_match_reused=False)
     def status(stage, message):
         result.update(stage=stage, message=message)
-        atomic_json(status_path, dict(schema='mvm-replay-preparation-status-1', stage=stage, message=message))
+        try:
+            atomic_json(status_path, dict(schema='mvm-replay-preparation-status-1', stage=stage, message=message))
+        except OSError:
+            pass
     refused = {}  # stage -> the exception raised instead of starting it
     def starting(stage, message):
         if stage in refused:

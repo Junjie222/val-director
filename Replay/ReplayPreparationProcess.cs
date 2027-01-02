@@ -176,7 +176,10 @@ sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IRepla
  {
   try
   {
-   if (!File.Exists(path)) return; using var document = ReplayPreparationPaths.ReadJson(path, 64 * 1024); var root = document.RootElement;
+   if (!File.Exists(path)) return;
+   using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+   if (stream.Length is <= 0 or > 64 * 1024) return;
+   using var document = JsonDocument.Parse(stream, new() { MaxDepth = 48 }); var root = document.RootElement;
    if (root.GetProperty("schema").GetString() != "mvm-replay-preparation-status-1") return;
    status(root.TryGetProperty("stage", out var stage) ? stage.GetString() ?? "" : "", root.TryGetProperty("message", out var message) ? message.GetString() ?? "" : "");
   }

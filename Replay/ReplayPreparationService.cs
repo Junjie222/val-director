@@ -274,6 +274,40 @@ sealed class ReplayPreparationService : IDisposable
   }
   Notify();
  }
+ internal void Forget(string path, string? sha)
+ {
+  var full = Path.GetFullPath(path);
+  lock (sync)
+  {
+   if (disposed) return;
+   manual.Remove(full);
+   requestedPriority.Remove(full);
+   observations.Remove(full);
+   var targets = new HashSet<Entry>();
+   foreach (var e in Matching(full)) targets.Add(e);
+   if (sha is { Length: > 0 })
+   {
+    again.Remove(sha);
+    foreach (var e in Matching(sha)) targets.Add(e);
+    if (ReplayPreparationPaths.IsSha(sha))
+    {
+     var cached = CachedSource(sha);
+     manual.Remove(cached);
+     requestedPriority.Remove(cached);
+     observations.Remove(cached);
+    }
+   }
+   foreach (var entry in targets)
+   {
+    if (ReferenceEquals(active?.Entry, entry)) { active.UserCancelled = true; active.Cancel.Cancel(); }
+    var key = entry.Sha + "-" + version;
+    entries.Remove(key);
+    foreach (var obs in observations.Where(o => string.Equals(o.Value.Key, key, StringComparison.OrdinalIgnoreCase)).Select(o => o.Key).ToArray())
+     observations.Remove(obs);
+   }
+  }
+  Notify();
+ }
  IEnumerable<Entry> Matching(string value) => entries.Values.Where(e => string.Equals(e.Sha, value, StringComparison.OrdinalIgnoreCase) || observations.Any(o => string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase) && o.Value.Key == e.Sha + "-" + version)).ToArray();
  // Force even the initial directory scan and immediately-completing hash reads off the caller's UI thread.
  internal Task RefreshAsync() => Task.Run(RefreshCoreAsync);
