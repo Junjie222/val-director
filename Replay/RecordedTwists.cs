@@ -12,7 +12,7 @@ sealed partial class RecordedPlayers
  static readonly (string Bone,string Driver,float Share)[] twistRules=
  [
   ("L_Elbow_Twst3","L_Hand",.7f),("L_Elbow_Twst2","L_Hand",.3f),
-  ("R_Elbow_Twst3","R_Hand",.7f),("R_Elbow_Twst2","L_Hand",.3f),
+  ("R_Elbow_Twst3","R_Hand",.7f),("R_Elbow_Twst2","R_Hand",.3f),
   ("L_Shoulder_Twst3","L_Shoulder",-.4f),("L_Shoulder_Twst1","L_Shoulder",-.9f),
   ("R_Shoulder_Twst3","R_Shoulder",-.4f),("R_Shoulder_Twst1","R_Shoulder",-.9f),
   ("R_Hip_Twst3","R_Hip",-.3f),("R_Hip_Twst1","R_Hip",-1f),
@@ -26,7 +26,7 @@ sealed partial class RecordedPlayers
   {
    var boneIndex=Array.IndexOf(names,bone);var driverIndex=Array.IndexOf(names,driver);
    if(boneIndex<0||driverIndex<0||parents[boneIndex]<0||parents[driverIndex]<0)continue;
-   found.Add(new(boneIndex,driverIndex,parents[driverIndex],-1,share,bind[boneIndex].Rotation));
+   found.Add(new(boneIndex,driverIndex,parents[driverIndex],-1,share,bind[driverIndex].Rotation));
   }
   if(found.Count==0)return([],[]);
   var affected=new bool[names.Length];foreach(var twist in found)affected[twist.Bone]=true;
@@ -46,7 +46,7 @@ sealed partial class RecordedPlayers
  // Rotation angle to add around the bone's local X from the driver's local rotation relative to its bind.
  internal static float TwistAngle(Quaternion driverBind,Quaternion driverPose,float share)
  {
-  var delta=Quaternion.CreateFromRotationMatrix(Matrix4x4.Transpose(Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(driverBind)))*Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(driverPose)));
+  var delta=Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(driverPose))*Matrix4x4.Transpose(Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(driverBind))));
   var angle=MathF.IEEERemainder(2f*MathF.Atan2(delta.X,delta.W),2f*MathF.PI);
   return angle*share;
  }
@@ -70,8 +70,8 @@ sealed partial class RecordedPlayers
   {
    var twist=rig.Twists[i];var bind=rig.Bind[twist.Bone];
    local[twist.Bone]=Matrix4x4.CreateScale(bind.Scale)
-    *Matrix4x4.CreateFromQuaternion(bind.Rotation)
     *Matrix4x4.CreateFromQuaternion(Quaternion.CreateFromAxisAngle(Vector3.UnitX,angles[i]))
+    *Matrix4x4.CreateFromQuaternion(bind.Rotation)
     *Matrix4x4.CreateTranslation(bind.Translation);
   }
   for(var i=0;i<rig.TwistOrder.Length;i++)

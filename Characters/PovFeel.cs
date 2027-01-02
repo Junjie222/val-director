@@ -99,8 +99,8 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  readonly double[] values;
  PovFeelSettings(double[] v){values=v;}
  internal static readonly PovFeelSettings Default=new(Parameters.Select(p=>p.Default).ToArray());
- // New projects start with a restrained version of the game's weapon lag and gait bob, while old projects without PovFeel keep the bare native pose.
- internal static readonly PovFeelSettings NewProjectDefault=Default.With("Bob.Walk.Amount",.4).With("Bob.Look.Amount",.6);
+ // New projects default to the exact native VALORANT pose (zero authored bob/sway unless the user dials it up).
+ internal static readonly PovFeelSettings NewProjectDefault=Default;
  internal double this[int i]=>values[i];
  internal double this[string name]=>values[Index(name)];
  internal static int Index(string name)=>index.TryGetValue(name,out var i)?i:throw new InvalidDataException("Unknown POV feel setting: "+name);
@@ -261,7 +261,7 @@ internal sealed class PovFeel
    }
   }
   // walk bob (recorded or captured-actor speed/stride phase) and look sway (recorded view-angle velocity)
-  double env=0,phase=0,speed=0,stride=0,lagY=0,lagP=0;var keep=1-.85*ads;
+  double env=0,phase=0,speed=0,stride=0,lagY=0,lagP=0;var keep=Math.Max(0,1-ads);
   if(s.WalkAmount>0&&f.FirstPersonWeapon)
   {
    if(f.ActorView is { } actorView)

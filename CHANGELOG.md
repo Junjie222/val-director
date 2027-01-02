@@ -2,6 +2,19 @@
 
 Valorant Director is an alpha project. Entries describe what changed and what was checked; "checked off-screen" means the automated checks and rendered frames in this repository's test runners, not a hands-on session.
 
+## 0.1.0-alpha.3 (2027-01-01)
+
+### Fixed
+
+- **Native first-person viewmodel feel restored.** New projects now start at the exact native VALORANT pose (`Bob.Walk.Amount = 0`, `Bob.Look.Amount = 0`) instead of layering procedural walk bob and look sway on top of the game's animations. Full ADS also zeroes procedural sway so sniper scopes never drift off-center.
+- **ADS scopes, reflex sights, and translucent skin glass fixed.** `PresentationBindings` now handles missing `SourceZoomLevel` on first-ADS UE delta replication and falls back per-frame to `ZoomStateMachine` (`RecordedAim.Fraction`) whenever projection data is absent; `PovRigAnimation` adds `CoreRig` socket fallback for skin sights and lights reticle layers smoothly as the sight opens; `GpuNativeCosmeticMaterials` enables additive blending (`NativeAdditive`) for UE `BLEND_Additive` (`BlendMode == 3`) sight glass instead of drawing opaque black; `NativeCosmeticMaterials` stops `EvenGlow` from turning mask-shaped emissive reticles/trims into flat solid blobs.
+- **Weapon firing kick/recoil in public builds.** Added calibrated per-weapon fallback recoil profiles in `PovRecoil` when `pov-recoil-profiles.json` is not present (including Sheriff, Vandal, Phantom, Operator, Marshal, Outlaw, Guardian, pistols, SMGs, shotguns, and LMGs).
+- **Bullet tracer visibility and wall clipping.** World tracers now clip miss rays against map walls (`WorldRays.Current`), render both outer glow and incandescent core layers with HDR coverage (`FxMode = 5`) and linear texture filtering (preventing mipmap alpha collapse and pre-tonemap dimming on bright maps), keep in-flight tracers alive when the shooter dies, include Chamber's ability guns, and restore OpenGL blend state cleanly.
+- **Third-person twist helper bones fixed.** Corrected the `R_Elbow_Twst2` driver typo (`L_Hand` → `R_Hand`), stored the driver's bind rotation instead of the twist bone's bind rotation, and fixed row-vector local-axis twist math so third-person arms/shoulders/hips stay clean at rest and in motion.
+- **Work area defaults to the whole film.** New projects now set the render work area to `[0, match.DurationMs]` instead of a 7-second slice around the initial playhead, and resetting to whole replay no longer spuriously marks the project dirty.
+- **New project from Demos locks to the chosen match.** Opening **New project** from a demo under **Demos** hides the picker of other matches; opening **New project** from **Projects** still shows all ready demos.
+- **Freecam playback stutters & memory pressure reduced.** Cached `MVM_*` environment overrides in `GpuShadowReuse` (eliminating per-frame Win32 environment reads), added dynamic VBO orphaning before `GL.BufferSubData` in `GpuPlayerRenderer`, stopped `NativeAudioPreviewCoordinator` from destroying/recreating WAV files every 150 ms during freecam flight (coarser 4 m / 45° quantization, deferred while flying, 4 s chunks), and cleared old `ReplayCache<T>` entries before loading new packs.
+
 ## 0.1.0-alpha.2 (2027-01-01)
 
 ### Added

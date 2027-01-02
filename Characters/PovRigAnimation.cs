@@ -1203,13 +1203,18 @@ internal sealed partial class PovRigAnimation
     if(!sightRigs.TryGetValue(cosmetic,out var sight)){sight=ReadRig(cosmetic+" native Reflex",sightEntry,root,true);sightRigs.Add(cosmetic,sight);}var socket=Array.IndexOf(gun.Names,sightEntry.GetProperty("socket").GetString());var name=sightEntry.GetProperty("open_idle_clip").GetString();var sightClip=clips.FirstOrDefault(c=>c.Target=="sight"&&c.Name==name);
     if(socket>=0&&sightClip is not null){var sightLocal=Absolute(sight,sightClip,Frame(sightClip,0,false));var sightPose=World(sight,sightLocal);Skin(model,sight,sightPose,Inverse(Bone(sight,sightPose,sightEntry.GetProperty("root_bone").GetString()!))*gunPose[socket]*attach);sightAccessoryParts=sight.Parts.Length;attachmentParts+=sightAccessoryParts;}
    }
-   if(zoomSight is{} zoom&&ads>zoom.Threshold&&Array.IndexOf(gun.Names,zoom.Socket) is>=0 and var mount)
+   if(zoomSight is{} zoom&&ads>zoom.Threshold)
    {
-    // The sight folds open over the zoom; the lens frame lights up once it is open. A component sits on its socket by its own origin, not
-    // by its first bone: the sight's root bone is turned a quarter against the component and would lay it on its side.
-    var open=Math.Clamp((ads-zoom.Threshold)/.6,0,1);var clip=open<1?zoom.Open:zoom.Idle;var local=Absolute(zoom.Rig,clip,open<1?Frame(clip,open*clip.Length,false):0);var pose=World(zoom.Rig,local);var place=gunPose[mount]*attach;
-    Skin(model,zoom.Rig,pose,place);sightAccessoryParts=zoom.Rig.Parts.Length;attachmentParts+=sightAccessoryParts;
-    if(open>=1)foreach(var layer in zoom.Layers){Skin(model,layer.Rig,World(layer.Rig,layer.Rig.Bind),layer.Offset*Bone(zoom.Rig,pose,layer.Bone)*place);attachmentParts+=layer.Rig.Parts.Length;}
+    var mount=Array.IndexOf(gun.Names,zoom.Socket);var mountPose=gunPose;var mountAttach=attach;
+    if(mount<0&&coreShown is not null&&gun.CoreRig is { } zoomCore&&Array.IndexOf(zoomCore.Names,zoom.Socket) is>=0 and var coreMount){mount=coreMount;mountPose=coreShown;mountAttach=corePlace;}
+    if(mount>=0)
+    {
+     // The sight folds open over the zoom; the lens frame lights up as it opens. A component sits on its socket by its own origin, not
+     // by its first bone: the sight's root bone is turned a quarter against the component and would lay it on its side.
+     var open=Math.Clamp((ads-zoom.Threshold)/.6,0,1);var clip=open<1?zoom.Open:zoom.Idle;var local=Absolute(zoom.Rig,clip,open<1?Frame(clip,open*clip.Length,false):0);var pose=World(zoom.Rig,local);var place=mountPose[mount]*mountAttach;
+     Skin(model,zoom.Rig,pose,place);sightAccessoryParts=zoom.Rig.Parts.Length;attachmentParts+=sightAccessoryParts;
+     if(open>=.45)foreach(var layer in zoom.Layers){Skin(model,layer.Rig,World(layer.Rig,layer.Rig.Bind),layer.Offset*Bone(zoom.Rig,pose,layer.Bone)*place);attachmentParts+=layer.Rig.Parts.Length;}
+    }
    }
    var muzzleIndex=Array.FindIndex(gun.Names,x=>x.Contains("Muzzle",StringComparison.OrdinalIgnoreCase));muzzle=muzzleIndex>=0?Native(NVector3.Transform(NVector3.Zero,gunPose[muzzleIndex]*attach)):new Point3D(model.Bounds.X+model.Bounds.SizeX,-8,-8);
    }

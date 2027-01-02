@@ -17,17 +17,24 @@ sealed partial class GpuWorldRenderer
    &&Objects.AsSpan().SequenceEqual(other.Objects);
  }
  ShadowReuseState? customShadowReuse,nativeShadowReuse;int customShadowCasters,nativeShadowCasters;
+ string? cachedMvmOverrides;long cachedMvmOverridesAt;
  internal int ShadowMapBuilds {get;private set;}
  internal int ShadowMapReuses {get;private set;}
+ string ReadMvmOverrides()
+ {
+  var now=Environment.TickCount64;
+  if(cachedMvmOverrides is not null&&now-cachedMvmOverridesAt<2000)return cachedMvmOverrides;
+  cachedMvmOverridesAt=now;
+  return cachedMvmOverrides=string.Join("\n",Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
+   .Where(p=>p.Key is string name&&name.StartsWith("MVM_",StringComparison.OrdinalIgnoreCase))
+   .OrderBy(p=>(string)p.Key,StringComparer.Ordinal).Select(p=>$"{p.Key}={p.Value}"));
+ }
  ShadowReuseState? CaptureShadowReuse(ReplayFrame frame,Vector3D sun,bool native)
  {
   if(!AtmosphereInteractionActive||layerMask is not null)return null;
   var settings=sceneComposition??RenderSettings.CompositionAt(frame.TimeMs);
   var objects=settings.Objects is {Count:>0}?settings.Objects.ToArray():[];
-  // All runtime rendering overrides participate. Sorting avoids relying on the environment dictionary's iteration order.
-  var overrides=string.Join("\n",Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
-   .Where(p=>p.Key is string name&&name.StartsWith("MVM_",StringComparison.OrdinalIgnoreCase))
-   .OrderBy(p=>(string)p.Key,StringComparer.Ordinal).Select(p=>$"{p.Key}={p.Value}"));
+  var overrides=ReadMvmOverrides();
   var pose=frame.Camera with{Yaw=0,Pitch=0,Roll=0,Fov=0};
   return new(frame with{Camera=pose,TimeMs=native?0:frame.TimeMs},sun,settings.Objects is null?settings:settings with{Objects=null},
    EffectSwitches.Drawn,ReplayPacks.Active,actorUploaded,shadowTexture,nativeShadowTexture,overrides,objects);

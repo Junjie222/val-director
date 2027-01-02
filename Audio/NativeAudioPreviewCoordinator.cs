@@ -91,7 +91,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
   }
   else if(pending is not null&&pending.Start!=active.Start){desired=null;pending.Cancel();}
  }
- int WindowSeconds=>listener?.DynamicPreview==true?1:ChunkSeconds;
+ int WindowSeconds=>listener?.DynamicPreview==true?4:ChunkSeconds;
  void UpdateListener(NativeAudioListenerContext? value,long timeMs,bool forceSeek)
  {
   if(value is not null&&(string.IsNullOrWhiteSpace(value.Identity)||value.Identity.Length>1024||value.Identity.Any(char.IsControl)))throw new ArgumentException("Native audio listener identity is invalid.");

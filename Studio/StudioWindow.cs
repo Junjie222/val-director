@@ -1606,7 +1606,7 @@ sealed partial class StudioWindow : Window
    var path=NativeAudioCameraPath.Capture(editor.Active,pose);
    audioPreviewListenerKey=key;return audioPreviewListener=NativeListenerForCamera(true,player,path,key);
   }
-  var freeKey=FormattableString.Invariant($"free:{pose.X:R},{pose.Y:R},{pose.Z:R},{Math.Round(pose.Yaw/15):0}");
+  var freeKey=flying||looking?audioPreviewListenerKey??FormattableString.Invariant($"free:{Math.Round(pose.X/400):0},{Math.Round(pose.Y/400):0},{Math.Round(pose.Z/400):0},{Math.Round(pose.Yaw/45):0}"):FormattableString.Invariant($"free:{Math.Round(pose.X/400):0},{Math.Round(pose.Y/400):0},{Math.Round(pose.Z/400):0},{Math.Round(pose.Yaw/45):0}");
   if(audioPreviewListenerKey==freeKey&&audioPreviewListener is not null)return audioPreviewListener;
   audioPreviewListenerKey=freeKey;return audioPreviewListener=NativeListenerForCamera(true,player,_=>pose,freeKey,true);
  }
@@ -1628,7 +1628,7 @@ sealed partial class StudioWindow : Window
   if(!double.TryParse(offset,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var seconds)||!double.IsFinite(seconds)||Math.Abs(seconds)>86400){status.Text="Use an audio start time between -86400 and 86400 seconds.";return;}
   SetAudioTrackForChecks(ReplayAudioTrack.FromWaveFile(picker.FileName,(long)Math.Round(seconds*1000)));
  }
- ReplayWorkArea InitialWorkArea(){var keys=editor.Active.Keys;if(keys.Count>=2)return new ReplayWorkArea(keys[0].TimeMs,keys[^1].TimeMs).ClampTo(0,match.DurationMs);return new ReplayWorkArea(Math.Max(0,time-2000),Math.Min(match.DurationMs,time+5000)).ClampTo(0,match.DurationMs);}
+ ReplayWorkArea InitialWorkArea()=>ReplayWorkArea.Full(0,match.DurationMs);
  StudioCheckpoints? checkpoints;
  CheckpointCapture CaptureCheckpoint()
  {

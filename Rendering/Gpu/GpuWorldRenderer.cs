@@ -736,7 +736,7 @@ SourceLighting.Light? sourceLight;
   {
    sourceLight=ReadOptionalMapLayer("sun",()=>layers.Has("sun")?(inputs is not null?Ready(inputs.Light):SourceLighting.Load(layers)):null);
    if(sourceLight is not null)InitializeShadows();
-   if(layers.Has("mra"))UploadMra();
+   if(layers.Has("mra")){UploadMra();if(!GltfScene.StartupLegacy&&mraSet is not null)mraSet=mraSet with{Textures=new Dictionary<string,SourceMraBindings.Texture>()};}
    sourceFog=ReadOptionalMapLayer("fog",()=>layers.Has("fog")?(inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers)):null);
    sourceIbl=ReadOptionalMapLayer("cubemap",()=>layers.Has("ibl")?(inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers)):null);
    var hasBake=sourceLight is not null&&ReadOptionalMapLayer("lightmaps",()=>layers.Has("lightmaps"));
@@ -752,6 +752,7 @@ SourceLighting.Light? sourceLight;
      {
       GL.GetInteger(GetPName.MaxTextureSize,out int maxTextureSize);
       UploadLightmaps(maxTextureSize);
+      if(!GltfScene.StartupLegacy&&lightmaps is not null)lightmaps=lightmaps with{Levels=[]};
      }
     }
    }

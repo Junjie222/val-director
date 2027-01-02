@@ -34,15 +34,16 @@ sealed partial class GpuWorldRenderer
   }
   if(type is 2 or 5 or 6)
   {
-   if(shotTracerTexture==0){GL.ActiveTexture(TextureUnit.Texture0);shotTracerTexture=UploadBgra(ShotFlashTextureSize,ShotFlashTextureSize,ShotTracerTexturePixels());GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);ResetDrawState();}
+   if(shotTracerTexture==0){GL.ActiveTexture(TextureUnit.Texture0);shotTracerTexture=UploadBgra(ShotFlashTextureSize,ShotFlashTextureSize,ShotTracerTexturePixels());GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);ResetDrawState();}
    if(type==6)
    {
     // Subtle scene-lit translucent ballistic vapor / heat wake trailing behind the round.
     var smoke=new GpuMaterial(shotTracerTexture,.86f,.83f,.79f,fade*.24f,false,true,false,true,false);shotMaterials.Add(palette,smoke);return smoke;
    }
    // Additive HDR emissive bullet streak: type 5 = incandescent white-gold core, type 2 = golden-amber outer glow.
+   // FxMode=5 (FxHdrCoverage) preserves HDR visibility in raster display mode instead of ACES-clamping below 1.0 before additive blend.
    var emit=type==5?new System.Numerics.Vector3(12.5f*fade,10.2f*fade,6.2f*fade):new System.Numerics.Vector3(5.2f*fade,2.5f*fade,.62f*fade);
-   var streak=new GpuMaterial(shotTracerTexture,1,1,1,fade*(type==5?.96f:.86f),true,true,false,true,false){NativeParticle=true,NativeAdditive=true,NativeEmission=emit};
+   var streak=new GpuMaterial(shotTracerTexture,1,1,1,fade*(type==5?.96f:.86f),true,true,false,true,false){NativeParticle=true,NativeAdditive=true,NativeEmission=emit,FxMode=5};
    shotMaterials.Add(palette,streak);return streak;
   }
   var (r,g,b)=type switch{3=>(1f,.52f,.18f),_=>(1f,.22f,.08f)};
@@ -170,8 +171,15 @@ sealed partial class GpuWorldRenderer
  }
  internal static bool ShotHasCoverage(ShotEvents.Shot shot,long timeMs,MatchData match)
  {
-  var code=GeneralPovWeapon.EquipmentCode(shot.Weapon);if(code is null or "Melee")return false;
-  return match.Sample(shot.Shooter,shot.TimeMs) is {Alive:true}&&match.Sample(shot.Shooter,timeMs) is not null&&GeneralPovWeapon.EquipmentCode(match.EquipmentAt(shot.Shooter,shot.TimeMs))==code;
+  var code=GeneralPovWeapon.EquipmentCode(shot.Weapon);
+  if(code=="Melee")return false;
+  if(code is null)
+  {
+   var chamberGun=shot.Weapon is "Headhunter" or "Tour de Force" or "TourDeForce"||shot.Weapon.Contains("Deadeye_Q",StringComparison.OrdinalIgnoreCase)||shot.Weapon.Contains("Deadeye_X",StringComparison.OrdinalIgnoreCase);
+   if(!chamberGun)return false;
+   return match.Sample(shot.Shooter,shot.TimeMs) is {Alive:true};
+  }
+  return match.Sample(shot.Shooter,shot.TimeMs) is {Alive:true}&&GeneralPovWeapon.EquipmentCode(match.EquipmentAt(shot.Shooter,shot.TimeMs))==code;
  }
  internal static Point3D InferredWorldMuzzle(ShotEvents.Shot shot)
  {
@@ -201,15 +209,24 @@ sealed partial class GpuWorldRenderer
    if(ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.TracerDurationMs) is >=0 and var tracer)
    {
     var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
-    foreach(var path in ShotEvents.GetPaths(shot))
+    var walls=WorldRays.Current;
+    foreach(var rawPath in ShotEvents.GetPaths(shot))
     {
-     var delta=path.EndCm-shot.OriginCm;var distance=delta.Length;if(distance<1)continue;var head=Math.Min(distance,Math.Max(170,distance*(.18+tracer*1.8)));var tail=Math.Max(65,head-Math.Min(560,distance*.58));if(head<=tail)continue;
-     // The start is eased from the visible muzzle to the recorded attack ray. The
-     // damage endpoint is exact; this visual bridge is not a claimed projectile origin.
-     var pTail=ShotTracerPoint(path,muzzle,tail);var pHead=ShotTracerPoint(path,muzzle,head);
+     var path=rawPath;
+     if(!path.RecordedEndpoint&&walls is not null&&walls.Wall(path.StartCm,path.Direction,ShotEvents.InferredRangeCm) is { } wallHit)
+      path=path with{EndCm=path.StartCm+path.Direction*wallHit.Distance};
+     var delta=path.EndCm-path.StartCm;var distance=delta.Length;if(distance<35)continue;
+     // Advance smoothly across the clipped flight distance so short/mid wall shots stay visible across frames instead of tunneling behind walls.
+     var lead=Math.Min(distance,Math.Max(140,distance*(.16+tracer*1.35)));
+     var tail=Math.Max(own?45:25,lead-Math.Min(650,Math.Max(180,distance*.55)));
+     if(lead<=tail+1)continue;
+     var pTail=ShotTracerPoint(path,muzzle,tail);var pHead=ShotTracerPoint(path,muzzle,lead);
      var viewDist=Math.Max(100,(new Point3D((pTail.X+pHead.X)*.5,(pTail.Y+pHead.Y)*.5,(pTail.Z+pHead.Z)*.5)-eye).Length);
-     var halfW=Math.Clamp(1.05+viewDist*.0008,1.05,3.2);
-     var beam=new ShotMeshBuilder();beam.TracerRibbon(pTail,pHead,eye,halfW);parts.Add(beam.Part(ShotPalette(2,Math.Pow(1-tracer,.75)),"tracer",shot.EffectId,path.RecordedEndpoint));
+     var coreHalfW=Math.Clamp(1.1+viewDist*.0011,1.1,3.6);
+     var haloHalfW=coreHalfW*2.2;
+     var fade=Math.Pow(1-tracer,.7);
+     var halo=new ShotMeshBuilder();halo.TracerRibbon(pTail,pHead,eye,haloHalfW);parts.Add(halo.Part(ShotPalette(2,fade),"tracer",shot.EffectId,path.RecordedEndpoint));
+     var core=new ShotMeshBuilder();core.TracerRibbon(pTail,pHead,eye,coreHalfW);parts.Add(core.Part(ShotPalette(5,fade),"tracer-core",shot.EffectId,path.RecordedEndpoint));
     }
    }
    foreach(var impact in shot.Impacts)
@@ -269,8 +286,8 @@ sealed partial class GpuWorldRenderer
  }
  void DrawShotParts(IReadOnlyList<ShotEffectPart> parts)
  {
-  if(parts.Count==0)return;GL.UseProgram(program);SetLayerGroup(LayerEffects);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);ResetDrawState();var wasTranslucent=translucentPass;translucentPass=true;
-  try{foreach(var part in parts)DrawMesh(ShotMesh(part));}finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();}
+  if(parts.Count==0)return;var blend=CaptureBlendState();GL.UseProgram(program);SetLayerGroup(LayerEffects);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);GL.BlendEquation(BlendEquationMode.FuncAdd);ResetDrawState();var wasTranslucent=translucentPass;translucentPass=true;
+  try{foreach(var part in parts)DrawMesh(ShotMesh(part));}finally{translucentPass=wasTranslucent;GL.DepthMask(true);blend.Restore();ResetDrawState();}
  }
  internal void DrawShotEffects(ReplayFrame frame)
  {

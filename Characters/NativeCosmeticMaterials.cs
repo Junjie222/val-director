@@ -362,10 +362,10 @@ internal static partial class NativeCosmeticMaterials
   {brush=Solid(constant,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=constant,TintLinear=Vector3.One};}
   // Glowing parts and gems have no surface picture; what they are is told by the parameters they carry.
   else if(binding.AemFile is not null&&binding.GlowLinear!=Vector3.Zero)
-  {brush=Solid(Vector3.Zero,1);binding=binding with{ConstantBaseColourLinear=Vector3.Zero,TintLinear=Vector3.One,GlowTimesBase=false,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" A dark part that shows only its masked glow."};}
+  {var glassBlend=binding.BlendMode>=2;brush=Solid(Vector3.Zero,glassBlend?Math.Min(binding.Opacity,.35f):1);binding=binding with{ConstantBaseColourLinear=Vector3.Zero,TintLinear=Vector3.One,GlowTimesBase=false,Unlit=false,BlendMode=glassBlend?binding.BlendMode:0,Evidence=binding.Evidence+" A dark part that shows only its masked glow."};}
   else if(Core(descriptor)is{} core)
   {brush=Solid(core.Base,1);binding=binding with{ConstantBaseColourLinear=core.Base,TintLinear=Vector3.One,EmissionLinear=core.Glow,CoreGlow=true,Unlit=false,BlendMode=0,Evidence=binding.Evidence+" Gem: its dark colour and the mean light of its core; best guess."};}
-  else if(EvenGlow(descriptor,directory,binding.Unlit)is{} glow&&glow!=Vector3.Zero&&glow is{X:>=0,Y:>=0,Z:>=0})
+  else if(!ShapedByPictures(descriptor,binding)&&EvenGlow(descriptor,directory,binding.Unlit)is{} glow&&glow!=Vector3.Zero&&glow is{X:>=0,Y:>=0,Z:>=0})
   {var seeThrough=binding.BlendMode>=2&&Has(Child(p,"Scalars"),"Opacity",out _);brush=Solid(glow/Math.Max(1,Math.Max(glow.X,Math.Max(glow.Y,glow.Z))),seeThrough?binding.Opacity:1);emissive=true;binding=binding with{EmissionLinear=glow,UniformGlow=true,BlendMode=seeThrough?binding.BlendMode:0,Evidence=binding.Evidence+" Glowing part: its colours averaged over viewing angle and animation; best guess."};}
   else if(binding.BlendMode is 0 or 2&&Colour(colours,"Glass Tint")is{} glass)
   {brush=Solid(glass,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=glass,TintLinear=Vector3.One,Evidence=binding.Evidence+" Glass uses its explicit tint and scalar opacity; native view-dependent glass/refraction is unreproduced."};}

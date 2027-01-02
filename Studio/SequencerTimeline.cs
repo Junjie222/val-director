@@ -86,7 +86,8 @@ sealed partial class SequencerTimeline : FrameworkElement
  public event Action<ReplayWorkArea>? WorkAreaChanged;
  public void SetWorkArea(ReplayWorkArea? area,bool notify=false)
  {
-  var next=area?.ClampTo(Min,Max);if(workArea==next)return;workArea=next;hover=null;InvalidateVisual();if(notify)WorkAreaChanged?.Invoke(WorkArea);
+  var prev=WorkArea;
+  var next=area?.ClampTo(Min,Max);if(workArea==next)return;workArea=next;hover=null;InvalidateVisual();if(notify&&WorkArea!=prev)WorkAreaChanged?.Invoke(WorkArea);
  }
  public void SetWorkAreaStart(long ms)=>SetWorkArea(WorkArea.WithStart(ms,Min,Max),true);
  public void SetWorkAreaEnd(long ms)=>SetWorkArea(WorkArea.WithEnd(ms,Min,Max),true);

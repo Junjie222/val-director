@@ -101,7 +101,12 @@ sealed partial class GpuWorldRenderer
    if(!ReferenceEquals(cached.Vertices,part.Vertices))
    {
     GL.BindBuffer(BufferTarget.ArrayBuffer,cached.Mesh.VertexBuffer);
-    if(part.Vertices.Length<=cached.VertexCapacity)GL.BufferSubData(BufferTarget.ArrayBuffer,IntPtr.Zero,part.Vertices.Length*sizeof(float),part.Vertices);
+    if(part.Vertices.Length<=cached.VertexCapacity)
+    {
+     // Orphan dynamic VBO before upload so the OpenGL driver never stalls waiting on the previous frame's draw.
+     GL.BufferData(BufferTarget.ArrayBuffer,cached.VertexCapacity*sizeof(float),IntPtr.Zero,BufferUsageHint.DynamicDraw);
+     GL.BufferSubData(BufferTarget.ArrayBuffer,IntPtr.Zero,part.Vertices.Length*sizeof(float),part.Vertices);
+    }
     else{GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);cached.VertexCapacity=part.Vertices.Length;}
     cached.Vertices=part.Vertices;
    }

@@ -94,7 +94,7 @@ sealed partial class GpuWorldRenderer
   var uniformEmission=binding.UniformGlow||binding.Unlit&&!textured&&binding.ConstantBaseColourLinear is null&&binding.EmissionLinear.LengthSquared()>0;
   return result with{R=result.R*NativeSrgb(Math.Max(0,tint.X)),G=result.G*NativeSrgb(Math.Max(0,tint.Y)),B=result.B*NativeSrgb(Math.Max(0,tint.Z)),
    A=result.A*(textured?binding.Opacity:1),Blend=binding.BlendMode>=2,OpaqueAlpha=binding.BlendMode==0,
-   SourceTranslucent=binding.BlendMode>=2,AlphaTexture=binding.BlendMode==1?result.Texture:0,Clip=binding.BlendMode==1?binding.Clip:0,
+   SourceTranslucent=binding.BlendMode>=2,NativeAdditive=binding.BlendMode==3,AlphaTexture=binding.BlendMode==1?result.Texture:0,Clip=binding.BlendMode==1?binding.Clip:0,
    NormalMapped=normal!=0,NormalTexture=normal,MraTexture=masks,
    Emissive=result.Emissive||binding.Unlit,NativeUniformEmission=uniformEmission,NativeEmission=glows?binding.GlowLinear:uniformEmission?NativeCosmeticMaterials.HeldGlow(binding.EmissionLinear):binding.EmissionLinear,NativeGlowFile=glows?binding.AemFile:null,NativePrepared=binding.Prepared,NativeGlowTimesBase=binding.GlowTimesBase};
  }

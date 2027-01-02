@@ -140,6 +140,7 @@ sealed partial class LoaderWindow : Window
  string discoveryStatus="Checking VALORANT's Demos folder…";
  StackPanel? demoPickRows;
  Pressable? newProjectCreate;
+ bool newProjectDemoLocked;
  readonly TextBlock maxGlyph;
  List<DemoInfo> demos=[];
  int hiddenDemoCount;
@@ -700,7 +701,7 @@ sealed partial class LoaderWindow : Window
  // ---------- new project ----------
  void ShowNewProject(DemoInfo? demo)
  {
-  if(busy)return;selected=demo??(selected is {CanStart:true}?selected:null)??demos.FirstOrDefault(d=>d.CanStart);if(selected is null)return;selectionAnchor=selected;
+  if(busy)return;newProjectDemoLocked=demo is not null;selected=demo??(selected is {CanStart:true}?selected:null)??demos.FirstOrDefault(d=>d.CanStart);if(selected is null)return;selectionAnchor=selected;
   Navigate(BuildNewProject(),"new");Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{nameBox?.Focus();nameBox?.SelectAll();});
  }
  // A page with its form on the left and what it is about on the right; a title adds a heading bar with the way back.
@@ -723,7 +724,8 @@ sealed partial class LoaderWindow : Window
   left.Children.Add(Field("Project name",nameField,0));
   var folderRow=new DockPanel();var pick=Secondary("Browse",null,"browse-folder");pick.Margin=new(6,0,0,0);pick.Click+=()=>PickFolder(folderField);DockPanel.SetDock(pick,Dock.Right);folderRow.Children.Add(pick);folderRow.Children.Add(folderField);
   left.Children.Add(Field("Save in",folderRow,14));hint=At(Txt("",11.5,DimB,null,double.PositiveInfinity,true),1,6);left.Children.Add(hint);
-  var rows=new StackPanel();demoPickRows=rows;FillDemoRows();left.Children.Add(Field("Demo",rows,14));
+  if(newProjectDemoLocked){demoPickRows=null;demoRows.Clear();}
+  else{var rows=new StackPanel();demoPickRows=rows;FillDemoRows();left.Children.Add(Field("Demo",rows,14));}
   var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,20,0,0)};
   var create=Primary("Create project","create","Enter");newProjectCreate=create;create.Click+=Create;buttons.Children.Add(create);
   var cancel=Secondary("Cancel",null,"cancel");cancel.Margin=new(8,0,0,0);cancel.Click+=GoHome;buttons.Children.Add(cancel);left.Children.Add(buttons);

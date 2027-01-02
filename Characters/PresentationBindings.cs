@@ -56,20 +56,20 @@ internal static class PresentationBindings
    GeneralPovWeapon.RecordedReloadStartSelector=frame=>At(frame)?.Reload?.StartMs;
    GeneralPovWeapon.RecordedReloadSelector=frame=>At(frame)?.Reload is { } r?new("reload",r.StartMs,r.EndMsExclusive,r.Source+"; exact recorded end/cancel bound; native montage phase remains reconstructed"):null;
    GeneralPovWeapon.WeaponStateSelector=frame=>At(frame)?.MainState is {Name:{ } name} s?new(name,s.StartMs,s.EndMsExclusive,"Recorded native owning-weapon state edge; world clock and montage phase remain separate"):null;
+   double? Aim(ReplayFrame frame)=>RecordedAim.Fraction(states,Player(frame),frame.TimeMs);
+   string? Code(ReplayFrame frame)=>GeneralPovWeapon.EquipmentCode(frame.Equipment)??HavenChamber.GunClass(At(frame)?.ClassPath);
+   (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&Code(frame) is { } code&&(PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} own?own:RecordedAim.Usual(code)) is {Length:>0} levels&&
+    Aim(frame) is >0 and var aim&&RecordedAim.Level(t=>states.At(Player(frame),t),frame.TimeMs) is >0 and var level?(levels[Math.Min(level,levels.Length)-1],aim):null;
    if(states.HasProjection)
    {
-    GeneralPovWeapon.ViewmodelFovSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).FirstPersonFov:null;
-    GeneralPovWeapon.AdsSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).AdsFraction:null;
-    GeneralPovWeapon.WorldFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).NativeWorldFov is { } native?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,native):null;
+    GeneralPovWeapon.ViewmodelFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).FirstPersonFov is { } fp?fp:Lens(frame) is {Lens.FirstPersonFov:{ } hands} l?RecordedAim.Toward(70,hands,l.Aim):null;
+    GeneralPovWeapon.AdsSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).AdsFraction is { } ads?ads:Aim(frame);
+    GeneralPovWeapon.WorldFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).NativeWorldFov is { } native?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,native):Lens(frame) is { } l?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,RecordedAim.Toward(103,l.Lens.WorldFov,l.Aim)):null;
    }
    else
    {
     // This replay names the zoom steps but not the lens: the sights open with the recorded steps, and the view zooms by the prepared gun's
     // own steps, else by the ones the gun has in replays that hold them.
-    double? Aim(ReplayFrame frame)=>RecordedAim.Fraction(states,Player(frame),frame.TimeMs);
-    string? Code(ReplayFrame frame)=>GeneralPovWeapon.EquipmentCode(frame.Equipment)??HavenChamber.GunClass(At(frame)?.ClassPath);
-    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&Code(frame) is { } code&&(PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} own?own:RecordedAim.Usual(code)) is {Length:>0} levels&&
-     Aim(frame) is >0 and var aim&&RecordedAim.Level(t=>states.At(Player(frame),t),frame.TimeMs) is >0 and var level?(levels[Math.Min(level,levels.Length)-1],aim):null;
     GeneralPovWeapon.AdsSelector=Aim;
     GeneralPovWeapon.ViewmodelFovSelector=frame=>Lens(frame) is {Lens.FirstPersonFov:{ } hands} l?RecordedAim.Toward(70,hands,l.Aim):null;
     GeneralPovWeapon.WorldFovSelector=frame=>Lens(frame) is { } l?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,RecordedAim.Toward(103,l.Lens.WorldFov,l.Aim)):null;
@@ -92,16 +92,17 @@ internal static class PresentationBindings
  }
  internal static Projection ProjectionAt(RecordedWeaponState.Zoom zoom,long timeMs)
  {
-  var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):0;
+  var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):zoom.TargetZoomLevel is >=0?1d:0;
   double? Blend(double? source,double? target,double? endpoint)
   {if(source is { } a&&target is { } b)return a==b?b:a+(b-a)*alpha;return endpoint;}
   // A match import records the world lens only; the lens for hands and gun is then the one that goes with it.
   var hands=zoom.SourceFov1P is null&&zoom.TargetFov1P is null&&zoom.FirstPersonFov is null;
   var world=Blend(zoom.SourceFov,zoom.TargetFov,zoom.WorldFov);var fp=hands?Blend(RecordedAim.HandsFov(zoom.SourceFov),RecordedAim.HandsFov(zoom.TargetFov),null):Blend(zoom.SourceFov1P,zoom.TargetFov1P,zoom.FirstPersonFov);
   // Native observed zoom -1 is unzoomed; 0 is the first ADS level, not hip fire.
+  // UE delta replication often omits SourceZoomLevel on the first ADS (default -1), replicating only TargetZoomLevel.
   double? ads=null;
-  if(zoom.SourceZoomLevel is { } sourceLevel&&zoom.TargetZoomLevel is { } targetLevel)
-  {var source=sourceLevel>=0?1d:0;var target=targetLevel>=0?1d:0;ads=source+(target-source)*alpha;}
+  if(zoom.TargetZoomLevel is { } targetLevel)
+  {var sourceLevel=zoom.SourceZoomLevel??-1;var source=sourceLevel>=0?1d:0;var target=targetLevel>=0?1d:0;ads=source+(target-source)*alpha;}
   return new(world,fp,ads);
  }
  internal static int Player(ReplayFrame frame)

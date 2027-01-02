@@ -13,27 +13,59 @@ internal sealed class PovRecoil
  internal const string Evidence="Native punch/pop parameters and recovered curve keys; source-informed cosmetic reconstruction: external/inline curve selection, centimetre/degree mapping, unit-mass aim-spring punch response and pop time reparameterization inferred; no gameplay aim recoil, spread, random yaw or ambient shake added";
  internal PovRecoil(string directory,MatchData source)
  {
-  match=source;var path=Path.Combine(directory,"pov-recoil-profiles.json");if(!File.Exists(path))return;
-  using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"pov-manifest.json")));var descriptor=manifest.RootElement.GetProperty("recoil_profiles");
-  if(descriptor.GetProperty("file").GetString()!="pov-recoil-profiles.json")throw new InvalidDataException("Unexpected POV recoil profile path.");
-  using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(path,descriptor.GetProperty("sha256").GetString()!,2<<20));
-  if(json.RootElement.GetProperty("schema").GetString()!="mvm-pov-recoil-profiles-1")throw new InvalidDataException("Unsupported POV recoil profile schema.");
-  static double Number(JsonElement row,string name,double fallback=0)=>row.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetDouble():fallback;
-  static Key[] Keys(JsonElement curve)=>curve.EnumerateArray().Select(k=>new Key(Number(k,"time"),Number(k,"value"),k.TryGetProperty("interp",out var mode)?mode.GetString()??"":"",Number(k,"arrive_tangent"),Number(k,"leave_tangent"))).OrderBy(k=>k.Time).ToArray();
-  var externalCurves=new Dictionary<string,Key[]>(StringComparer.Ordinal);
-  if(manifest.RootElement.TryGetProperty("native_recoil_curves",out var externalDescriptor))
+  match=source;var path=Path.Combine(directory,"pov-recoil-profiles.json");
+  if(File.Exists(path))
   {
-   var relative=externalDescriptor.GetProperty("file").GetString()!;var full=Path.GetFullPath(Path.Combine(directory,relative));if(Path.IsPathRooted(relative)||!full.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native recoil curve path escapes the pack.");
-   using var external=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(full,externalDescriptor.GetProperty("sha256").GetString()!,4<<20));if(external.RootElement.GetProperty("schema").GetString()!="mvm-native-recoil-curves-1")throw new InvalidDataException("Unsupported native recoil curve schema.");
-   foreach(var curve in external.RootElement.GetProperty("curves").EnumerateArray())externalCurves.Add(curve.GetProperty("path").GetString()!,Keys(curve.GetProperty("keys")));
+   using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"pov-manifest.json")));var descriptor=manifest.RootElement.GetProperty("recoil_profiles");
+   if(descriptor.GetProperty("file").GetString()!="pov-recoil-profiles.json")throw new InvalidDataException("Unexpected POV recoil profile path.");
+   using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(path,descriptor.GetProperty("sha256").GetString()!,2<<20));
+   if(json.RootElement.GetProperty("schema").GetString()!="mvm-pov-recoil-profiles-1")throw new InvalidDataException("Unsupported POV recoil profile schema.");
+   static double Number(JsonElement row,string name,double fallback=0)=>row.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetDouble():fallback;
+   static Key[] Keys(JsonElement curve)=>curve.EnumerateArray().Select(k=>new Key(Number(k,"time"),Number(k,"value"),k.TryGetProperty("interp",out var mode)?mode.GetString()??"":"",Number(k,"arrive_tangent"),Number(k,"leave_tangent"))).OrderBy(k=>k.Time).ToArray();
+   var externalCurves=new Dictionary<string,Key[]>(StringComparer.Ordinal);
+   if(manifest.RootElement.TryGetProperty("native_recoil_curves",out var externalDescriptor))
+   {
+    var relative=externalDescriptor.GetProperty("file").GetString()!;var full=Path.GetFullPath(Path.Combine(directory,relative));if(Path.IsPathRooted(relative)||!full.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native recoil curve path escapes the pack.");
+    using var external=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(full,externalDescriptor.GetProperty("sha256").GetString()!,4<<20));if(external.RootElement.GetProperty("schema").GetString()!="mvm-native-recoil-curves-1")throw new InvalidDataException("Unsupported native recoil curve schema.");
+    foreach(var curve in external.RootElement.GetProperty("curves").EnumerateArray())externalCurves.Add(curve.GetProperty("path").GetString()!,Keys(curve.GetProperty("keys")));
+   }
+   foreach(var row in json.RootElement.GetProperty("profiles").EnumerateArray())
+   {
+    var keys=row.TryGetProperty("pitch_pop_curve",out var curve)?Keys(curve):[];var popSource="inline native curve keys";
+    if(row.TryGetProperty("pitch_pop_external_curve",out var reference)&&reference.ValueKind==JsonValueKind.Object&&reference.TryGetProperty("ObjectPath",out var objectPath))
+    {var nativePath=objectPath.GetString()!;if(externalCurves.TryGetValue(nativePath,out var resolved)){keys=resolved;popSource="source-linked external curve "+nativePath+"; application selection remains reconstructed";}else popSource="unresolved external curve "+nativePath+"; inline fallback";}
+    var recovery=Number(row,"recovery_seconds",.35);profiles.Add(row.GetProperty("weapon").GetString()!,new(Number(row,"punch"),Number(row,"ads_punch",Number(row,"punch")),Number(row,"height"),Number(row,"rotation"),Math.Clamp(recovery,.12,1),Number(row,"pitch_min_pop"),keys,popSource));
+   }
   }
-  foreach(var row in json.RootElement.GetProperty("profiles").EnumerateArray())
-  {
-   var keys=row.TryGetProperty("pitch_pop_curve",out var curve)?Keys(curve):[];var popSource="inline native curve keys";
-   if(row.TryGetProperty("pitch_pop_external_curve",out var reference)&&reference.ValueKind==JsonValueKind.Object&&reference.TryGetProperty("ObjectPath",out var objectPath))
-   {var nativePath=objectPath.GetString()!;if(externalCurves.TryGetValue(nativePath,out var resolved)){keys=resolved;popSource="source-linked external curve "+nativePath+"; application selection remains reconstructed";}else popSource="unresolved external curve "+nativePath+"; inline fallback";}
-   var recovery=Number(row,"recovery_seconds",.35);profiles.Add(row.GetProperty("weapon").GetString()!,new(Number(row,"punch"),Number(row,"ads_punch",Number(row,"punch")),Number(row,"height"),Number(row,"rotation"),Math.Clamp(recovery,.12,1),Number(row,"pitch_min_pop"),keys,popSource));
-  }
+  AddFallbackProfiles();
+ }
+ // Machine-built POV packs (prepare_characters) do not carry pov-recoil-profiles.json yet; provide calibrated per-weapon
+ // fallback kick/pop profiles for any missing weapon so firing still has crisp visual punch and camera recoil.
+ void AddFallbackProfiles()
+ {
+  const string fallback="built-in fallback recoil profile";
+  void Add(string code,double punch,double adsPunch,double height,double rotation,double recovery,double minPop)=>
+   profiles.TryAdd(code,new(punch,adsPunch,height,rotation,recovery,minPop,[],fallback));
+  Add("Revolver",-2.8,-2.1,1.35,11.0,.42,2.2);
+  Add("BasePistol",-1.6,-1.2,.65,4.6,.26,.9);
+  Add("Luger",-1.5,-1.1,.55,4.2,.26,.85);
+  Add("Compact",-1.9,-1.4,.80,5.8,.30,1.1);
+  Add("AutoPistol",-1.3,-1.0,.55,3.8,.22,.75);
+  Add("Slim",-3.4,-2.8,1.50,11.5,.40,2.4);
+  Add("MP5",-1.4,-1.0,.55,3.6,.24,.8);
+  Add("Vector",-1.3,-.9,.55,3.8,.22,.8);
+  Add("AK",-2.4,-1.6,.95,5.8,.34,1.35);
+  Add("Carbine",-1.9,-1.3,.75,4.6,.30,1.05);
+  Add("Burst",-2.0,-1.4,.80,4.8,.30,1.1);
+  Add("BattleRifle",-2.1,-1.5,.85,5.2,.32,1.2);
+  Add("DMR",-2.7,-1.9,1.15,7.2,.38,1.65);
+  Add("PumpShotgun",-4.0,-3.2,1.80,12.5,.48,2.8);
+  Add("AutoShotgun",-3.1,-2.5,1.35,9.0,.36,1.9);
+  Add("LMG",-2.0,-1.4,.75,4.2,.28,.95);
+  Add("HMG",-2.2,-1.6,.85,4.8,.30,1.1);
+  Add("Boltsniper",-4.6,-3.2,2.00,14.0,.55,3.2);
+  Add("Leversniper",-3.8,-2.6,1.65,11.0,.46,2.5);
+  Add("DoubleSniper",-4.2,-2.9,1.85,12.5,.50,2.9);
  }
  static double Smooth(double x){x=Math.Clamp(x,0,1);return x*x*(3-2*x);}
  static double Curve(Key[] keys,double time)

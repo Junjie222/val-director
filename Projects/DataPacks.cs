@@ -114,6 +114,7 @@ sealed class ReplayCache<T> where T:class
    {
     var (selected,version)=ReplayPacks.ActiveSelection;
     if(value is { } cached&&ReferenceEquals(pack,selected))return cached;
+    value=null;pack=null;
     var loaded=load(selected);
     // Nested loaders may have read the active replay again during the load.
     if(ReplayPacks.ActiveSelection.Version!=version)continue;
