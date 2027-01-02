@@ -5,7 +5,7 @@
     <AssemblyName>Valorant-Director</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
     <ApplicationIcon>assets\app\valorant-director.ico</ApplicationIcon><Product>Valorant Director</Product><AssemblyTitle>Valorant Director</AssemblyTitle><Company>Junjie222</Company><Copyright>Copyright (C) 2026 Junjie222</Copyright>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
-    <Version>0.1.0-alpha.1</Version><InformationalVersion>0.1.0-alpha.1</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Version>0.1.0-alpha.2</Version><InformationalVersion>0.1.0-alpha.2</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpGLTF.Core" Version="1.0.6" />

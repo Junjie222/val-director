@@ -94,7 +94,7 @@ sealed partial class LoaderWindow
  }
  static readonly SolidColorBrush RowLineB=Solid(0x1F1F1F);const uint Picked=0x1C4A82;
  Table<RecentProject>? projectTable;Table<DemoInfo>? demoTable;string homeTab="projects",homeSearch="";Action<bool>? tabButtons;
- FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;Pressable? readAllButton,queuePauseButton;string? transientStatus;DateTime transientStatusUntil;int transientStatusVersion;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
+ FrameworkElement? projectView,demoView;StackPanel? homePanel;TextBox? homeSearchBox;TextBlock? homeCount;Pressable? readAllButton,queuePauseButton,showHiddenButton;string? transientStatus;DateTime transientStatusUntil;int transientStatusVersion;(string Key,FrameworkElement View)? homePicture,mapPicture;object? homeToken;bool recentsRead;
  Table<RecentProject> ProjectTable=>projectTable??=new(this,"recent",p=>p.Path,p=>_=OpenProjectAsync(p.Path),
  [
   new("Name",2.06,p=>p.Name,p=>p.Name,Note:p=>p.IsRecovery?"Recovered copy":null),
@@ -159,7 +159,8 @@ sealed partial class LoaderWindow
   var browse=Secondary("Browse demo",null,"browse-demo");browse.ToolTip="Add a .vrf file from another folder";browse.Click+=BrowseDemo;
   var readAll=Secondary("Read all",null,"read-all");readAll.ToolTip="Queue all unread replays (newest first)";readAll.Visibility=Visibility.Collapsed;readAll.Click+=ReadAllUnreadDemos;readAllButton=readAll;
   var queuePause=Secondary("Pause queue",null,"queue-pause");queuePause.Visibility=Visibility.Collapsed;queuePause.Click+=()=>{AutomaticReplayImport.SetUserPaused(!AutomaticReplayImport.UserPaused);UpdateQueuePauseButton();UpdateDemoCount();};queuePauseButton=queuePause;
-  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse,readAll,queuePause}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
+  var showHidden=Secondary("Show hidden",null,"show-hidden");showHidden.Visibility=Visibility.Collapsed;showHidden.ToolTip="Restore demos you hid from this list";showHidden.Click+=()=>{HiddenDemos.UnhideAll();RefreshDemoList();ShowTransientStatus("Restored hidden demos.");};showHiddenButton=showHidden;
+  var buttons=new StackPanel{Orientation=Orientation.Horizontal};foreach(var button in new[]{create,open,browse,readAll,queuePause,showHidden}){button.Margin=new(0,0,8,0);buttons.Children.Add(button);}tools.Children.Add(buttons);
   // Each tab shows only its own buttons; a match offers New project beside its details.
   tabButtons=demoTab=>{create.Visibility=open.Visibility=demoTab?Visibility.Collapsed:Visibility.Visible;browse.Visibility=demoTab?Visibility.Visible:Visibility.Collapsed;UpdateDemoToolbarButtons();};
   var bar=new Border{Background=InkB,BorderBrush=DividerB,BorderThickness=new(0,0,0,1),Child=tools};Grid.SetRow(bar,1);main.Children.Add(bar);
@@ -178,6 +179,13 @@ sealed partial class LoaderWindow
  {
   if(readAllButton is { } readAll)
    readAll.Visibility=homeTab=="demos"&&AutomaticReplayImport.Running&&demos.Any(d=>d.NeedsRead)?Visibility.Visible:Visibility.Collapsed;
+  if(showHiddenButton is { } hiddenBtn)
+  {
+   var show=homeTab=="demos"&&hiddenDemoCount>0;
+   hiddenBtn.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+   if(show&&hiddenBtn.Child is Panel panel&&panel.Children.OfType<TextBlock>().LastOrDefault() is { } label)
+    label.Text=$"Show hidden ({hiddenDemoCount})";
+  }
   UpdateQueuePauseButton();
  }
  void UpdateQueuePauseButton()
@@ -357,36 +365,108 @@ sealed partial class LoaderWindow
   if(demo.PreparationState is not null){var detailsButton=Secondary("Copy details",null,"chosen-details");Add(detailsButton,()=>{try{Clipboard.SetText(CrashReporter.RedactPaths(AutomaticReplayImport.Details(demo.Path)));FlashCopied(detailsButton);}catch(ExternalException){}});}
   if(liveRegistry&&!Same(demo.Path,ReplayPacks.Pearl.ReplayPath))
   {
-   var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
-   var inDemos=Same(Path.GetDirectoryName(demo.Path)??"",folder);
    var cachedOnly=AutomaticReplayImport.IsCached(demo.Path);
-   var deleteLabel=inDemos||cachedOnly?"Delete demo":"Remove from list";
-   Add(Secondary(deleteLabel,null,"chosen-delete"),()=>_=DeleteDemoAsync(demo,inDemos,cachedOnly));
+   Add(Secondary("Remove / delete…",null,"chosen-delete"),()=>_=DeleteDemoAsync(demo,cachedOnly));
   }
  }
- async Task DeleteDemoAsync(DemoInfo demo,bool inDemos,bool cachedOnly)
+ enum DemoRemoveChoice { Cancel, HideOnly, DeleteCacheAndHide, DeleteFileAndCache }
+ DemoRemoveChoice AskDemoRemoveChoice(DemoInfo demo,bool cachedOnly,long cacheBytes,long fileBytes)
+ {
+  var result=DemoRemoveChoice.Cancel;
+  var name=AutomaticReplayImport.FileName(demo.Path);
+  var win=new Window
+  {
+   Owner=this,Title="Remove demo",Width=480,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
+   WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=InkB,Foreground=TextB,FontFamily=Body,FontSize=12,
+   UseLayoutRounding=true
+  };
+  StudioWindow.DarkTitle(win);
+  var page=new StackPanel{Margin=new(24)};
+  page.Children.Add(Txt("Remove demo",15,TextB,FontWeights.SemiBold));
+  page.Children.Add(At(Txt($"{demo.Title} · {name}",12,MutedB,null,double.PositiveInfinity,true),0,3,0,14));
+
+  Pressable ChoiceCard(string title,string desc,uint accent,DemoRemoveChoice choice)
+  {
+   var bg=Live(Surface);var border=Live(Line);
+   var t=Txt(title,12.5,accent==Danger?DangerB:TextB,FontWeights.SemiBold);
+   var d=At(Txt(desc,11.5,MutedB,null,double.PositiveInfinity,true),0,2);
+   var card=new Pressable
+   {
+    Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(4),
+    Padding=new(12,10,12,10),Margin=new(0,0,0,8),Child=new StackPanel{Children={t,d}}
+   };
+   card.Restyle=s=>
+   {
+    bg.Color=Rgb(s.Down?Header:s.Hot?Raised:Surface);
+    border.Color=s.IsKeyboardFocused?Rgb(accent):Rgb(s.Hot?LineHi:Line);
+   };
+   card.Click+=()=>{result=choice;win.Close();};
+   return card;
+  }
+
+  static string FormatSize(long bytes)=>bytes>=1073741824L?$"{bytes/1073741824d:0.00} GB":bytes>=1048576L?$"{bytes/1048576d:0.1} MB":$"{Math.Max(1,bytes/1024L)} KB";
+
+  if(!cachedOnly)
+   page.Children.Add(ChoiceCard("Remove from Demos list","Hides this replay from the Demos menu only. Your .vrf file stays untouched on disk.",Accent,DemoRemoveChoice.HideOnly));
+  if(cacheBytes>0||cachedOnly)
+   page.Children.Add(ChoiceCard(cachedOnly?"Delete cached demo":"Free cache space & remove from list",
+    cachedOnly?$"Deletes Director's cached match data ({FormatSize(cacheBytes)}) to free disk space."
+     :$"Deletes Director's prepared cache ({FormatSize(cacheBytes)}) and hides from Demos. Keeps your .vrf file.",
+    Amber,DemoRemoveChoice.DeleteCacheAndHide));
+  if(!cachedOnly&&fileBytes>=0)
+   page.Children.Add(ChoiceCard("Delete .vrf file from disk (Recycle Bin)",
+    cacheBytes>0?$"Moves the .vrf file ({FormatSize(fileBytes)}) to the Recycle Bin and deletes its prepared cache ({FormatSize(cacheBytes)})."
+     :$"Moves the .vrf file ({FormatSize(fileBytes)}) to the Recycle Bin. You can restore it from the Recycle Bin later.",
+    Danger,DemoRemoveChoice.DeleteFileAndCache));
+
+  var cancel=MapPreparationWindow.Push("Cancel",false,out _);
+  cancel.HorizontalAlignment=HorizontalAlignment.Right;cancel.Margin=new(0,6,0,0);
+  cancel.Click+=()=>win.Close();
+  page.Children.Add(cancel);
+  win.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){win.Close();e.Handled=true;}};
+  win.Content=page;
+  win.ShowDialog();
+  return result;
+ }
+ async Task DeleteDemoAsync(DemoInfo demo,bool cachedOnly)
  {
   if(busy)return;
-  var name=AutomaticReplayImport.FileName(demo.Path);
-  var prompt=inDemos
-   ?$"Move \"{name}\" to the Recycle Bin and delete its prepared replay cache?\n\nYou can restore the .vrf file from the Recycle Bin later."
-   :cachedOnly
-    ?$"Delete the prepared replay cache for \"{demo.Title}\" ({name})?\n\nThis frees disk space and removes it from Demos."
-    :$"Remove \"{name}\" from Demos and clear its prepared replay cache?\n\nThe original .vrf file stays on your PC.";
-  var title=inDemos||cachedOnly?"Delete demo":"Remove demo";
-  if(MessageBox.Show(this,prompt,title,MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  var (cacheBytes,fileBytes)=await Task.Run(()=>
+  {
+   var cb=AutomaticReplayImport.CacheSizeBytes(demo.Sha256);
+   long fb=-1;try{if(!cachedOnly&&File.Exists(demo.Path))fb=new FileInfo(demo.Path).Length;}catch{}
+   return(cb,fb);
+  });
+  if(closed)return;
+  var choice=AskDemoRemoveChoice(demo,cachedOnly,cacheBytes,fileBytes);
+  if(choice==DemoRemoveChoice.Cancel||closed)return;
   if(named.TryGetValue("chosen-delete",out var button))button.IsEnabled=false;
   try
   {
-   await Task.Run(()=>AutomaticReplayImport.DeleteReplay(demo.Path,demo.Sha256,recycleSourceFile:inDemos));
+   var deleteCache=choice is DemoRemoveChoice.DeleteCacheAndHide or DemoRemoveChoice.DeleteFileAndCache;
+   var recycleFile=choice==DemoRemoveChoice.DeleteFileAndCache;
+   if(deleteCache||recycleFile)
+    await Task.Run(()=>AutomaticReplayImport.DeleteReplay(demo.Path,demo.Sha256,deleteCache,recycleFile));
    if(closed)return;
+   if(choice is DemoRemoveChoice.HideOnly or DemoRemoveChoice.DeleteCacheAndHide&&!cachedOnly)
+    HiddenDemos.Hide(demo.Path,demo.Sha256);
    manualDemos.RemoveAll(d=>Same(d.Path,demo.Path)||(demo.Sha256 is {Length:>0} sha&&string.Equals(d.Sha256,sha,StringComparison.OrdinalIgnoreCase)));
    if(requestedDemo is { } req&&(Same(req.Path,demo.Path)||(demo.Sha256 is {Length:>0} rsha&&string.Equals(req.Sha256,rsha,StringComparison.OrdinalIgnoreCase))))requestedDemo=null;
-   if(discovery is { } worker)await worker.ScanOnceAsync();
-   if(!closed){RefreshDemoList();ShowTransientStatus(inDemos?"Demo moved to Recycle Bin.":cachedOnly?"Cached demo deleted.":"Demo removed from list.");}
+   if(discovery is { } worker&&recycleFile)await worker.ScanOnceAsync();
+   if(!closed)
+   {
+    RefreshDemoList();
+    var msg=choice switch
+    {
+     DemoRemoveChoice.HideOnly=>"Removed from Demos list (original .vrf kept).",
+     DemoRemoveChoice.DeleteCacheAndHide=>cachedOnly?"Cached demo deleted.":"Cache freed and removed from Demos (.vrf kept).",
+     _=>"Demo .vrf moved to Recycle Bin and cache cleared."
+    };
+    ShowTransientStatus(msg);
+   }
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException)
-  {if(!closed)ShowTransientStatus("Could not delete demo: "+error.Message,8);}
+  {if(!closed)ShowTransientStatus("Could not remove demo: "+error.Message,8);}
   finally{if(!closed&&named.TryGetValue("chosen-delete",out var b))b.IsEnabled=true;}
  }
  // How far the reading of this match is, with a time estimate. It moves by itself; the rest of the panel stays as it is.

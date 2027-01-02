@@ -59,16 +59,19 @@ FROM A REPLAY TO A CLIP
 
 UPDATING
 
-There is no automatic updater (Setup > Look for updates opens the releases page).
-1. Close Valorant Director and delete the old app folder (e.g. C:\Valorant Director).
-2. Download the new release zip, verify its .sha256, and unzip it into a fresh
-   folder instead of overwriting the old folder in place.
-3. If SmartScreen blocks the new copy or hides "Run anyway", unblock the zip
-   before unzipping (Properties > Unblock, or in PowerShell:
-   Unblock-File Valorant-Director-*.zip).
+Valorant Director checks GitHub Releases automatically on startup and every 15
+minutes (or immediately via Setup > Check for updates). When a newer release is
+published, click "Update now" in the launcher banner -- Director downloads the
+new zip, verifies its SHA-256 checksum, swaps the app files cleanly, and
+restarts automatically.
+
+Manual updates also work: close Director, download the new zip and verify its
+.sha256, unblock it if SmartScreen asks (Properties > Unblock), and unzip into
+a fresh folder.
 
 Your projects (Documents\VALORANT Movie Maker) and prepared maps, agents, skins,
-abilities, sounds and replays (%LOCALAPPDATA%\VALORANT Movie Maker) stay safe.
+abilities, sounds and replays (%LOCALAPPDATA%\VALORANT Movie Maker or your
+chosen cache folder) stay safe.
 
 
 KNOWN LIMITATIONS
@@ -91,7 +94,6 @@ KNOWN LIMITATIONS
 - H.265, ProRes and videos on in-world screens need your own ffmpeg
   (Setup > Locate ffmpeg). MP4 and PNG/EXR work without it.
 - "Play yourself" needs val-sim, a separate program that is not out yet.
-- There is no automatic update. Setup > Look for updates opens the release page.
 
 
 IF SOMETHING GOES WRONG

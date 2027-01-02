@@ -142,6 +142,7 @@ sealed partial class LoaderWindow : Window
  Pressable? newProjectCreate;
  readonly TextBlock maxGlyph;
  List<DemoInfo> demos=[];
+ int hiddenDemoCount;
  internal string? DiscoveryFolderOverride {get;set;}
  internal TimeSpan DiscoveryPollInterval {get;set;}=TimeSpan.FromSeconds(1);
  internal DemoInfo? SelectedDemo=>selected;
@@ -405,7 +406,20 @@ sealed partial class LoaderWindow : Window
    var duplicate=bundled.Any(card=>Same(card.Path,updated.Path)||updated.Sha256 is {Length:>0} sha&&string.Equals(card.Sha256,sha,StringComparison.OrdinalIgnoreCase));
    if(!duplicate)bundled=DemoDiscovery.CurrentRegistryCards([updated],AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha).Concat(bundled);
   }
-  demos=DemoDiscovery.Merge(actualDemos,manual,bundled);if(readiness is { } looked)demos=[..demos.Select(looked.Mark)];var anchor=selectionAnchor??selected;
+  var merged=DemoDiscovery.Merge(actualDemos,manual,bundled);
+  if(liveRegistry)
+  {
+   var visible=new List<DemoInfo>(merged.Count);
+   hiddenDemoCount=0;
+   foreach(var d in merged)
+   {
+    if(!Same(d.Path,ReplayPacks.Pearl.ReplayPath)&&HiddenDemos.IsHidden(d.Path,d.Sha256))hiddenDemoCount++;
+    else visible.Add(d);
+   }
+   demos=visible;
+  }
+  else {hiddenDemoCount=0;demos=merged;}
+  if(readiness is { } looked)demos=[..demos.Select(looked.Mark)];var anchor=selectionAnchor??selected;
   if(PageName=="new"&&anchor is not null)
    selected=anchor.Sha256 is {Length:>0} expectedSha?demos.FirstOrDefault(d=>string.Equals(d.Sha256,expectedSha,StringComparison.OrdinalIgnoreCase)):demos.FirstOrDefault(d=>Same(d.Path,anchor.Path));
   else selected=DemoDiscovery.Select(demos,anchor);
@@ -681,7 +695,7 @@ sealed partial class LoaderWindow : Window
   try{info=await Task.Run(()=>inspector(path));}
   catch(Exception error)when(error is not OutOfMemoryException){info=new DemoInfo(path,Path.GetFileName(path),"Could not read this file",[],false,error.Message);}
   finally{busy=false;}
-  if(closed)return;if(info.NeedsRead&&liveRegistry){AutomaticReplayImport.Read(info.Path);info=AutomaticReplayImport.Update(info);}manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.CanStart)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
+  if(closed)return;HiddenDemos.Unhide(info.Path,info.Sha256);if(info.NeedsRead&&liveRegistry){AutomaticReplayImport.Read(info.Path);info=AutomaticReplayImport.Update(info);}manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.CanStart)selectionAnchor=selected=info;RefreshDemoList();if(demos.Find(d=>Same(d.Path,info.Path)) is { } listed)DemoTable.Choose(listed);
  }
  // ---------- new project ----------
  void ShowNewProject(DemoInfo? demo)

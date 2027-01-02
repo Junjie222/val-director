@@ -361,29 +361,64 @@ static class AutomaticReplayImport
  };
  internal static void PrepareAgain(string path,string sha){service?.PrepareAgain(path,sha);Interlocked.Increment(ref revision);}
  internal static void Cancel(string path){service?.Cancel(path);Interlocked.Increment(ref revision);}
- internal static void DeleteReplay(string path,string? sha,bool recycleSourceFile)
+ internal static long CacheSizeBytes(string? sha)
+ {
+  if(sha is not {Length:>0}||!ReplayPreparationPaths.IsSha(sha))return 0;
+  if(PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is not { } workspace)return 0;
+  var cache=Path.Combine(workspace,"prepared-replays");
+  long total=0;
+  void AddDir(string dir)
+  {
+   if(!Directory.Exists(dir))return;
+   try{foreach(var f in Directory.EnumerateFiles(dir,"*",SearchOption.AllDirectories))try{total+=new FileInfo(f).Length;}catch{}}
+   catch{}
+  }
+  void AddMatching(string folder,string pattern,bool isDirectory)
+  {
+   if(!Directory.Exists(folder))return;
+   try
+   {
+    var entries=isDirectory?Directory.EnumerateDirectories(folder,pattern,SearchOption.TopDirectoryOnly):Directory.EnumerateFiles(folder,pattern,SearchOption.TopDirectoryOnly);
+    foreach(var e in entries.Take(128))if(isDirectory)AddDir(e);else try{total+=new FileInfo(e).Length;}catch{}
+   }
+   catch{}
+  }
+  AddDir(Path.Combine(cache,"packs",sha));
+  AddDir(Path.Combine(cache,"prepared-matches",sha));
+  AddMatching(Path.Combine(cache,"records"),sha+"-*",isDirectory:false);
+  AddMatching(Path.Combine(cache,"history"),sha+"-*",isDirectory:true);
+  AddMatching(Path.Combine(cache,"attempts"),sha[..12]+"-*",isDirectory:true);
+  return total;
+ }
+ internal static void DeleteReplay(string path,string? sha,bool deleteCache,bool recycleSourceFile)
  {
   var full=Path.GetFullPath(path);
-  service?.Forget(full,sha);
-  if(sha is {Length:>0}&&ReplayPreparationPaths.IsSha(sha))
+  if(deleteCache)
   {
-   cachedSources.TryRemove(sha,out _);
-   foreach(var publication in accepted)
-    if(string.Equals(Path.GetFileName(Path.GetDirectoryName(publication.Key)),sha,StringComparison.OrdinalIgnoreCase))
-     accepted.TryRemove(publication);
-   if(PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is { } workspace)
+   service?.Forget(full,sha);
+   if(sha is {Length:>0}&&ReplayPreparationPaths.IsSha(sha))
    {
-    var cache=Path.Combine(workspace,"prepared-replays");
-    TryDeleteDir(workspace,Path.Combine(cache,"packs",sha));
-    TryDeleteDir(workspace,Path.Combine(cache,"prepared-matches",sha));
-    TryDeleteMatching(workspace,Path.Combine(cache,"records"),sha+"-*",isDirectory:false);
-    TryDeleteMatching(workspace,Path.Combine(cache,"history"),sha+"-*",isDirectory:true);
-    TryDeleteMatching(workspace,Path.Combine(cache,"attempts"),sha[..12]+"-*",isDirectory:true);
+    cachedSources.TryRemove(sha,out _);
+    foreach(var publication in accepted)
+     if(string.Equals(Path.GetFileName(Path.GetDirectoryName(publication.Key)),sha,StringComparison.OrdinalIgnoreCase))
+      accepted.TryRemove(publication);
+    if(PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is { } workspace)
+    {
+     var cache=Path.Combine(workspace,"prepared-replays");
+     TryDeleteDir(workspace,Path.Combine(cache,"packs",sha));
+     TryDeleteDir(workspace,Path.Combine(cache,"prepared-matches",sha));
+     TryDeleteMatching(workspace,Path.Combine(cache,"records"),sha+"-*",isDirectory:false);
+     TryDeleteMatching(workspace,Path.Combine(cache,"history"),sha+"-*",isDirectory:true);
+     TryDeleteMatching(workspace,Path.Combine(cache,"attempts"),sha[..12]+"-*",isDirectory:true);
+    }
    }
   }
   if(recycleSourceFile&&File.Exists(full))RecycleFile(full);
-  ReplayPacks.Rediscover();
-  Interlocked.Increment(ref revision);
+  if(deleteCache||recycleSourceFile)
+  {
+   ReplayPacks.Rediscover();
+   Interlocked.Increment(ref revision);
+  }
  }
  static void TryDeleteDir(string workspace,string path)
  {

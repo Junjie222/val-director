@@ -84,6 +84,22 @@ public static class MatchReadinessVerification
     var parsed=AutoUpdater.ParseLatestRelease(releaseDoc.RootElement);
     Require(parsed is {Tag:"v0.1.0-alpha.2",Version:"0.1.0-alpha.2",SizeBytes:123456789,ShaUrl:"https://example.invalid/a2.zip.sha256",AssetDigest:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"AutoUpdater skips drafts and parses prerelease zip, sha256 URL, and digest");
    }
+   // HiddenDemos hides demos from the Demos menu without touching files, persists to disk, and restores cleanly.
+   var prevHidden=HiddenDemos.OverrideFile;
+   try
+   {
+    HiddenDemos.OverrideFile=Path.Combine(folder,"hidden-demos.json");
+    var sampleDemo=Path.Combine(folder,"match1.vrf");
+    Require(!HiddenDemos.IsHidden(sampleDemo,Sha('h')),"Unseen demo is visible by default");
+    HiddenDemos.Hide(sampleDemo,Sha('h'));
+    Require(HiddenDemos.IsHidden(sampleDemo,null)&&HiddenDemos.IsHidden(Path.Combine(folder,"other.vrf"),Sha('h')),"Hidden demo is matched by path and SHA-256");
+    HiddenDemos.Unhide(sampleDemo,Sha('h'));
+    Require(!HiddenDemos.IsHidden(sampleDemo,Sha('h')),"Unhiding a demo restores visibility");
+    HiddenDemos.Hide(sampleDemo,Sha('h'));
+    HiddenDemos.UnhideAll();
+    Require(!HiddenDemos.IsHidden(sampleDemo,Sha('h')),"UnhideAll clears all hidden demos");
+   }
+   finally{HiddenDemos.OverrideFile=prevHidden;}
    return checks;
   }
   finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}

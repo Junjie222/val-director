@@ -1,6 +1,10 @@
-# Valorant Director 0.1.0-alpha.1
+# Valorant Director 0.1.0-alpha.2
 
-This is the first public alpha release, for Windows x64. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools** and the **map tools** included.
+This is a public Windows x64 alpha release. It is a self-contained zip with a private .NET 10 runtime, Python, the **replay preparation tools**, the **map tools**, and a **built-in automatic updater** included.
+
+### New in 0.1.0-alpha.2
+- **Remove from Demos list vs. free disk space:** clicking **Remove / delete…** on any demo opens a choice dialog so you can **hide it from the Demos menu only** (keeping the `.vrf` file untouched on disk), **free Director's prepared cache** (keeping the original `.vrf` file), or **move the `.vrf` file to the Recycle Bin**. Hidden demos can be brought back anytime with **Show hidden (N)**.
+- **First release delivered via the in-app auto-updater:** existing `0.1.0-alpha.1` installs will automatically see the **Update available — v0.1.0-alpha.2** banner in the launcher and can upgrade in one click.
 
 Valorant Director opens a VALORANT replay as a 3D scene. You place a camera, set the light and render a picture or a clip. It is unfinished, and parts of it will break. Unread replays in your `Demos` folder stay **Not read yet** until you pick one and choose **Read replay** (or use **Read all**), so Director does not tie up your PC decoding old games before the match you want. While replays are read, Demos shows color-coded status dots, live percentages, time estimates, **Read next**, and **Pause/Resume queue**.
 
@@ -36,7 +40,7 @@ No game files, maps, agents, sounds or replays are in the download. The replay a
 3. Windows may warn about an unknown publisher because the app is not signed. Choose **More info**, then **Run anyway**. If that button is missing, right-click the zip, choose **Properties**, tick **Unblock**, and unzip it again.
 4. Look at **Setup** on the start screen. It shows whether replay preparation and the working folder are ready.
 5. Choose your replay. Replays in VALORANT's `Demos` folder appear on the start screen as **Not read yet** with their saved date and file size. Select the match you want and press **Read replay** (or double-click it) to prepare it under `%LOCALAPPDATA%\VALORANT Movie Maker`, or use **Browse demo** to open and read a `.vrf` from another folder. Previously prepared matches restore immediately.
-6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. You can choose your **Cache folder** right inside **Prepare this match** (or under **Setup → Working folder**) to store prepared assets on any drive — if you already prepared maps or replays, Director asks if you want to move them to the new folder automatically. Prepared maps, agents, skins, and abilities are saved once and reused across all future replays. You can also uncheck **Skins**, **Abilities**, or **Match sounds** (or click **Map only**) to open a match as soon as its map finishes, and add optional assets later. You can also remove unwanted demos with **Delete demo** (moves the `.vrf` to the Recycle Bin and cleans its cached match data).
+6. Demos says when the match is ready, or what prepared assets it still needs. Close VALORANT and choose **Prepare this match** to make the map, agents and guns, skins, abilities and sounds this PC lacks from your installation. You can choose your **Cache folder** right inside **Prepare this match** (or under **Setup → Working folder**) to store prepared assets on any drive — if you already prepared maps or replays, Director asks if you want to move them to the new folder automatically. Prepared maps, agents, skins, and abilities are saved once and reused across all future replays. You can also uncheck **Skins**, **Abilities**, or **Match sounds** (or click **Map only**) to open a match as soon as its map finishes, and add optional assets later. Clicking **Remove / delete…** lets you hide a demo from the Demos menu without touching its `.vrf` file, free Director's prepared cache, or move the `.vrf` file to the Recycle Bin.
 7. Open a ready match, create a project and render.
 
 ## Updating
@@ -79,6 +83,6 @@ Open a bug report on GitHub with your app version, graphics card, VALORANT patch
 
 ## Licence
 
-MIT License. The source of this version is tag `v0.1.0-alpha.1` at https://github.com/Junjie222/val-director. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
+MIT License. The source of this version is tag `v0.1.0-alpha.2` at https://github.com/Junjie222/val-director. Licences of the parts by others are in `THIRD_PARTY_NOTICES.md`.
 
 Valorant Director was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project. It is an independent project and is not affiliated with Riot Games.
