@@ -21,14 +21,16 @@ from mk_backdrop import VISTA_MESH, index_folder, run_job
 from mk_common import game_ref_to_logical, log, map_identity, object_name, progress, read_json, run_native, sha256, write_json
 from mk_decals import MAP_ENV
 from mk_glb import Glb, matmul, quat_matrix, transpose
-from mk_plan import EXPORTABLE, effect_surfaces, effective_materials
+from mk_plan import EXPORTABLE, buy_phase_barriers, effect_surfaces, effective_materials
 from mk_shader import Shader, Unknown, moving, pair, resource_table
 from mk_surface_values import Values
 
 SCHEMA = 'mvm-map-surfaces-1'
 CUSTOM_VALUES = 36
-BLENDS = {'BLEND_Translucent': 'translucent', 'BLEND_TranslucentGreyTransmittance': 'translucent', 'BLEND_Additive': 'additive', 'BLEND_AlphaComposite': 'premultiplied',
+BLENDS = {'BLEND_Opaque': 'solid', 'BLEND_Translucent': 'translucent', 'BLEND_TranslucentGreyTransmittance': 'translucent', 'BLEND_Additive': 'additive', 'BLEND_AlphaComposite': 'premultiplied',
           'BLEND_Modulate': 'multiplied', 'BLEND_ColoredTransmittanceOnly': 'multiplied'}
+SOLID_BLENDS = {**BLENDS, 'BLEND_Masked': 'solid'}
+SURFACE_MATERIAL = re.compile(r'^ShooterGame/Content/[A-Za-z0-9_/.\-]+\.uasset$')
 # What the app fills: rows of the game's own buffers whose meaning is known. A shader that reads another row is not drawn.
 VIEW_ROWS = {*range(0, 4), *range(20, 24), *range(28, 48), *range(52, 56), *range(60, 64), 80, 81, 82, 83, 84, 87, 88, 89, 90, 91, 92, 144, 145, 148, 149, 152, 153, 155, 156, 158, 160, 162, 169, *range(196, 201)}
 TIME_ROWS = {159}
@@ -431,15 +433,16 @@ def listing(out, map_path, levels, materials):
     return document
 
 
-def looks_of(materials, wanted):
+def looks_of(materials, wanted, allow_solid=()):
     """({material: what draws it}, {material: why it is not drawn}); the shader text is shared by every material that uses it."""
-    looks, why, programs = {}, {}, {}
+    looks, why, programs, solid = {}, {}, {}, {p.lower() for p in allow_solid}
     for package in wanted:
         try:
             chain = materials.chain(package)
             at = drawing(chain)
             blend = str(setting(chain, 'BlendMode', 'BLEND_Opaque')).rsplit(':', 1)[-1]
-            if blend not in BLENDS:
+            blends = SOLID_BLENDS if package.lower() in solid else BLENDS
+            if blend not in blends:
                 raise Unknown('mixing ' + blend)
             key = at['Package'].lower()
             if key not in programs:
@@ -453,7 +456,7 @@ def looks_of(materials, wanted):
             uniform, base = at['Drawn']['Values'], chain[-1]['Object']
             known = [picture_file(t) for t in (base.get('CachedExpressionData') or {}).get('ReferencedTextures') or []]
             pictures = fill_slots(programs[key]['slots'], uniform, chosen, known)
-            looks[package] = dict(program=key, uniform=uniform, numbers=numbers, known=known, chosen=chosen, pictures=pictures, blend=BLENDS[blend], two_sided=bool(setting(chain, 'TwoSided', False)),
+            looks[package] = dict(program=key, uniform=uniform, numbers=numbers, known=known, chosen=chosen, pictures=pictures, blend=blends[blend], two_sided=bool(setting(chain, 'TwoSided', False)),
                                   hidden_by_solid=not (base.get('Properties') or {}).get('bDisableDepthTest'), order=int(setting(chain, 'SortPriorityOffset', 0) or 0))
         except (Unknown, KeyError, TypeError, ValueError, IndexError, OSError, struct.error) as error:
             why[package] = str(error) if isinstance(error, Unknown) else 'material that cannot be read'
@@ -471,16 +474,17 @@ def surfaces(out, map_path):
     if census.get('Map') != map_path:
         raise SystemExit('census belongs to another map')
     target.mkdir(parents=True, exist_ok=True)
-    chosen = [(c, n, kind) for c, n, kind in effect_surfaces(census, code)]
+    chosen = [(*row, None) for row in effect_surfaces(census, code)] + [(*row, 'buy') for row in buy_phase_barriers(census, code)]
     index = dict(glb={}, json={}, png={}, props={}, passed=set(), failed={}, jobs=[])
     facts, left, drawn, shown = {}, Counter(), Counter(), []
     document, materials = None, None
     if chosen:
         progress('Reading water, light and mist')
-        names = sorted({m for c, _, _ in chosen for m in effective_materials(c, census['Meshes'][c['Mesh']])[0] if m})
-        document = listing(out, map_path, sorted({c['Level'] for c, _, _ in chosen}), names)
+        names = sorted({m for c, _, _, _ in chosen for m in effective_materials(c, census['Meshes'][c['Mesh']])[0] if m and SURFACE_MATERIAL.fullmatch(m)})
+        barrier_materials = {m for c, _, _, phase in chosen if phase == 'buy' for m in effective_materials(c, census['Meshes'][c['Mesh']])[0] if m and SURFACE_MATERIAL.fullmatch(m)}
+        document = listing(out, map_path, sorted({c['Level'] for c, _, _, _ in chosen}), names)
         materials = Materials(target / 'dump', document)
-        looks, why, programs = looks_of(materials, names)
+        looks, why, programs = looks_of(materials, names, allow_solid=barrier_materials)
         paints = {(level['Level'], c['Owner'], c['Export']): c.get('Paint') or {} for level in document['Levels'] for c in level['Components']}
 
         def fetch(items, purpose):
@@ -489,7 +493,7 @@ def surfaces(out, map_path):
                 folder = run_job(out, code, items[at:at + 200], 'surfaces', f'mapkit effect surfaces for {code}: {purpose}. Private, offline, read-only.')
                 index_folder(folder, index)
                 facts.update(settings_of(folder))
-        fetch([dict(kind='static_mesh', path=m, materials=False, materialProperties=False) for m in sorted({c['Mesh'] for c, _, _ in chosen})], 'meshes')
+        fetch([dict(kind='static_mesh', path=m, materials=False, materialProperties=False) for m in sorted({c['Mesh'] for c, _, _, _ in chosen})], 'meshes')
         used = sorted({p for look in looks.values() for p, _ in look['pictures'].values()})
         fetch([dict(kind='texture', path=p, metadata=True) for p in used if p.startswith(EXPORTABLE)], 'pictures')
         engine = [p for p in used if re.fullmatch(r'Engine/Content/EngineMaterials/(BaseFlattenNormalMap|DefaultDiffuse)\.uasset', p)]
@@ -593,7 +597,7 @@ def surfaces(out, map_path):
 
     # ---- placements
     vistas = 0
-    for c, n, kind in chosen:
+    for c, n, kind, phase in chosen:
         try:
             paint = paints.get((c['Level'], c['Owner'], c['Component']))
             if paint is None:
@@ -615,16 +619,19 @@ def surfaces(out, map_path):
                 matrix = own if m is None else matmul(own, transpose(m))
                 for package, place, first, count in faces:
                     # The app keeps the mesh's axes and its place as rows of three.
-                    shown.append(dict(look=place, mesh=at, first=first, count=count, matrix=[round(matrix[r][col], 6) + 0.0 for col in range(4) for r in range(3)],
-                                      values=values + [0.0] * (CUSTOM_VALUES - len(values)), order=max(-32768, min(32767, int(paint.get('SortPriority') or 0) + looks[package]['order'])),
-                                      sort_offset=float(paint.get('SortDistance') or 0), nearest=float(paint.get('Nearest') or 0), farthest=float(paint.get('Farthest') or 0)))
+                    draw = dict(look=place, mesh=at, first=first, count=count, matrix=[round(matrix[r][col], 6) + 0.0 for col in range(4) for r in range(3)],
+                                values=values + [0.0] * (CUSTOM_VALUES - len(values)), order=max(-32768, min(32767, int(paint.get('SortPriority') or 0) + looks[package]['order'])),
+                                sort_offset=float(paint.get('SortDistance') or 0), nearest=float(paint.get('Nearest') or 0), farthest=float(paint.get('Farthest') or 0))
+                    if phase is not None:
+                        draw['phase'] = phase
+                    shown.append(draw)
             drawn[kind] += n
             vistas += n if VISTA_MESH.search(c['Mesh']) else 0
         except Unknown as error:
             left[str(error)] += n
     write_json(pack / 'surfaces.json', dict(schema=SCHEMA, codename=code, vistas=vistas, shaders=shader_rows, looks=look_rows, meshes=mesh_rows, draws=shown))
     # ---- read the products back
-    checks = [dict(name='every surface is drawn or counted', passed=sum(drawn.values()) + sum(left.values()) == sum(n for _, n, _ in chosen)),
+    checks = [dict(name='every surface is drawn or counted', passed=sum(drawn.values()) + sum(left.values()) == sum(n for _, n, _, _ in chosen)),
               dict(name='the list names this map', passed=read_json(pack / 'surfaces.json')['codename'] == code),
               dict(name='every part lies inside its mesh', passed=all(d['first'] + d['count'] <= mesh_rows[d['mesh']]['indices'] for d in shown))]
     checks += [dict(name=name, passed=sha256(pack / name) == digest) for name, digest in sorted(files.items())]
@@ -633,7 +640,7 @@ def surfaces(out, map_path):
     write_json(target / 'map-pack-layers.json', dict(schema='mapkit-surface-layers/1', map=map_path, scene_sha256=sha256(scene) if scene.exists() else None,
                layers=dict(surfaces=dict(file='map-surfaces/surfaces.json', sha256=pinned['map-surfaces/surfaces.json']['sha256'], surfaces=len(shown))) if shown else {},
                copy_into_pack={'map-surfaces': str(pack)}, files=pinned), overwrite=True)
-    report = dict(schema='mapkit-surfaces-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks, placed=sum(n for _, n, _ in chosen),
+    report = dict(schema='mapkit-surfaces-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks, placed=sum(n for _, n, _, _ in chosen),
                   drawn=dict(sorted(drawn.items())), left_out=dict(left.most_common()), shaders=len(shader_rows), looks=len(look_rows), meshes=len(mesh_rows), draws=len(shown))
     write_json(target / 'verification.json', report)
     log('surfaces:', json.dumps({k: report[k] for k in ('placed', 'drawn', 'left_out', 'shaders', 'looks', 'meshes', 'draws')}))

@@ -547,5 +547,107 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual(manifest['made'], ['Alpha', 'Beta', 'Gamma', '_Common'])
         self.assertEqual(self.batch_calls[:2], [['_Common/classes', 'Alpha/classes'], ['Beta/classes', 'Gamma/classes']])
 
+    def test_paprika_effect_particles_perspective_attach3p_and_actor_links(self):
+        pap = '/Game/Characters/Paprika/S0/'
+        bead_ps = pap + 'VFX/C/Paprika_C_AnchorBeadGlow_PS'
+        flash_ps = pap + 'VFX/Q/Paprika_Q_FlashExplode_PS'
+        dome_ps = pap + 'VFX/X/Paprika_X_DomeExplode_PS'
+        glow_mi = A + 'VFX/MI_Glow'
+        q90 = {'X': 0.0, 'Y': 0.0, 'Z': 0.5 ** 0.5, 'W': 0.5 ** 0.5}
+        packages = {
+            bead_ps: particle('Paprika_C_AnchorBeadGlow_PS', glow_mi, pap + 'VFX/C/'),
+            flash_ps: particle('Paprika_Q_FlashExplode_PS', glow_mi, pap + 'VFX/Q/'),
+            dome_ps: particle('Paprika_X_DomeExplode_PS', glow_mi, pap + 'VFX/X/'),
+            glow_mi: self.game[glow_mi], A + 'VFX/M_Root': self.game[A + 'VFX/M_Root'], A + 'VFX/T_Mask': self.game[A + 'VFX/T_Mask'],
+            pap + 'Ability_4/GameObject_Paprika_4_PullBlast': blueprint('GameObject_Paprika_4_PullBlast'),
+            pap + 'Ability_4/FXC_Paprika_4_PullBlastTelegraph': blueprint('FXC_Paprika_4_PullBlastTelegraph', defaults={'InitialLifeSpan': 1.0}, objects=[
+                ('BeadVFX_01_GEN_VARIABLE', 'EffectParticlesComponent', {
+                    'AllyTemplate3P': ref('ParticleSystem', bead_ps), 'EnemyTemplate3P': ref('ParticleSystem', bead_ps),
+                    'Attach3P': {'Bone': 'Bead_01', 'RelativeTransform': {'Translation': {'X': 12.0, 'Y': -4.0, 'Z': 8.0}, 'Rotation': q90, 'Scale3D': {'X': 1.5, 'Y': 1.5, 'Z': 1.5}}},
+                }),
+                ('BeadVFX_02_GEN_VARIABLE', 'EffectParticlesComponent', {
+                    'AllyTemplate3P': ref('ParticleSystem', bead_ps), 'Template1P': ref('ParticleSystem', bead_ps),
+                    'Attach3P': {'Bone': 'Bead_02', 'RelativeTransform': {'Translation': {'X': -12.0, 'Y': 4.0, 'Z': 8.0}, 'Rotation': {'X': 0, 'Y': 0, 'Z': 0, 'W': 1}, 'Scale3D': {'X': 1.0, 'Y': 1.0, 'Z': 1.0}}},
+                    'Attach1P': {'Bone': 'Bead_02', 'RelativeTransform': {'Translation': {'X': 2.0, 'Y': 3.0, 'Z': 4.0}}},
+                }),
+                ('Hidden3P_GEN_VARIABLE', 'EffectParticlesComponent', {'bShowIn3P': False, 'AllyTemplate3P': ref('ParticleSystem', bead_ps), 'Template1P': ref('ParticleSystem', bead_ps), 'Attach1P': {'Bone': 'VFX_Camera'}}),
+                ('Dormant_GEN_VARIABLE', 'EffectParticlesComponent', {'bAutoActivate': False, 'AllyTemplate3P': ref('ParticleSystem', bead_ps), 'Attach3P': {'Bone': 'Bead_03'}}),
+            ]),
+            pap + 'Ability_Q/Projectile_Paprika_Q_RedirectFlash': blueprint('Projectile_Paprika_Q_RedirectFlash', objects=[
+                ('FlashbangExplosion_GEN_VARIABLE', 'FlashbangExplosion_PopFlash_C', {'FlashGrenadeDuration': 0.4, 'FlashVFX': ref('ParticleSystem', flash_ps), 'FlashVFX_FOE': ref('ParticleSystem', flash_ps)}),
+            ]),
+            pap + 'Ability_Q/Projectile_Paprika_Q_RedirectFlash_Underhand': blueprint('Projectile_Paprika_Q_RedirectFlash_Underhand', pap + 'Ability_Q/Projectile_Paprika_Q_RedirectFlash'),
+            pap + 'Ability_X/GameObject_Paprika_X_LevitateZone': blueprint('GameObject_Paprika_X_LevitateZone'),
+            pap + 'Ability_X/FXC_PAPRIKADOME_X_Explosion': {**blueprint('FXC_PAPRIKADOME_X_Explosion', defaults={'InitialLifeSpan': 2.5}), 'Uses': [{'Class': 'ParticleSystem', 'Package': dome_ps}]},
+        }
+        folder = self.root / 'paprika'; (folder / 'p').mkdir(parents=True); rows = []
+        for idx, (path, document) in enumerate(packages.items()):
+            doc = dict(document); file_data = doc.pop('_file', None); files = []
+            if file_data:
+                suffix, raw = file_data; t = folder / f'e/{idx}{suffix}'; t.parent.mkdir(parents=True, exist_ok=True); t.write_bytes(raw); files.append(f'e/{idx}{suffix}')
+            (folder / f'p/{idx}.json').write_text(json.dumps({'Package': path, **doc}), encoding='utf-8')
+            rows.append({'Package': path, 'Kind': doc['Kind'], 'File': f'p/{idx}.json', 'Files': files, 'Error': None})
+        classes = [p for p, d in packages.items() if d['Kind'] == 'class']
+        (folder / 'export-results.json').write_text(json.dumps({'Schema': 'mvm-effect-export-1', 'Failed': False, 'Classes': classes, 'Packages': rows}), encoding='utf-8')
+        made = Bundle(Source([folder])); made.build(classes)
+
+        # 1. AllyTemplate3P / EnemyTemplate3P / Template1P + Attach3P bone & transform in hud & fxc_spawns
+        fxc_tele = pap + 'Ability_4/FXC_Paprika_4_PullBlastTelegraph'
+        hud = made.actors[fxc_tele]['hud']
+        bead1_ally = next(h for h in hud if h['component'] == 'BeadVFX_01_GEN_VARIABLE' and h['key'] == 'AllyTemplate3P')
+        self.assertEqual((bead1_ally['perspective'], bead1_ally['attach_point'], bead1_ally['offset'], bead1_ally['emitter_offset'], bead1_ally['emitter_scale'], bead1_ally['start_active']),
+                         ('3P', 'Bead_01', {'X': 12.0, 'Y': -4.0, 'Z': 8.0}, {'X': 12.0, 'Y': -4.0, 'Z': 8.0}, {'X': 1.5, 'Y': 1.5, 'Z': 1.5}, True))
+        self.assertAlmostEqual(bead1_ally['emitter_rotation']['Yaw'], 90.0, places=3)
+        self.assertTrue(any(h['component'] == 'BeadVFX_01_GEN_VARIABLE' and h['key'] == 'EnemyTemplate3P' and h['perspective'] == '3P' for h in hud))
+        bead2_1p = next(h for h in hud if h['component'] == 'BeadVFX_02_GEN_VARIABLE' and h['key'] == 'Template1P')
+        self.assertEqual((bead2_1p['perspective'], bead2_1p['attach_point'], bead2_1p['emitter_offset']), ('1P', 'Bead_02', {'X': 2.0, 'Y': 3.0, 'Z': 4.0}))
+        self.assertFalse(any(h['component'] == 'Hidden3P_GEN_VARIABLE' and h['perspective'] == '3P' for h in hud))
+        hidden_1p = next(h for h in hud if h['component'] == 'Hidden3P_GEN_VARIABLE' and h['key'] == 'Template1P')
+        self.assertTrue(hidden_1p['attach_camera'])
+        dormant = next(h for h in hud if h['component'] == 'Dormant_GEN_VARIABLE')
+        self.assertFalse(dormant['start_active'])
+
+        # 2. GameObject_Paprika_4_PullBlast -> FXC_Paprika_4_PullBlastTelegraph + Attach3P in fxc_spawns
+        pull = made.actors[pap + 'Ability_4/GameObject_Paprika_4_PullBlast']
+        self.assertEqual(pull['fxc']['ActiveTelegraphFXC'], fxc_tele)
+        sp1 = next(s for s in made.fxc_spawns[fxc_tele]['spawners'] if s['component'] == 'BeadVFX_01_GEN_VARIABLE')
+        sp2 = next(s for s in made.fxc_spawns[fxc_tele]['spawners'] if s['component'] == 'BeadVFX_02_GEN_VARIABLE')
+        self.assertEqual((sp1['bone'], sp1['location'], sp1['scale']), ('Bead_01', {'X': 12.0, 'Y': -4.0, 'Z': 8.0}, {'X': 1.5, 'Y': 1.5, 'Z': 1.5}))
+        self.assertAlmostEqual(sp1['rotation']['Yaw'], 90.0, places=3)
+        self.assertEqual((sp2['bone'], sp2['location']), ('Bead_02', {'X': -12.0, 'Y': 4.0, 'Z': 8.0}))
+
+        # 3. FlashbangExplosion_PopFlash_C -> Paprika_Q_FlashExplode_PS + DestroyedFlashExplosionFXC (inherited by Underhand too)
+        self.assertIn(flash_ps, made.particles)
+        for proj_path in (pap + 'Ability_Q/Projectile_Paprika_Q_RedirectFlash', pap + 'Ability_Q/Projectile_Paprika_Q_RedirectFlash_Underhand'):
+            synth = made.actors[proj_path]['fxc']['DestroyedFlashExplosionFXC']
+            self.assertEqual(made.fxc_spawns[synth]['spawners'][0]['ally'], flash_ps)
+            self.assertEqual(made.fxc_spawns[synth]['scalars']['InitialLifeSpan'], 0.4)
+
+        # 4. GameObject_Paprika_X_LevitateZone -> FXC_PAPRIKADOME_X_Explosion
+        dome_fxc = pap + 'Ability_X/FXC_PAPRIKADOME_X_Explosion'
+        self.assertEqual(made.actors[pap + 'Ability_X/GameObject_Paprika_X_LevitateZone']['fxc']['ExplosionFXC'], dome_fxc)
+        self.assertIn(dome_ps, made.particles)
+        self.assertEqual(made.actors[dome_fxc]['script']['particles'], [dome_ps])
+        self.assertEqual(made.fxc_spawns[dome_fxc]['scalars']['InitialLifeSpan'], 2.5)
+
+    def test_ability_arms_honors_bautoactivate_and_bautostart_false(self):
+        q = A + 'Ability_Q/'
+        glow = lambda **extra: {'Template1P': ref('ParticleSystem', A + 'VFX/PS_Glow'), 'Attach1P': {'Bone': 'Arm', 'RelativeTransform': {}}, **extra}
+        # Base container sets bAutoActivate/bAutoStart False on dormant directional components; child overrides only Template1P/Attach1P.
+        self.game[q + 'FXC_Alpha_Q_RedirectBase'] = blueprint('FXC_Alpha_Q_RedirectBase', objects=[
+            ('EffectParticles45_GEN_VARIABLE', 'EffectParticlesComponent', {'bAutoActivate': False}),
+            ('EffectParticles90_GEN_VARIABLE', 'EffectParticlesComponent', {'bAutoStart': False}),
+        ])
+        self.game[q + 'FXC_Alpha_Q_RedirectCast'] = blueprint('FXC_Alpha_Q_RedirectCast', q + 'FXC_Alpha_Q_RedirectBase', objects=[
+            ('EffectParticles45_GEN_VARIABLE', 'EffectParticlesComponent', glow(), {'Template': ref('EffectParticlesComponent', q + 'FXC_Alpha_Q_RedirectBase.2', 'EffectParticles45_GEN_VARIABLE')}),
+            ('EffectParticles90_GEN_VARIABLE', 'EffectParticlesComponent', glow()),
+            ('Particles_Fizzle1P_GEN_VARIABLE', 'EffectParticlesComponent', glow(bAutoActivate=False)),
+            ('Particles_FizzleStart_GEN_VARIABLE', 'EffectParticlesComponent', glow(bAutoStart=False)),
+            ('Particles_Active_GEN_VARIABLE', 'EffectParticlesComponent', glow()),
+        ])
+        self.run_kit()
+        particles = [p['component'] for p in self.bundle('ability-pov/ability-pov.json')['abilities'][0]['particles'] if p['fxc'].endswith('_RedirectCast')]
+        self.assertEqual(particles, ['Particles_Active_GEN_VARIABLE'])
+
 
 if __name__ == '__main__': unittest.main()

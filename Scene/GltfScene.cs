@@ -56,6 +56,22 @@ public sealed class GltfScene
  internal Dictionary<GeometryModel3D,(int Node,int Mesh,int Primitive,int[] Source)> GpuLeafSource {get;}=new(ReferenceEqualityComparer.Instance);
  // Imported map UV1, in the same vertex order as the corresponding geometry.
  internal Dictionary<GeometryModel3D,Vector2[]> MapSecondaryUvs {get;}=new(ReferenceEqualityComparer.Instance);
+ // Releases CPU-only upload tables once the GPU world meshes and textures are resident. Preserves GpuLeafSource's
+ // (Node, Mesh, Primitive) identity for shot surface contacts and native props, and preserves GpuSourceAlpha /
+ // GpuSourceMaterialNames / GpuMaskCutoff / GpuBlendMaterials for PhotographicSceneExport and WorldRays.
+ internal void ReleaseGpuUploadCaches()
+ {
+  MapSecondaryUvs.Clear();
+  GpuSourceTexture.Clear();
+  if(GpuLeafSource.Count>0)
+  {
+   foreach(var key in GpuLeafSource.Keys.ToArray())
+   {
+    var entry=GpuLeafSource[key];
+    if(entry.Source.Length>0)GpuLeafSource[key]=(entry.Node,entry.Mesh,entry.Primitive,[]);
+   }
+  }
+ }
  internal HashSet<GeometryModel3D> FarVistaModels {get;}=new(ReferenceEqualityComparer.Instance);
  internal int PeakVertexReuseCache {get;private set;}
  // Beyond this transient cache budget, emit vertices normally. Geometry is never dropped.

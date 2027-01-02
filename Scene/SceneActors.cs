@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
+using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // Actors (Scene objects > Actor): a scene object of kind "actor" stands one of the loaded agent bodies on the map with a held gun. Its
@@ -212,11 +213,12 @@ static class SceneActors
   at=Math.Clamp(at,0,Math.Max(0,total));if(lengths.Count==3&&total>=lengths[0]+lengths[2]&&lengths[1]>0){var outro=total-lengths[2];return at<lengths[0]?(0,at):at>=outro?(2,Math.Min(at-outro,lengths[2])):(1,(at-lengths[0])%lengths[1]);}
   var whole=lengths.Sum();if(loop&&whole>0&&at>=whole)at%=whole;for(var i=0;i<lengths.Count;i++){if(at<lengths[i]||i==lengths.Count-1)return(i,Math.Min(at,lengths[i]));at-=lengths[i];}return(0,0);
  }
- // The animation library's preview: this actor shows the animation `Seconds` into it, whatever it does at the playhead. Never set while rendering.
- internal sealed record Previewed(string Id,string Action,string? Clip,double Seconds,double Length);
+ // The animation library's preview (or a paused death preview): this actor shows the animation `Seconds` into it, whatever it does at the playhead.
+ // When PausedAtMs is set, the preview only applies while the timeline stays at that exact millisecond so scrubbing, playback and exports never see it.
+ internal sealed record Previewed(string Id,string Action,string? Clip,double Seconds,double Length,long? PausedAtMs=null);
  internal static Previewed? Preview {get;set;}
  internal static ActorAction[] WithPreview(ActorAction[] actions,string id,long time)
- {if(Preview is not { } p||p.Id!=id)return actions;var start=time-(long)Math.Round(p.Seconds*1000);return[new(start,p.Action,p.Clip,p.Action==ActorSettings.Play?start+Math.Max(1,(long)Math.Round(p.Length*1000)):null)];}
+ {if(Preview is not { } p||p.Id!=id||p.PausedAtMs is { } at&&at!=time)return actions;var start=time-(long)Math.Round(p.Seconds*1000);return[new(start,p.Action,p.Clip,p.Action==ActorSettings.Play?start+Math.Max(1,(long)Math.Round(p.Length*1000)):null)];}
  // "TP_Core_Death_Head_Front_SM" reads "Head, from front, light": the hit place, where the shot came from and how hard it throws the body.
  internal static string DeathName(string clip)
  {
@@ -487,5 +489,441 @@ static class SceneActors
  {
   var shots=e.Shots.Count>0?a.Shots?.Where(s=>!e.Shots.Contains(s)).ToArray():a.Shots;var actions=e.Action is { } x?a.Actions?.Where(v=>v!=x).ToArray():a.Actions;
   return a with{Shots=shots is {Count:0}?null:shots,Actions=actions is {Count:0}?null:actions};
+ }
+}
+
+// Actor pathing (modeled on GTA 6 Director's walk_plan / walk_tool): obstacle-aware 2.5D routing on WorldRays,
+// floor-hugging stair/ramp sampling, quadratic Bezier corner rounding, chord-window yaw turn-in, and route inspection.
+enum ActorGait{Crouch,Walk,Run}
+
+static class ActorPathing
+{
+ internal const double CrouchSpeedCmS=140,WalkSpeedCmS=240,RunSpeedCmS=540;
+ internal const double DefaultCurve=.35,ChordHalfCm=55;
+ internal static double DefaultSpeed(ActorGait gait)=>gait switch{ActorGait.Crouch=>CrouchSpeedCmS,ActorGait.Run=>RunSpeedCmS,_=>WalkSpeedCmS};
+ internal static string GaitLabel(ActorGait gait)=>gait switch{ActorGait.Crouch=>"Crouch",ActorGait.Run=>"Run",_=>"Walk"};
+
+ internal sealed record PlannedPoint(Point3D Position,double DistanceCm,double Yaw);
+ internal sealed record PlanResult(IReadOnlyList<PlannedPoint> Points,double DistanceCm,bool RoutedAroundObstacle,bool FallbackDirect);
+ internal sealed record RouteSample(long TimeMs,Point3D Position,double SpeedCmS,double Crouch);
+ internal sealed record Waypoint(long TimeMs,Point3D Position,bool IsStart,bool IsEnd,bool IsPause);
+ internal sealed record RouteSnapshot(IReadOnlyList<RouteSample> Samples,IReadOnlyList<Waypoint> Waypoints,long StartMs,long EndMs,double DistanceCm);
+
+ internal static double FlatDist(Point3D a,Point3D b)=>Math.Sqrt((b.X-a.X)*(b.X-a.X)+(b.Y-a.Y)*(b.Y-a.Y));
+ internal static double YawDeg(double dx,double dy)=>CameraMath.Wrap(Math.Atan2(dy,dx)*180/Math.PI);
+
+ // The floor under a point (render geometry), or the point itself where there is none within reach.
+ internal static Point3D OnFloor(WorldRays? rays,Point3D p,double maxStepUp=60,double maxDrop=2000)
+  =>rays?.Hit(p+new Vector3D(0,0,maxStepUp),new(0,0,-1),maxStepUp+maxDrop) is { } floor?new(p.X,p.Y,p.Z+maxStepUp-floor.Distance):p;
+
+ // Floor point under a world ray: steps 42 cm off vertical walls before dropping to the floor.
+ internal static Point3D? GroundPointFromRay(WorldRays? rays,Point3D eye,Vector3D ray)
+ {
+  if(rays is null||ray.LengthSquared<1e-12)return null;
+  ray.Normalize();
+  if(rays.Hit(eye,ray,20000) is not { } hit)return null;
+  var p=eye+ray*hit.Distance;
+  if(hit.Normal.Z<.55)
+  {
+   var push=new Vector3D(hit.Normal.X,hit.Normal.Y,0);
+   if(push.LengthSquared>1e-6){push.Normalize();p+=push*42;}
+  }
+  return OnFloor(rays,p);
+ }
+
+ static double? WalkableFloorZ(WorldRays rays,double x,double y,double refZ,double maxStepUp=60,double maxDrop=260)
+ {
+  var hit=rays.Hit(new(x,y,refZ+maxStepUp),new(0,0,-1),maxStepUp+maxDrop);
+  if(hit is not { } h)return null;
+  var z=refZ+maxStepUp-h.Distance;
+  if(h.Normal.Z<.45&&Math.Abs(z-refZ)>18)return null;
+  return z;
+ }
+
+ static bool SegmentWalkable(WorldRays rays,Point3D a,Point3D b,double shoulderCm,out List<Point3D> floored)
+ {
+  floored=[a];
+  var flat=FlatDist(a,b);
+  if(flat<2){floored.Add(b);return Math.Abs(b.Z-a.Z)<=65;}
+  var steps=Math.Clamp((int)Math.Ceiling(flat/42d),1,96);
+  var prev=a;
+  var side=new Vector3D(-(b.Y-a.Y)/flat,(b.X-a.X)/flat,0);
+  for(var i=1;i<=steps;i++)
+  {
+   var u=(double)i/steps;
+   var x=a.X+(b.X-a.X)*u;var y=a.Y+(b.Y-a.Y)*u;
+   var fz=WalkableFloorZ(rays,x,y,prev.Z,60,260);
+   if(fz is null)return false;
+   var dz=fz.Value-prev.Z;
+   if(dz>58||dz<-260)return false;
+   var next=new Point3D(x,y,fz.Value);
+   var seg=next-prev;var segLen=seg.Length;
+   if(segLen>1)
+   {
+    var dir=seg/segLen;
+    if(rays.First(prev+new Vector3D(0,0,72),dir,segLen) is not null)return false;
+    if(rays.First(prev+new Vector3D(0,0,132),dir,segLen) is not null)return false;
+    if(shoulderCm>0)
+    {
+     if(rays.First(prev+side*shoulderCm+new Vector3D(0,0,95),dir,segLen) is not null)return false;
+     if(rays.First(prev-side*shoulderCm+new Vector3D(0,0,95),dir,segLen) is not null)return false;
+    }
+   }
+   floored.Add(next);prev=next;
+  }
+  if(Math.Abs(prev.Z-b.Z)>65)return false;
+  floored[^1]=b;
+  return true;
+ }
+
+ // Ground a straight segment along stairs and ramps without rejecting walls (used for fallback & final grounding).
+ internal static List<Point3D> GroundAlongDirect(WorldRays? rays,Point3D start,Point3D goal,double stepCm=45)
+ {
+  var flat=FlatDist(start,goal);
+  if(rays is null||flat<stepCm)return [start,goal];
+  var steps=Math.Clamp((int)Math.Ceiling(flat/stepCm),1,80);
+  var list=new List<Point3D>(steps+1){start};
+  var curZ=start.Z;
+  for(var i=1;i<steps;i++)
+  {
+   var u=(double)i/steps;
+   var x=start.X+(goal.X-start.X)*u;var y=start.Y+(goal.Y-start.Y)*u;
+   var interpZ=start.Z+(goal.Z-start.Z)*u;
+   var probeZ=Math.Abs(curZ-interpZ)>140?interpZ:curZ;
+   var fz=WalkableFloorZ(rays,x,y,probeZ,75,300);
+   curZ=fz??interpZ;
+   list.Add(new(x,y,curZ));
+  }
+  list.Add(goal);
+  return list;
+ }
+
+ // 3D Ramer-Douglas-Peucker simplification: keeps horizontal corners and stair/ramp elevation bends, drops collinear points.
+ internal static List<Point3D> Thin3D(IReadOnlyList<Point3D> points,double xyTol=3,double zTol=3)
+ {
+  if(points.Count<=2)return [..points];
+  var keep=new bool[points.Count];
+  keep[0]=keep[^1]=true;
+  var stack=new Stack<(int A,int B)>();
+  stack.Push((0,points.Count-1));
+  while(stack.Count>0)
+  {
+   var (a,b)=stack.Pop();
+   if(b<=a+1)continue;
+   var pa=points[a];var pb=points[b];
+   var dx=pb.X-pa.X;var dy=pb.Y-pa.Y;var dz=pb.Z-pa.Z;
+   var flatSq=dx*dx+dy*dy;
+   var worst=0d;var at=-1;
+   for(var i=a+1;i<b;i++)
+   {
+    var p=points[i];
+    double t=flatSq>1e-6?Math.Clamp(((p.X-pa.X)*dx+(p.Y-pa.Y)*dy)/flatSq,0,1):0;
+    var ex=p.X-(pa.X+dx*t);var ey=p.Y-(pa.Y+dy*t);var ez=Math.Abs(p.Z-(pa.Z+dz*t));
+    var flatErr=Math.Sqrt(ex*ex+ey*ey);
+    var score=Math.Max(flatErr/xyTol,ez/zTol);
+    if(score>worst){worst=score;at=i;}
+   }
+   if(worst>1&&at>a&&at<b)
+   {
+    keep[at]=true;
+    stack.Push((a,at));
+    stack.Push((at,b));
+   }
+  }
+  var result=new List<Point3D>();
+  for(var i=0;i<points.Count;i++)if(keep[i])result.Add(points[i]);
+  return result;
+ }
+
+ sealed class AStarNode(int gx,int gy,double z,double g,int parent)
+ {
+  public readonly int Gx=gx,Gy=gy;public readonly double Z=z;public double G=g;public int Parent=parent;public bool Closed;
+ }
+
+ static List<Point3D>? FindAStarPath(WorldRays region,Point3D start,Point3D goal)
+ {
+  var direct=FlatDist(start,goal);
+  if(direct<10||direct>6500)return null;
+  var cell=Math.Clamp(direct/28d,50,75);
+  var pad=Math.Clamp(direct*.65,500,1350);
+  double minX=Math.Min(start.X,goal.X)-pad,maxX=Math.Max(start.X,goal.X)+pad;
+  double minY=Math.Min(start.Y,goal.Y)-pad,maxY=Math.Max(start.Y,goal.Y)+pad;
+  Point3D World(int gx,int gy,double z)=>new(start.X+gx*cell,start.Y+gy*cell,z);
+  var nodes=new List<AStarNode>(512){new(0,0,start.Z,0,-1)};
+  var cellMap=new Dictionary<(int,int),List<int>>{[(0,0)]=[0]};
+  var open=new PriorityQueue<int,double>();
+  open.Enqueue(0,(goal-start).Length);
+  (int Ox,int Oy)[] dirs=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)];
+  const int MaxExpansions=1600;
+  var expanded=0;
+  while(open.Count>0&&expanded<MaxExpansions)
+  {
+   var idx=open.Dequeue();
+   var cur=nodes[idx];
+   if(cur.Closed)continue;
+   cur.Closed=true;expanded++;
+   var curPos=World(cur.Gx,cur.Gy,cur.Z);
+   if(FlatDist(curPos,goal)<=cell*1.45&&Math.Abs(curPos.Z-goal.Z)<=75&&SegmentWalkable(region,curPos,goal,0,out _))
+   {
+    var raw=new List<Point3D>{goal};
+    for(var k=idx;k>=0;k=nodes[k].Parent)raw.Add(World(nodes[k].Gx,nodes[k].Gy,nodes[k].Z));
+    raw.Reverse();raw[0]=start;
+    return raw;
+   }
+   foreach(var (ox,oy) in dirs)
+   {
+    var ngx=cur.Gx+ox;var ngy=cur.Gy+oy;
+    var nx=start.X+ngx*cell;var ny=start.Y+ngy*cell;
+    if(nx<minX||nx>maxX||ny<minY||ny>maxY)continue;
+    var fz=WalkableFloorZ(region,nx,ny,cur.Z,58,250);
+    if(fz is not { } nz)continue;
+    var dz=nz-cur.Z;
+    if(dz>56||dz<-250)continue;
+    var nextPos=new Point3D(nx,ny,nz);
+    var seg=nextPos-curPos;var segLen=seg.Length;
+    if(segLen<1)continue;
+    var dir=seg/segLen;
+    if(region.First(curPos+new Vector3D(0,0,72),dir,segLen) is not null)continue;
+    if(region.First(curPos+new Vector3D(0,0,132),dir,segLen) is not null)continue;
+    if(ox!=0&&oy!=0)
+    {
+     var flat=Math.Sqrt(seg.X*seg.X+seg.Y*seg.Y);
+     var side=new Vector3D(-seg.Y/flat,seg.X/flat,0)*16;
+     if(region.First(curPos+side+new Vector3D(0,0,95),dir,segLen) is not null)continue;
+     if(region.First(curPos-side+new Vector3D(0,0,95),dir,segLen) is not null)continue;
+    }
+    if(region.First(new(nx,ny,nz+35),new(0,0,1),115) is not null)continue;
+    var cost=cur.G+Math.Sqrt(seg.X*seg.X+seg.Y*seg.Y+dz*dz*1.5);
+    var key=(ngx,ngy);
+    if(!cellMap.TryGetValue(key,out var bucket))cellMap[key]=bucket=[];
+    var existingIdx=-1;
+    foreach(var bIdx in bucket)if(Math.Abs(nodes[bIdx].Z-nz)<110){existingIdx=bIdx;break;}
+    if(existingIdx>=0)
+    {
+     var ex=nodes[existingIdx];
+     if(ex.Closed||cost>=ex.G-1e-3)continue;
+     ex.G=cost;ex.Parent=idx;
+     open.Enqueue(existingIdx,cost+(goal-nextPos).Length);
+    }
+    else
+    {
+     var newIdx=nodes.Count;
+     nodes.Add(new(ngx,ngy,nz,cost,idx));
+     bucket.Add(newIdx);
+     open.Enqueue(newIdx,cost+(goal-nextPos).Length);
+    }
+   }
+  }
+  return null;
+ }
+
+ // Greedy line-of-sight string-pulling with shoulder clearance so the path hugs corners cleanly without grid zigzags.
+ static List<Point3D> StringPull(WorldRays region,IReadOnlyList<Point3D> raw)
+ {
+  if(raw.Count<=2)return [..raw];
+  var pulled=new List<Point3D>{raw[0]};
+  var anchor=0;
+  while(anchor<raw.Count-1)
+  {
+   var next=anchor+1;
+   for(var j=raw.Count-1;j>anchor+1;j--)
+   {
+    if(SegmentWalkable(region,raw[anchor],raw[j],22,out _)){next=j;break;}
+   }
+   pulled.Add(raw[next]);
+   anchor=next;
+  }
+  return pulled;
+ }
+
+ static Point3D Lerp(Point3D a,Point3D b,double t)=>new(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,a.Z+(b.Z-a.Z)*t);
+
+ // GTA 6 Director RoundedPath: cuts each interior corner along its adjacent legs into a quadratic Bezier arc,
+ // shrinking the cut automatically where a nearby wall or doorframe limits clearance.
+ internal static List<Point3D> RoundCorners(WorldRays? region,IReadOnlyList<Point3D> corners,double curve)
+ {
+  var c=double.IsFinite(curve)?Math.Clamp(curve,0,1):0;
+  if(c<=.01||corners.Count<3)return [..corners];
+  var result=new List<Point3D>{corners[0]};
+  void Push(Point3D p){if(FlatDist(result[^1],p)>2||Math.Abs(result[^1].Z-p.Z)>2)result.Add(p);}
+  for(var i=1;i<corners.Count-1;i++)
+  {
+   var a=corners[i-1];var p=corners[i];var b=corners[i+1];
+   var la=FlatDist(a,p);var lb=FlatDist(p,b);
+   if(la<25||lb<25){Push(p);continue;}
+   var hIn=Math.Atan2(p.Y-a.Y,p.X-a.X);var hOut=Math.Atan2(b.Y-p.Y,b.X-p.X);
+   var turn=Math.Abs(CameraMath.Wrap((hOut-hIn)*180/Math.PI))*Math.PI/180;
+   if(turn<6*Math.PI/180){Push(p);continue;}
+   List<Point3D>? accepted=null;
+   foreach(var tryCurve in new[]{c,c*.5})
+   {
+    var cutA=Math.Min(tryCurve*.5*la,140);var cutB=Math.Min(tryCurve*.5*lb,140);
+    if(cutA<12||cutB<12)continue;
+    var enter=Lerp(p,a,cutA/la);var leave=Lerp(p,b,cutB/lb);
+    var pieces=Math.Clamp((int)Math.Ceiling(turn/(14*Math.PI/180)),2,10);
+    var arc=new List<Point3D>(pieces+1);
+    var ok=true;
+    for(var s=0;s<=pieces;s++)
+    {
+     var t=(double)s/pieces;var u=1-t;
+     var q=new Point3D(u*u*enter.X+2*u*t*p.X+t*t*leave.X,u*u*enter.Y+2*u*t*p.Y+t*t*leave.Y,u*u*enter.Z+2*u*t*p.Z+t*t*leave.Z);
+     if(region is not null)
+     {
+      if(WalkableFloorZ(region,q.X,q.Y,q.Z,60,240) is { } fz)q=new(q.X,q.Y,fz);
+      if(s>0&&!SegmentWalkable(region,arc[^1],q,0,out _)){ok=false;break;}
+     }
+     arc.Add(q);
+    }
+    if(ok){accepted=arc;break;}
+   }
+   if(accepted is not null)foreach(var q in accepted)Push(q);
+   else Push(p);
+  }
+  Push(corners[^1]);
+  if(result[^1]!=corners[^1])result[^1]=corners[^1];
+  return result;
+ }
+
+ // Chord-window heading (GTA 6 Director AlongPath): looks +/-55 cm along the route so yaw turns smoothly into corners.
+ internal static List<PlannedPoint> BuildGeometry(IReadOnlyList<Point3D> points,Vector3D? incomingDirection=null)
+ {
+  if(points.Count==0)return [];
+  var dist=new double[points.Count];
+  for(var i=1;i<points.Count;i++)dist[i]=dist[i-1]+FlatDist(points[i-1],points[i]);
+  var total=dist[^1];
+  if(points.Count==1||total<1e-3)
+  {
+   var y=incomingDirection is { } inc&&inc.X*inc.X+inc.Y*inc.Y>1e-6?YawDeg(inc.X,inc.Y):0;
+   return [new(points[0],0,y)];
+  }
+  var firstFlat=new Vector3D(points[1].X-points[0].X,points[1].Y-points[0].Y,0);
+  if(firstFlat.LengthSquared>1e-6)firstFlat.Normalize();
+  var backDir=incomingDirection is { } prevDir&&prevDir.X*prevDir.X+prevDir.Y*prevDir.Y>1e-6?new Vector3D(prevDir.X,prevDir.Y,0):firstFlat;
+  if(backDir.LengthSquared>1e-6)backDir.Normalize();
+  var lastFlat=new Vector3D(points[^1].X-points[^2].X,points[^1].Y-points[^2].Y,0);
+  if(lastFlat.LengthSquared>1e-6)lastFlat.Normalize();
+  Point3D PosAt(double s)
+  {
+   if(s<=0)return points[0]+backDir*s;
+   if(s>=total)return points[^1]+lastFlat*(s-total);
+   var idx=0;while(idx+1<points.Count-1&&dist[idx+1]<=s)idx++;
+   var span=dist[idx+1]-dist[idx];
+   var u=span>1e-6?Math.Clamp((s-dist[idx])/span,0,1):0;
+   return Lerp(points[idx],points[idx+1],u);
+  }
+  var half=Math.Min(ChordHalfCm,Math.Max(15d,total*.25));
+  var result=new List<PlannedPoint>(points.Count);
+  var fallbackYaw=YawDeg(firstFlat.X,firstFlat.Y);
+  for(var i=0;i<points.Count;i++)
+  {
+   var b=PosAt(dist[i]-half);var f=PosAt(dist[i]+half);
+   var dx=f.X-b.X;var dy=f.Y-b.Y;
+   var yaw=dx*dx+dy*dy>1e-4?YawDeg(dx,dy):fallbackYaw;
+   result.Add(new(points[i],dist[i],yaw));
+   fallbackYaw=yaw;
+  }
+  return result;
+ }
+
+ internal static PlanResult Plan(WorldRays? rays,Point3D start,Point3D goal,double curve=DefaultCurve,Vector3D? incomingDirection=null)
+ {
+  var directDist=FlatDist(start,goal);
+  if(directDist<5)return new([],0,false,false);
+  if(rays is null)
+  {
+   var geom=BuildGeometry([start,goal],incomingDirection);
+   return new(geom,geom[^1].DistanceCm,false,false);
+  }
+  var mid=Lerp(start,goal,.5);
+  var regionRadius=Math.Clamp(directDist*.5+Math.Clamp(directDist*.65,500,1350),700,4800);
+  var region=rays.Region(mid,regionRadius);
+  if(SegmentWalkable(region,start,goal,14,out var directFloored))
+  {
+   var thinned=Thin3D(directFloored,3,3);
+   var geom=BuildGeometry(thinned,incomingDirection);
+   return new(geom,geom[^1].DistanceCm,false,false);
+  }
+  if(FindAStarPath(region,start,goal) is { } raw)
+  {
+   var pulled=StringPull(region,raw);
+   var rounded=RoundCorners(region,pulled,curve);
+   var grounded=new List<Point3D>{rounded[0]};
+   for(var i=1;i<rounded.Count;i++)
+   {
+    var seg=GroundAlongDirect(region,rounded[i-1],rounded[i],45);
+    for(var k=1;k<seg.Count;k++)grounded.Add(seg[k]);
+   }
+   var thinned=Thin3D(grounded,3,3);
+   var geom=BuildGeometry(thinned,incomingDirection);
+   return new(geom,geom[^1].DistanceCm,true,false);
+  }
+  var fallback=Thin3D(GroundAlongDirect(region,start,goal,45),3,3);
+  var fbGeom=BuildGeometry(fallback,incomingDirection);
+  return new(fbGeom,fbGeom[^1].DistanceCm,false,true);
+ }
+
+ // Extracts the selected actor's keyed movement path for the viewport overlay and path readout.
+ internal static RouteSnapshot? InspectRoute(SceneKeyEditor editor,SceneKeyAnimation keys,SceneObject actor)
+ {
+  if(actor.Kind!="actor"||actor.Actor is not { } a)return null;
+  var xId=ObjectKeyCatalog.Id(actor.Id,"x");var yId=ObjectKeyCatalog.Id(actor.Id,"y");var zId=ObjectKeyCatalog.Id(actor.Id,"z");
+  var tx=editor.Track(xId);var ty=editor.Track(yId);var tz=editor.Track(zId);
+  if(tx is null&&ty is null)return null;
+  var keyTimes=new SortedSet<long>();
+  if(tx is not null)foreach(var k in tx.Keys)keyTimes.Add(k.TimeMs);
+  if(ty is not null)foreach(var k in ty.Keys)keyTimes.Add(k.TimeMs);
+  if(tz is not null)foreach(var k in tz.Keys)keyTimes.Add(k.TimeMs);
+  if(keyTimes.Count<2)return null;
+  var startMs=keyTimes.Min;var endMs=keyTimes.Max;
+  if(endMs<=startMs)return null;
+  var crouchId=ObjectKeyCatalog.Id(actor.Id,"actor-crouch");
+  Point3D At(double t){var p=SceneActors.Place(keys,actor,t);return new(p.X,p.Y,p.Z);}
+  double CrouchAt(double t)=>keys.SampleProperty(crouchId,t) is { } v?v[0]:a.Crouch;
+  double SpeedAt(double t){var p0=At(Math.Max(startMs,t-45));var p1=At(Math.Min(endMs,t+45));var dt=Math.Min(endMs,t+45)-Math.Max(startMs,t-45);return dt>1?FlatDist(p0,p1)/(dt/1000d):0;}
+
+  // Dense visual samples along the span so Bezier curves and stairs draw accurately.
+  var span=endMs-startMs;
+  var stepMs=Math.Max(60d,span/200d);
+  var sampleTimes=new SortedSet<long>(keyTimes);
+  for(var t=(double)startMs+stepMs;t<endMs;t+=stepMs)sampleTimes.Add((long)Math.Round(t));
+  var samples=new List<RouteSample>(sampleTimes.Count);
+  var totalDist=0d;
+  Point3D? prev=null;
+  foreach(var t in sampleTimes)
+  {
+   var p=At(t);
+   if(prev is { } last)totalDist+=FlatDist(last,p);
+   samples.Add(new(t,p,SpeedAt(t),CrouchAt(t)));
+   prev=p;
+  }
+  if(totalDist<2)return null;
+
+  // Compact waypoint list for dots/labels: start, end, pause stops, and notable turns (not every stair micro-sample).
+  var kList=keyTimes.ToArray();
+  var kPos=kList.Select(t=>At(t)).ToArray();
+  var waypoints=new List<Waypoint>();
+  for(var i=0;i<kList.Length;i++)
+  {
+   var first=i==0;var last=i==kList.Length-1;
+   var pause=!first&&!last&&(FlatDist(kPos[i-1],kPos[i])<2||FlatDist(kPos[i],kPos[i+1])<2);
+   var corner=false;
+   if(!first&&!last&&!pause)
+   {
+    var dIn=FlatDist(kPos[i-1],kPos[i]);var dOut=FlatDist(kPos[i],kPos[i+1]);
+    if(dIn>10&&dOut>10)
+    {
+     var hIn=Math.Atan2(kPos[i].Y-kPos[i-1].Y,kPos[i].X-kPos[i-1].X);
+     var hOut=Math.Atan2(kPos[i+1].Y-kPos[i].Y,kPos[i+1].X-kPos[i].X);
+     var turnDeg=Math.Abs(CameraMath.Wrap((hOut-hIn)*180/Math.PI));
+     corner=turnDeg>=22;
+    }
+   }
+   if(first||last||pause||corner)
+   {
+    if(waypoints.Count>0&&!last&&FlatDist(waypoints[^1].Position,kPos[i])<35&&!pause&&!waypoints[^1].IsPause)continue;
+    waypoints.Add(new(kList[i],kPos[i],first,last,pause));
+   }
+  }
+  return new(samples,waypoints,startMs,endMs,totalDist);
  }
 }

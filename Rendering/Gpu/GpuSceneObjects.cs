@@ -13,7 +13,7 @@ sealed partial class GpuWorldRenderer
  internal int SceneObjectMeshCount=>objectGpu.Count;internal int SceneObjectOwnedMaterialCount=>objectMaterials.Count;internal int LastSceneProps {get;private set;}
  internal int LastRecordedMapProps {get;private set;}
  internal int SceneObjectVertexUpdates {get;private set;}internal int SceneObjectIndexUploads {get;private set;}
- GpuMaterial ObjectMaterial(RecordedPlayers.Part part){if(!materials.ContainsKey(part.Material))objectMaterials.Add(part.Material);return PlayerMaterial(part);}
+ GpuMaterial ObjectMaterial(RecordedPlayers.Part part,float opacity=1f){if(!materials.ContainsKey(part.Material))objectMaterials.Add(part.Material);return PlayerMaterial(part,opacity);}
  void ReleaseObjectMaterials(HashSet<Material> used)
  {
   var stale=objectMaterials.Where(m=>!used.Contains(m)).ToArray();if(stale.Length==0)return;GL.Finish();
@@ -72,8 +72,10 @@ sealed partial class GpuWorldRenderer
     {
      GL.BindVertexArray(mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);cached.Indices=part.Indices;SceneObjectIndexUploads++;
     }
+    var opacity=(float)Math.Clamp(pose.Object.Opacity,0,1);
     var glass=screen is not null&&screen.Model.IsScreen(i)?ScreenMaterial(pose,screen):null;
-    mesh=mesh with{Indices=part.Indices.Length,Material=glass??ObjectMaterial(part),DoubleSided=part.DoubleSided};cached.Mesh=mesh;objectParts.Add((pose,part,cached.World,mesh));
+    if(glass is { } g&&opacity<0.999f)glass=g with{A=g.A*opacity,Blend=true};
+    mesh=mesh with{Indices=part.Indices.Length,Material=glass??ObjectMaterial(part,opacity),DoubleSided=part.DoubleSided};cached.Mesh=mesh;objectParts.Add((pose,part,cached.World,mesh));
    }
   }
   foreach(var key in objectGpu.Keys.Where(k=>!active.Contains(k)).ToArray()){var m=objectGpu[key].Mesh;GL.DeleteVertexArray(m.VertexArray);GL.DeleteBuffer(m.VertexBuffer);GL.DeleteBuffer(m.IndexBuffer);objectGpu.Remove(key);}ReleaseObjectMaterials(new(objectParts.Select(p=>p.Part.Material),ReferenceEqualityComparer.Instance));if(screenTextures.Count>0||screenStates.Count>0)ReleaseScreenTextures([..screenStates.Select(s=>s.Pose.Object.Id)]);if(liveScreens)lastLiveScreens=[..screenStates];else lastExactScreens=[..screenStates];ResetDrawState();

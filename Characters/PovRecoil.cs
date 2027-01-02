@@ -39,33 +39,35 @@ internal sealed class PovRecoil
   }
   AddFallbackProfiles();
  }
- // Machine-built POV packs (prepare_characters) do not carry pov-recoil-profiles.json yet; provide calibrated per-weapon
- // fallback kick/pop profiles for any missing weapon so firing still has crisp visual punch and camera recoil.
+ // Machine-built POV packs (prepare_characters) do not carry pov-recoil-profiles.json yet; provide native-calibrated
+ // fallback kick/pop profiles (negative rotation pitches muzzle UP because Sample() applies -profile.Rotation).
  void AddFallbackProfiles()
  {
   const string fallback="built-in fallback recoil profile";
-  void Add(string code,double punch,double adsPunch,double height,double rotation,double recovery,double minPop)=>
-   profiles.TryAdd(code,new(punch,adsPunch,height,rotation,recovery,minPop,[],fallback));
-  Add("Revolver",-2.8,-2.1,1.35,11.0,.42,2.2);
-  Add("BasePistol",-1.6,-1.2,.65,4.6,.26,.9);
-  Add("Luger",-1.5,-1.1,.55,4.2,.26,.85);
-  Add("Compact",-1.9,-1.4,.80,5.8,.30,1.1);
-  Add("AutoPistol",-1.3,-1.0,.55,3.8,.22,.75);
-  Add("Slim",-3.4,-2.8,1.50,11.5,.40,2.4);
-  Add("MP5",-1.4,-1.0,.55,3.6,.24,.8);
-  Add("Vector",-1.3,-.9,.55,3.8,.22,.8);
-  Add("AK",-2.4,-1.6,.95,5.8,.34,1.35);
-  Add("Carbine",-1.9,-1.3,.75,4.6,.30,1.05);
-  Add("Burst",-2.0,-1.4,.80,4.8,.30,1.1);
-  Add("BattleRifle",-2.1,-1.5,.85,5.2,.32,1.2);
-  Add("DMR",-2.7,-1.9,1.15,7.2,.38,1.65);
-  Add("PumpShotgun",-4.0,-3.2,1.80,12.5,.48,2.8);
-  Add("AutoShotgun",-3.1,-2.5,1.35,9.0,.36,1.9);
-  Add("LMG",-2.0,-1.4,.75,4.2,.28,.95);
-  Add("HMG",-2.2,-1.6,.85,4.8,.30,1.1);
-  Add("Boltsniper",-4.6,-3.2,2.00,14.0,.55,3.2);
-  Add("Leversniper",-3.8,-2.6,1.65,11.0,.46,2.5);
-  Add("DoubleSniper",-4.2,-2.9,1.85,12.5,.50,2.9);
+  Key[] standardPop=[new(0,0,"RCIM_Linear",0,0),new(0.01,0.25,"RCIM_Cubic",-0.059356,-0.059356),new(1.0,0,"RCIM_Cubic",-0.520864,-0.520874)];
+  Key[] lmgPop=[new(0,0,"RCIM_Cubic",7.689672,7.689682),new(0.05,0.125,"RCIM_Cubic",-0.037077,-0.037076),new(1.0,0,"RCIM_Cubic",-0.172203,-0.172203)];
+  void Add(string code,double punch,double adsPunch,double height,double rotation,double recovery,double minPop,Key[]? pop=null)=>
+   profiles.TryAdd(code,new(punch,adsPunch,height,rotation,recovery,minPop,pop??standardPop,fallback));
+  Add("Revolver",-5.0,-5.0,-0.25,-2.0,.50,8.0);
+  Add("BasePistol",-3.0,-3.0,-0.75,-4.0,.30,5.0);
+  Add("Luger",-1.5,-1.5,-1.0,-4.0,.30,8.0);
+  Add("Compact",-1.5,-1.5,-1.0,-4.0,.40,5.75);
+  Add("AutoPistol",-2.0,-2.0,-0.75,-3.0,.30,4.5);
+  Add("Slim",-4.0,-4.0,-0.5,-3.5,.40,6.0);
+  Add("MP5",-2.75,-2.75,-0.25,-1.5,.45,4.0);
+  Add("Vector",-2.5,-2.5,-0.25,-1.5,.35,4.0);
+  Add("AK",-5.0,-5.0,0.0,-1.15,.375,5.0);
+  Add("Carbine",-2.5,-2.5,0.0,-1.25,.35,5.0);
+  Add("Burst",-5.0,-5.0,0.0,0.0,.35,5.0);
+  Add("BattleRifle",-5.0,-1.25,0.0,-1.15,.40,4.0);
+  Add("DMR",-7.5,-7.5,-0.1,-1.15,.295,8.0);
+  Add("PumpShotgun",-4.5,-4.5,-0.5,-2.5,.48,6.0);
+  Add("AutoShotgun",-3.5,-3.5,-0.5,-2.0,.36,5.0);
+  Add("LMG",-3.0,-1.25,-0.5,-1.0,.65,6.0,lmgPop);
+  Add("HMG",-3.5,-1.5,-0.5,-1.15,.65,6.0,lmgPop);
+  Add("Boltsniper",0.0,0.0,0.0,0.0,.50,3.0);
+  Add("Leversniper",0.0,0.0,0.0,0.0,.45,3.0);
+  Add("DoubleSniper",0.0,0.0,0.0,0.0,.48,3.0);
  }
  static double Smooth(double x){x=Math.Clamp(x,0,1);return x*x*(3-2*x);}
  static double Curve(Key[] keys,double time)

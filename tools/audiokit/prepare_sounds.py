@@ -71,6 +71,8 @@ HITS, HIT_CLASS = {'body': 'HitConfirmEvent', 'headshot': 'HitConfirmHeadshotEve
 # The switch that tells the player's own sounds from everybody else's, and where a listener stands for a clip: close by and to one side.
 # Distance and direction are added by the app.
 VIEW, FIRST, THIRD = 3838734001, 1204257842, 1878706709
+# Hit-confirm switch group (Shooter / Victim / Observer): HitConfirmHeadshotEvent leaves its switch default unset (0).
+HIT_ROLE, SHOOTER, OBSERVER = 2626885295, 2586696975, 4103834955
 NEARBY = {171483834: 1000.0, 1240670792: 1000.0, 3454140020: 90.0}
 VARIANTS, STEP_VARIANTS, EMBEDDED, VORBIS, PCM = 6, 4, 0, 0x40001, 0x10001
 
@@ -87,10 +89,15 @@ SPIKE, CHARGE = ('/Game/GameModes/Bomb/TimedBomb', '/Game/GameModes/Bomb/Planted
 KILLS = {None: 1, 'Double': 2, 'Triple': 3, 'Quadra': 4, 'Penta': 5, 'Over': 6}  # which kill of a round a banner's sound belongs to
 BANNER_FOLDER, BANNER_NAME = 'ShooterGame/Content/UI/InGame/', r'/KillBanner/(?:[^/]*/)*KillBannerData(?:_?(?:Base|Default|Standard|Core|Generic|Classic))?\.uasset$'
 SCENE_LINKS, SCENE_ROUNDS = r'SkinAttachment|Levels\[|KillBannerData', 12
-# Parts of an effect that say who hears them. The replay does not hold the answer, so their sound is not played to everybody.
+# Audibility markers on an effect or component: kept and tagged ('self', 'allies', 'enemies', 'all') so the app routes them via NativeAudioAudibility.
 SOME_HEAR = re.compile(r'Alliance|Context(?:Team|Local)Perspective|HitConfirm|HUD|2D|RTPC')
 SOME_NAMES = re.compile(r'_(?:Ally|Allies|Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy|AllyOnly')
-OWN_NAMES, OTHER_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_', re.I), re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
+ALLY_NAMES = re.compile(r'_(?:Ally|Allies)(?:_|$)|AllyOnly|HealAlly|Cast_Ally', re.I)
+ENEMY_NAMES = re.compile(r'_(?:Enemy|Enemies)(?:_|$)|Enemy(?:Cosmetics|Only)|ForEnemy', re.I)
+SELF_KINDS = re.compile(r'HitConfirm|HUD|2D|ContextLocalPerspective', re.I)
+OWN_NAMES = re.compile(r'(?:1P|_FP|_2D|Self|Caster|Blinded|Victim)(?:_|$)|InstigatorOnly|HitConfirm|CantUse|Warning|^Play_UI_|^Play_Buff_Blind', re.I)
+OTHER_NAMES = re.compile(r'(?:3P|_TP)(?:_|$)', re.I)
+IGNORED_FIELDS = re.compile(r'AdditiveFootstep|SpeedBoostAdditive|AudioPitched', re.I)
 NO_BASE = 'The effect it is made from could not be read.'
 NO_RECORDING = 'The game plays no recorded sound for it.'
 SOME, NO_ACTION, UNKNOWN_PART, FULL = 'Only some players hear it, and the replay does not say who.', "The skin's own animations name no sound.", 'It names its sound in a way this tool does not know.', 'The set is as large as it may get.'
@@ -144,33 +151,54 @@ class Effects:
         return sorted(path for path in found if path not in self.packages and re.search(r'/FXC_[^/]*$', path))
 
     def heard(self, path):
-        """What one effect plays: ({'start'/'end': {'first'/'third': [sound events]}}, the reasons for sounds that are left out). A part that an effect
-        does not set itself is the one of the effect it is made from."""
+        """What one effect plays: ({'start'/'end': {'first'/'third': [sound events], optional 'audience': 'self'|'allies'|'enemies'}}, the reasons for sounds that are left out).
+        A part that an effect does not set itself is the one of the effect it is made from."""
         moments, reasons, taken, known, unknown, name = {}, [], set(), set(), set(), path.rsplit('/', 1)[-1].removesuffix('.uasset')
+        audiences = {}
         for depth in range(MAX_PARENTS):
             row = self.packages.get(path)
             # What the effect itself is made from could hold its sound, so an effect whose base was not read is not a silent one.
             if not row: reasons += [NO_BASE] * (depth > 0 and '/FXC_' in path); break
-            own = set()
+            own, seq_picked = set(), set()
             for event in row['Events']:
                 field = re.sub(r'\[\d+\]', '', event.get('Property') or ''); key = (event['Object'], field); said, kind = event['Event'], event['Type']
                 if key in taken: continue
                 own.add(key)
                 if not said.lower().startswith('play') or said.lower() == 'play_silence' or 'Gun_Firing_Audio' in kind: continue
-                if SOME_HEAR.search(kind) or SOME_NAMES.search(name) or SOME_NAMES.search(said): reasons.append(SOME); known.add(said); continue
                 # A sound the effect's own class names as the usual one; the "Fast" one beside it belongs to other game modes.
                 own_word = re.search(r"\['(Default|Fast) [^']*Audio Event'\]", field)
                 if own_word and own_word[1] == 'Fast': continue
-                if not own_word and not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio', 'EffectAudioComponent')) or re.search('Switch|SurfaceType|Sequence', kind): unknown.add(said); continue
+                if IGNORED_FIELDS.search(field): continue
+                if not own_word and not kind.startswith(('Comp_FXC_Audio', 'Comp_FXC_Gun_CycleMode_Audio', 'EffectAudioComponent', 'AresAudioComponent', 'Comp_FXC_HUD_WarningMessage')): unknown.add(said); continue
                 known.add(said)
-                # Which moment and which view a field stands for is in its name: PlayOnStart, PlayOnStop, FirstPersonEvent.
+                # Sequence components list timed steps (e.g. SequencerEvents[0..7]); take only the first playable step so they are not layered at t=0.
+                if 'Sequence' in kind:
+                    if key in seq_picked: continue
+                    seq_picked.add(key)
+                # Which moment, view and audience a field, component or event stands for.
                 last = field.split('.')[1] if field.count('.') else field; moment = 'end' if re.search('Stop|End|Finish|Exit', last) else 'start'
-                first = bool(re.search('First|1P|Self|Owner|Local', last)) or bool(OWN_NAMES.search(name) or OWN_NAMES.search(said)); third = bool(re.search('Third|3P|Other', last)) or bool(OTHER_NAMES.search(name) or OTHER_NAMES.search(said))
-                for side, wrong in (('first', third and not first), ('third', first and not third)):
-                    if not wrong and said not in (events := moments.setdefault(moment, {'first': [], 'third': []})[side]): events.append(said)
+                is_ally = bool(ALLY_NAMES.search(name) or ALLY_NAMES.search(said) or (re.search(r'Ally|Allies|Friendly', last, re.I) and not re.search(r'Enemy|Enemies|Foe', last, re.I)))
+                is_enemy = bool(ENEMY_NAMES.search(name) or ENEMY_NAMES.search(said) or (re.search(r'Enemy|Enemies|Foe', last, re.I) and not re.search(r'Ally|Allies|Friendly', last, re.I)))
+                is_self_only = bool(SELF_KINDS.search(kind) or re.search('First|1P|Self|Owner|Local', last) or OWN_NAMES.search(name) or OWN_NAMES.search(said))
+                is_third_only = bool(re.search('Third|3P|Other', last) or OTHER_NAMES.search(name) or OTHER_NAMES.search(said))
+                if is_enemy and not is_ally:
+                    ev_aud, first, third = 'enemies', False, True
+                elif is_ally and not is_enemy:
+                    ev_aud, first, third = 'allies', not is_third_only, True
+                elif is_self_only and not is_third_only:
+                    ev_aud, first, third = 'self', True, False
+                else:
+                    ev_aud, first, third = 'all', not (is_third_only and not is_self_only), True
+                audiences.setdefault(moment, set()).add(ev_aud)
+                for side, keep in (('first', first), ('third', third)):
+                    if keep and said not in (events := moments.setdefault(moment, {'first': [], 'third': []})[side]): events.append(said)
             taken |= own; parent = re.match(r'/Game/([A-Za-z0-9_/\-]+)\.', row.get('Parent') or '')
             if not parent: break
             path = f'ShooterGame/Content/{parent[1]}.uasset'
+        for moment, seen in audiences.items():
+            if len(seen) == 1:
+                only = next(iter(seen))
+                if only != 'all': moments[moment]['audience'] = only
         # A class often names once more what one of its parts plays: nothing is missing then.
         return moments, sorted({*reasons, *([UNKNOWN_PART] if unknown - known else [])})
 
@@ -400,9 +428,11 @@ def wanted_extra(wanted, effects):
         if gun and '/' not in path[len(gun_folder(gun)):] and re.search(r'(?<!Skin)_(Reload|Equip)\.uasset$', path): silent.append(game); continue
         moments, reasons = effects.heard(path)
         for moment, sides in moments.items():
-            parts = {side: [(event, 0.0) for event in events] for side, events in sides.items()}; place = ('effects', game, *(() if moment == 'start' else (moment,)))
-            clips[f'{slug}-{moment}'] = {'place': place, **parts, 'most': EFFECT_VARIANTS, 'looped': False}
-            if moment == 'start': clips[f'{slug}-loop'] = {'place': (*place, 'loop'), **parts, 'most': 1, 'looped': True}
+            parts = {side: [(event, 0.0) for event in sides[side]] for side in ('first', 'third')}
+            aud = {'audience': sides['audience']} if 'audience' in sides else {}
+            place = ('effects', game, *(() if moment == 'start' else (moment,)))
+            clips[f'{slug}-{moment}'] = {'place': place, **parts, **aud, 'most': EFFECT_VARIANTS, 'looped': False}
+            if moment == 'start': clips[f'{slug}-loop'] = {'place': (*place, 'loop'), **parts, **aud, 'most': 1, 'looped': True}
         if reasons: missing.append({'gun': gun, 'part': name, 'reason': reasons[0]})
         if not moments: (lacking.__setitem__(game, reasons[0]) if reasons else silent.append(game))
     plain = {}
@@ -424,8 +454,17 @@ def group_of(clip):
     place = clip['place']
     if place[0] == 'weapons' and len(place) > 3 and place[3].startswith('/'): folder = package(place[3])[len(gun_folder(place[1])):]; return f"{place[1]}-{folder.split('/')[0]}" if '/' in folder else place[1]
     if place[0] == 'weapons': return place[1]
-    if place[0] in ('hits', 'spike', 'kills'): return place[0]
+    if place[0] == 'kills':
+        if place[1] == 'plain': return 'kills-plain'
+        if place[1].startswith('/') and (gun := gun_of(package(place[1]))):
+            folder = package(place[1])[len(gun_folder(gun)):]
+            if '/' in folder: return f"{gun}-{folder.split('/')[0]}"
+        return f"kills-{place[1].rsplit('/', 1)[-1]}"
+    if place[0] in ('hits', 'spike'): return place[0]
     if place[0] == 'lines': return '_'.join(place[1].split('_')[:3])  # Play_VO_<who speaks>
+    if place[0] == 'effects' and place[1].startswith('/Game/Equippables/Guns/') and (gun := gun_of(package(place[1]))):
+        folder = package(place[1])[len(gun_folder(gun)):]
+        return f"{gun}-{folder.split('/')[0]}" if '/' in folder else gun
     parts = place[1].split('/')[2:]; return '-'.join(parts[:3] if parts[:2] in (['Equippables', 'Melee'], ['Equippables', 'Totems']) else parts[:2])
 
 
@@ -436,7 +475,7 @@ class Media:
     """Where each recorded sound lies in the work folder: whole inside a bank, or as a file of its own."""
     def __init__(self, out, folders):
         self.out, self.banks, self.places, self.starts, self.homes = out, [], {}, {}, {}
-        self._merged, self._readers = SimpleNamespace(items={}), {}
+        self._merged, self._readers, self._zero_switches = SimpleNamespace(items={}), {}, set()
         for folder in folders: self.add_folder(folder)
 
     def add_folder(self, folder):
@@ -449,13 +488,28 @@ class Media:
             try: bank = wwise.Bank(raw)
             except wwise.BankError as problem: log(f'{path.name} left out: {problem}'); continue
             self.banks.append(bank)
-            for k, v in bank.items.items(): merged.setdefault(k, v)
+            for k, v in bank.items.items():
+                if k not in merged:
+                    merged[k] = v
+                    if v[0] == wwise.SWITCH and v[1]['cases'] and v[1]['default'] not in v[1]['cases']:
+                        self._zero_switches.add(k)
             played = [item for kind, item in bank.items.values() if kind == wwise.SOUND]
             loose = {item['media']: item['size'] for item in played if item['stream'] == EMBEDDED and item['size'] > 0 and item['media'] not in bank.media}
             for key in (key for key, (kind, _) in bank.items.items() if kind == wwise.EVENT): self.homes.setdefault(key, {}).update(loose)
             streamed = {item['media'] for item in played if item['stream'] != EMBEDDED}
             for media, (offset, size) in bank.media.items(): (self.starts if media in streamed else self.places).setdefault(media, {'file': self.name(path), 'offset': offset, 'size': size})
             bank.data = b''
+        if self._zero_switches:
+            group_defaults = {}
+            for k, (kind, item) in merged.items():
+                if kind == wwise.SWITCH and k not in self._zero_switches and item['default'] in item['cases']:
+                    group_defaults.setdefault(item['group'], {})[item['default']] = group_defaults.get(item['group'], {}).get(item['default'], 0) + 1
+            for k in self._zero_switches:
+                kind, item = merged[k]
+                counts = group_defaults.get(item['group'], {})
+                matching = {val: cnt for val, cnt in counts.items() if val in item['cases']}
+                fallback = max(matching.items(), key=lambda pair: (pair[1], -pair[0]))[0] if matching else min(item['cases'])
+                merged[k] = (kind, {**item, 'default': fallback})
         for path in sorted(folder.rglob('*.wem')): self.places[int(path.stem)] = {'file': self.name(path), 'offset': 0, 'size': path.stat().st_size}
         self._readers.clear()
 
@@ -470,16 +524,33 @@ class Media:
                 groups.setdefault(re.sub(r'[^A-Za-z0-9]+', '-', group), {}).update(self.homes.get(wwise.name_id(event), {}))
         return {name: {'all': {str(sound): size for sound, size in sorted(row.items())}, 'take': [str(sound) for sound in sorted(row) if sound in lost]} for name, row in sorted(groups.items()) if lost & row.keys()}
 
+    def _keep_row_head(self, tree, looped):
+        """Prevents a Wwise sequence container ('row') from silently falling back to step 1+ (e.g. shared body-collapse foley)
+        when step 0 (e.g. an agent's localized spoken death effort) has unreadable media."""
+        kind, item = tree
+        if kind == 'sound': return tree
+        parts = [self._keep_row_head(part, looped) for part in item['parts']]
+        if kind == 'row' and len(parts) > 1:
+            head = parts[0]
+            head_ready, head_lost = False, False
+            for choice in range(wwise.variants(head)):
+                row = [layer for layer in wwise.play(head, choice) if layer['plugin'] in (VORBIS, PCM) and (looped is None or (layer['loop'] == ENDLESS) == looped)]
+                if not row: continue
+                if any(layer['media'] not in self.places for layer in row): head_lost = True
+                else: head_ready = True; break
+            if head_lost and not head_ready: parts = [head]
+        return (kind, {**item, 'parts': parts})
+
     def layers(self, parts, state, most=VARIANTS, looped=None):
         """[one list of layers for each variant], or the reason there is none. A variant that lacks a recorded sound is passed over. looped: only the
         sounds that go on until they are stopped (True), or only the others (False)."""
         reader = self._readers.get(state)
-        if reader is None: reader = self._readers[state] = wwise.Event([self._merged], {VIEW: state}, NEARBY)
+        if reader is None: reader = self._readers[state] = wwise.Event([self._merged], {VIEW: state, HIT_ROLE: SHOOTER if state == FIRST else OBSERVER}, NEARBY)
         trees = []
         for event, seconds in parts:
             eid = wwise.name_id(event)
             if reader.find(eid)[0] != wwise.EVENT: return f'{event} is in no readable sound bank.', set()
-            trees += [(seconds + delay, gain, cents, tree) for delay, gain, cents, tree in reader.trees(eid)]
+            trees += [(seconds + delay, gain, cents, self._keep_row_head(tree, looped)) for delay, gain, cents, tree in reader.trees(eid)]
         if not trees: return None, set()
         made, lost = [], set()
         for choice in range(max(wwise.variants(tree) for *_, tree in trees)):
@@ -548,7 +619,7 @@ def catalog(clips, ready, results, source, same=None):
         if not any(sides.values()): continue
         at = found
         for step in clip['place']: at = at.setdefault(step, {})
-        at |= {**sides, 'gain': LEVEL, 'events': sorted({event for side in ('first', 'third') for event, _ in clip[side]}), **({'after_ms': clip['after_ms']} if 'after_ms' in clip else {})}
+        at |= {**sides, 'gain': LEVEL, 'events': sorted({event for side in ('first', 'third') for event, _ in clip[side]}), **({'after_ms': clip['after_ms']} if 'after_ms' in clip else {}), **({'audience': clip['audience']} if 'audience' in clip else {})}
     for gun, row in found['weapons'].items(): row['weapon_class'] = gun_class(gun)
     return found
 
@@ -571,6 +642,33 @@ def with_key(tool, arguments, key, minutes=30):
 
 def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=None):
     """Everything from the game to the finished folder of clips. Returns the manifest, or raises SystemExit with the reason."""
+    from prepare_characters import move_aside
+    server = None
+    prev_native = run.native
+    if run.native is mk_common.run_native and os.name == 'nt' and os.environ.get('MVM_USE_PS_GUARD') != '1':
+        server = mk_common.PersistentNativeServer(tool, run.out)
+        def _server_native(exe, arguments, minutes=60):
+            nonlocal server
+            if server is None:
+                return prev_native(exe, arguments, minutes)
+            job_path, out_dir = arguments[0], arguments[1]
+            try:
+                return server.request({'job': plain_path(job_path), 'out': plain_path(out_dir)}, timeout_minutes=minutes)
+            except RuntimeError as exc:
+                log(f'persistent SoundAssetExport server unavailable ({exc}); falling back to one-shot mode')
+                server.close()
+                server = None
+                return prev_native(exe, arguments, minutes)
+        run.native = _server_native
+    try:
+        return _make_inner(run, folder, library, tool, version, key=key, opener=opener, wanted=wanted, server_ref=lambda: server)
+    finally:
+        run.native = prev_native
+        if server is not None:
+            server.close()
+
+
+def _make_inner(run, folder, library, tool, version, key=None, opener=with_key, wanted=None, server_ref=None):
     from prepare_characters import move_aside
     progress('Reading which sounds the guns use')
     run.need(tool, run.job(folder / 'events.job.json', events_job()), folder / 'events', "The game's effects could not be read")
@@ -620,6 +718,8 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
             files = sorted({f'{event}.bnk' for clip in clips.values() for side in ('first', 'third') for event, _ in clip[side] if media._merged.items.get(wwise.name_id(event), (None, None))[0] is None}) if step == 'key-banks' else [f'{sound}.wem' for sound in sorted(lost)]
             if not files: continue
             if not (folder / step / 'finished').is_file():
+                active_server = server_ref() if server_ref is not None else None
+                if active_server is not None and active_server.alive: active_server.close()
                 move_aside(folder / step); code, said = opener(tool, [run.job(folder / f'{step}.job.json', {'schema': 'sound-source-job/1', 'files': files}), folder / step, run.out], key)
                 if code == 0: (folder / step / 'finished').write_text('', encoding='ascii')
                 else: notes.append(next((line.strip() for line in reversed(said) if line.strip()), 'The archive key opened nothing.')[:300]); break

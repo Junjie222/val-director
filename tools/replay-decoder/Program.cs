@@ -1,4 +1,7 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -54,7 +57,7 @@ for (var ancestor = new DirectoryInfo(output); ancestor is not null; ancestor = 
 }
 if (Directory.Exists(output) || File.Exists(output)) { Console.Error.WriteLine("Output directory must be new."); return 2; }
 Directory.CreateDirectory(output);
-try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception exception) { Console.Error.WriteLine("Priority request: " + exception.Message); }
+try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal; } catch (Exception exception) { Console.Error.WriteLine("Priority request: " + exception.Message); }
 
 var started = DateTimeOffset.UtcNow;
 var watch = Stopwatch.StartNew();
@@ -136,7 +139,7 @@ try
             events = "events.ndjson.gz", movement = "movement.ndjson.gz",
             note = "Decompressed lines retain the copied schema-9 JSON writers unchanged. Ordinary replaykit tools require plain filenames; this bounded diagnostic bundle must be streamed through gzip readers or deliberately decompressed within a separate approved disk budget."
         }, new JsonSerializerOptions { WriteIndented = true }));
-        Stream Compressed(string name) => new GZipStream(limits.Wrap(new FileStream(Path.Combine(output, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read)), CompressionLevel.Fastest);
+        Stream Compressed(string name) => new AsyncGZipWriteStream(new GZipStream(limits.Wrap(new FileStream(Path.Combine(output, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read, bufferSize: 131072)), CompressionLevel.Fastest));
         sink = new ReplayExportSink(new NdjsonWriter(Compressed("events.ndjson.gz")), new NdjsonWriter(Compressed("movement.ndjson.gz")), new ReplayEventJsonWriter(new ReplayJsonNormalizer()));
         ValorantReplayReadResult result;
         PayloadTransformRegistry.StandInVersion = standIn;
@@ -294,6 +297,146 @@ internal sealed class BudgetGuard : IDisposable
     }
     internal Stream Wrap(Stream stream) => new CappedStream(stream, this);
     public void Dispose() => _timer.Dispose();
+}
+
+internal sealed class AsyncGZipWriteStream : Stream
+{
+    private const int ChunkSize = 262144;
+    private readonly Stream _inner;
+    private readonly BlockingCollection<(byte[] Buffer, int Count)> _queue = new(boundedCapacity: 32);
+    private readonly CancellationTokenSource _cancel = new();
+    private readonly Thread _worker;
+    private byte[] _current;
+    private int _offset;
+    private ExceptionDispatchInfo? _error;
+    private bool _disposed;
+
+    public AsyncGZipWriteStream(Stream inner)
+    {
+        _inner = inner;
+        _current = ArrayPool<byte>.Shared.Rent(ChunkSize);
+        _worker = new Thread(Pump) { IsBackground = true, Name = "ReplayGZipWriter" };
+        _worker.Start();
+    }
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    private void ThrowIfFaulted()
+    {
+        Volatile.Read(ref _error)?.Throw();
+    }
+
+    private void FlushBuffer()
+    {
+        if (_offset == 0) return;
+        var buffer = _current;
+        var count = _offset;
+        _current = ArrayPool<byte>.Shared.Rent(ChunkSize);
+        _offset = 0;
+        try
+        {
+            _queue.Add((buffer, count), _cancel.Token);
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            ThrowIfFaulted();
+            throw;
+        }
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        ThrowIfFaulted();
+        while (!buffer.IsEmpty)
+        {
+            var space = ChunkSize - _offset;
+            if (space == 0)
+            {
+                FlushBuffer();
+                space = ChunkSize;
+            }
+            var take = Math.Min(space, buffer.Length);
+            buffer[..take].CopyTo(_current.AsSpan(_offset));
+            _offset += take;
+            buffer = buffer[take..];
+        }
+    }
+
+    public override void WriteByte(byte value)
+    {
+        ThrowIfFaulted();
+        if (_offset == ChunkSize) FlushBuffer();
+        _current[_offset++] = value;
+    }
+
+    public override void Flush()
+    {
+        ThrowIfFaulted();
+    }
+
+    private void Pump()
+    {
+        try
+        {
+            foreach (var (buffer, count) in _queue.GetConsumingEnumerable())
+            {
+                try
+                {
+                    _inner.Write(buffer, 0, count);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+            }
+            _inner.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _error, ExceptionDispatchInfo.Capture(ex));
+            try { _cancel.Cancel(); } catch { }
+            while (_queue.TryTake(out var leftover))
+                ArrayPool<byte>.Shared.Return(leftover.Buffer);
+            try { _inner.Dispose(); } catch { }
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (disposing)
+        {
+            try
+            {
+                if (Volatile.Read(ref _error) is null)
+                {
+                    FlushBuffer();
+                }
+            }
+            catch { }
+            finally
+            {
+                _queue.CompleteAdding();
+                _worker.Join();
+                ArrayPool<byte>.Shared.Return(_current);
+                _queue.Dispose();
+                _cancel.Dispose();
+            }
+            ThrowIfFaulted();
+        }
+        base.Dispose(disposing);
+    }
 }
 
 internal sealed class CappedStream(Stream inner, BudgetGuard budget) : Stream

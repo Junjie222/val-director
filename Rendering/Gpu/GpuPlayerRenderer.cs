@@ -72,13 +72,13 @@ sealed partial class GpuWorldRenderer
  {var dx=camera.X-player.Root.X;var dy=camera.Y-player.Root.Y;return dx*dx+dy*dy<=50*50&&camera.Z>=player.Root.Z-10&&camera.Z<=player.Root.Z+210;}
  GpuMaterial PlayerMaterial(RecordedPlayers.Part part,float opacity=1,string? effect=null)
  {
-  var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
+  var step=(int)Math.Round(Math.Clamp(opacity,0,1)*64);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
   if(playerMaterialVariants.TryGetValue(key,out var cached))return cached;
   var measureClock=FreecamMeasure.Active?System.Diagnostics.Stopwatch.StartNew():null;try{return PlayerMaterialCore(part,opacity,effect,key,step);}finally{if(measureClock is not null){FreecamMeasure.MaterialBuilds++;FreecamMeasure.MaterialMs+=measureClock.Elapsed.TotalMilliseconds;}}
  }
  GpuMaterial PlayerMaterialCore(RecordedPlayers.Part part,float opacity,string? effect,(Material Material,bool Blend,bool OpaqueAlpha,bool DoubleSided,int Step,string? Effect) key,int step)
  {
-  var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=CharacterMaterial(part.Material,MaterialFor(part.Material));var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
+  var fade=step/64f;var known=materials.ContainsKey(part.Material);var material=CharacterMaterial(part.Material,MaterialFor(part.Material));var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
   // Reyna Dismiss: the native 3P_Vampire_E_FX translation (GpuNativeFx.cs); without the native bundle, the older violet tint.
   if(effect=="reyna_dismiss"&&DismissFx() is not null)result=result with{Blend=true,OpaqueAlpha=false,Emissive=true,FxMode=1};
   else if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};
@@ -207,7 +207,7 @@ sealed partial class GpuWorldRenderer
   if(recordedPlayers is null)return false;var built=0;var clock=System.Diagnostics.Stopwatch.StartNew();
   foreach(var part in recordedPlayers.PrewarmedWeaponParts())
   {
-   var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,16,(string?)null);if(playerMaterialVariants.ContainsKey(key))continue;
+   var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,64,(string?)null);if(playerMaterialVariants.ContainsKey(key))continue;
    if(built>=budget&&clock.ElapsedMilliseconds>=25)return true;PlayerMaterial(part);built++;
   }
   return false;

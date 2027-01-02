@@ -1076,7 +1076,7 @@ class Runner:
         started, peak = time.monotonic(), 0
         with log.open('wb') as stream:
             proc = subprocess.Popen([str(v) for v in command], cwd=self.work, env=env,
-                stdout=stream, stderr=subprocess.STDOUT, creationflags=0x08004000 if os.name == 'nt' else 0)
+                stdout=stream, stderr=subprocess.STDOUT, creationflags=0x08000000 if os.name == 'nt' else 0)
             with self._lock:
                 self.process = proc
                 self._processes.add(proc)

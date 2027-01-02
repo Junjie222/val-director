@@ -20,11 +20,15 @@ sealed partial class NativeReplayAudioSession
  internal IReadOnlyList<(string Line,int Count,string Reason)> UnheardLines {get;private set;}=[];
  // What the preparation looked for and did not find in the game: spike beep, kill sound.
  internal IReadOnlyList<(string Part,string Reason)> NotFound {get;private set;}=[];
+ IReadOnlyList<(string Part,string Reason)> missingKills=[];
  // Events of this file stand beside others of the same family, so a second call replaces only its own.
  void ReplaceOwn(string prefix,List<AudioEvent> added,Bank sounds)
  {
   SetEvents(events.Where(e=>!e.Id.StartsWith(prefix,StringComparison.Ordinal)).Concat(added));if(added.Count>0)WeaponBankSha256=sounds.Sha256;if(ResolutionPolicyId==ShotsPolicyId)BankSha256=WeaponBankSha256;
-  NotFound=sounds.Catalog.TryGetProperty("unfound",out var list)&&list.ValueKind==JsonValueKind.Object?[..list.EnumerateObject().Select(p=>(p.Name,p.Value.ValueKind==JsonValueKind.String?p.Value.GetString()??"":""))]:[];
+  IEnumerable<(string Part,string Reason)> other=sounds.Catalog.TryGetProperty("unfound",out var list)&&list.ValueKind==JsonValueKind.Object
+   ?list.EnumerateObject().Where(p=>!p.Name.StartsWith("kill sound",StringComparison.Ordinal)).Select(p=>(Part:p.Name,Reason:p.Value.ValueKind==JsonValueKind.String?p.Value.GetString()??"":""))
+   :Array.Empty<(string Part,string Reason)>();
+  NotFound=[..other,..missingKills];
  }
  // The layer of recorded voice lines (VoiceLines in tools/replaykit/build_stream_layers.py). players: the character of each player, in the order of the
  // match. rounds: when each begins and which side attacks. A replay whose voice lines were already prepared as a session of their own keeps those.
@@ -76,14 +80,45 @@ sealed partial class NativeReplayAudioSession
   var sounds=OpenBank(bankFolder);var added=new List<AudioEvent>();int sounded=0,borrowed=0,n=0;var names=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   foreach(var gun in sounds.Catalog.GetProperty("weapons").EnumerateObject())if(gun.Value.ValueKind==JsonValueKind.Object&&gun.Value.TryGetProperty("weapon_class",out var type)&&type.ValueKind==JsonValueKind.String)names.TryAdd(ClassPackage(type.GetString()!),gun.Name);
   GunClips? Numbered(string label,int number){for(var at=number;at>=0;at--)if(sounds.FindSmall("kills",label,at.ToString(CultureInfo.InvariantCulture)) is { First.Length:>0 } clips)return clips;return null;}
+  var unfoundKills=new List<(string Key,string Reason)>();
+  if(sounds.Catalog.TryGetProperty("unfound",out var list)&&list.ValueKind==JsonValueKind.Object)
+   foreach(var p in list.EnumerateObject())if(p.Name.StartsWith("kill sound",StringComparison.Ordinal))unfoundKills.Add((p.Name,p.Value.ValueKind==JsonValueKind.String?p.Value.GetString()??"":""));
+  string? plainReason=unfoundKills.Where(u=>u.Key=="kill sound"||u.Key=="kill sound plain"||u.Key.StartsWith("kill sound plain ",StringComparison.Ordinal)).Select(u=>u.Reason).FirstOrDefault();
+  string? SkinUnfound(string level)
+  {
+   var byPath="kill sound "+level;var shortName=KillSkinLabel(level);var byShort="kill sound "+shortName;
+   foreach(var (key,reason) in unfoundKills)
+    if(key.Equals(byPath,StringComparison.Ordinal)||key.StartsWith(byPath+" ",StringComparison.Ordinal)||key.Equals(byShort,StringComparison.Ordinal)||key.StartsWith(byShort+" ",StringComparison.Ordinal))return reason;
+   return null;
+  }
+  var plainMissed=false;var missedSkins=new Dictionary<string,string>(StringComparer.Ordinal);
   foreach(var kill in kills)
   {
    n++;var level=kill.Held.Where(h=>names.TryGetValue(ClassPackage(h.ClassPath),out var gun)&&gun==kill.Weapon).Select(h=>h.SkinLevel).FirstOrDefault();var own=level is null?null:Numbered(level,kill.InRound);
-   if((own??Numbered("plain",kill.InRound)) is not { } clips)continue;var start=checked(kill.TimeMs*TimelineSampleRate/1000);if(start<0||start>DurationFrames||kill.KillerGuid<=0)continue;
+   if(own is null&&level is not null&&!Plain(sounds,kill.Weapon,level,"kill")&&SkinUnfound(level) is { } skinWhy)missedSkins.TryAdd(level,skinWhy);
+   var plain=own is null?Numbered("plain",kill.InRound):null;
+   if((own??plain) is not { } clips){if(plainReason is not null)plainMissed=true;continue;}
+   var start=checked(kill.TimeMs*TimelineSampleRate/1000);if(start<0||start>DurationFrames||kill.KillerGuid<=0)continue;
    sounded++;if(own is null&&level is not null&&!Plain(sounds,kill.Weapon,level,"kill"))borrowed++;Add(added,"kill-"+n.ToString("D6",CultureInfo.InvariantCulture),clips,n,start,null,kill.KillerGuid,AudioFamily.Weapons,WeaponFarCm);
   }
+  var missed=new List<(string Part,string Reason)>();
+  if(plainMissed&&plainReason is not null)missed.Add(("kill sounds (plain)",plainReason));
+  if(missedSkins.Count==1){var one=missedSkins.First();missed.Add(($"kill sounds ({KillSkinLabel(one.Key)})",one.Value));}
+  else if(missedSkins.Count>1)
+  {
+   var labels=missedSkins.Keys.Select(KillSkinLabel).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+   var top=missedSkins.Values.GroupBy(r=>r,StringComparer.Ordinal).OrderByDescending(g=>g.Count()).First().Key;
+   var shown=labels.Length<=4?string.Join(", ",labels):string.Join(", ",labels[..4])+$" and {labels.Length-4} more";
+   missed.Add(($"kill sounds ({labels.Length} skins)",$"{shown}. {top}"));
+  }
+  missingKills=missed;
   ReplaceOwn("kill-",added,sounds);return(IReadOnlyList<ActionCoverage>)[new("Kill sounds",kills.Count,sounded,borrowed)];
  });
+ static string KillSkinLabel(string level)
+ {
+  var leaf=level[(level.LastIndexOf('/')+1)..];
+  return leaf.EndsWith("_PrimaryAsset",StringComparison.Ordinal)?leaf[..^13]:leaf;
+ }
  // Every planted spike of a match with the changes of its beat, from the layer of voice lines where that was read.
  internal static IReadOnlyList<SpikeBeat> SpikeBeats(SpikeData spike,IReadOnlyList<(long Ms,int State)> changes)=>
   [..spike.World.Select(p=>

@@ -127,7 +127,58 @@ internal static partial class NativeVfxScene
    if(RecordedPath(vfx,o) is { } path)
    {
     // What it turned into takes over where it lands; without that it stays where it came to rest until the recorded end.
-    at=path;basis="recorded movement of the actor";if(o.Kind=="projectile"&&ImpactFor(data,o) is { } landed){if(t>=landed.StartMs+TailMs)continue;if(t>=landed.StartMs)active=false;stop=Math.Min(stop,(landed.StartMs-o.StartMs)/1000d);}
+    at=path;basis="recorded movement of the actor";
+    if(o.Kind=="projectile"&&ImpactFor(data,o) is { } landed)
+    {
+     if(t>=landed.StartMs+TailMs)continue;if(t>=landed.StartMs)active=false;stop=Math.Min(stop,(landed.StartMs-o.StartMs)/1000d);
+     // Fast redirect projectiles (e.g. Hush E/Q) may stop replicating movement 50-100 ms before impact; bridge smoothly to the impact point.
+     if(HavenSovaMotion.Flight(o) is {Count:>0} fl&&fl[^1].TimeMs<landed.StartMs&&landed.StartMs-fl[^1].TimeMs<=250)
+     {
+      var baseAt=at;var lastSec=(fl[^1].TimeMs-o.StartMs)/1000d;var landSec=(landed.StartMs-o.StartMs)/1000d;var targetPos=Ue(landed.LocationCm);
+      at=s=>
+      {
+       var m=baseAt(s);if(s<=lastSec||landSec<=lastSec)return m;
+       var w=Math.Clamp((s-lastSec)/(landSec-lastSec),0,1);
+       m.OffsetX+=(targetPos.X-m.OffsetX)*w;m.OffsetY+=(targetPos.Y-m.OffsetY)*w;m.OffsetZ+=(targetPos.Z-m.OffsetZ)*w;return m;
+      };
+     }
+    }
+    // Underhand redirect projectiles hover in front of Hush during [start..redirect] without replicated movement ticks.
+    var ownerGuid=o.ContextCharacterGuid>0?o.ContextCharacterGuid:o.InstigatorPawnGuid;
+    if(o.Kind=="projectile"&&o.ClassPath.Contains("Paprika_",StringComparison.OrdinalIgnoreCase)&&o.ClassPath.Contains("Underhand",StringComparison.OrdinalIgnoreCase)&&ownerGuid>0)
+    {
+     var redirectEvt=ThingEffects.LoadBundled().For(o).FirstOrDefault(e=>e.Path.Contains("RedirectActivated",StringComparison.OrdinalIgnoreCase));
+     var fl2=HavenSovaMotion.Flight(o);
+     var hoverEndMs=redirectEvt?.StartMs??(fl2 is {Count:>1}&&fl2[1].TimeMs-fl2[0].TimeMs>HavenSovaMotion.MaximumInterpolationGapMs?fl2[1].TimeMs:o.StartMs);
+     if(hoverEndMs>o.StartMs)
+     {
+      var baseAt=at;var matchData=MatchData.LoadBundled();var ownerIndex=matchData.IndexOfGuid(ownerGuid);
+      var hoverEndSec=(hoverEndMs-o.StartMs)/1000d;
+      var firstMoveSec=fl2 is {Count:>1}?Math.Max(hoverEndSec,(fl2[1].TimeMs-o.StartMs)/1000d):hoverEndSec;
+      if(ownerIndex>=0)
+      {
+       at=s=>
+       {
+        if(s>=firstMoveSec)return baseAt(s);
+        var sampleMs=o.StartMs+(long)Math.Round(Math.Clamp(s,0,hoverEndSec)*1000);
+        if(matchData.Sample(ownerIndex,sampleMs) is {Alive:true} owner)
+        {
+         var cam=new CameraPose(owner.NativeRootCm.X,owner.NativeRootCm.Y,owner.NativeRootCm.Z+132,owner.ViewYawDeg,owner.ViewPitchDeg,0,103);
+         var b=NativeStage.CameraBasis(cam);var right=Vector3D.CrossProduct(b.Forward,b.Up);if(right.LengthSquared>1e-6)right.Normalize();
+         var pos=new Point3D(cam.X,cam.Y,cam.Z)+b.Forward*88+right*20-b.Up*10;
+         var m=baseAt(0);
+         if(s>hoverEndSec&&firstMoveSec>hoverEndSec)
+         {
+          var nextM=baseAt(firstMoveSec);var w=Math.Clamp((s-hoverEndSec)/(firstMoveSec-hoverEndSec),0,1);
+          nextM.OffsetX=pos.X+(nextM.OffsetX-pos.X)*w;nextM.OffsetY=pos.Y+(nextM.OffsetY-pos.Y)*w;nextM.OffsetZ=pos.Z+(nextM.OffsetZ-pos.Z)*w;return nextM;
+         }
+         m.OffsetX=pos.X;m.OffsetY=pos.Y;m.OffsetZ=pos.Z;return m;
+        }
+        return baseAt(s);
+       };
+      }
+     }
+    }
    }
    else if(o.Kind=="projectile")
    {

@@ -31,6 +31,7 @@ using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Objects.Properties;
@@ -102,6 +103,43 @@ static partial class Census
    if(obj.IsPackageImport){var r=obj.AsPackageImportRef;if(r.ImportedPackageIndex<imports.Length&&Provider.FilesById.TryGetValue(imports[r.ImportedPackageIndex],out var file)){LastBindingKind="package-store";return file.Path;}}
   }
   LastBindingKind="resolved-path";try{return PackageOf(index.ResolvedObject?.GetPathName(),".uasset");}catch{return "unresolved:"+index.Name;}
+ }
+ // Inline UMaterialInstanceDynamic overrides (such as SpawnBarrier_C's DMI_Barrier on SM_Barrier) live inside
+ // the level or blueprint package; unwrap their Parent chain to the underlying material asset package.
+ static string? UnwrapDynamicMaterial(UObject? obj,IPackage pkg,FPackageId[] imports)
+ {
+  var current=obj;
+  for(var depth=0;current is UMaterialInstanceDynamic mid&&depth<8;depth++)
+  {
+   if(mid.GetOrDefault<FPackageIndex?>("Parent") is {IsNull:false} parentIndex)
+   {
+    if(!parentIndex.IsExport)
+    {
+     var resolved=Binding(parentIndex,pkg,imports);
+     if(resolved is null||!resolved.Contains(':'))return resolved;
+    }
+    current=parentIndex.Load();continue;
+   }
+   if(mid.Parent is { } parent){current=parent;continue;}
+   if(mid.Template?.Load() is { } template&&!ReferenceEquals(template,current)){current=template;continue;}
+   return null;
+  }
+  if(current is UMaterialInstanceDynamic||current is null)return null;
+  LastBindingKind="resolved-path";return PackageOf(current.GetPathName(),".uasset");
+ }
+ static string? MaterialBinding(FPackageIndex? index,IPackage pkg,FPackageId[] imports)
+ {
+  if(index is null||index.IsNull)return null;
+  if(index.IsExport)
+  {
+   try{if(index.Load() is UMaterialInstanceDynamic mid)return UnwrapDynamicMaterial(mid,pkg,imports);}catch{}
+  }
+  var resolved=Binding(index,pkg,imports);
+  if(resolved is not null&&resolved.Contains(':'))
+  {
+   try{if(index.Load() is UMaterialInstanceDynamic mid)return UnwrapDynamicMaterial(mid,pkg,imports);}catch{}
+  }
+  return resolved;
  }
  // Navigation and AI data of a level takes gigabytes once read. An export that is neither a static mesh component nor a streamed
  // level (nor the level itself) by the class of the game's code it derives from is counted by name only; one that cannot be told is read.
@@ -259,7 +297,7 @@ static partial class Census
       try
       {
        var transform=c.GetAbsoluteTransform();var meshIndex=c.GetStaticMesh();var mesh=Binding(meshIndex,pkg,imports);var meshBinding=LastBindingKind;if(mesh is not null&&!mesh.StartsWith("unresolved:"))meshPaths.Add(mesh);
-       var overrides=MaterialOverrides(c).Select(x=>Binding(x,pkg,imports)).ToArray();foreach(var m in overrides)if(m is not null&&!m.StartsWith("unresolved:"))materialPaths.Add(m);
+       var overrides=MaterialOverrides(c).Select(x=>MaterialBinding(x,pkg,imports)).ToArray();foreach(var m in overrides)if(m is not null&&!m.StartsWith("unresolved:"))materialPaths.Add(m);
        var basis=new[]{new FVector(0,0,0),new FVector(100,0,0),new FVector(0,100,0),new FVector(0,0,100)}.Select(p=>V(transform.TransformPosition(p))).ToArray();
        List<float[][]>? matrices=null;
        if(c.GetType().Name.Contains("Instanced"))
@@ -293,7 +331,7 @@ static partial class Census
      {
       if(!provider.TryGetGameFile(path,out var file)||file is not FIoStoreEntry io)throw new InvalidDataException("mesh package not in mounted containers");
       var pkg=provider.LoadPackage(file);var imports=Imports(io);var mesh=pkg.GetExports().OfType<UStaticMesh>().FirstOrDefault()??throw new InvalidDataException("no UStaticMesh export");
-      var slots=(mesh.StaticMaterials??[]).Select((m,i)=>new{Index=i,Slot=m.MaterialSlotName.Text,Material=Binding(m.MaterialInterface,pkg,imports)}).ToArray();
+      var slots=(mesh.StaticMaterials??[]).Select((m,i)=>new{Index=i,Slot=m.MaterialSlotName.Text,Material=MaterialBinding(m.MaterialInterface,pkg,imports)}).ToArray();
       foreach(var s in slots)if(s.Material is not null&&!s.Material.StartsWith("unresolved:"))materialPaths.Add(s.Material);
       var lods=mesh.RenderData?.LODs;var lod0=lods is {Length:>0}?lods[0]:null;
       var sections=(lod0?.Sections??[]).Select(s=>new{s.MaterialIndex,s.FirstIndex,s.NumTriangles,s.MinVertexIndex,s.MaxVertexIndex,s.bCastShadow,s.bEnableCollision}).ToArray();

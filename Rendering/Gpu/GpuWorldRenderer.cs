@@ -479,13 +479,38 @@ SourceLighting.Light? sourceLight;
   """;
  // Sun shadow map: orthographic depth along the recovered sun axis, centred on the camera and snapped
  // to whole texels so a fixed camera always produces identical shadows. Extent, bias and 3x3 filter are inferred.
- public const int ShadowSize=4096;public const double ShadowHalfCm=6000,ShadowDepthCm=20000;
+ public const int ShadowSize=4096;public const int InteractiveShadowSize=2048;public const double ShadowHalfCm=6000,ShadowDepthCm=20000;
+ const double StaticShadowShiftThresholdCm=500;
  int shadowProgram,shadowFramebuffer,shadowTexture,shCenterLoc,shRLoc,shULoc,shFLoc,shHalfLoc,shDepthLoc,shActorEnabledLoc,shActorOriginLoc,shActorCosLoc,shActorSinLoc,shFlipVLoc,shAlphaLoc;
+ int shadowFramebufferFull,shadowTextureFull,shadowFramebufferHalf,shadowTextureHalf,staticShadowFramebuffer,staticShadowTexture;
+ bool staticShadowValid,staticShadowAlpha,staticShadowMaskCutout;Point3D staticShadowCenter;Vector3D staticShadowSun;int staticShadowCasters;
+ Point3D lastCustomShadowCenter,lastNativeShadowCenter;int lastCustomShadowSize=ShadowSize;
+ bool nativeStaticValid,nativeStaticAlpha,nativeStaticMaskCutout;Point3D nativeStaticCenter;Vector3D nativeStaticSun;int nativeStaticCasters;
  int nativeShadowTexture,nativeShadowFramebuffer,mNativeCenterLoc=-1,mNativeRightLoc,mNativeUpLoc,mNativeForwardLoc,mRelightLoc=-1,mNativeSunLmLoc,mRelightSunLmLoc,mBakeKeepLoc,mRelightSeamLoc;
  public bool RelightEnabled {get;private set;}
  int mShadowsLoc=-1,mShadowCenterLoc,mShadowRightLoc,mShadowUpLoc,mShadowForwardLoc,mShadowHalfLoc,mShadowDepthLoc,mShadowTexelLoc;
  public bool SourceShadowsEnabled {get;private set;}
  public int LastShadowCastersDrawn {get;private set;}
+ static (int Framebuffer,int Texture) CreateShadowTarget(int size,string label)
+ {
+  var texture=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,texture);
+  GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.DepthComponent32f,size,size,0,GlPixelFormat.DepthComponent,PixelType.Float,IntPtr.Zero);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+  GL.ActiveTexture(TextureUnit.Texture0);
+  GL.GetInteger(GetPName.FramebufferBinding,out var prior);
+  var framebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,framebuffer);
+  GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,texture,0);GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);
+  var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);
+  if(status!=FramebufferErrorCode.FramebufferComplete){GL.DeleteFramebuffer(framebuffer);GL.DeleteTexture(texture);throw new InvalidOperationException(label+" framebuffer incomplete: "+status);}
+  return (framebuffer,texture);
+ }
+ void EnsureInteractiveShadowMaps()
+ {
+  if(shadowFramebufferHalf!=0)return;
+  (shadowFramebufferHalf,shadowTextureHalf)=CreateShadowTarget(InteractiveShadowSize,"Interactive shadow");
+  (staticShadowFramebuffer,staticShadowTexture)=CreateShadowTarget(InteractiveShadowSize,"Static shadow");
+ }
  void InitializeShadows()
  {
   var vert=Compile(ShaderType.VertexShader,ShadowVertexShader);var frag=Compile(ShaderType.FragmentShader,ShadowFragmentShader);
@@ -496,16 +521,8 @@ SourceLighting.Light? sourceLight;
   int M(string n)=>GL.GetUniformLocation(program,n);
   mShadowsLoc=M("uShadows");mShadowCenterLoc=M("uShadowCenter");mShadowRightLoc=M("uShadowRight");mShadowUpLoc=M("uShadowUp");mShadowForwardLoc=M("uShadowForward");mShadowHalfLoc=M("uShadowHalf");mShadowDepthLoc=M("uShadowDepth");mShadowTexelLoc=M("uShadowTexel");
   GL.UseProgram(program);GL.Uniform1(M("uShadowMap"),2);GL.Uniform1(mShadowsLoc,0);
-  shadowTexture=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,shadowTexture);
-  GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.DepthComponent32f,ShadowSize,ShadowSize,0,GlPixelFormat.DepthComponent,PixelType.Float,IntPtr.Zero);
-  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
-  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
-  GL.ActiveTexture(TextureUnit.Texture0);
-  GL.GetInteger(GetPName.FramebufferBinding,out var prior);
-  shadowFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,shadowFramebuffer);
-  GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,shadowTexture,0);GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);
-  var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);
-  if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Shadow framebuffer incomplete: "+status);
+  (shadowFramebufferFull,shadowTextureFull)=CreateShadowTarget(ShadowSize,"Shadow");
+  shadowFramebuffer=shadowFramebufferFull;shadowTexture=shadowTextureFull;
  }
  static Vector3D Axis(Vector3D v){v.Normalize();return v;}
  void EnsureNativeShadowMap()
@@ -534,8 +551,15 @@ SourceLighting.Light? sourceLight;
  void DrawShadowMap(ReplayFrame frame,Vector3D effectiveSun,bool native=false)
  {
   var alphaOn=Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1";
+  var interactive=AtmosphereInteractionActive&&layerMask is null;
+  var activeSize=!native&&interactive?InteractiveShadowSize:ShadowSize;
+  if(!native)
+  {
+   if(interactive){EnsureInteractiveShadowMaps();shadowFramebuffer=shadowFramebufferHalf;shadowTexture=shadowTextureHalf;}
+   else{shadowFramebuffer=shadowFramebufferFull;shadowTexture=shadowTextureFull;}
+  }
   var sun=Axis(effectiveSun);var up=Math.Abs(sun.Z)>.99?new Vector3D(1,0,0):new Vector3D(0,0,1);
-  var r=Axis(Vector3D.CrossProduct(sun,up));var u=Axis(Vector3D.CrossProduct(r,sun));var texel=2*ShadowHalfCm/ShadowSize;
+  var r=Axis(Vector3D.CrossProduct(sun,up));var u=Axis(Vector3D.CrossProduct(r,sun));var texel=2*ShadowHalfCm/activeSize;
   var eye=new Vector3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
   double sr=Math.Floor(Vector3D.DotProduct(eye,r)/texel)*texel,su=Math.Floor(Vector3D.DotProduct(eye,u)/texel)*texel,sf=Vector3D.DotProduct(eye,sun);
   var c=r*sr+u*su+sun*sf;var center=new Point3D(c.X,c.Y,c.Z);
@@ -543,32 +567,73 @@ SourceLighting.Light? sourceLight;
   if(ReuseShadowMap(native,reuseState))
   {
    GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);
-   BindShadowMap(native,center,r,u,sun);return;
+   BindShadowMap(native,native?lastNativeShadowCenter:lastCustomShadowCenter,r,u,sun,native?ShadowSize:lastCustomShadowSize);return;
+  }
+  // Native relight shadow map holds static world geometry only: during interactive playback/flying, reuse it while the
+  // sun is unchanged and the camera stays within 5 m of the last built shadow center.
+  if(native&&interactive&&nativeStaticValid&&nativeStaticAlpha==alphaOn&&nativeStaticMaskCutout==maskCutoutForFrame
+   &&(sun-nativeStaticSun).LengthSquared<=1e-10&&(center-nativeStaticCenter).LengthSquared<=StaticShadowShiftThresholdCm*StaticShadowShiftThresholdCm)
+  {
+   LastShadowCastersDrawn=nativeStaticCasters;lastNativeShadowCenter=nativeStaticCenter;
+   RememberShadowMap(true,reuseState);
+   GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);
+   BindShadowMap(true,nativeStaticCenter,r,u,sun,ShadowSize);return;
   }
   GL.GetInteger(GetPName.FramebufferBinding,out var prior);
-  GL.BindFramebuffer(FramebufferTarget.Framebuffer,native?nativeShadowFramebuffer:shadowFramebuffer);GL.Viewport(0,0,ShadowSize,ShadowSize);GL.Clear(ClearBufferMask.DepthBufferBit);
-  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);GL.UseProgram(shadowProgram);
-  GL.Uniform3(shCenterLoc,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(shRLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(shULoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(shFLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);
-  GL.Uniform1(shHalfLoc,(float)ShadowHalfCm);GL.Uniform1(shDepthLoc,(float)ShadowDepthCm);GL.Uniform1(shActorEnabledLoc,0);
-  var planes=new[]{new ClipPlane(r,center,ShadowHalfCm),new ClipPlane(-r,center,ShadowHalfCm),new ClipPlane(u,center,ShadowHalfCm),new ClipPlane(-u,center,ShadowHalfCm),new ClipPlane(sun,center,ShadowDepthCm),new ClipPlane(-sun,center,ShadowDepthCm)};
+  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);
   LastShadowCastersDrawn=0;GL.ActiveTexture(TextureUnit.Texture0);
   void Cast(GpuMesh mesh){var cut=alphaOn&&mesh.Material.AlphaTexture!=0&&!mesh.Material.SourceTranslucent;var mask=MaskClipFor(mesh.Material,alphaOn&&mesh.Material.AlphaTexture!=0);GL.Uniform1(shClipLoc,cut?mesh.Material.Clip:mask>0?mask:.01f);GL.Uniform1(shFlipVLoc,mesh.Material.FlipV?1:0);GL.Uniform1(shAlphaLoc,mesh.Material.A);GL.BindTexture(TextureTarget.Texture2D,cut?mesh.Material.AlphaTexture:mesh.Material.Texture);GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
-  var slow=new List<GpuMesh>();
-  GL.UseProgram(shadowFastProgram);GL.Uniform3(sfCenterLoc,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(sfRLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(sfULoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(sfFLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);GL.Uniform1(sfHalfLoc,(float)ShadowHalfCm);GL.Uniform1(sfDepthLoc,(float)ShadowDepthCm);GL.Uniform1(sfActorEnabledLoc,0);
-  foreach(var item in items)
+  void SetShadowUniforms(Point3D at)
   {
-   var mesh=item.Mesh;if(mesh.Material.Blend||alphaOn&&mesh.Material.SourceTranslucent||mesh.Material.Emissive)continue;if(shadowCells.Count>0&&ShadowCellEligible(mesh.Material))continue;
-   var any=false;for(var k=item.First;k<item.First+item.Count&&!any;k++)any=Visible(world[k],planes);if(!any)continue;
-   if(mesh.Material.OpaqueAlpha&&mesh.Material.A>=1f&&!(alphaOn&&mesh.Material.AlphaTexture!=0)){GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
-   else slow.Add(mesh);
+   GL.UseProgram(shadowProgram);
+   GL.Uniform3(shCenterLoc,(float)at.X,(float)at.Y,(float)at.Z);GL.Uniform3(shRLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(shULoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(shFLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);
+   GL.Uniform1(shHalfLoc,(float)ShadowHalfCm);GL.Uniform1(shDepthLoc,(float)ShadowDepthCm);GL.Uniform1(shActorEnabledLoc,0);
   }
-  foreach(var cell in shadowCells)if(Visible(cell,planes)){GL.BindVertexArray(cell.VertexArray);GL.DrawElements(PrimitiveType.Triangles,cell.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
-  GL.UseProgram(shadowProgram);
-  foreach(var mesh in slow)Cast(mesh);
-  // The bake never saw players or effects: the recorded sun's map holds the static world only.
-  if(native)
+  void DrawStaticWorld(Point3D at)
   {
-   RememberShadowMap(true,reuseState);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);BindShadowMap(true,center,r,u,sun);return;
+   var planes=new[]{new ClipPlane(r,at,ShadowHalfCm),new ClipPlane(-r,at,ShadowHalfCm),new ClipPlane(u,at,ShadowHalfCm),new ClipPlane(-u,at,ShadowHalfCm),new ClipPlane(sun,at,ShadowDepthCm),new ClipPlane(-sun,at,ShadowDepthCm)};
+   var slow=new List<GpuMesh>();
+   GL.UseProgram(shadowFastProgram);GL.Uniform3(sfCenterLoc,(float)at.X,(float)at.Y,(float)at.Z);GL.Uniform3(sfRLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(sfULoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(sfFLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);GL.Uniform1(sfHalfLoc,(float)ShadowHalfCm);GL.Uniform1(sfDepthLoc,(float)ShadowDepthCm);GL.Uniform1(sfActorEnabledLoc,0);
+   foreach(var item in items)
+   {
+    var mesh=item.Mesh;if(mesh.Material.Blend||alphaOn&&mesh.Material.SourceTranslucent||mesh.Material.Emissive)continue;if(shadowCells.Count>0&&ShadowCellEligible(mesh.Material))continue;
+    var any=false;for(var k=item.First;k<item.First+item.Count&&!any;k++)any=Visible(world[k],planes);if(!any)continue;
+    if(mesh.Material.OpaqueAlpha&&mesh.Material.A>=1f&&!(alphaOn&&mesh.Material.AlphaTexture!=0)){GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
+    else slow.Add(mesh);
+   }
+   foreach(var cell in shadowCells)if(Visible(cell,planes)){GL.BindVertexArray(cell.VertexArray);GL.DrawElements(PrimitiveType.Triangles,cell.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
+   SetShadowUniforms(at);
+   foreach(var mesh in slow)Cast(mesh);
+  }
+  var activeCenter=center;
+  if(!native&&interactive)
+  {
+   // Interactive playback/flying: cache static world depth in a dedicated 2048x2048 FBO and rebuild it only when
+   // sun/cutout settings change or the camera shifts > 5 m. Blit static depth and draw only dynamic casters on top.
+   var reuseStatic=staticShadowValid&&staticShadowAlpha==alphaOn&&staticShadowMaskCutout==maskCutoutForFrame
+    &&(sun-staticShadowSun).LengthSquared<=1e-10&&(center-staticShadowCenter).LengthSquared<=StaticShadowShiftThresholdCm*StaticShadowShiftThresholdCm;
+   if(reuseStatic)activeCenter=staticShadowCenter;
+   else
+   {
+    GL.BindFramebuffer(FramebufferTarget.Framebuffer,staticShadowFramebuffer);GL.Viewport(0,0,activeSize,activeSize);GL.Clear(ClearBufferMask.DepthBufferBit);
+    DrawStaticWorld(activeCenter);
+    staticShadowValid=true;staticShadowCenter=activeCenter;staticShadowSun=sun;staticShadowAlpha=alphaOn;staticShadowMaskCutout=maskCutoutForFrame;staticShadowCasters=LastShadowCastersDrawn;
+   }
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,staticShadowFramebuffer);
+   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,shadowFramebufferHalf);
+   GL.BlitFramebuffer(0,0,activeSize,activeSize,0,0,activeSize,activeSize,ClearBufferMask.DepthBufferBit,BlitFramebufferFilter.Nearest);
+   GL.BindFramebuffer(FramebufferTarget.Framebuffer,shadowFramebufferHalf);GL.Viewport(0,0,activeSize,activeSize);
+   SetShadowUniforms(activeCenter);
+  }
+  else
+  {
+   GL.BindFramebuffer(FramebufferTarget.Framebuffer,native?nativeShadowFramebuffer:shadowFramebuffer);GL.Viewport(0,0,activeSize,activeSize);GL.Clear(ClearBufferMask.DepthBufferBit);
+   DrawStaticWorld(activeCenter);
+   if(native)
+   {
+    nativeStaticValid=true;nativeStaticCenter=activeCenter;nativeStaticSun=sun;nativeStaticAlpha=alphaOn;nativeStaticMaskCutout=maskCutoutForFrame;nativeStaticCasters=LastShadowCastersDrawn;lastNativeShadowCenter=activeCenter;
+    RememberShadowMap(true,reuseState);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);BindShadowMap(true,activeCenter,r,u,sun,ShadowSize);return;
+   }
   }
   if(ActorAt(frame) is { } sample&&LayerPresent(LayerPlayers))
   {
@@ -580,9 +645,10 @@ SourceLighting.Light? sourceLight;
   if(LayerPresent(LayerWorld)){DrawObjectShadows();DrawDroppedWeaponShadows();}
   if(LayerPresent(LayerEffects))DrawMomentShadows();
   if(frame.BoltPresent&&LayerPresent(LayerEffects))foreach(var mesh in bolt)Cast(mesh);
-  RememberShadowMap(false,reuseState);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);BindShadowMap(false,center,r,u,sun);
+  lastCustomShadowCenter=activeCenter;lastCustomShadowSize=activeSize;
+  RememberShadowMap(false,reuseState);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);BindShadowMap(false,activeCenter,r,u,sun,activeSize);
  }
- void BindShadowMap(bool native,Point3D center,Vector3D r,Vector3D u,Vector3D sun)
+ void BindShadowMap(bool native,Point3D center,Vector3D r,Vector3D u,Vector3D sun,int shadowSize=ShadowSize)
  {
   GL.BindVertexArray(0);
   if(native)
@@ -593,7 +659,7 @@ SourceLighting.Light? sourceLight;
   }
   GL.UseProgram(program);GL.Uniform1(mShadowsLoc,1);
   GL.Uniform3(mShadowCenterLoc,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(mShadowRightLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(mShadowUpLoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(mShadowForwardLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);
-  GL.Uniform1(mShadowHalfLoc,(float)ShadowHalfCm);GL.Uniform1(mShadowDepthLoc,(float)ShadowDepthCm);GL.Uniform1(mShadowTexelLoc,1f/ShadowSize);lensShadow=(center,r,u,sun);
+  GL.Uniform1(mShadowHalfLoc,(float)ShadowHalfCm);GL.Uniform1(mShadowDepthLoc,(float)ShadowDepthCm);GL.Uniform1(mShadowTexelLoc,1f/shadowSize);lensShadow=(center,r,u,sun);
   GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,shadowTexture);GL.ActiveTexture(TextureUnit.Texture0);
  }
  // Depth pre-pass: the lighting shader contains discard, which disables early depth rejection, so every hidden
@@ -788,8 +854,22 @@ SourceLighting.Light? sourceLight;
   if(world.Count!=scene.Model.Children.Count||world.Count!=(mapPack?.Leaves??scene.Model.Children.Count))throw new InvalidDataException("GPU prototype did not upload every world geometry leaf.");
   if(secondActor is not null&&actorUploaded&&(actorModels.Count!=5||actorRunModels.Any(x=>x.Count!=5)))
    throw new InvalidDataException("Recovered actor pose mesh leaves changed.");
-  // The atlas levels and MRA pixels (~370 MB) are only read by their upload; keep the bindings, drop the CPU copies.
-  inputs=null;if(!GltfScene.StartupLegacy){if(lightmaps is not null)lightmaps=lightmaps with{Levels=[]};if(mraSet is not null)mraSet=mraSet with{Textures=new Dictionary<string,SourceMraBindings.Texture>()};}
+  // The atlas levels, lightmap CPU UVs/coefficients, MRA pixels, hi-res PNGs, cubemap float copy, and scene upload
+  // tables (~400-700 MB) are only read during GPU upload; keep the GPU textures/VBOs and drop the CPU copies.
+  inputs=null;
+  if(!GltfScene.StartupLegacy)
+  {
+   hiDecoded=null;
+   if(sourceIbl is not null)sourceIbl=sourceIbl with{Rgb=[]};
+   if(lightmaps is not null)
+   {
+    lightmaps=lightmaps with{Levels=[],Uv=[],Coefficients=[],Nodes=new Dictionary<int,float[]>(),Primitives=new Dictionary<(int Mesh,int Primitive),(int Offset,int Count)>()};
+    lightmapsCpuReleased=true;
+   }
+   if(mraSet is not null)mraSet=mraSet with{Textures=new Dictionary<string,SourceMraBindings.Texture>()};
+   scene.ReleaseGpuUploadCaches();
+   bitmapTextures.Clear();alphaBitmapTextures.Clear();
+  }
  }
  bool actorUploaded,firstFrameMarked;
  public bool SecondActorUploaded=>actorUploaded;
@@ -852,7 +932,7 @@ SourceLighting.Light? sourceLight;
  {
   if(mapPack is null||!mapPack.Has("normals"))throw new InvalidDataException("Source normal bindings do not match the validated source scene.");
   var byFile=new Dictionary<string,int>(StringComparer.Ordinal);
-  foreach(var binding in inputs is not null?Ready(inputs.Normals):SourceNormalBindings.Load(mapPack))
+  void Upload(SourceNormalBindings.Binding binding)
   {
    if(!byFile.TryGetValue(binding.NormalFile,out var texture))
    {
@@ -866,6 +946,14 @@ SourceLighting.Light? sourceLight;
     GL.ActiveTexture(TextureUnit.Texture0);byFile.Add(binding.NormalFile,texture);
    }
    sourceNormalTextures.Add(binding.Material,texture);
+  }
+  if(inputs is not null){foreach(var binding in Ready(inputs.Normals))Upload(binding);return;}
+  try{SourceNormalBindings.VisitDecoded(mapPack,Upload);}
+  catch
+  {
+   foreach(var texture in byFile.Values)if(texture!=0)GL.DeleteTexture(texture);
+   sourceNormalTextures.Clear();GL.ActiveTexture(TextureUnit.Texture0);
+   throw;
   }
  }
  void UploadMra()
@@ -1052,14 +1140,18 @@ SourceLighting.Light? sourceLight;
    IReadOnlyList<LeafData> batch=leaves is null?BuildLeaves(scene,lightmaps,models.GetRange(i,end-i),allowIncompleteUv):
     Enumerable.Range(i,end-i).Select(k=>leaves[k]).ToList();
    var mesh=UploadLeaves(batch,first);
+   var firstVertex=0;
    for(var k=i;k<end;k++)
    {
     var leaf=batch[k-i];MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,leaf.MaxError);
+    var vCount=leaf.Vertices.Length/Stride;
+    worldLeafBuffers[models[k]]=(mesh.VertexBuffer,firstVertex,vCount,leaf.Bounds);
+    firstVertex+=vCount;
     world.Add(new GpuMesh(0,0,0,leaf.Indices.Length,material,models[k].BackMaterial is not null,leaf.Bounds){Lightmapped=leaf.Lightmapped});
    }
    AddWorldItem(mesh,i,end-i,farVista);i=end;
   }
-  if(batching&&leaves is not null)
+  if(batching)
   {
    var cells=new Dictionary<(long,long),List<int>>();
    for(var k=0;k<models.Count;k++)
@@ -1067,7 +1159,17 @@ SourceLighting.Light? sourceLight;
     var m=world[k].Material;if(!ShadowCellEligible(m))continue;var b=world[k].Bounds;if(b.Empty)continue;
     var key=((long)Math.Floor(b.X/3200),(long)Math.Floor(b.Y/3200));if(!cells.TryGetValue(key,out var list))cells[key]=list=[];list.Add(k);
    }
-   foreach(var list in cells.Values)for(var start=0;start<list.Count;start+=1024){var run=list.GetRange(start,Math.Min(1024,list.Count-start));shadowCells.Add(UploadLeaves(run.Select(k=>leaves[k]).ToList(),models[run[0]]));}
+   foreach(var list in cells.Values)
+   {
+    for(var start=0;start<list.Count;start+=1024)
+    {
+     var run=list.GetRange(start,Math.Min(1024,list.Count-start));
+     IReadOnlyList<LeafData> cellBatch=leaves is not null
+      ?run.Select(k=>leaves[k]).ToList()
+      :BuildLeaves(scene,null,run.Select(k=>models[k]).ToList(),allowIncompleteUv);
+     shadowCells.Add(UploadLeaves(cellBatch,models[run[0]]));
+    }
+   }
   }
  }
  void BuildWorldLegacy()
@@ -1249,9 +1351,22 @@ SourceLighting.Light? sourceLight;
  }
  static bool ShadowCellEligible(GpuMaterial m)=>m.OpaqueAlpha&&m.A>=1f&&!m.Blend&&!m.Emissive&&!m.SourceTranslucent&&m.AlphaTexture==0;
  readonly List<GpuMesh> shadowCells=[];
+ readonly Dictionary<GeometryModel3D,(int Vbo,int FirstVertex,int VertexCount,GpuBounds Bounds)> worldLeafBuffers=new(ReferenceEqualityComparer.Instance);
+ bool lightmapsCpuReleased;
  public int ShadowCellBatches=>shadowCells.Count;
  (float[] Vertices,int[] Indices,GpuBounds Bounds) Vertices(GeometryModel3D model,IReadOnlyList<Transform3D>? transforms)
  {
+  if(transforms is null&&lightmapsCpuReleased&&worldLeafBuffers.TryGetValue(model,out var span)&&model.Geometry is MeshGeometry3D geom)
+  {
+   var verts=new float[span.VertexCount*Stride];
+   if(verts.Length>0)
+   {
+    GL.BindBuffer(BufferTarget.ArrayBuffer,span.Vbo);
+    GL.GetBufferSubData(BufferTarget.ArrayBuffer,(IntPtr)(span.FirstVertex*Stride*sizeof(float)),verts.Length*sizeof(float),verts);
+    GL.BindBuffer(BufferTarget.ArrayBuffer,0);
+   }
+   return (verts,geom.TriangleIndices.ToArray(),span.Bounds);
+  }
   var maxError=MaximumFloatPositionErrorCm;var result=VerticesOf(scene,transforms is null?LeafLightmap(model):null,model,transforms,ref maxError);MaximumFloatPositionErrorCm=maxError;return result;
  }
  // The one vertex conversion (stride 12: position, normal, uv, lightmap) used by every path; pure, so leaves can run in parallel.
@@ -1616,6 +1731,86 @@ SourceLighting.Light? sourceLight;
   return true;
  }
  int resolveFramebuffer,resolveColor,resolveWidth,resolveHeight;
+ bool disposed;int lastVfxTexCount,lastMuzzleTexCount;
+ internal void ReleaseUploadedVfxCpuPixels()
+ {
+  if(nativeVfxTextures.Count==lastVfxTexCount&&nativeMuzzleTextures.Count==lastMuzzleTexCount)return;
+  lastVfxTexCount=nativeVfxTextures.Count;lastMuzzleTexCount=nativeMuzzleTextures.Count;
+  NativeVfx.ReleaseBundledCpuPixels();
+ }
+ static void DeleteMesh(GpuMesh mesh)
+ {
+  if(mesh.VertexArray!=0)GL.DeleteVertexArray(mesh.VertexArray);
+  if(mesh.VertexBuffer!=0)GL.DeleteBuffer(mesh.VertexBuffer);
+  if(mesh.IndexBuffer!=0)GL.DeleteBuffer(mesh.IndexBuffer);
+ }
+ // Full OpenGL and CPU-cache teardown; requires the owning GL context to be current.
+ public void Dispose()
+ {
+  if(disposed)return;disposed=true;
+  ReleaseTracer();
+  ReleaseBindlessHandles();
+  foreach(var variant in traceVariants.Values){if(variant.Program!=0)GL.DeleteProgram(variant.Program);if(variant.Shader!=0)GL.DeleteShader(variant.Shader);}
+  traceVariants.Clear();traceChunkVariant=null;
+  foreach(var p in new[]{prepProgram,hdrProgram,atrousProgram,resolveProgram,resolve16Program,traceStatisticsProgram})if(p!=0)GL.DeleteProgram(p);
+  prepProgram=hdrProgram=atrousProgram=resolveProgram=resolve16Program=traceStatisticsProgram=0;
+  if(traceStatisticsBuffer!=0){GL.DeleteBuffer(traceStatisticsBuffer);traceStatisticsBuffer=0;}
+  foreach(var q in new[]{traceSampleQuery,tracePendingQuery,traceSpareQuery,shaftMapQuery})if(q!=0)GL.DeleteQuery(q);
+  traceSampleQuery=tracePendingQuery=traceSpareQuery=shaftMapQuery=0;
+  ReleaseExportTargets();
+  ReleaseMotionBlur();
+  ReleaseComposition();
+  SetTracePreview(null,0,0);
+  if(tracePreviewProgram!=0){GL.DeleteProgram(tracePreviewProgram);tracePreviewProgram=0;}
+  if(tracePreviewVao!=0){GL.DeleteVertexArray(tracePreviewVao);tracePreviewVao=0;}
+  if(tracePreviewTexture!=0){GL.DeleteTexture(tracePreviewTexture);tracePreviewTexture=0;}
+  DisposePlayers();
+  DisposeDroppedWeapons();
+  DisposeAbilities();
+  DisposeShotEffects();
+  DisposeMapSurfaces();
+  DisposeLookFx();
+  ReleaseScreenTextures([]);screenStates.Clear();
+  DeleteLookPrograms();lookCompiledFile=null;
+  var textures=new HashSet<int>();
+  void CollectTex(int id){if(id!=0)textures.Add(id);}
+  foreach(var (mesh,_) in skyDome){CollectTex(mesh.Material.Texture);DeleteMesh(mesh);}
+  skyDome.Clear();
+  foreach(var item in items)DeleteMesh(item.Mesh);items.Clear();farVistaItems.Clear();world.Clear();worldLeafBuffers.Clear();
+  foreach(var cell in shadowCells)DeleteMesh(cell);shadowCells.Clear();
+  foreach(var m in bolt)DeleteMesh(m);bolt.Clear();
+  foreach(var m in actorModels)DeleteMesh(m);actorModels.Clear();
+  foreach(var run in actorRunModels){foreach(var m in run)DeleteMesh(m);run.Clear();}
+  foreach(var list in viewmodelCache.Values)foreach(var m in list)DeleteMesh(m);viewmodelCache.Clear();viewmodelOrder.Clear();
+  foreach(var m in uncachedViewmodel)DeleteMesh(m);uncachedViewmodel.Clear();viewmodel.Clear();currentViewmodel=null;
+  foreach(var obj in objectGpu.Values)DeleteMesh(obj.Mesh);objectGpu.Clear();objectParts.Clear();
+  foreach(var mom in momentGpu.Values)DeleteMesh(mom.Mesh);momentGpu.Clear();momentParts.Clear();
+  foreach(var p in new[]{program,prepassProgram,shadowProgram,shadowFastProgram,atmSkyProgram,atmSsrProgram,atmRainProgram,atmSplashProgram,whiteSsrProgram,whiteSsrCompositeProgram,whiteSsrMapProgram,lookDepthProgram,lookTracedDepthProgram,screenProgram,campathProgram})if(p!=0)GL.DeleteProgram(p);
+  program=prepassProgram=shadowProgram=shadowFastProgram=atmSkyProgram=atmSsrProgram=atmRainProgram=atmSplashProgram=whiteSsrProgram=whiteSsrCompositeProgram=whiteSsrMapProgram=lookDepthProgram=lookTracedDepthProgram=screenProgram=campathProgram=0;
+  foreach(var vao in new[]{atmVao,lookVao,screenVao,campathVao})if(vao!=0)GL.DeleteVertexArray(vao);
+  atmVao=lookVao=screenVao=campathVao=0;
+  foreach(var buf in new[]{campathVbo,nightCells,nightLampIndex,paintSegBuffer,paintIndexBuffer,traceSmokeBuffer})if(buf!=0)GL.DeleteBuffer(buf);
+  campathVbo=nightCells=nightLampIndex=paintSegBuffer=paintIndexBuffer=traceSmokeBuffer=0;
+  foreach(var fbo in new[]{shadowFramebufferFull,shadowFramebufferHalf,staticShadowFramebuffer,nativeShadowFramebuffer,coverFramebuffer,ssrFramebuffer,whiteSsrFramebuffer,whiteMapFramebuffer,whiteBufFramebuffer,worldDepthFramebuffer,lookColorFbo,lookDepthFbo,smokeBackdropFbo})if(fbo!=0)GL.DeleteFramebuffer(fbo);
+  shadowFramebuffer=shadowFramebufferFull=shadowFramebufferHalf=staticShadowFramebuffer=nativeShadowFramebuffer=coverFramebuffer=ssrFramebuffer=whiteSsrFramebuffer=whiteMapFramebuffer=whiteBufFramebuffer=worldDepthFramebuffer=lookColorFbo=lookDepthFbo=smokeBackdropFbo=0;
+  foreach(var q in new[]{whiteTimer0,whiteTimer1})if(q!=0)GL.DeleteQuery(q);
+  whiteTimer0=whiteTimer1=0;
+  foreach(var t in new[]{whiteTexture,wallPanelNormalTexture,skyCubeTexture,lightmapAtlas,lightmapCoef,shadowTextureFull,shadowTextureHalf,staticShadowTexture,nativeShadowTexture,coverTexture,lampGridTexture,ssrColorTexture,whiteSsrColorTexture,whiteBufMap,whiteBufHit,whiteBufInfo,worldDepthTexture,lookColorTex,lookDepthTex,smokeInvLut,smokeBackdropTex,rainLensTexture,photographicPlateTexture,paintSegTexture,paintIndexTexture,paintImageTexture})CollectTex(t);
+  foreach(var t in sourceNormalTextures.Values)CollectTex(t);
+  foreach(var t in mraTextures.Values)CollectTex(t);
+  foreach(var t in bitmapTextures.Values)CollectTex(t);
+  foreach(var t in alphaBitmapTextures.Values)CollectTex(t);
+  foreach(var t in hiTextures.Values)CollectTex(t);
+  foreach(var t in nativeCosmeticTextures.Values)CollectTex(t);
+  foreach(var t in fxTextures.Values)CollectTex(t);
+  foreach(var m in materials.Values){CollectTex(m.Texture);CollectTex(m.NormalTexture);CollectTex(m.MraTexture);CollectTex(m.AlphaTexture);CollectTex(m.HiTexture);CollectTex(m.HiAlphaTexture);CollectTex(m.SourceMeleeMask);}
+  if(traceEmissive is not null){foreach(var e in traceEmissive.Values)CollectTex(e.Mask);traceEmissive=null;}
+  foreach(var t in textures)GL.DeleteTexture(t);
+  whiteTexture=wallPanelNormalTexture=skyCubeTexture=lightmapAtlas=lightmapCoef=shadowTexture=shadowTextureFull=shadowTextureHalf=staticShadowTexture=nativeShadowTexture=coverTexture=lampGridTexture=ssrColorTexture=whiteSsrColorTexture=whiteBufMap=whiteBufHit=whiteBufInfo=worldDepthTexture=lookColorTex=lookDepthTex=smokeInvLut=smokeBackdropTex=rainLensTexture=photographicPlateTexture=paintSegTexture=paintIndexTexture=paintImageTexture=0;
+  staticShadowValid=nativeStaticValid=false;
+  materials.Clear();sourceNormalTextures.Clear();mraTextures.Clear();bitmapTextures.Clear();alphaBitmapTextures.Clear();hiTextures.Clear();nativeCosmeticTextures.Clear();fxTextures.Clear();objectMaterials.Clear();atmLocs.Clear();traceUniforms.Clear();photographicNativeMeshes.Clear();
+  hiDecoded=null;lightmaps=null;mraSet=null;volume=null;sourceIbl=null;sourceFog=null;sourceLight=null;inputs=null;props=null;mapObjectAssets=null;sceneComposition=null;paintUploaded=null;
+ }
  internal void ReleaseExportTargets()
  {
   ReleaseMotionBlurTargets();

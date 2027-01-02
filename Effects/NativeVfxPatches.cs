@@ -56,6 +56,7 @@ internal static partial class NativeVfxScene
   }
   if(patch.Cells)
   {
+   if(IsSlowIceField(actor.Path)&&age<stop)AddSlowIceOverlay(parts,actor,patch,o,there,age,stop,eye);
    if(CellSystem(vfx,actor,ally) is not { } whole)return;var ends=patch.FadeMs is { } fades?(fades-patch.StartMs)/1000d:stop;
    foreach(var tile in there){var from=PatchReaches(actor,patch,tile);if(from>=ends)continue;var at=CellPlace(tile);AddSystem(parts,vfx,whole,new(_=>at,age-from,ends-from,unchecked(o.ActorGuid*397+Array.IndexOf(patch.Tiles,tile)),o.ClassPath,fixedTransform:true),eye,false,ally);}
    return;
@@ -100,5 +101,75 @@ internal static partial class NativeVfxScene
    int a=i*4;int[] two=[a,a+1,a+2,a,a+2,a+3];two.CopyTo(triangles,i*6);
   }
   return(corners,triangles);
+ }
+ static bool IsSlowIceField(string classPath)=>classPath.Contains("/Thorne/",StringComparison.OrdinalIgnoreCase);
+ // Procedural faceted crystalline frost surface for Sage's slow field cells (BGRA, 64x64, unlit translucent with vertex color/alpha).
+ static readonly Lazy<NativeVfx.Surface> slowIceSurface=new(()=>
+ {
+  const int N=64;var bgra=new byte[N*N*4];
+  for(var y=0;y<N;y++)
+  for(var x=0;x<N;x++)
+  {
+   var u=(x+.5)/N*2-1;var v=(y+.5)/N*2-1;var r=Math.Sqrt(u*u+v*v);var a=Math.Atan2(v,u);
+   // Octagonal crystal perimeter + crisp internal facets and frost rim.
+   var sector=((a+Math.PI)%(Math.PI/4))/(Math.PI/4);
+   var edgeDist=Math.Cos((sector-.5)*(Math.PI/4));
+   var hexR=r*edgeDist;
+   var spoke=Math.Pow(1-Math.Min(1,Math.Abs(sector-.5)*2),6);
+   var innerFacet=Math.Exp(-Math.Pow((hexR-.46)/.07,2))*.55;
+   var rim=Math.Exp(-Math.Pow((hexR-.84)/.09,2));
+   var shimmer=.5+.5*Math.Sin(u*11.3+v*7.1)*Math.Cos(u*6.7-v*13.1);
+   var highlight=Math.Clamp(spoke*.35+innerFacet+rim*.85+shimmer*.14,0,1);
+   var cover=hexR>=.96?0:hexR<=.78?.68+highlight*.24:Math.Clamp((.96-hexR)/.18,0,1)*(.72+highlight*.28);
+   var k=(y*N+x)*4;
+   bgra[k]=(byte)Math.Clamp((int)Math.Round(250+highlight*5),0,255);     // B
+   bgra[k+1]=(byte)Math.Clamp((int)Math.Round(226+highlight*27),0,255);  // G
+   bgra[k+2]=(byte)Math.Clamp((int)Math.Round(168+highlight*78),0,255);  // R
+   bgra[k+3]=(byte)Math.Clamp((int)Math.Round(cover*225),0,255);         // A
+  }
+  return new("sage_slow_ice_overlay","/Game/Characters/Thorne/S0/Ability_4/SlowIceOverlay","BLEND_Translucent","MSM_Unlit",N,N,bgra,1,1,new(1,1,1),false,"",VertexColor:true,VertexAlpha:true);
+ });
+ // Crisp translucent faceted ice polygons over each reached cell of Sage's slow field, leaning with the recorded floor slope.
+ static void AddSlowIceOverlay(List<Part> parts,NativeVfx.Actor actor,GroundPatch patch,AbilityData.Object o,GroundTile[] reached,double age,double stop,Point3D eye)
+ {
+  const int Sides=8,VertsPerCell=Sides+1,TrisPerCell=Sides;
+  var ends=patch.FadeMs is { } fades?(fades-patch.StartMs)/1000d:stop;
+  var dissipate=Math.Max(.25,stop-ends);
+  var fadeOut=age<=ends?1:Math.Clamp((stop-age)/dissipate,0,1);
+  if(fadeOut<=.002)return;
+  var vertices=new List<float>(reached.Length*VertsPerCell*12);
+  var indices=new List<int>(reached.Length*TrisPerCell*3);
+  foreach(var tile in reached)
+  {
+   var from=PatchReaches(actor,patch,tile);
+   var grow=Math.Clamp((age-from)/.25,0,1);grow=1-(1-grow)*(1-grow);
+   var cellAlpha=grow*fadeOut;if(cellAlpha<=.005)continue;
+   var idx=Array.IndexOf(patch.Tiles,tile);
+   var rng=new Random(unchecked(o.ActorGuid*397+idx*31+17));
+   var baseAngle=rng.NextDouble()*Math.PI*2;
+   var radius=patch.TileCm*.64*(.35+.65*grow);
+   var normal=new Vector3D(-tile.SlopeX,-tile.SlopeY,1);normal.Normalize();
+   var baseVert=vertices.Count/12;
+   void Push(double x,double y,double lift,double u,double v,float cr,float cg,float cb,float ca)
+   {
+    vertices.Add((float)x);vertices.Add((float)y);vertices.Add((float)(tile.HeightAt(x,y)+lift));
+    vertices.Add((float)normal.X);vertices.Add((float)normal.Y);vertices.Add((float)normal.Z);
+    vertices.Add((float)u);vertices.Add((float)v);
+    vertices.Add(cr);vertices.Add(cg);vertices.Add(cb);vertices.Add(-1-ca);
+   }
+   Push(tile.Middle.X,tile.Middle.Y,PatchLiftCm+1.2,.5,.5,.72f,.92f,1f,(float)(.68*cellAlpha));
+   for(var s=0;s<Sides;s++)
+   {
+    var a=baseAngle+s*(Math.PI*2/Sides);
+    var localR=radius*(.92+.18*rng.NextDouble());
+    var x=tile.Middle.X+Math.Cos(a)*localR;var y=tile.Middle.Y+Math.Sin(a)*localR;
+    var u=.5+.48*Math.Cos(s*(Math.PI*2/Sides));var v=.5+.48*Math.Sin(s*(Math.PI*2/Sides));
+    var bright=(s&1)==0;
+    Push(x,y,PatchLiftCm,u,v,bright?.94f:.82f,bright?.99f:.94f,1f,(float)((bright?.92:.78)*cellAlpha));
+   }
+   for(var s=0;s<Sides;s++){indices.Add(baseVert);indices.Add(baseVert+1+s);indices.Add(baseVert+1+(s+1)%Sides);}
+  }
+  if(indices.Count==0)return;
+  parts.Add(new(Native([..vertices]),[..indices],slowIceSurface.Value,new(.66f,.90f,1f),.62f,false,false,"ground",o.ClassPath+" / slow-ice-overlay",(patch.Middle-eye).Length,VertexColor:true){Order=-1000});
  }
 }

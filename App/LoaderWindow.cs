@@ -490,14 +490,19 @@ sealed partial class LoaderWindow : Window
    }
    var card=Notice("update",title,body,AccentText,"\uE896",links);stack.Children.Add(card);
   }
-  foreach(var checkpoint in recovered)
+  var checkpointGroups=recovered
+   .GroupBy(c=>string.IsNullOrWhiteSpace(c.OriginalPath)?c.Name:c.OriginalPath,StringComparer.OrdinalIgnoreCase)
+   .Select(g=>g.OrderByDescending(c=>c.CapturedUtc).ToArray())
+   .OrderByDescending(g=>g[0].CapturedUtc);
+  foreach(var group in checkpointGroups)
   {
+   var checkpoint=group[0];
    var id="checkpoint-"+Path.GetFileNameWithoutExtension(checkpoint.FilePath);
    var when=checkpoint.CapturedUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm",CultureInfo.InvariantCulture);
    var body=$"{checkpoint.Name} · {when}. Open a separate recovered project to keep these unsaved changes. The original is preserved.";
    var open=Link("Open recovered copy",null,id+"-open");var discard=Link("Discard checkpoint",null,id+"-discard");
-   open.Click+=()=>_=RecoverCheckpointAsync(checkpointStore!,checkpoint,open,discard);
-   discard.Click+=()=>_=DiscardCheckpointAsync(checkpointStore!,checkpoint,open,discard);
+   open.Click+=()=>_=RecoverCheckpointAsync(checkpointStore!,group,open,discard);
+   discard.Click+=()=>_=DiscardCheckpointAsync(checkpointStore!,group,open,discard);
    var card=Notice(id,"Unsaved project checkpoint",body,Amber,"\uE8A5",[open,discard]);stack.Children.Add(card);
   }
   if(CrashReporter.Previous is { } crash)
@@ -524,22 +529,22 @@ sealed partial class LoaderWindow : Window
   }
   target.Child=stack.Children.Count==0?null:stack;
  }
- async Task RecoverCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)
+ async Task RecoverCheckpointAsync(ProjectCheckpoints checkpoints,IReadOnlyList<CheckpointSummary> group,Pressable open,Pressable discard)
  {
   open.IsEnabled=discard.IsEnabled=false;
   try
   {
-   var path=await Task.Run(()=>checkpoints.Recover(summary));
+   var path=await Task.Run(()=>{var p=checkpoints.Recover(group[0]);for(var i=1;i<group.Count;i++)try{checkpoints.Discard(group[i]);}catch(Exception){}return p;});
    if(closed)return;
    await OpenProjectAsync(path);
   }
   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint is still available. "+e.Message,Details(e),"Could not recover checkpoint");}
   finally{open.IsEnabled=discard.IsEnabled=true;}
  }
- async Task DiscardCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)
+ async Task DiscardCheckpointAsync(ProjectCheckpoints checkpoints,IReadOnlyList<CheckpointSummary> group,Pressable open,Pressable discard)
  {
   open.IsEnabled=discard.IsEnabled=false;
-  try{await Task.Run(()=>checkpoints.Discard(summary));if(!closed&&noticeHost is { } host)await (NoticesLoading=FillNoticesAsync(host));}
+  try{await Task.Run(()=>{foreach(var s in group)checkpoints.Discard(s);});if(!closed&&noticeHost is { } host)await (NoticesLoading=FillNoticesAsync(host));}
   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint could not be discarded. "+e.Message,Details(e),"Could not discard checkpoint");}
   finally{open.IsEnabled=discard.IsEnabled=true;}
  }

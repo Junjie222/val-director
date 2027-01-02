@@ -5,6 +5,7 @@ static class ObjectKeyCatalog
  static ObjectKeyField F(string id,string label,double min,double max,Func<SceneObject,double> get,Func<SceneObject,double,SceneObject> set,SceneKeyKind kind=SceneKeyKind.Float)=>new(id,label,min,max,kind,o=>[get(o)],(o,v)=>set(o,v[0]));
  internal static readonly ObjectKeyField[] Fields=[
   F("visible","Visible",0,1,o=>o.Hidden?0:1,(o,v)=>o with{Hidden=v<.5},SceneKeyKind.Switch),
+  F("opacity","Opacity",0,1,o=>o.Opacity,(o,v)=>o with{Opacity=Math.Clamp(v,0,1)}),
   F("shadows","Shadows",0,1,o=>o.Shadows?1:0,(o,v)=>o with{Shadows=v>=.5},SceneKeyKind.Switch),
   F("x","Position X",-1000000,1000000,o=>o.X,(o,v)=>o with{X=v}),F("y","Position Y",-1000000,1000000,o=>o.Y,(o,v)=>o with{Y=v}),F("z","Position Z",-1000000,1000000,o=>o.Z,(o,v)=>o with{Z=v}),
   F("yaw","Yaw",-180,180,o=>o.Yaw,(o,v)=>o with{Yaw=v},SceneKeyKind.Angle),F("pitch","Pitch",-180,180,o=>o.Pitch,(o,v)=>o with{Pitch=v},SceneKeyKind.Angle),F("roll","Roll",-180,180,o=>o.Roll,(o,v)=>o with{Roll=v},SceneKeyKind.Angle),

@@ -33,6 +33,11 @@ HIP_FOV = 103.0  # the game's horizontal field of view from the hip; a zoom divi
 MOVE_SLOTS = ('RunAnimSlot1P', 'CrouchWalkAnimSlot1P', 'WalkAnimSlot1P')
 GUN_MOVE_SLOTS = ('RunAnimSlotGun1P', 'CrouchWalkAnimSlotGun1P', 'WalkAnimSlotGun1P')
 STATE_NAMES = {'equip': ('Equip',), 'fire': ('Fire', 'FireAdd', 'Attack1'), 'reload': ('Reload',)}
+DEFAULT_SILENCERS = ('Equippables/Guns/Attachments/Silencer/S0/1P/Models/GN_Silencer_S0_Staticmesh',
+                     'Equippables/Guns/Attachments/Silencer/S0/1P/Models/GN_Silencer_S0_Skelmesh')
+
+
+def number(value): return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -175,6 +180,7 @@ class Stage:
         if not asset_roots: raise ValueError('The run holds no weapon class export.')
         for label, key in (('arms', ARMS_SKELETON), ('weapon', GUN_SKELETON)):
             if key not in clip_roots: raise ValueError(f'The run holds no clip export on the {label} skeleton.')
+        self.asset_roots = asset_roots
         self.classes = Classes(asset_roots)
         self.clips = {'arms': Clips(clip_roots[ARMS_SKELETON]), 'gun': Clips(clip_roots[GUN_SKELETON])}
         self.blob = bytearray(b'MVMPOV01' + struct.pack('<II', 1, 0)); self.packed = {}; self.rows = []; self.aliases = set()
@@ -193,6 +199,26 @@ class Stage:
         else: shutil.copyfile(source, target)
         return {'file': Path(relative).as_posix(), 'sha256': sha(target)}
 
+    @staticmethod
+    def untextured_material(label, params, double_sided, source_material):
+        """Native parameter-only material record for iron-sight glow dots (Tritium_MI) and translucent optic glass
+        (Weapon_Holo_Translucent_Mi) when no base-colour texture exists. Returns None for unknown untextured slots."""
+        if not isinstance(params, dict): return None
+        colours = params.get('Colors') or {}
+        if not isinstance(colours, dict) or not colours: return None
+        blend = params.get('BlendMode', 0)
+        if ('ColorA' in colours and 'ColorB' in colours) or 'Tritium Color' in colours:
+            return {'name': label, 'textures': {}, 'native_parameters': params, 'double_sided': double_sided, 'source_material': source_material}
+        if 'ColorA' in colours and label.lower().startswith('tritium'):
+            glow = colours['ColorA']
+            overrides = {**((params.get('Properties') or {}).get('BasePropertyOverrides') or {}), 'ShadingModel': 'EMaterialShadingModel::MSM_Unlit'}
+            synthesized = {**params, 'BlendMode': 0, 'Colors': {**colours, 'Emissive Color': {'R': glow.get('R', 1), 'G': glow.get('G', 1), 'B': glow.get('B', 1), 'A': 1}},
+                           'Properties': {**(params.get('Properties') or {}), 'BasePropertyOverrides': overrides}}
+            return {'name': label, 'textures': {}, 'native_parameters': synthesized, 'double_sided': double_sided, 'source_material': source_material}
+        if blend != 1 and any(key in colours for key in ('BaseColor', 'Base Color', 'DiffuseColor', 'Glass Tint')):
+            return {'name': label, 'textures': {}, 'native_parameters': params, 'double_sided': double_sided, 'source_material': source_material}
+        return None
+
     def rig(self, root, name, relative):
         """One exported mesh as a manifest rig record: the glTF, its facts and the base-colour texture of each material."""
         source = root / 'export' / (CONTENT + name + '.glb')
@@ -206,15 +232,19 @@ class Stage:
             paths = {slot['Material'] for slot in slots}
             definition = root / 'export' / (CONTENT + package(next(iter(paths))) + '.json') if len(paths) == 1 else definitions.get(label)
             if definition is None or not definition.is_file(): omitted.append({'slot': label, 'reason': 'no exported material definition'}); continue
-            properties = load(definition); textures = properties.get('Textures') or {}
+            properties = load(definition); textures = properties.get('Textures') or {}; params = properties.get('Parameters') or {}
+            overrides = (params.get('Properties') or {}).get('BasePropertyOverrides') or {}
+            double_sided = bool(material.get('doubleSided') or overrides.get('TwoSided') or overrides.get('bTwoSided'))
+            source_material = next(iter(paths)) if len(paths) == 1 else definition.stem
             diffuse = textures.get('Albedo') or textures.get('PM_Diffuse')
             texture = root / 'export' / (CONTENT + package(diffuse) + '.png') if package(diffuse) else None
-            if texture is None or not texture.is_file(): omitted.append({'slot': label, 'reason': 'no base-colour texture parameter'}); continue
-            overrides = (properties.get('Parameters') or {}).get('Properties', {}).get('BasePropertyOverrides') or {}
+            if texture is None or not texture.is_file():
+                if native := self.untextured_material(label, params, double_sided, source_material):
+                    materials.append(native); continue
+                omitted.append({'slot': label, 'reason': 'no base-colour texture parameter'}); continue
             safe = re.sub(r'[^A-Za-z0-9_.-]', '_', label)
             materials.append({'name': label, 'base_color': self.copy(texture, str(Path(relative).with_suffix('')) + '-' + safe + '.png'),
-                              'double_sided': bool(material.get('doubleSided') or overrides.get('TwoSided') or overrides.get('bTwoSided')),
-                              'source_material': next(iter(paths)) if len(paths) == 1 else definition.stem})
+                              'double_sided': double_sided, 'source_material': source_material})
         record = {'rig': self.copy(source, relative), 'materials': materials, 'source_package': CONTENT + name}
         if info: record.update(mesh_info=self.copy(info_path, str(Path(relative).with_suffix('.mesh-info.json'))), skeleton=info.get('SkeletonPath'))
         else: record['skeleton'] = None
@@ -336,6 +366,116 @@ class Stage:
             if share is not None and 0 < share <= 1: found['scope_from'] = float(share)
         return found
 
+    def gun_socket(self, socket_name):
+        """(bone, translation_ue_cm, rotation_ue_quat, scale) for a named socket on GN_Core_Skeleton, or None."""
+        if not socket_name: return None
+        for row in self.clips['gun'].skeleton.get('Sockets') or []:
+            if (row.get('Name') or '').lower() == socket_name.lower() and row.get('Bone'):
+                return (row['Bone'], list(row.get('RelativeLocationUECm') or [0, 0, 0]),
+                        rotator_quaternion(row.get('RelativeRotationUEDeg') or {}), list(row.get('RelativeScale') or [1, 1, 1]))
+        return None
+
+    def mesh_root_for(self, part, preferred=None):
+        """The export root holding `part`'s glTF, preferring the weapon's own mesh export folder."""
+        if not part: return None
+        candidates = []
+        if preferred is not None: candidates.append(preferred)
+        for root in (*self.meshes.values(), *self.asset_roots, self.run / 'silencer', self.run / 'sight'):
+            if root not in candidates and root.is_dir(): candidates.append(root)
+        suffix = Path('export') / (CONTENT + part + '.glb')
+        return next((root for root in candidates if (root / suffix).is_file()), None)
+
+    def silencer_attachment(self, name, code, class_name, row, root, parts, nodes):
+        """Silencer_1P attachment record for weapons that declare Silencer_1P_GEN_VARIABLE, or for Luger (Ghost) via
+        ForcedAttachments / exported silencer mesh. Returns None when no silencer mesh was exported."""
+        layers = self.classes.named(class_name, 'Silencer_1P_GEN_VARIABLE')
+        part = next((package(layer.get('StaticMesh') or layer.get('SkeletalMesh')) for layer in layers if layer.get('StaticMesh') or layer.get('SkeletalMesh')), None) if layers and (layers[0].get('StaticMesh') or layers[0].get('SkeletalMesh')) else None
+        if part is not None:
+            part_root = self.mesh_root_for(part, root)
+            socket = (nodes.get('Silencer_1P') or {}).get('AttachToName') or 'MuzzlePoint'
+            if not self.check('silencer_mesh_exported', part_root is not None, f'{name}: {part}'): return None
+            value = lambda key, default: next((layer[key] for layer in layers if key in layer), default)
+            location, scale = value('RelativeLocation', {}), value('RelativeScale3D', {})
+            sock = self.gun_socket(socket)
+            socket_bone = sock[0] if sock else ('Muzzle' if socket == 'MuzzlePoint' else None)
+            extra = {'socket_bone': socket_bone} if socket_bone and socket_bone != socket else {}
+            return dict(socket=socket, **extra, component='Silencer_1P_GEN_VARIABLE', mount='component',
+                        socket_status='the weapon class places this silencer on this socket',
+                        translation_ue_cm=[location.get(key, 0) for key in ('X', 'Y', 'Z')], rotation_ue_quat=rotator_quaternion(value('RelativeRotation', {})),
+                        scale=[scale.get(key, 1) for key in ('X', 'Y', 'Z')], **self.rig(part_root, part, 'attachments/' + part.rsplit('/', 1)[-1] + '.glb'))
+        if code != 'Luger': return None
+        # Luger (Ghost): ForcedAttachments -> Attachment_Luger_Silencer_PrimaryAsset -> Attachment_Base_Muzzle_Silencer -> 1p Mesh,
+        # else an exported silencer part in Luger's parts or the shared S0 silencer path.
+        lookup = Classes([*self.asset_roots, *(folder for folder in (self.run / 'silencer', self.run / 'sight') if folder.is_dir())])
+        socket, scale_vec, part = 'MuzzlePoint', None, None
+        for cls_path in row.get('classes') or []:
+            props = (self.classes.default_object(cls_path[:-len('.uasset')]) or {}).get('Properties') or {}
+            for ref in props.get('ForcedAttachments') or []:
+                rec_pkg = package(ref)
+                att_pkg = package(((lookup.default_object(rec_pkg) or {}).get('Properties') or {}).get('Attachment')) if rec_pkg else None
+                if not att_pkg: continue
+                merged = {}
+                for owner in reversed(lookup.chain(att_pkg)): merged.update((lookup.default_object(owner) or {}).get('Properties') or {})
+                mesh_pkg = package(merged.get('1p Mesh') or merged.get('3p Mesh'))
+                if mesh_pkg and 'silencer' in (att_pkg + '/' + mesh_pkg).lower():
+                    part = mesh_pkg; socket = merged.get('SocketName') or 'MuzzlePoint'
+                    size = merged.get('Scale') or {}
+                    scale_vec = [size.get(key, 1) for key in ('X', 'Y', 'Z')]
+                    break
+            if part: break
+        if part is None:
+            part = next((p for p in sorted(parts) if re.search(r'_Silencer_S0_(?:Staticmesh|Skelmesh)\Z', p.rsplit('/', 1)[-1], re.I)), None)
+        part_root = self.mesh_root_for(part, root) if part else None
+        if part_root is None:
+            for default_part in DEFAULT_SILENCERS:
+                if (found_root := self.mesh_root_for(default_part, root)) is not None:
+                    part, part_root = default_part, found_root; break
+        if part is None or part_root is None: return None
+        sock = self.gun_socket(socket)
+        socket_bone = sock[0] if sock else ('Muzzle' if socket == 'MuzzlePoint' else None)
+        extra = {'socket_bone': socket_bone} if socket_bone and socket_bone != socket else {}
+        return dict(socket=socket, **extra, component='Silencer_1P_GEN_VARIABLE', mount='component',
+                    socket_status='default Ghost silencer attachment on the muzzle socket',
+                    translation_ue_cm=sock[1] if sock else [0, 0, 0], rotation_ue_quat=sock[2] if sock else [0.0, 0.0, 0.0, 1.0],
+                    scale=scale_vec if scale_vec is not None else (sock[3] if sock else [1, 1, 1]),
+                    **self.rig(part_root, part, 'attachments/' + part.rsplit('/', 1)[-1] + '.glb'))
+
+    def recoil_profile(self, code, class_name):
+        """Extracts native mvm-pov-recoil-profiles-1 row from AnimPunchTuning / GunRecoveryTimeInSeconds / CameraTuning, or None."""
+        firing_layers = self.classes.named(class_name, 'FiringState_GEN_VARIABLE')
+        stab_layers = self.classes.named(class_name, 'Stability_GEN_VARIABLE')
+        vis_layers = self.classes.named(class_name, 'StabilityVisualization_GEN_VARIABLE')
+        punch_tuning = {}
+        for layer in reversed(firing_layers):
+            if isinstance(layer.get('AnimPunchTuning'), dict): punch_tuning.update(layer['AnimPunchTuning'])
+        recovery = next((float(layer['GunRecoveryTimeInSeconds']) for layer in stab_layers if number(layer.get('GunRecoveryTimeInSeconds'))), None)
+        camera_tuning, pop_tuning = {}, {}
+        for layer in reversed(vis_layers):
+            ct = layer.get('CameraTuning')
+            if not isinstance(ct, dict): continue
+            camera_tuning.update({k: v for k, v in ct.items() if k != 'CameraPopTuning'})
+            if isinstance(ct.get('CameraPopTuning'), dict): pop_tuning.update(ct['CameraPopTuning'])
+        if not punch_tuning and recovery is None and not camera_tuning and not pop_tuning: return None
+        def curve_keys(curve):
+            keys = ((curve or {}).get('EditorCurveData') or {}).get('Keys') if isinstance(curve, dict) else None
+            if not isinstance(keys, list): return []
+            return [{'time': float(k.get('Time', 0.0)), 'value': float(k.get('Value', 0.0)), 'interp': str(k.get('InterpMode') or ''),
+                     'arrive_tangent': float(k.get('ArriveTangent', 0.0)), 'leave_tangent': float(k.get('LeaveTangent', 0.0))}
+                    for k in keys if isinstance(k, dict)]
+        def ext_curve(curve):
+            ext = (curve or {}).get('ExternalCurve') if isinstance(curve, dict) else None
+            return ext if isinstance(ext, dict) and ext.get('ObjectPath') else None
+        num = lambda mapping, *keys: next((float(mapping[k]) for k in keys if number(mapping.get(k))), None)
+        return {'weapon': code, 'native_class': class_name.rsplit('/', 1)[-1],
+                'punch': num(punch_tuning, 'Punch'), 'height': num(punch_tuning, 'Height'), 'rotation': num(punch_tuning, 'Rotation'),
+                'ads_punch': num(punch_tuning, 'ADSPunch', 'AdsPunch'), 'recovery_seconds': recovery,
+                'pitch_min_pop': num(pop_tuning, 'PitchMinPop'), 'pitch_max_pop': num(pop_tuning, 'PitchMaxPop'), 'yaw_max_pop': num(pop_tuning, 'YawMaxPop'),
+                'pitch_pop_curve': curve_keys(pop_tuning.get('PitchPopCurve')), 'yaw_pop_curve': curve_keys(pop_tuning.get('YawPopCurve')),
+                'pitch_pop_external_curve': ext_curve(pop_tuning.get('PitchPopCurve')), 'yaw_pop_external_curve': ext_curve(pop_tuning.get('YawPopCurve')),
+                'camera_follow_tuning': camera_tuning.get('CameraFollowTuning') if isinstance(camera_tuning.get('CameraFollowTuning'), dict) else None,
+                'ads_camera_pop_tuning': camera_tuning.get('AdsCameraPopTuning') if isinstance(camera_tuning.get('AdsCameraPopTuning'), dict) else None,
+                'ads_animation_enabled': camera_tuning.get('bAdsAnimationEnabled') if isinstance(camera_tuning.get('bAdsAnimationEnabled'), bool) else None}
+
     def weapon(self, name, row):
         code = CODES.get(name, name); mesh = row['mesh'][:-len('.uasset')]; root = self.meshes.get(name)
         if not self.check('weapon_mesh_exported', root is not None and (root / 'export' / (CONTENT + mesh + '.glb')).is_file(), name): return None, None
@@ -357,9 +497,11 @@ class Stage:
             value = lambda key, default: next((layer[key] for layer in layers if key in layer), default)
             location, scale = value('RelativeLocation', {}), value('RelativeScale3D', {})
             static_magazine = True
-            record['attachments'].append(dict(socket=nodes[component]['AttachToName'], component=component + '_GEN_VARIABLE', socket_status='the shared weapon class places this component on this socket',
+            record['attachments'].append(dict(socket=nodes[component]['AttachToName'], component=component + '_GEN_VARIABLE', mount='component', socket_status='the shared weapon class places this component on this socket',
                                               translation_ue_cm=[location.get(key, 0) for key in ('X', 'Y', 'Z')], rotation_ue_quat=rotator_quaternion(value('RelativeRotation', {})),
                                               scale=[scale.get(key, 1) for key in ('X', 'Y', 'Z')], **self.rig(root, part, 'attachments/' + part.rsplit('/', 1)[-1] + '.glb')))
+        if silencer := self.silencer_attachment(name, code, class_name, row, root, parts, nodes):
+            record['attachments'].append(silencer)
         for part in sorted(parts):
             leaf = part.rsplit('/', 1)[-1]
             if re.search(r'_SniperScope_S0_Skelmesh\Z', leaf, re.I): socket, bone = 'Reflex', 'ScopeRoot'
@@ -431,9 +573,12 @@ class Stage:
                     'scope': 'Default weapons from one installation. Clips are chosen from each weapon\'s own class; when a clip starts and how clips blend is inferred by the app.',
                     'units': 'Animation: UE local centimetres, left-handed Z-up, quaternion X,Y,Z,W. Rigs: glTF metres Y-up.'}
         bindings = {'schema': 'mvm-pov-state-bindings-1', 'weapons': {}}
+        recoil_profiles = []
         for name in sorted(self.weapons):
             record, binding = self.weapon(name, self.weapons[name])
-            if record: manifest['weapons'].append(record); bindings['weapons'][record['code']] = binding
+            if record:
+                manifest['weapons'].append(record); bindings['weapons'][record['code']] = binding
+                if profile := self.recoil_profile(record['code'], binding['class']): recoil_profiles.append(profile)
         for row in self.rows:
             self.check('clip_block_inside_binary', row['byte_offset'] >= 16 and row['byte_offset'] % 4 == 0 and row['byte_offset'] + row['frames'] * len(row['bones']) * FLOATS * 4 <= len(self.blob), row['name'])
         self.check('library_has_weapons_and_clips', bool(manifest['weapons']) and bool(self.rows), 'library')
@@ -441,6 +586,8 @@ class Stage:
             (self.out / relative).write_bytes(data); return {'file': relative, 'sha256': hashlib.sha256(data).hexdigest()}
         dump = lambda document: (json.dumps(document, indent=1) + '\n').encode('utf-8')
         manifest['bindings'] = write('state-bindings.json', dump(bindings))
+        if recoil_profiles:
+            manifest['recoil_profiles'] = write('pov-recoil-profiles.json', dump({'schema': 'mvm-pov-recoil-profiles-1', 'profiles': recoil_profiles}))
         manifest['animation_binary'] = dict(write('pov-animations.bin', bytes(self.blob)), bytes=len(self.blob))
         if str(Path(__file__).resolve().parent) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parent))  # an embedded Python does not add a script's own folder
         import stage_sight

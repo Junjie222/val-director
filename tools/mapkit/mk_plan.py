@@ -37,6 +37,8 @@ ROPE_MESH = re.compile(r'(?i)(ascender|rope|zip_?line)')
 WATER = re.compile(r'(?i)(water|fountain|pond|shoreline|caustic)')
 SPLINE = re.compile(r'(?i)^U?SplineMesh')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
+BUY_PHASE_BARRIER_CLASS = 'SpawnBarrier_C'
+BUY_PHASE_BARRIER_COMPONENTS = ('SM_Barrier', 'SM_Barrier_Back_VisionBlocker')
 BASIC_SHAPES = ENGINE_SHAPES = 'Engine/Content/BasicShapes/'
 ART_SHARE = .6          # a level no name rule knows is art when at least this share of its placements is static art and some of it has baked light
 LEFT_OUT_SHARE = .15    # effects, gameplay and unknown levels that are always loaded hold 5% of the static triangles at most on the known maps
@@ -144,6 +146,35 @@ def effect_surfaces(census, code):
         if is_effect_surface(c, cls, shown, level_cls, meshes):
             names = [c['Mesh'].rsplit('/', 1)[-1], *((m or '').rsplit('/', 1)[-1] for m in effective_materials(c, meshes[c['Mesh']])[0])]
             found.append((c, c['InstanceCount'] if c.get('InstanceCount') is not None else 1, 'water' if any(WATER.search(x) for x in names) else 'glows'))
+    return found
+
+
+def buy_phase_barriers(census, code=None):
+    """[(placement, how many, 'barriers')] for pre-round spawn barriers in always-loaded gameplay/barrier sublevels.
+    Picks SM_Barrier and SM_Barrier_Back_VisionBlocker on SpawnBarrier_C only; dynamic sublevels (retake/event/copy),
+    collision boxes (GameObjectMesh), SpawnBarrierProjectile_C, SoundBarrier_C and hidden barriers stay excluded.
+    SpawnBarrier_C remains excluded from static scene.glb so barriers appear only during buy phase."""
+    found, meshes = [], census['Meshes']
+    loaded = {level['Package'] for level in census['Levels']
+              if level.get('StreamingClass') == 'LevelStreamingAlwaysLoaded' and not level.get('Error')
+              and not is_moved(level.get('Streaming') or {})}
+    for c in census['Components']:
+        if c.get('Error') or c['Level'] not in loaded:
+            continue
+        if c.get('OwnerClass') != BUY_PHASE_BARRIER_CLASS or c.get('Component') not in BUY_PHASE_BARRIER_COMPONENTS:
+            continue
+        flags, owner_flags = c.get('Flags') or {}, c.get('OwnerFlags') or {}
+        if owner_flags.get('bHidden') is True or flags.get('bHiddenInGame') is True or flags.get('bVisible') is False:
+            continue
+        mesh_path = c.get('Mesh')
+        mesh = meshes.get(mesh_path) if mesh_path else None
+        if not mesh or not mesh.get('Sections') or not mesh_path.startswith(EXPORTABLE):
+            continue
+        if any(SPLINE.search(c.get(k) or '') for k in ('ComponentType', 'ComponentClass')):
+            continue
+        if c.get('InstanceCount') == 0:
+            continue
+        found.append((c, c['InstanceCount'] if c.get('InstanceCount') is not None else 1, 'barriers'))
     return found
 
 

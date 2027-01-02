@@ -36,8 +36,11 @@ def build(export, match_path, out, root):
     generations = {g['character_guid']:(p['character_guid'],g['start_ms'],g['end_ms']) for p in mapping for g in p['actor_generations']}
     rows, stats, budget = [], {}, Budget()
     unknown_actors, dropped = 0, dict(invalid=0, outside_pawn_lifetime=0, repeated_time=0)
-    for event in stream(source_stream(export,'events.ndjson'),stats,budget,needles=(b'ReplicatedMovementMode',)):
-        need(stats['bytes'] <= MAX_STREAM, 'event stream byte limit')
+    from build_stream_match import iter_event_lines
+    for ln, line in iter_event_lines(source_stream(export,'events.ndjson'),stats,budget,max_bytes=MAX_STREAM):
+        if b'"export_group_received"' not in line[:48] or b'ReplicatedMovementMode' not in line:
+            continue
+        event = json.loads(line)
         payload = event.get('payload')
         if event.get('type') != 'export_group_received' or not isinstance(payload,dict) or 'ReplicatedMovementMode' not in payload:
             continue
@@ -55,7 +58,7 @@ def build(export, match_path, out, root):
         if not generations[actor][1] <= time <= generations[actor][2]:
             dropped['outside_pawn_lifetime'] += 1
             continue
-        rows.append(dict(actor=actor,time_ms=time,mode_raw=mode,packet=packet,line=stats['lines']))
+        rows.append(dict(actor=actor,time_ms=time,mode_raw=mode,packet=packet,line=ln))
         need(len(rows) <= MAX_ROWS, 'movement observation limit')
     need(stats['lines'] == manifest['counts']['events'], 'export event count mismatch')
     budget.check()

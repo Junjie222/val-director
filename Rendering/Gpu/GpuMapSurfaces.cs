@@ -192,39 +192,122 @@ sealed partial class GpuWorldRenderer
   surfaceNoise=EngineNoise.Upload();surfaceNothing3D=GL.GenTexture();GL.BindTexture(TextureTarget.Texture3D,surfaceNothing3D);GL.TexImage3D(TextureTarget.Texture3D,0,PixelInternalFormat.Rgba16f,1,1,1,0,OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,PixelType.Float,new float[]{0,0,0,1});GL.TexParameter(TextureTarget.Texture3D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);
   surfaceDepthProgram=Link(AtmSkyVertex,SurfaceDepthFragment);surfaceComposeProgram=Link(AtmSkyVertex,SurfaceComposeFragment.Replace("TONEMAP",SurfaceTonemapGlsl()));surfaceFadeProgram=Link(AtmSkyVertex,"#version 430 core\nlayout(location=0) out vec4 light;layout(location=1) out vec4 through;void main(){light=vec4(1.0);through=vec4(1.0);}");surfaceVao=GL.GenVertexArray();surfaceCommon=true;
  }
+ internal void DisposeMapSurfaces()
+ {
+  foreach(var p in surfacePrograms)if(p is {Id:not 0})GL.DeleteProgram(p.Id);
+  var deletedTex=new HashSet<int>();
+  void DeleteTex(int id){if(id!=0&&deletedTex.Add(id))GL.DeleteTexture(id);}
+  foreach(var look in surfacePictures)foreach(var tex in look)DeleteTex(tex);
+  foreach(var mesh in surfaceMeshes)
+  {
+   if(mesh.VertexArray!=0)GL.DeleteVertexArray(mesh.VertexArray);
+   foreach(var b in mesh.Buffers)if(b!=0)GL.DeleteBuffer(b);
+   foreach(var t in mesh.Textures)DeleteTex(t);
+  }
+  if(surfaceStatic!=0){GL.DeleteBuffer(surfaceStatic);surfaceStatic=0;}
+  if(surfaceView!=0){GL.DeleteBuffer(surfaceView);surfaceView=0;}
+  if(surfaceFog!=0){GL.DeleteBuffer(surfaceFog);surfaceFog=0;}
+  if(surfaceLight!=0){GL.DeleteBuffer(surfaceLight);surfaceLight=0;}
+  DeleteTex(surfaceNothing2D);surfaceNothing2D=0;
+  DeleteTex(surfaceNothing3D);surfaceNothing3D=0;
+  DeleteTex(surfaceNoise.Volume);DeleteTex(surfaceNoise.Flat);surfaceNoise=(0,0);
+  if(surfaceDepthProgram!=0){GL.DeleteProgram(surfaceDepthProgram);surfaceDepthProgram=0;}
+  if(surfaceComposeProgram!=0){GL.DeleteProgram(surfaceComposeProgram);surfaceComposeProgram=0;}
+  if(surfaceFadeProgram!=0){GL.DeleteProgram(surfaceFadeProgram);surfaceFadeProgram=0;}
+  if(surfaceSolidProgram!=0){GL.DeleteProgram(surfaceSolidProgram);surfaceSolidProgram=0;}
+  if(surfaceBehindLightProgram!=0){GL.DeleteProgram(surfaceBehindLightProgram);surfaceBehindLightProgram=0;}
+  if(surfaceVao!=0){GL.DeleteVertexArray(surfaceVao);surfaceVao=0;}
+  if(surfaceDepthFbo!=0){GL.DeleteFramebuffer(surfaceDepthFbo);surfaceDepthFbo=0;}
+  DeleteTex(surfaceDepthTex);surfaceDepthTex=0;
+  if(surfaceFbo!=0){GL.DeleteFramebuffer(surfaceFbo);surfaceFbo=0;}
+  DeleteTex(surfaceTex);surfaceTex=0;
+  DeleteTex(surfaceThroughTex);surfaceThroughTex=0;
+  DeleteTex(surfaceSolidTex);surfaceSolidTex=0;
+  if(surfaceBehindFbo!=0){GL.DeleteFramebuffer(surfaceBehindFbo);surfaceBehindFbo=0;}
+  DeleteTex(surfaceBehindTex);surfaceBehindTex=0;
+  if(surfaceBehindLightFbo!=0){GL.DeleteFramebuffer(surfaceBehindLightFbo);surfaceBehindLightFbo=0;}
+  DeleteTex(surfaceBehindLightTex);surfaceBehindLightTex=0;
+  surfaceW=surfaceH=surfaceBehindW=surfaceBehindH=surfaceBehindLightW=surfaceBehindLightH=0;
+  surfacePrograms=[];surfaceMeshes=[];surfaceDraws=[];surfacePictures=[];surfaceValueOffsets=[];surfaceMeshOffsets=[];
+  mapSurfaces=null;surfaceCommon=false;surfaceSolids=false;
+ }
  internal void LoadSurfaces(MapSurfaces found)
  {
-  // Everything that can be wrong with the files is found before anything reaches the graphics card.
-  var geometry=found.Meshes.AsParallel().AsOrdered().Select(MapSurfaces.Geometry).ToArray();
-  var files=found.Looks.SelectMany(l=>l.Pictures).Distinct().ToArray();var decoded=files.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(DecodeSurfacePicture).ToArray();
-  // A shader this graphics driver refuses costs its own pieces, never the others.
-  var refused=new List<string>();surfacePrograms=[..found.Shaders.Select(s=>{try{return LinkSurface(s);}catch(Exception e)when(e is InvalidOperationException or InvalidDataException){refused.Add(e.Message);return null;}})];
-  var pictures=new Dictionary<MapSurfaces.Picture,int>();
-  for(var i=0;i<files.Length;i++)pictures[files[i]]=UploadSurfacePicture(files[i],decoded[i]);
-  surfacePictures=[..found.Looks.Select(l=>l.Pictures.Select(p=>pictures[p]).ToArray())];
-  static int Texels(float[] numbers,SizedInternalFormat format,List<int> buffers)
+  var uploadedTextures=new List<int>();var uploadedMeshes=new List<SurfaceMesh>();var uploadedPrograms=new List<SurfaceProgram?>();
+  try
   {
-   var buffer=GL.GenBuffer();GL.BindBuffer(BufferTarget.TextureBuffer,buffer);GL.BufferData(BufferTarget.TextureBuffer,numbers.Length*4,numbers,BufferUsageHint.StaticDraw);buffers.Add(buffer);
-   var id=GL.GenTexture();GL.BindTexture(TextureTarget.TextureBuffer,id);GL.TexBuffer(TextureBufferTarget.TextureBuffer,format,buffer);return id;
-  }
-  surfaceMeshes=[..found.Meshes.Select((mesh,i)=>{var (corners,triangles)=geometry[i];int n=mesh.Vertices,stride=mesh.Stride,sets=mesh.CoordinateSets;var places=new float[n*3];var tangents=new float[n*8];var coordinates=new float[n*sets*2];var colours=new float[n*4];
-   for(var v=0;v<n;v++)
+   // Stream-decode pictures and meshes in small bounded chunks (4 at a time -> upload -> release CPU buffers) so
+   // maps with hundreds of surface textures never hold all decoded PNGs and meshes simultaneously in RAM.
+   var refused=new List<string>();
+   foreach(var s in found.Shaders)
    {
-    var at=v*stride;Array.Copy(corners,at,places,v*3,3);Array.Copy(corners,at+3,tangents,v*8,3);Array.Copy(corners,at+6,tangents,v*8+4,4);Array.Copy(corners,at+10,coordinates,v*sets*2,sets*2);
-    if(mesh.Colours)Array.Copy(corners,at+10+2*sets,colours,v*4,4);else colours.AsSpan(v*4,4).Fill(1);
+    try{uploadedPrograms.Add(LinkSurface(s));}
+    catch(Exception e)when(e is InvalidOperationException or InvalidDataException){refused.Add(e.Message);uploadedPrograms.Add(null);}
    }
-   var buffers=new List<int>();var array=GL.GenVertexArray();GL.BindVertexArray(array);var positions=GL.GenBuffer();buffers.Add(positions);GL.BindBuffer(BufferTarget.ArrayBuffer,positions);GL.BufferData(BufferTarget.ArrayBuffer,places.Length*4,places,BufferUsageHint.StaticDraw);
-   GL.EnableVertexAttribArray(0);GL.VertexAttribPointer(0,3,VertexAttribPointerType.Float,false,0,0);
-   var elements=GL.GenBuffer();buffers.Add(elements);GL.BindBuffer(BufferTarget.ElementArrayBuffer,elements);GL.BufferData(BufferTarget.ElementArrayBuffer,triangles.Length*4,triangles,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);
-   int[] texels=[Texels(coordinates,SizedInternalFormat.Rg32f,buffers),Texels(tangents,SizedInternalFormat.Rgba32f,buffers),Texels(colours,SizedInternalFormat.Rgba32f,buffers)];return new SurfaceMesh(array,[..buffers],texels);})];
-  // Numbers that never change share one buffer: every look's, mesh's and placement's own part.
-  GL.GetInteger(GetPName.UniformBufferOffsetAlignment,out int step);var all=new List<float>();int Add(float[] rows){while(all.Count*4%step!=0)all.Add(0);var at=all.Count*4;all.AddRange(rows);return at;}
-  surfaceValueOffsets=[..found.Looks.Select(l=>Add(l.Values.Length>0?l.Values:new float[4]))];surfaceMeshOffsets=[..found.Meshes.Select(m=>Add(SurfaceMeshValues(m)))];
-  surfaceDraws=[..found.Draws.Where(d=>surfacePrograms[found.Looks[d.Look].Shader] is not null).Select(d=>{var (middle,radius)=SurfaceBall(d,found.Meshes[d.Mesh]);return new SurfaceDraw(d,middle,radius,Add(SurfacePrimitive(d,found.Meshes[d.Mesh])));})];surfaceFadeOffset=Add([0,1,0,0,..new float[(SurfaceFadeRows-1)*4]]);
-  surfaceStatic=GL.GenBuffer();GL.BindBuffer(BufferTarget.UniformBuffer,surfaceStatic);GL.BufferData(BufferTarget.UniformBuffer,all.Count*4,CollectionsMarshal.AsSpan(all).ToArray(),BufferUsageHint.StaticDraw);
-  SurfaceCommon();
-  GL.BindBuffer(BufferTarget.UniformBuffer,0);GL.UseProgram(program);ResetDrawState();mapSurfaces=found;
-  if(refused.Count>0){MapSurfaceProblem=refused[0];MatchGaps.Set(MatchGaps.MapEffects,[new(MatchGaps.MapEffects,"water, light and mist",surfaceDraws.Length>0?GapMark.BestGuess:GapMark.Missing,$"{found.Draws.Count-surfaceDraws.Length:N0} of {found.Draws.Count:N0} pieces are not shown: this graphics card does not run their shader.")]);}
+   surfacePrograms=[..uploadedPrograms];
+   var files=found.Looks.SelectMany(l=>l.Pictures).Distinct().ToArray();
+   var pictures=new Dictionary<MapSurfaces.Picture,int>();
+   const int Chunk=4;
+   for(var start=0;start<files.Length;start+=Chunk)
+   {
+    var count=Math.Min(Chunk,files.Length-start);
+    var decoded=new (int Width,int Height,byte[] Pixels)[count];
+    var offset=start;
+    Parallel.For(0,count,j=>decoded[j]=DecodeSurfacePicture(files[offset+j]));
+    for(var j=0;j<count;j++){var id=UploadSurfacePicture(files[start+j],decoded[j]);pictures[files[start+j]]=id;uploadedTextures.Add(id);}
+   }
+   surfacePictures=[..found.Looks.Select(l=>l.Pictures.Select(p=>pictures[p]).ToArray())];
+   static int Texels(float[] numbers,SizedInternalFormat format,List<int> buffers)
+   {
+    var buffer=GL.GenBuffer();GL.BindBuffer(BufferTarget.TextureBuffer,buffer);GL.BufferData(BufferTarget.TextureBuffer,numbers.Length*4,numbers,BufferUsageHint.StaticDraw);buffers.Add(buffer);
+    var id=GL.GenTexture();GL.BindTexture(TextureTarget.TextureBuffer,id);GL.TexBuffer(TextureBufferTarget.TextureBuffer,format,buffer);return id;
+   }
+   for(var start=0;start<found.Meshes.Count;start+=Chunk)
+   {
+    var count=Math.Min(Chunk,found.Meshes.Count-start);
+    var chunkGeom=new (float[] Corners,uint[] Triangles)[count];
+    var offset=start;
+    Parallel.For(0,count,(int j)=>chunkGeom[j]=MapSurfaces.Geometry(found.Meshes[offset+j]));
+    for(var j=0;j<count;j++)
+    {
+     var mesh=found.Meshes[start+j];var (corners,triangles)=chunkGeom[j];int n=mesh.Vertices,stride=mesh.Stride,sets=mesh.CoordinateSets;
+     var places=new float[n*3];var tangents=new float[n*8];var coordinates=new float[n*sets*2];var colours=new float[n*4];
+     for(var v=0;v<n;v++)
+     {
+      var at=v*stride;Array.Copy(corners,at,places,v*3,3);Array.Copy(corners,at+3,tangents,v*8,3);Array.Copy(corners,at+6,tangents,v*8+4,4);Array.Copy(corners,at+10,coordinates,v*sets*2,sets*2);
+      if(mesh.Colours)Array.Copy(corners,at+10+2*sets,colours,v*4,4);else colours.AsSpan(v*4,4).Fill(1);
+     }
+     var buffers=new List<int>();var array=GL.GenVertexArray();GL.BindVertexArray(array);var positions=GL.GenBuffer();buffers.Add(positions);GL.BindBuffer(BufferTarget.ArrayBuffer,positions);GL.BufferData(BufferTarget.ArrayBuffer,places.Length*4,places,BufferUsageHint.StaticDraw);
+     GL.EnableVertexAttribArray(0);GL.VertexAttribPointer(0,3,VertexAttribPointerType.Float,false,0,0);
+     var elements=GL.GenBuffer();buffers.Add(elements);GL.BindBuffer(BufferTarget.ElementArrayBuffer,elements);GL.BufferData(BufferTarget.ElementArrayBuffer,triangles.Length*4,triangles,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);
+     int[] texels=[Texels(coordinates,SizedInternalFormat.Rg32f,buffers),Texels(tangents,SizedInternalFormat.Rgba32f,buffers),Texels(colours,SizedInternalFormat.Rgba32f,buffers)];
+     uploadedMeshes.Add(new SurfaceMesh(array,[..buffers],texels));
+    }
+   }
+   surfaceMeshes=[..uploadedMeshes];
+   // Numbers that never change share one buffer: every look's, mesh's and placement's own part.
+   GL.GetInteger(GetPName.UniformBufferOffsetAlignment,out int step);var all=new List<float>();int Add(float[] rows){while(all.Count*4%step!=0)all.Add(0);var at=all.Count*4;all.AddRange(rows);return at;}
+   surfaceValueOffsets=[..found.Looks.Select(l=>Add(l.Values.Length>0?l.Values:new float[4]))];surfaceMeshOffsets=[..found.Meshes.Select(m=>Add(SurfaceMeshValues(m)))];
+   surfaceDraws=[..found.Draws.Where(d=>surfacePrograms[found.Looks[d.Look].Shader] is not null).Select(d=>{var (middle,radius)=SurfaceBall(d,found.Meshes[d.Mesh]);return new SurfaceDraw(d,middle,radius,Add(SurfacePrimitive(d,found.Meshes[d.Mesh])));})];surfaceFadeOffset=Add([0,1,0,0,..new float[(SurfaceFadeRows-1)*4]]);
+   surfaceStatic=GL.GenBuffer();GL.BindBuffer(BufferTarget.UniformBuffer,surfaceStatic);GL.BufferData(BufferTarget.UniformBuffer,all.Count*4,CollectionsMarshal.AsSpan(all).ToArray(),BufferUsageHint.StaticDraw);
+   SurfaceCommon();
+   GL.BindBuffer(BufferTarget.UniformBuffer,0);GL.UseProgram(program);ResetDrawState();mapSurfaces=found;
+   if(refused.Count>0){MapSurfaceProblem=refused[0];MatchGaps.Set(MatchGaps.MapEffects,[new(MatchGaps.MapEffects,"water, light and mist",surfaceDraws.Length>0?GapMark.BestGuess:GapMark.Missing,$"{found.Draws.Count-surfaceDraws.Length:N0} of {found.Draws.Count:N0} pieces are not shown: this graphics card does not run their shader.")]);}
+  }
+  catch
+  {
+   foreach(var p in uploadedPrograms)if(p is {Id:not 0})GL.DeleteProgram(p.Id);
+   foreach(var id in uploadedTextures)if(id!=0)GL.DeleteTexture(id);
+   foreach(var m in uploadedMeshes)
+   {
+    if(m.VertexArray!=0)GL.DeleteVertexArray(m.VertexArray);
+    foreach(var b in m.Buffers)if(b!=0)GL.DeleteBuffer(b);
+    foreach(var t in m.Textures)if(t!=0)GL.DeleteTexture(t);
+   }
+   surfacePrograms=[];surfacePictures=[];surfaceMeshes=[];surfaceDraws=[];surfaceValueOffsets=[];surfaceMeshOffsets=[];
+   DisposeMapSurfaces();
+   throw;
+  }
  }
  internal static float[] SurfaceMeshValues(MapSurfaces.Mesh mesh)
  {
@@ -251,9 +334,12 @@ sealed partial class GpuWorldRenderer
  // Paints every surface the camera sees, then the parts of abilities the game's own shaders draw, into surfaceTex (light, cover) in linear scene
  // values; false when there is none. `depth` is this program's depth picture or, for the path tracer, the length of its first rays; 0 = nothing
  // solid in the way. Leaves its own framebuffer bound.
- bool PaintSheets(CameraPose pose,int width,int height,double timeMs,SourceFog.Fog? fog,int depth,bool traced,bool map,IReadOnlyList<NativeVfxScene.Part> parts,Action behind,double mapAmount=1)
+ bool PaintSheets(CameraPose pose,int width,int height,double timeMs,SourceFog.Fog? fog,int depth,bool traced,List<(SurfaceDraw Draw,double Depth)> shown,List<EffectBatch> ready,Action behind,out int maxUnit,double mapAmount=1)
  {
-  if(map)LastMapSurfacesDrawn=0;var shown=map?MapSheetsSeen(pose,width,height):[];var ready=parts.Count>0?EffectBatches(parts):[];if(shown.Count==0&&ready.Count==0)return false;if(ready.Any(b=>ReadsBehind(b.Program.Slots))||shown.Any(d=>ReadsBehind(mapSurfaces!.Shaders[mapSurfaces.Looks[d.Draw.Draw.Look].Shader].Slots))){SurfaceCommon();behind();}
+  maxUnit=3;if(shown.Count==0&&ready.Count==0)return false;
+  foreach(var d in shown)maxUnit=Math.Max(maxUnit,mapSurfaces!.Shaders[mapSurfaces.Looks[d.Draw.Draw.Look].Shader].Slots.Count);
+  foreach(var b in ready)maxUnit=Math.Max(maxUnit,b.Program.Slots.Count);
+  if(ready.Any(b=>ReadsBehind(b.Program.Slots))||shown.Any(d=>ReadsBehind(mapSurfaces!.Shaders[mapSurfaces.Looks[d.Draw.Draw.Look].Shader].Slots))){SurfaceCommon();behind();}
   BeginSheets(pose,width,height,timeMs,fog,depth,traced);if(shown.Count>0){DrawMapSheets(shown,height);if(mapAmount<1)FadeSheets(mapAmount);}if(ready.Count>0)DrawEffectBatches(ready,height);GL.FrontFace(FrontFaceDirection.Ccw);return true;
  }
  // So far only the map's own sheets are in the picture: they get weaker, and more of what is behind comes through.
@@ -262,13 +348,15 @@ sealed partial class GpuWorldRenderer
   GL.UseProgram(surfaceFadeProgram);GL.Disable(EnableCap.CullFace);GL.BlendColor(0f,0f,0f,(float)Math.Clamp(amount,0,1));GL.BlendFunc(0,BlendingFactorSrc.Zero,BlendingFactorDest.ConstantAlpha);GL.BlendFunc(1,BlendingFactorSrc.OneMinusConstantAlpha,BlendingFactorDest.ConstantAlpha);
   GL.BindVertexArray(surfaceVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);GL.BlendFunc(1,BlendingFactorSrc.Zero,BlendingFactorDest.SrcColor);
  }
- List<(SurfaceDraw Draw,double Depth)> MapSheetsSeen(CameraPose pose,int width,int height)
+ bool BuyPhaseAt(double timeMs)=>!mapPreview&&MatchData.LoadBundled().IsBuyPhase((long)Math.Floor(timeMs));
+ List<(SurfaceDraw Draw,double Depth)> MapSheetsSeen(CameraPose pose,int width,int height,bool buyPhase)
  {
   var shown=new List<(SurfaceDraw Draw,double Depth)>();if(mapSurfaces is null||SurfacesOff)return shown;
   var basis=NativeStage.CameraBasis(pose);var forward=GameSide(basis.Forward);var up=GameSide(basis.Up);var right=GameSide(Vector3D.CrossProduct(basis.Forward,basis.Up));right.Normalize();var eye=GameSide(new(pose.X,pose.Y,pose.Z));
   double tanH=Math.Tan(pose.Fov*Math.PI/360),tanV=tanH*height/width,lenH=Math.Sqrt(1+tanH*tanH),lenV=Math.Sqrt(1+tanV*tanV);
   foreach(var d in surfaceDraws)
   {
+   if(d.Draw.BuyPhaseOnly&&!buyPhase)continue;
    if(!SurfaceShown(d.Middle,d.Radius,eye,d.Draw.Nearest,d.Draw.Farthest))continue;var to=d.Middle-eye;double z=Vector3D.DotProduct(to,forward),x=Math.Abs(Vector3D.DotProduct(to,right)),y=Math.Abs(Vector3D.DotProduct(to,up));
    if(z<-d.Radius||(x-z*tanH)/lenH>d.Radius||(y-z*tanV)/lenV>d.Radius)continue;shown.Add((d,to.Length+d.Draw.SortOffset));
   }
@@ -306,8 +394,14 @@ sealed partial class GpuWorldRenderer
  void DrawMapSheets(List<(SurfaceDraw Draw,double Depth)> shown,int height)
  {
   var all=mapSurfaces!;int lastLook=-1,lastMesh=-1,lastShader=-1;
+  bool Solid(SurfaceDraw s)=>all.Looks[s.Draw.Look].Blend==MapSurfaces.Blend.Solid;
+  var solids=shown.Any(x=>Solid(x.Draw));
+  if(solids){shown=[..shown.Where(x=>Solid(x.Draw)),..shown.Where(x=>!Solid(x.Draw))];surfaceSolids=true;GL.DepthMask(true);GL.ClearBuffer(ClearBuffer.Depth,0,new float[]{0});GL.DepthFunc(DepthFunction.Gequal);GL.Enable(EnableCap.DepthTest);}
+  try
+  {
   foreach(var (d,_) in shown)
   {
+   if(solids)GL.DepthMask(Solid(d));
    var look=all.Looks[d.Draw.Look];var use=surfacePrograms[look.Shader]!;var newShader=look.Shader!=lastShader;
    if(newShader){GL.UseProgram(use.Id);lastShader=look.Shader;}
    if(newShader||lastLook!=d.Draw.Look)
@@ -343,6 +437,8 @@ sealed partial class GpuWorldRenderer
    }
    GL.BindVertexArray(surfaceMeshes[d.Draw.Mesh].VertexArray);GL.DrawElements(PrimitiveType.Triangles,d.Draw.Count,DrawElementsType.UnsignedInt,d.Draw.First*4);LastMapSurfacesDrawn++;lastLook=d.Draw.Look;lastMesh=d.Draw.Mesh;
   }
+  }
+  finally{if(solids){GL.Disable(EnableCap.DepthTest);GL.DepthMask(false);GL.DepthFunc(DepthFunction.Lequal);}}
  }
  void SurfaceStateBack(int draw,int read,int[] viewport,bool blend,bool cull,bool depth)
  {
@@ -359,12 +455,18 @@ sealed partial class GpuWorldRenderer
  }
  void LaySheets(CameraPose pose,int width,int height,double timeMs,SourceFog.Fog? fog,bool behindSolid,double amount,bool map,IReadOnlyList<NativeVfxScene.Part> parts)
  {
+  if(map)LastMapSurfacesDrawn=0;
+  var shown=map?MapSheetsSeen(pose,width,height,BuyPhaseAt(timeMs)):[];
+  var hasParts=parts.Count>0&&parts.Any(p=>p.Game is not null);
+  if(shown.Count==0&&!hasParts)return;
   GL.GetInteger(GetPName.DrawFramebufferBinding,out int draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out int read);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);bool blend=GL.IsEnabled(EnableCap.Blend),cull=GL.IsEnabled(EnableCap.CullFace),depth=GL.IsEnabled(EnableCap.DepthTest);
-  // The pictures the program keeps bound for its own shaders are put back unit by unit.
-  var units=SaveSurfaceUnits();var copied=false;
+  var copied=false;var maxUnit=3;
   try
   {
-   if(behindSolid&&!CopyDepth(draw,width,height)||!PaintSheets(pose,width,height,timeMs,fog,behindSolid?depthCopyTexture:0,false,map,parts,()=>{CopyBehind(draw,viewport,width,height);copied=true;BehindAsLight(surfaceBehindTex,HdrOutput,false,width,height);}))return;
+   var ready=hasParts?EffectBatches(parts):[];
+   if(shown.Count==0&&ready.Count==0)return;
+   if(behindSolid&&!CopyDepth(draw,width,height))return;
+   if(!PaintSheets(pose,width,height,timeMs,fog,behindSolid?depthCopyTexture:0,false,shown,ready,()=>{CopyBehind(draw,viewport,width,height);copied=true;BehindAsLight(surfaceBehindTex,HdrOutput,false,width,height);},out maxUnit))return;
    if(!HdrOutput&&!copied)CopyBehind(draw,viewport,width,height);
    GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);GL.Disable(EnableCap.CullFace);
    GL.Disable(EnableCap.Blend);
@@ -374,7 +476,7 @@ sealed partial class GpuWorldRenderer
    GL.BindVertexArray(surfaceVao);if(HdrOutput){GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.Zero,BlendingFactorDest.SrcColor,BlendingFactorSrc.Zero,BlendingFactorDest.SrcAlpha);GL.DrawArrays(PrimitiveType.Triangles,0,3);GL.Uniform1(C("uLinear"),2);GL.BlendFunc(BlendingFactor.One,BlendingFactor.One);}
    GL.DrawArrays(PrimitiveType.Triangles,0,3);if(surfaceSolids&&behindSolid)KeepSolidDepth();
   }
-  finally{RestoreSurfaceUnits(units);SurfaceStateBack(draw,read,viewport,blend,cull,depth);GL.DepthMask(true);}
+  finally{RestoreKnownSurfaceUnits(maxUnit);SurfaceStateBack(draw,read,viewport,blend,cull,depth);GL.DepthMask(true);}
  }
  // Solid things of the game's shaders hide what is drawn after them: their depth goes into the frame's own.
  void KeepSolidDepth()
@@ -388,21 +490,36 @@ sealed partial class GpuWorldRenderer
  float PaintTraceSheets(Action behind)
  {
   LastMapSurfacesDrawn=LastEffectLookParts=LastEffectLookDraws=0;if(traceSheets.Pose is null||auxTex==0||layerMask is {Data:true})return 0;var map=mapSurfaces is not null&&!SurfacesOff&&traceSheets.Amount>0&&layerMask?.Shows(LayerWorld)!=false;if(!map&&traceEffectParts.Count==0)return 0;
-  GL.GetInteger(GetPName.DrawFramebufferBinding,out int draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out int read);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);bool blend=GL.IsEnabled(EnableCap.Blend),cull=GL.IsEnabled(EnableCap.CullFace),depth=GL.IsEnabled(EnableCap.DepthTest);var units=SaveSurfaceUnits();
-  try{return PaintSheets(traceSheets.Pose,traceW,traceH,traceSheets.TimeMs,traceSheets.Fog,auxTex,true,map,traceEffectParts,()=>{behind();BehindAsLight(hdrTex,true,true,traceW,traceH);},traceSheets.Amount)?1:0;}
-  finally{RestoreSurfaceUnits(units);SurfaceStateBack(draw,read,viewport,blend,cull,depth);GL.DepthMask(true);}
+  var shown=map?MapSheetsSeen(traceSheets.Pose,traceW,traceH,BuyPhaseAt(traceSheets.TimeMs)):[];
+  var hasParts=traceEffectParts.Count>0&&traceEffectParts.Any(p=>p.Game is not null);
+  if(shown.Count==0&&!hasParts)return 0;
+  GL.GetInteger(GetPName.DrawFramebufferBinding,out int draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out int read);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);bool blend=GL.IsEnabled(EnableCap.Blend),cull=GL.IsEnabled(EnableCap.CullFace),depth=GL.IsEnabled(EnableCap.DepthTest);var maxUnit=3;
+  try
+  {
+   var ready=hasParts?EffectBatches(traceEffectParts):[];
+   if(shown.Count==0&&ready.Count==0)return 0;
+   return PaintSheets(traceSheets.Pose,traceW,traceH,traceSheets.TimeMs,traceSheets.Fog,auxTex,true,shown,ready,()=>{behind();BehindAsLight(hdrTex,true,true,traceW,traceH);},out maxUnit,traceSheets.Amount)?1:0;
+  }
+  finally{RestoreKnownSurfaceUnits(maxUnit);SurfaceStateBack(draw,read,viewport,blend,cull,depth);GL.DepthMask(true);}
  }
  // The first for the depth of the solid world, then one for each picture a shader reads.
  internal const int SurfaceUnits=40;
- static (int Two,int Three,int Cube,int Array,int Buffer)[] SaveSurfaceUnits()
+ // Restores the renderer's known persistent texture units directly from tracked handles without synchronous GL.GetInteger
+ // or GL.IsTexture stalls (which previously triggered 200+ pipeline sync queries per LaySheets call).
+ void RestoreKnownSurfaceUnits(int maxTouchedUnit)
  {
-  var units=new (int,int,int,int,int)[SurfaceUnits];
-  for(var i=0;i<SurfaceUnits;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.GetInteger(GetPName.TextureBinding2D,out int two);GL.GetInteger(GetPName.TextureBinding3D,out int three);GL.GetInteger(GetPName.TextureBindingCubeMap,out int cube);GL.GetInteger(GetPName.TextureBinding2DArray,out int array);GL.GetInteger(GetPName.TextureBindingBuffer,out int buffer);units[i]=(two,three,cube,array,buffer);}
-  GL.ActiveTexture(TextureUnit.Texture0);return units;
- }
- static void RestoreSurfaceUnits((int Two,int Three,int Cube,int Array,int Buffer)[] units)
- {
-  for(var i=0;i<units.Length;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.BindTexture(TextureTarget.Texture2D,units[i].Two==0||GL.IsTexture(units[i].Two)?units[i].Two:0);GL.BindTexture(TextureTarget.Texture3D,units[i].Three);GL.BindTexture(TextureTarget.TextureCubeMap,units[i].Cube);GL.BindTexture(TextureTarget.Texture2DArray,units[i].Array);GL.BindTexture(TextureTarget.TextureBuffer,units[i].Buffer);}
+  var top=Math.Min(SurfaceUnits-1,maxTouchedUnit);
+  if(top>=2){GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,shadowTexture);}
+  if(top>=4){GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);}
+  if(top>=5){GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);}
+  if(top>=6){GL.ActiveTexture(TextureUnit.Texture6);GL.BindTexture(TextureTarget.Texture2D,lightmapCoef);}
+  if(top>=9){GL.ActiveTexture(TextureUnit.Texture9);GL.BindTexture(TextureTarget.Texture2D,nativeShadowTexture);}
+  if(top>=15){GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,LastAtmosphere.Wet||LastAtmosphere.RainOn?coverTexture:0);}
+  if(top>=16){GL.ActiveTexture(TextureUnit.Texture16);GL.BindTexture(TextureTarget.Texture3D,LastAtmosphere.Night>0?lampGridTexture:0);}
+  if(top>=PhotographicPlateUnit&&photographicPlateTexture!=0){GL.ActiveTexture(TextureUnit.Texture0+PhotographicPlateUnit);GL.BindTexture(TextureTarget.Texture2D,photographicPlateTexture);}
+  if(top>=PaintSegUnit&&paintSegTexture!=0){GL.ActiveTexture(TextureUnit.Texture0+PaintSegUnit);GL.BindTexture(TextureTarget.TextureBuffer,paintSegTexture);}
+  if(top>=PaintIndexUnit&&paintIndexTexture!=0){GL.ActiveTexture(TextureUnit.Texture0+PaintIndexUnit);GL.BindTexture(TextureTarget.TextureBuffer,paintIndexTexture);}
+  if(top>=PaintImageUnit&&paintImageTexture!=0){GL.ActiveTexture(TextureUnit.Texture0+PaintImageUnit);GL.BindTexture(TextureTarget.Texture2DArray,paintImageTexture);}
   GL.ActiveTexture(TextureUnit.Texture0);
  }
 }

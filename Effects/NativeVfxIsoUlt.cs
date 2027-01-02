@@ -218,13 +218,25 @@ static partial class NativeVfxScene
   "/Game/Characters/Sequoia/S0/Ability_E/WreckingBall/FXC_Sequoia_E_AbsorberActive"=>"Native shield HUD packed masks, dissolve and camera graph are not translated; the generic surface forms faceted strips.",
   _=>null
  };
+ // Common camera-attached 1P HUD overlays (concuss, decay/vulnerable buffs, reveal feedback, Harmonize, Omen teleport) that render cleanly
+ // with smooth translucent fade-in/fade-out and capped screen opacity instead of being dropped as opaque flat cards.
+ internal static bool DrawsTranslucentHudScreen(string container)
+ {
+  if(RecordedHudUnsupported(container) is not null)return false;
+  var name=container[(container.LastIndexOf('/')+1)..];
+  return name is "FXC_Global_ConcussedWavy_Prototype" or "FXC_Buff_Decay" or "FXC_Buff_Vulnerable" or "FXC_BountyHunter_E_LoSReveal" or "FXC_BountyHunter_WhileTrailed" or "FXC_Wraith_X_GlobalTeleport_Equip"
+   ||(name.StartsWith("FXC_BountyHunter_",StringComparison.Ordinal)&&name.EndsWith("_ReactivatedFeedbackVisual",StringComparison.Ordinal))
+   ||(name.StartsWith("FXC_Gumshoe_",StringComparison.Ordinal)&&name.Contains("Reveal",StringComparison.Ordinal))
+   ||name.StartsWith("FXC_Iris_Harmonize_",StringComparison.Ordinal);
+ }
  // The game puts these effects on the player's own screen, and their masks, colours and wipes are worked out inside the material. Without
  // them a card that takes up a good part of the view is a flat picture hanging in the air (the bars of a rewind, a boost or a teleport,
- // the rings of a second life). Drawn are the reviewed screens, materials with a look of their own, and small sparks; the rest is named.
+ // the rings of a second life). Drawn are the reviewed screens, materials with a look of their own, translucent HUD overlays, and small sparks; the rest is named.
  internal const double ScreenCardShare=.25;// of its distance: about a tenth of the width of the view
- internal static bool FlatScreenCard(NativeVfx vfx,string container,Part p)=>!UntranslatedParticlesOn&&!DrawsOwnerCameraEffects(container)&&!Fading(vfx,p)&&vfx.ScreenBuff(p.Surface.Material) is null&&vfx.Trail(p.Surface.Material) is null&&(p.Game is{Way:EffectLooks.Way.Sprite} g?Math.Max(Math.Abs(g.Particle[24]),Math.Abs(g.Particle[25]))>ScreenCardShare*Math.Max(g.Particle[20],1e-3):LargeOnScreen(p.Vertices));
+ internal static bool FlatScreenCard(NativeVfx vfx,string container,Part p)=>!UntranslatedParticlesOn&&!DrawsOwnerCameraEffects(container)&&!DrawsTranslucentHudScreen(container)&&!Fading(vfx,p)&&vfx.ScreenBuff(p.Surface.Material) is null&&vfx.Trail(p.Surface.Material) is null&&(p.Game is{Way:EffectLooks.Way.Sprite} g?Math.Max(Math.Abs(g.Particle[24]),Math.Abs(g.Particle[25]))>ScreenCardShare*Math.Max(g.Particle[20],1e-3):LargeOnScreen(p.Vertices));
  // Whether the material has the two numbers a screen effect is faded in and out by.
  static bool Fading(NativeVfx vfx,Part p)=>p.Game is null?p.Surface.Fades:(vfx.SpriteSurfaceFor(p.Surface.Material)??vfx.SurfaceFor(p.Surface.Material))?.Fades==true;
+ static bool MaterialFades(NativeVfx vfx,string? material)=>material is not null&&(vfx.SpriteSurfaceFor(material)??vfx.SurfaceFor(material))?.Fades==true;
  // Vertices in the camera's own space: x forward, y and z across, twelve numbers each.
  internal static bool LargeOnScreen(float[] v)
  {
@@ -233,14 +245,43 @@ static partial class NativeVfxScene
   return Math.Max(y1-y0,z1-z0)>ScreenCardShare*Math.Max(far/(v.Length/12),1e-3);
  }
  // The recorded effects of this kind that are left out, for the match's list: how many times, by container.
+ // Checks whether any HUD emitter is actually suppressed (untranslated or dropped by FlatScreenCard) rather than flagging every camera-attached HUD container.
  internal static IReadOnlyDictionary<string,int> ScreenEffectsLeftOut(NativeVfx vfx,IEnumerable<NativeVfx.RecordedEffect> effects)
  {
   var known=new Dictionary<string,bool>(StringComparer.Ordinal);var left=new Dictionary<string,int>(StringComparer.Ordinal);
   bool Left(string path)
   {
-   if(RecordedHudUnsupported(path) is not null)return true;if(DrawsOwnerCameraEffects(path)||vfx.ActorFor(path) is not { } actor)return false;
-   return actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).Select(h=>vfx.System(h.Particle)).OfType<NativeVfx.ParticleSystemData>().SelectMany(s=>s.Emitters)
-    .Any(e=>vfx.HasSurface(e.Material,false));
+   if(RecordedHudUnsupported(path) is not null)return true;
+   if(DrawsOwnerCameraEffects(path)||DrawsTranslucentHudScreen(path)||vfx.ActorFor(path) is not { } actor)return false;
+   var huds=actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).ToArray();if(huds.Length==0)return false;
+   var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;
+   foreach(var hud in huds)
+   {
+    if(vfx.System(hud.Particle) is not { } system)continue;
+    if(!UntranslatedParticlesOn&&system.Emitters.Any(e=>UntranslatedParticle(e) is not null&&vfx.HasSurface(e.Material,false)))return true;
+    var bound=hud.Duration is >0 and var d?d:life;
+    double[] ages=double.IsFinite(bound)&&bound<.1?[bound*.5]:[.1,.5,1.0];
+    var m=Trs(hud.Offset,default,new(1,1,1));
+    foreach(var age in ages)
+    {
+     if(double.IsFinite(bound)&&age>bound&&ages.Length>1)continue;
+     var list=new List<Part>();AddSystem(list,vfx,system,new(_=>m,age,double.PositiveInfinity,1,path+" / "+hud.Component),View.Pov,true);
+     if(list.Count>0)
+     {
+      if(list.Any(p=>p.Alpha>.001f&&p.Game is not{Strength:<=.001f}&&FlatScreenCard(vfx,path,p)))return true;
+      continue;
+     }
+     // Particles spawned directly at camera origin (0,0,0) produce no sprite quad in AddSystem; evaluate raw sizes so large origin cards are still caught.
+     if(!UntranslatedParticlesOn&&vfx.Evaluate(system,age,1,double.PositiveInfinity).Any(p=>
+     {
+      var mat=p.Emitter.Material;if(mat is null||p.Surface is null&&GameLook(vfx,p.Emitter,mat,null) is null)return false;
+      if(MaterialFades(vfx,mat)||vfx.ScreenBuff(mat) is not null||vfx.Trail(mat) is not null)return false;
+      var c=m.Transform(p.Position)+(p.Emitter.LocalSpace?m.Transform(p.Drift):p.Drift);
+      return Math.Max(Math.Abs(p.Size.X),Math.Abs(p.Size.Y))>ScreenCardShare*Math.Max(c.X,1e-3);
+     }))return true;
+    }
+   }
+   return false;
   }
   foreach(var fx in effects)
   {
@@ -249,6 +290,16 @@ static partial class NativeVfxScene
   }
   return left;
  }
+ static double TranslucentHudFade(NativeVfx.Actor actor,double age,double stop,double tail)
+ {
+  var fadeIn=actor.Scalars.TryGetValue("FadeInDuration",out var fi)&&fi>0?fi:actor.Scalars.TryGetValue("FadeTime",out var ft)&&ft>0?ft:.15;
+  var fadeOut=actor.Scalars.TryGetValue("FadeOutDuration",out var fo)&&fo>0?fo:actor.Scalars.TryGetValue("FadeTime",out var ft2)&&ft2>0?ft2:Math.Max(.2,tail);
+  var a=Math.Clamp(age/Math.Max(.01,fadeIn),0,1);
+  var total=double.IsFinite(stop)?stop+tail:double.PositiveInfinity;
+  var b=double.IsFinite(total)&&total>age?Math.Clamp((total-age)/Math.Max(.01,fadeOut),0,1):1;
+  var cap=actor.Scalars.TryGetValue("MaxOpacity",out var mo)&&mo is >0 and <=1?mo:.45;
+  return Math.Clamp(a*b,0,1)*cap;
+ }
  static void IsoUltPov(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,int player)
  {
   var t=frame.TimeMs;
@@ -256,15 +307,31 @@ static partial class NativeVfxScene
   {
    if(RecordedHudUnsupported(r.Path) is not null)continue;
    if(vfx.ActorFor(r.Path!) is not { } actor)continue;var huds=actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).ToArray();if(huds.Length==0)continue;
-   var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;double end=r.Kind=="play"?r.LimitOwnerEnd(r.StopMs??RealmStop(data,r)):double.IsNaN(life)?r.TimeMs:r.TimeMs+life*1000;
+   var isIso=r.Path!.StartsWith(IsoX,StringComparison.Ordinal)||r.Path==IsoSuppressed;
+   var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;
+   if(double.IsNaN(life)&&!isIso)
+   {
+    if(r.TimedStateDuration is >0 and var td)life=td;
+    else if(r.BuffDuration is >0 and var bd)life=bd;
+    else if(huds.Select(h=>h.Duration).OfType<double>().Where(d=>d>0).DefaultIfEmpty(0).Max() is >0 and var hd)life=hd;
+   }
+   double end=r.Kind=="play"
+    ?r.LimitOwnerEnd(r.StopMs??(isIso?RealmStop(data,r):!double.IsNaN(life)?r.TimeMs+(long)Math.Round(life*1000):t+1))
+    :double.IsNaN(life)?r.TimeMs:r.TimeMs+life*1000;
    var hudClass=vfx.ComponentClass("/Game/Characters/Components/Comp_FXC_HUD_Particle");var destroy=NativeVfx.Flag(hudClass,r.Kind=="play"?"DestroyHUD_OnFXC_Stop":"DestroyHUD_OnFXC_End",false);
    var tail=destroy?0:actor.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:0;var age=(t-r.TimeMs)/1000d;if(t>=end+tail*1000)continue;
-   var fade=IsoScreenFade(vfx,data,actor,r,t);
+   var fade=IsoScreenFade(vfx,data,actor,r,t);var translucentHud=DrawsTranslucentHudScreen(r.Path!);
    foreach(var hud in huds)
    {
     if(vfx.System(hud.Particle) is not { } system)continue;var stop=(end-r.TimeMs)/1000d;if(hud.Duration is > 0 and var d)stop=Math.Min(stop,d);if(age>=stop+tail&&!double.IsNaN(stop))continue;
     var m=Trs(hud.Offset,default,new(1,1,1));var list=new List<Part>();AddSystem(list,vfx,system,new(_=>m,age,stop,(r.EffectId??(int)(r.TimeMs%100000))*31+hud.Component.Length,r.Path+" / "+hud.Component),new Point3D(0,0,0),true);
-    parts.AddRange((fade<1?list.Select(p=>!Fading(vfx,p)?p:p.Game is null?p with{Alpha=(float)(p.Alpha*fade)}:AtStrength(p,(float)fade)):list).Where(p=>p.Alpha>.001f&&p.Game is not{Strength:<=.001f}&&!FlatScreenCard(vfx,r.Path!,p)));
+    var hudScale=translucentHud?TranslucentHudFade(actor,age,stop,tail):1;
+    parts.AddRange(list.Select(p=>
+    {
+     var hasNativeLook=Fading(vfx,p)||vfx.ScreenBuff(p.Surface.Material) is not null||vfx.Trail(p.Surface.Material) is not null;
+     var scale=fade<1&&Fading(vfx,p)?fade:translucentHud&&!hasNativeLook?hudScale:1;
+     return scale>=1?p:p.Game is null?p with{Alpha=(float)(p.Alpha*scale)}:AtStrength(p,(float)scale);
+    }).Where(p=>p.Alpha>.001f&&p.Game is not{Strength:<=.001f}&&!FlatScreenCard(vfx,r.Path!,p)));
    }
   }
  }

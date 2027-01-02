@@ -77,6 +77,11 @@ class Decals(unittest.TestCase):
         floor = dict(wall(), pos=array('f', [-90, -90, 0, 90, -90, 0, 90, 90, 0, -90, 90, 0]), nrm=array('f', [0, 0, 1] * 4))
         self.assertIsNone(self.mark(surface=floor))
 
+    def test_flush_boundary_surface_is_kept_within_epsilon(self):
+        piece = self.mark(surface=wall(x=20.001))
+        self.assertIsNotNone(piece)
+        self.assertAlmostEqual(area(piece), 100 * 50, delta=.1)
+
     def test_whole_triangles_share_their_corners(self):
         piece = self.mark(size=(20, 200, 200))
         self.assertEqual((len(piece[0]) // 3, len(piece[4])), (4, 6))
@@ -149,6 +154,12 @@ class Sticking(unittest.TestCase):
     def test_nothing_lies_on_glass(self):
         w, placements, floats, index = scene('BLEND')
         self.assertEqual(stick(w, [self.mark()], placements, floats, index), ([], {'nothing solid inside its box': 1}))
+
+    def test_solid_surface_without_normals_receives_marks(self):
+        w, placements, floats, index = scene('OPAQUE')
+        del w.doc['meshes'][0]['primitives'][0]['attributes']['NORMAL']
+        rows, left = stick(w, [self.mark()], placements, floats, index)
+        self.assertEqual((len(rows), left), (1, {}))
 
 
 

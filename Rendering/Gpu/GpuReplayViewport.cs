@@ -29,7 +29,8 @@ sealed partial class GpuReplayViewport : Grid
 
  readonly Border marker=new(){Width=32,Height=32,Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new(4),IsHitTestVisible=false};
  ReplayFrame? current;
- bool stopped,failed;
+ bool stopped,failed,glDisposed;
+ nint glContext,glDc;
  bool externalRenderPaused;
  internal void PauseForExternalRenderer(bool paused){externalRenderPaused=paused;if(!paused)Invalidate();}
  bool presentationProbe;
@@ -570,6 +571,7 @@ sealed partial class GpuReplayViewport : Grid
   gl.Start(new GLWpfControlSettings{MajorVersion=4,MinorVersion=Environment.GetEnvironmentVariable("MVM_GL_41")=="1"?1:6,RenderContinuously=profileGlContinuous,Samples=MsaaSamples>1?MsaaSamples:0});
   gl.SizeChanged+=(sender,args)=>Invalidate();
   IsVisibleChanged+=(sender,args)=>{if(IsVisible)Invalidate();};
+  Unloaded+=(sender,args)=>{if(stopped&&!glDisposed)DisposeGlResources();};
  }
 
  public void EnablePresentationMarker(){marker.Background=new SolidColorBrush(Color.FromRgb(0,80,160));marker.Visibility=Visibility.Visible;}
@@ -656,6 +658,8 @@ sealed partial class GpuReplayViewport : Grid
   internal void SetCameraPose(CameraPose pose){if(stopped||failed||current is null)return;current=current with{Camera=pose};Invalidate();}
  void OnRender(TimeSpan delta)
  {
+  var currentContext=wglGetCurrentContext();
+  if(currentContext!=0){glContext=currentContext;glDc=wglGetCurrentDC();}
   if(stopped||failed||current is null||externalRenderPaused)return;
   try
   {
@@ -703,7 +707,7 @@ sealed partial class GpuReplayViewport : Grid
       if(gunDrawn)liveSun=InteractionActive?renderer.SunPastViewmodelInteractive(liveSun,width,height):renderer.SunPastViewmodel(liveSun,width,height);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovHandVfx(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
-    if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);FreecamMeasure.Lap("lens-viewmodel-pov");
+    if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);renderer.ReleaseUploadedVfxCpuPixels();FreecamMeasure.Lap("lens-viewmodel-pov");
      if(gunDrawn&&lookShown&&look.PreviewEnabled&&look.DepthOfField)renderer.ApplyRasterViewmodelLens(width,height,current.Camera,look);
       if(gunDrawn&&lookShown)renderer.CaptureViewmodelFocusDepth(width,height,FocusAid,look);
     if(lookShown){if(look.PreviewEnabled)renderer.ApplyComposition(width,height,look,new LookFrame(current.TimeMs,null,liveSun),null,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
@@ -738,6 +742,7 @@ sealed partial class GpuReplayViewport : Grid
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovHandVfx(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
+     renderer.ReleaseUploadedVfxCpuPixels();
      if(exportLayer is null&&exportGunDrawn)renderer.ApplyRasterViewmodelLens(exportWidth,exportHeight,frame.Camera,exportSettings,forExport:true);
      if(exportLayer is null){renderer.ApplyComposition(exportWidth,exportHeight,exportSettings,new LookFrame(frame.TimeMs,null,exportSun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),exportSettings.AutoExposureCompensation),exportSettings),exportSupersample);LastExportExposureEv=exportSettings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,exportWidth,exportHeight);renderer.ApplyLookFinal(exportWidth,exportHeight,frame,exportGunDrawn,exportSupersample);}
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
@@ -769,6 +774,7 @@ sealed partial class GpuReplayViewport : Grid
       if(gunDrawn&&!linear)sun=renderer.SunPastViewmodel(sun,rw,rh);LastExportSun=sun;
       if(sf.IncludeFirstPerson&&sf.Frame.FirstPersonWeapon){renderer.DrawPovShotEffects(sf.Frame,sf.ViewmodelFov,rw,rh,sf.Viewmodel);renderer.DrawPovHandVfx(sf.Frame,sf.ViewmodelFov,rw,rh,sf.Viewmodel);}
       if(sf.IncludeFirstPerson)renderer.DrawPovNativeVfx(sf.Frame,rw,rh);
+      renderer.ReleaseUploadedVfxCpuPixels();
       if(gunDrawn)renderer.ApplyRasterViewmodelLens(rw,rh,sf.Frame.Camera,sf.Composition,forExport:true,depth:mbJob.Depth);
       if(!linear){renderer.ApplyComposition(rw,rh,sf.Composition,new LookFrame(sf.Frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),sf.Composition.AutoExposureCompensation),sf.Composition),mbJob.Supersample,deep:mbJob.Depth==FrameDepth.Display16);LastExportExposureEv=sf.Composition.AutoExposure?renderer.LastAutoExposureEv:null;}
       renderer.DrawScreenEffects(sf.Frame,rw,rh);renderer.ApplyLookFinal(rw,rh,sf.Frame,gunDrawn,mbJob.Supersample,linear);
@@ -795,6 +801,7 @@ sealed partial class GpuReplayViewport : Grid
      var deepGunDrawn=exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);if(deepGunDrawn)sun=renderer.SunPastViewmodel(sun,exportWidth,exportHeight);LastExportSun=sun;
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon){renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);renderer.DrawPovHandVfx(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);}
      if(exportIncludesFirstPersonOverlay)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
+     renderer.ReleaseUploadedVfxCpuPixels();
      if(deepGunDrawn)renderer.ApplyRasterViewmodelLens(exportWidth,exportHeight,frame.Camera,deepSettings,forExport:true,depth:deepExportDepth);
      // Scene-linear frames stop before the display grade; the screen tint is blended in linear light instead.
      if(!linear){renderer.ApplyComposition(exportWidth,exportHeight,deepSettings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),deepSettings.AutoExposureCompensation),deepSettings),deepSupersample,deep:true);LastExportExposureEv=deepSettings.AutoExposure?renderer.LastAutoExposureEv:null;}renderer.DrawScreenEffects(frame,exportWidth,exportHeight);renderer.ApplyLookFinal(exportWidth,exportHeight,frame,deepGunDrawn,deepSupersample,linear);
@@ -925,22 +932,38 @@ sealed partial class GpuReplayViewport : Grid
  }
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
  [DllImport("opengl32.dll")] static extern nint wglGetCurrentContext();
+ [DllImport("opengl32.dll")] static extern nint wglGetCurrentDC();
+ [DllImport("opengl32.dll")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool wglMakeCurrent(nint hdc,nint hglrc);
+ void DisposeGlResources()
+ {
+  if(glDisposed)return;
+  var priorContext=wglGetCurrentContext();
+  var priorDc=priorContext!=0?wglGetCurrentDC():0;
+  var madeCurrent=false;
+  try
+  {
+   if(priorContext==0)
+   {
+    if(glContext==0||glDc==0||!wglMakeCurrent(glDc,glContext))return;
+    madeCurrent=true;
+   }
+   glDisposed=true;
+   ReleaseExportTargetsOnGl();
+   if(gpuQuery!=0){GL.DeleteQuery(gpuQuery);gpuQuery=0;gpuQueryPending=false;}
+   renderer.Dispose();
+  }
+  catch(Exception){}
+  finally
+  {
+   if(madeCurrent)wglMakeCurrent(priorDc,priorContext);
+  }
+ }
  public void Stop()
  {
-  if(stopped)return;stopped=true;sharpen?.Stop();requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedMotionBlur?.Cancel();requestedMotionBlur=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;
-  if(wglGetCurrentContext()!=0)
-  {
-   try
-   {
-    ReleaseExportTargetsOnGl();
-    if(gpuQuery!=0){GL.DeleteQuery(gpuQuery);gpuQuery=0;gpuQueryPending=false;}
-    renderer.ReleaseMotionBlur();
-    renderer.ReleaseComposition();
-    renderer.ReleaseTracer();
-    renderer.DisposePlayers();
-   }
-   catch(Exception){}
-  }
+  if(stopped)return;stopped=true;sharpen?.Stop();requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedMotionBlur?.Cancel();requestedMotionBlur=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;viewportTrace=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;
+  DisposeGlResources();
+  viewmodelVisual.Content=null;current=null;exportFrame=null;exportViewmodel=null;exportComposition=null;exportPhotographicPlate=null;exportPhotographicState=null;
+  glContext=0;glDc=0;
   if(gl is IDisposable disposable)disposable.Dispose();
  }
 }

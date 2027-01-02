@@ -8,7 +8,7 @@ sealed record SceneObject
 {
  public string Id {get;init;}=Guid.NewGuid().ToString("D");public string Name {get;init;}="Point light";public string Kind {get;init;}="point";
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Asset {get;init;}
- public bool Hidden {get;init;}public double X {get;init;}public double Y {get;init;}public double Z {get;init;}public double Yaw {get;init;}public double Pitch {get;init;}public double Roll {get;init;}
+ public bool Hidden {get;init;}public double Opacity {get;init;}=1;public double X {get;init;}public double Y {get;init;}public double Z {get;init;}public double Yaw {get;init;}public double Pitch {get;init;}public double Roll {get;init;}
  public double ScaleX {get;init;}=1;public double ScaleY {get;init;}=1;public double ScaleZ {get;init;}=1;
  public string Attachment {get;init;}="world";public int Player {get;init;}=-1;
  public double Red {get;init;}=1;public double Green {get;init;}=1;public double Blue {get;init;}=1;public double Temperature {get;init;}
@@ -62,7 +62,7 @@ static class SceneObjects
  // eye offset (a head anchor, not a claim that this replay records animated Head bone transforms).
  public static SceneObjectPose? Evaluate(SceneObject o,long time,Func<int,long,PlayerSample?> sample,double eyeOffset=60)
  {
-  if(o.Hidden)return null;var m=Local(o);if(o.Attachment=="world")return new(o,m);
+  if(o.Hidden||o.Opacity<=0.001)return null;var m=Local(o);if(o.Attachment=="world")return new(o,m);
   if(sample(o.Player,time) is not {Alive:true} p)return null;var a=Matrix3D.Identity;
   if(o.Attachment=="head")a.Rotate(new Quaternion(new Vector3D(0,1,0),-p.ViewPitchDeg));a.Rotate(new Quaternion(new Vector3D(0,0,1),-p.ViewYawDeg));
   a.Translate(new(p.NativeRootCm.X,p.NativeRootCm.Y,p.NativeRootCm.Z+(o.Attachment=="head"?eyeOffset-(p.Crouched?20:0):0)));m.Append(a);return new(o,m);

@@ -5,7 +5,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, re, struct
-from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, compile_needles, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, shot_fault, unread_fields
+from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, _REMOTE_MOVE_RPC, compile_needles, deaths_without_kill, iter_ndjson_chunks, match_teams, payload_guids, pc_class, recorded_payload, shot_fault, unread_fields
 
 WORKSPACE = None
 TIME_MS_RE = re.compile(rb'"time_ms"\s*:\s*(\d+)\s*[,}]')
@@ -210,12 +210,22 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     max_time=d['duration_ms']+1
     event_search=(VALIDATE_GEN_RE if generations else VALIDATE_BASE_RE).search
     time_ms_search=TIME_MS_RE.search
-    with (gzip.open if event_path.suffix=='.gz' else open)(event_path,'rb') as estream:
-      while True:
-        line=estream.readline((16<<20)+1)
-        if not line:break
-        if len(line)>16<<20:raise ValueError('source evidence line exceeds16MiB')
+    ev_stats={}
+    for start_line, parts in iter_ndjson_chunks(event_path, ev_stats):
+      for line in parts:
         event_count+=1
+        head=line[:320]
+        if _REMOTE_MOVE_RPC in head or (b'"valorant_' in head[:48] and b'"valorant_shot_received"' not in head[:48]):
+            pos=head.find(b'"time_ms":',0,128)
+            if pos>=0:
+                i=pos+10
+                while i<len(head) and head[i] in (32,9): i+=1
+                j=i
+                while j<len(head) and 48<=head[j]<=57: j+=1
+                if j>i and j<len(head) and head[j] in (44,125):
+                    t=int(head[i:j])
+                    require(0<=t<=max_time,'source event time bounds')
+                    continue
         if event_search(line) is None:
             m=time_ms_search(line)
             if m is not None:
@@ -381,11 +391,9 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     if movement:
         movement_path=source_path(mf['inputs']['movement'],require)
         movement_count=0
-        with (gzip.open if movement_path.suffix=='.gz' else open)(movement_path,'rb') as mstream:
-            while True:
-                line=mstream.readline((16<<20)+1)
-                if not line:break
-                if len(line)>16<<20:raise ValueError('source evidence line exceeds16MiB')
+        mv_stats={}
+        for _, parts in iter_ndjson_chunks(movement_path, mv_stats):
+            for line in parts:
                 movement_count+=1
                 pos=line.find(b'"shooter_character_net_guid"')
                 if pos>=0:

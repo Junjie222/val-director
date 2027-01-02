@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -141,27 +142,124 @@ sealed partial class NativeReplayAudioSession
 
  sealed record Member(string NativePath,string Language,HashSet<uint> Media,HashSet<uint> Decoded,HashSet<uint> SoundBanks,HashSet<uint> RecordedGuids);
  sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,double FarCm=0);
+ // Shared bounded LRU cache for lazily decoded PCM clips (VO + weapons + effects). Keeps startup audio RAM near zero
+ // while keeping actively playing clips hot in memory under a strict 64 MiB budget.
+ const long MaxCachedPcmBytes=64L<<20;
+ sealed record PcmBuffer(float[]? Samples,short[]? Packed,double Step,long Bytes);
+ static readonly object pcmCacheLock=new();
+ static readonly LinkedList<PcmClip> pcmLru=new();
+ static long pcmCachedBytes;
+ [ThreadStatic] static (string Path,int Offset,int Count,int Rate,int Channels)? lastReadWav;
+ static void CaptureWavMetadata(string path,byte[] bytes)
+ {
+  lastReadWav=null;
+  if(bytes.Length<44||!bytes.AsSpan(0,4).SequenceEqual("RIFF"u8)||!bytes.AsSpan(8,4).SequenceEqual("WAVE"u8))return;
+  int rate=0,channels=0,offset=-1,count=0;
+  for(long at=12;at+8<=bytes.Length;)
+  {
+   var n=BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan((int)at+4));var data=at+8;if(n>bytes.Length-data)return;var name=bytes.AsSpan((int)at,4);
+   if(name.SequenceEqual("fmt "u8)){if(n<16||BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan((int)data))!=3||BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan((int)data+14))!=32)return;channels=BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan((int)data+2));rate=BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan((int)data+4));}
+   else if(name.SequenceEqual("data"u8)){offset=(int)data;count=checked((int)n);}
+   at=data+n+(n&1);
+  }
+  if(offset>=0&&channels is >=1 and <=2&&rate is >=8000 and <=192000&&count>=channels*4&&count%(channels*4)==0)
+   lastReadWav=(path,offset,count,rate,channels);
+ }
  sealed class PcmClip
  {
-  readonly float[]? samples;readonly short[]? packed;readonly double step;
-  internal int Rate {get;}internal int Channels {get;}internal long Frames=>(samples?.Length??packed!.Length)/Channels;
-  internal PcmClip(float[] samples,int rate,int channels){this.samples=samples;Rate=rate;Channels=channels;}
+  readonly PcmBuffer? pinned;
+  readonly string? sourcePath;readonly int sourceOffset,sourceCount;readonly bool packedSource;
+  PcmBuffer? cached;LinkedListNode<PcmClip>? lruNode;
+  internal int Rate {get;}internal int Channels {get;}internal long Frames {get;}
+  internal PcmClip(float[] samples,int rate,int channels)
+  {
+   Rate=rate;Channels=channels;Frames=samples.Length/channels;
+   if(lastReadWav is { } wav&&wav.Rate==rate&&wav.Channels==channels&&wav.Count==samples.Length*4)
+   {
+    lastReadWav=null;sourcePath=wav.Path;sourceOffset=wav.Offset;sourceCount=wav.Count;packedSource=false;
+   }
+   else pinned=new(samples,null,0,(long)samples.Length*sizeof(float));
+  }
+  internal PcmClip(string path,int offset,int count,int rate,int channels,bool packed)
+  {
+   sourcePath=path;sourceOffset=offset;sourceCount=count;packedSource=packed;Rate=rate;Channels=channels;Frames=count/(channels*4);
+  }
   // The same clip in half the memory, for the many sounds of effects and skins: 16 bits a sample below its own peak.
-  PcmClip(short[] packed,double step,int rate,int channels){this.packed=packed;this.step=step;Rate=rate;Channels=channels;}
+  PcmClip(short[] packed,double step,int rate,int channels)
+  {
+   pinned=new(null,packed,step,(long)packed.Length*sizeof(short));Rate=rate;Channels=channels;Frames=packed.Length/channels;
+  }
   internal PcmClip Pack()
   {
-   if(samples is null)return this;double peak=0;foreach(var v in samples)peak=Math.Max(peak,Math.Abs(v));var level=peak/short.MaxValue;
-   var small=new short[samples.Length];if(level>0)for(var i=0;i<small.Length;i++)small[i]=(short)Math.Round(samples[i]/level);return new(small,level,Rate,Channels);
+   if(sourcePath is not null)return packedSource?this:new(sourcePath,sourceOffset,sourceCount,Rate,Channels,true);
+   if(pinned?.Samples is not { } samples)return this;
+   var (small,level)=PackSamples(samples);return new(small,level,Rate,Channels);
   }
-  double At(int i)=>samples is { } full?full[i]:packed![i]*step;
-  internal (double Left,double Right) Sample(double frame)
+  static (short[] Packed,double Step) PackSamples(float[] samples)
+  {
+   double peak=0;foreach(var v in samples)peak=Math.Max(peak,Math.Abs(v));var level=peak/short.MaxValue;
+   var small=new short[samples.Length];if(level>0)for(var i=0;i<small.Length;i++)small[i]=(short)Math.Round(samples[i]/level);
+   return(small,level);
+  }
+  PcmBuffer DecodeFromFile()
+  {
+   var rented=ArrayPool<byte>.Shared.Rent(sourceCount);
+   try
+   {
+    using(var file=new FileStream(sourcePath!,FileMode.Open,FileAccess.Read,FileShare.Read))
+    {
+     file.Seek(sourceOffset,SeekOrigin.Begin);
+     file.ReadExactly(rented.AsSpan(0,sourceCount));
+    }
+    var sampleCount=sourceCount/4;var samples=new float[sampleCount];
+    for(var i=0;i<sampleCount;i++){var v=BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(rented.AsSpan(i*4)));samples[i]=float.IsFinite(v)?v:0;}
+    if(!packedSource)return new(samples,null,0,(long)sampleCount*sizeof(float));
+    var (small,level)=PackSamples(samples);return new(null,small,level,(long)small.Length*sizeof(short));
+   }
+   finally{ArrayPool<byte>.Shared.Return(rented);}
+  }
+  PcmBuffer EnsureLoaded(bool touch)
+  {
+   if(pinned is { } p)return p;
+   if(Volatile.Read(ref cached) is { } hit)
+   {
+    if(touch)
+    {
+     lock(pcmCacheLock)
+     {
+      if(lruNode is { } node&&!ReferenceEquals(node,pcmLru.Last)){pcmLru.Remove(node);pcmLru.AddLast(node);}
+     }
+    }
+    return hit;
+   }
+   var decoded=DecodeFromFile();
+   lock(pcmCacheLock)
+   {
+    if(cached is { } existing)
+    {
+     if(lruNode is { } node&&!ReferenceEquals(node,pcmLru.Last)){pcmLru.Remove(node);pcmLru.AddLast(node);}
+     return existing;
+    }
+    while(pcmLru.Count>0&&pcmCachedBytes+decoded.Bytes>MaxCachedPcmBytes)
+    {
+     var victim=pcmLru.First!.Value;pcmLru.RemoveFirst();victim.lruNode=null;
+     if(victim.cached is { } evicted){pcmCachedBytes-=evicted.Bytes;Volatile.Write(ref victim.cached,null);}
+    }
+    Volatile.Write(ref cached,decoded);lruNode=pcmLru.AddLast(this);pcmCachedBytes+=decoded.Bytes;
+    return decoded;
+   }
+  }
+  internal PcmBuffer PinForBlock()=>EnsureLoaded(true);
+  static double At(PcmBuffer buffer,int i)=>buffer.Samples is { } full?full[i]:buffer.Packed![i]*buffer.Step;
+  internal (double Left,double Right) Sample(PcmBuffer buffer,double frame)
   {
    if(!double.IsFinite(frame)||frame<0||frame>=Frames)return(0,0);
    var a=(int)Math.Floor(frame);var b=(int)Math.Min(a+1,Frames-1);var f=frame-a;
-   double l=At(a*Channels),r=Channels==1?l:At(a*Channels+1);
-   if(f==0)return(l,r);double nl=At(b*Channels),nr=Channels==1?nl:At(b*Channels+1);
+   double l=At(buffer,a*Channels),r=Channels==1?l:At(buffer,a*Channels+1);
+   if(f==0)return(l,r);double nl=At(buffer,b*Channels),nr=Channels==1?nl:At(buffer,b*Channels+1);
    return(l+(nl-l)*f,r+(nr-r)*f);
   }
+  internal (double Left,double Right) Sample(double frame)=>Sample(EnsureLoaded(false),frame);
  }
 
  NativeReplayAudioSession(JsonElement manifest,string manifestHash,JsonElement captured,string capturedHash,string bankHash,AudioEvent[] events,List<NativeAudioDiagnostic> problems)
@@ -257,8 +355,9 @@ sealed partial class NativeReplayAudioSession
    if(!loaded.TryGetValue(loadKey,out var clip))
    {
     if(component)composite!.VerifySources(selected!);else ReadPinned(bankRoot,Text(clipInfo,"encoded_path"),Text(clipInfo,"encoded_sha256"),MaxClipBytes,token);
-    var bytes=ReadPinned(clipRoot,Text(clipInfo,"pcm_path"),Text(clipInfo,"pcm_file_sha256"),MaxClipBytes,token);pcmBytes=checked(pcmBytes+bytes.Length);if(pcmBytes>MaxBankPcmBytes)throw Bad("Decoded native audio bank exceeds its memory bound.");
-    clip=DecodeClip(bytes,clipInfo);loaded.Add(loadKey,clip);
+    var pcmRelative=Text(clipInfo,"pcm_path");var pcmFull=Inside(clipRoot,pcmRelative);
+    var bytes=ReadPinned(clipRoot,pcmRelative,Text(clipInfo,"pcm_file_sha256"),MaxClipBytes,token);pcmBytes=checked(pcmBytes+bytes.Length);if(pcmBytes>MaxBankPcmBytes)throw Bad("Decoded native audio bank exceeds its memory bound.");
+    clip=DecodeClip(bytes,clipInfo,pcmFull);loaded.Add(loadKey,clip);
    }
    if(offset>=clip.Frames){Skip("invalid_clip_offset");continue;}
    if(component){if(!composite!.Commit(selected!.Index)){Skip("duplicate_composite_observed_row");continue;}problems.Add(new(id,"source_component_binding_reconstructed"));problems.Add(new(id,"native_clock_mapping_unverified"));problems.Add(new(id,"native_variant_and_listener_selection_unverified"));}
@@ -297,6 +396,7 @@ sealed partial class NativeReplayAudioSession
   }
   foreach(var (e,left,right) in heard)
   {
+   var pcm=e.Clip.PinForBlock();
    var active=false;var moving=Follows(e)?plan.Listener:null;var level=plan.Mix?.Gain(e.Family)??1;var cell=long.MinValue;(double Left,double Right) from=default,to=default;
    for(var i=0;i<outputFrameCount;i++)
    {
@@ -311,7 +411,7 @@ sealed partial class NativeReplayAudioSession
      if(now!=cell){from=now==cell+1?to:WeaponPlacement(moving,e,now*(double)FollowStepMs);to=WeaponPlacement(moving,e,(now+1)*(double)FollowStepMs);cell=now;}
      var fade=(e.Stop is { } last?Math.Min(1,(last-timeline)/(TimelineSampleRate*.05)):1)*level;var f=place-now;l=(from.Left+(to.Left-from.Left)*f)*e.Left*fade;r=(from.Right+(to.Right-from.Right)*f)*e.Right*fade;if(l<=0&&r<=0)continue;
     }
-    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*l;output[i*2+1]+=sample.Right*r;active=true;
+    var sample=e.Clip.Sample(pcm,frame);output[i*2]+=sample.Left*l;output[i*2+1]+=sample.Right*r;active=true;
    }
    if(active){contributing.Add(e.Id);if(e.Pitch!=1||plan.PlaybackRate!=1||e.Clip.Rate!=plan.OutputSampleRate)resampling.Add(new(e.Id,"linear_resampling_approximation"));}
   }
@@ -319,8 +419,9 @@ sealed partial class NativeReplayAudioSession
   return new(output,all,contributing.AsReadOnly(),peak);
  }
 
- static PcmClip DecodeClip(byte[] bytes,JsonElement info)
+ static PcmClip DecodeClip(byte[] bytes,JsonElement info,string fullPath)
  {
+  lastReadWav=null;
   if(Text(info,"sample_format")!="Float32"||info.GetProperty("wave_format_tag").GetInt32()!=3||info.GetProperty("bits_per_sample").GetInt32()!=32||bytes.Length<44||!bytes.AsSpan(0,4).SequenceEqual("RIFF"u8)||!bytes.AsSpan(8,4).SequenceEqual("WAVE"u8))throw Bad("Native clip is not a supported lossless Float32 WAV decode.");
   var end=BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4))+8L;if(end>bytes.Length)throw Bad("Native PCM WAV is truncated.");int rate=0,channels=0,offset=-1,count=0,chunks=0;
   for(long at=12;at+8<=end;)
@@ -332,8 +433,8 @@ sealed partial class NativeReplayAudioSession
    at=data+n+(n&1);
   }
   if(offset<0||channels is <1 or >2||rate is <8000 or >192000||count==0||count%(channels*4)!=0||rate!=info.GetProperty("sample_rate").GetInt32()||channels!=info.GetProperty("channels").GetInt32()||count!=info.GetProperty("sample_data_bytes").GetInt32()||count/(channels*4)!=info.GetProperty("frame_count").GetInt64()||Hash(bytes.AsSpan(offset,count))!=Pin(Text(info,"pcm_data_sha256")))throw Bad("Native PCM data/format pin differs from its catalog.");
-  var samples=new float[count/4];for(var i=0;i<samples.Length;i++){var value=BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset+i*4)));if(!float.IsFinite(value))throw Bad("Native PCM contains nonfinite samples.");samples[i]=value;}
-  return new(samples,rate,channels);
+  var sampleCount=count/4;for(var i=0;i<sampleCount;i++){var value=BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset+i*4)));if(!float.IsFinite(value))throw Bad("Native PCM contains nonfinite samples.");}
+  return new(fullPath,offset,count,rate,channels,false);
  }
  static HashSet<uint> UInts(JsonElement element,string key)=>element.GetProperty(key).EnumerateArray().Select(v=>v.GetUInt32()).ToHashSet();
  static HashSet<uint> SourceIds(JsonElement element,string name)
@@ -359,7 +460,7 @@ sealed partial class NativeReplayAudioSession
  static byte[] ReadPinned(string root,string relative,string pin,int max,CancellationToken token){var bytes=ReadBytes(Inside(root,relative),max,token);if(Hash(bytes)!=Pin(pin))throw Bad("Native audio file pin changed: "+relative);return bytes;}
  static byte[] ReadBytes(string path,int max,CancellationToken token)
  {
-  token.ThrowIfCancellationRequested();using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);if(file.Length<1||file.Length>max)throw Bad("Native audio file exceeds its bounded size.");var bytes=new byte[checked((int)file.Length)];file.ReadExactly(bytes);token.ThrowIfCancellationRequested();return bytes;
+  token.ThrowIfCancellationRequested();using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);if(file.Length<1||file.Length>max)throw Bad("Native audio file exceeds its bounded size.");var bytes=new byte[checked((int)file.Length)];file.ReadExactly(bytes);token.ThrowIfCancellationRequested();CaptureWavMetadata(path,bytes);return bytes;
  }
  static InvalidDataException Bad(string message)=>new(message);
 }

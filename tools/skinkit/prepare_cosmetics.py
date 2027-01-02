@@ -27,7 +27,7 @@ for kit in ('agentkit', 'skinkit'):
     if str(HERE.parent / kit) not in sys.path: sys.path.insert(0, str(HERE.parent / kit))
 import prepare_characters as base
 import skinkit, stage_skin
-from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
+from mk_common import PersistentNativeServer, Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
 
 SCHEMA = 'mvm-cosmetics-report-1'
 CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 180, 1500  # larger asset batches amortize CUE4Parse mounts
@@ -159,7 +159,56 @@ def said(error):
 
 class SkinRun(base.Run):
     def __init__(self, out, native=run_native, minutes=None):
-        super().__init__(out, native); self.until = time.monotonic() + minutes * 60 if minutes else None; self.seconds = {}
+        super().__init__(out, native)
+        self.until = time.monotonic() + minutes * 60 if minutes else None
+        self.seconds = {}
+        self._servers = {}
+        self._server_failed = set()
+
+    @property
+    def uses_server(self):
+        return self.native is run_native and os.name == 'nt' and os.environ.get('MVM_USE_PS_GUARD') != '1'
+
+    def _server_key(self, tool):
+        return plain_path(Path(tool).resolve()).lower()
+
+    def _server_for(self, tool):
+        key = self._server_key(tool)
+        if key in self._server_failed:
+            return None
+        server = self._servers.get(key)
+        if server is None:
+            # Close any other tool's persistent server first so only one CUE4Parse provider holds RAM and the guard mutex at a time.
+            for other_key in [k for k in self._servers if k != key]:
+                other = self._servers.pop(other_key, None)
+                if other is not None:
+                    try:
+                        other.close()
+                    except Exception:
+                        pass
+            server = PersistentNativeServer(tool, self.out)
+            self._servers[key] = server
+        return server
+
+    def _reset_server(self, tool, disable=False):
+        key = self._server_key(tool)
+        server = self._servers.pop(key, None)
+        if server is not None:
+            try:
+                server.close()
+            except Exception:
+                pass
+        if disable:
+            self._server_failed.add(key)
+
+    def close(self):
+        for key in list(self._servers):
+            server = self._servers.pop(key, None)
+            if server is not None:
+                try:
+                    server.close()
+                except Exception:
+                    pass
 
     def attempt(self, tool, job, folder, minutes=30):
         """One guarded export whose items may fail one by one: None when its results are there, else what the tool said."""
@@ -167,13 +216,28 @@ class SkinRun(base.Run):
         if self.until and time.monotonic() > self.until: raise Stopped('The time for this run is over; the same command goes on.')
         for attempt in range(base.MEMORY_TRIES):
             base.move_aside(folder); began = time.monotonic()
-            try: code, lines = self.native(tool, [job, folder, self.out], minutes)
+            server = self._server_for(tool) if self.uses_server else None
+            try:
+                if server is not None:
+                    try:
+                        code, lines = server.request({'job': plain_path(job), 'out': plain_path(folder)}, timeout_minutes=minutes)
+                    except RuntimeError:
+                        # Server failed to mount or start; fall back cleanly to one-shot run_native.
+                        self._reset_server(tool, disable=True)
+                        base.move_aside(folder); began = time.monotonic()
+                        code, lines = self.native(tool, [job, folder, self.out], minutes)
+                else:
+                    code, lines = self.native(tool, [job, folder, self.out], minutes)
             except Stopped as stop:
                 if 'memory' not in str(stop) or attempt == base.MEMORY_TRIES - 1: raise
+                if server is not None:
+                    self._reset_server(tool)
                 time.sleep(20); continue
             if code in (0, 1) and (folder / 'export-results.json').is_file():
                 self.seconds[folder.name] = round(time.monotonic() - began, 1); write_json(folder / 'seconds.json', self.seconds[folder.name], overwrite=True)
                 (folder / 'finished').write_text('', encoding='ascii'); return None
+            if server is not None and not server.alive:
+                self._reset_server(tool)
             return base.last_words(lines, self.out)
 
     def split(self, tool, job, folder, document, minutes=30):
@@ -197,8 +261,13 @@ def finished(folder, prefix): return sorted(path for path in folder.glob(prefix 
 def resolve(run, skins, buddies, character):
     """Reads classes round by round until every skin's plan names all it needs. Returns {key: plan} and the packages the game did not give."""
     folder = run.out / 'classes'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}
+    # Reuse one Packages instance across rounds so earlier round-*.json files are never re-read from disk (eliminates O(R^2) JSON parsing).
+    packages = skinkit.Packages(finished(folder, 'round-'), failed)
+    seen_roots = {p.name for p in packages.roots}
     for number in range(1, ROUNDS + 1):
-        packages = skinkit.Packages(finished(folder, 'round-'), failed); resolver = skinkit.Resolver(packages)
+        packages.missing.clear()
+        packages.failed = {name.lower(): reason for name, reason in failed.items()}
+        resolver = skinkit.Resolver(packages)
         for name in SHARED: packages.objects(name)
         plans = {row['key']: resolver.plan(row) for row in skins}; plans.update((row['key'], resolver.buddy(row)) for row in buddies)
         names = sorted(packages.missing.values(), key=str.lower)
@@ -214,6 +283,11 @@ def resolve(run, skins, buddies, character):
             failed.update((package_name(path), reason) for path, reason in run.split(character, job, target, document, 20).items())
             for results in finished(folder, target.name):
                 failed.update((package_name(row['Path']), said(row['Error'])) for row in read_json(results / 'export-results.json')['Results'] if row.get('Error'))
+                if results.name not in seen_roots:
+                    packages.roots.append(results)
+                    seen_roots.add(results.name)
+            for name in names[part:part + CLASSES_PER_JOB]:
+                packages.cache.pop(name.lower(), None)
             write_json(lost, failed, overwrite=True)
     raise SystemExit(f'The skins refer to more classes than {ROUNDS} steps read.')
 
@@ -229,19 +303,30 @@ def export_assets(run, plans, character):
     batch(run, folder, 'batch-', [name for key, name in names.items() if key not in done], ASSETS_PER_JOB, failed, lost, character, 'meshes and materials',
           lambda part: {'schema': 'agent-asset-export-job/1', 'name': 'Skin meshes and materials', 'items': [{'path': package_file(name), 'kind': 'export'} for name in part]}, 'Results')
     asked = set()
+    store = stage_skin.Store(finished(folder, 'batch-'), [], folder, {})
+    seen_batches = {p.name for p in store.assets}
     for _ in range(BASES):  # a material's export holds only its own settings; the rest is in the instances it is made from, one step further each time
-        store, records, wanted = stage_skin.Store(finished(folder, 'batch-'), [], folder, {}), {}, {}
+        records, wanted = {}, {}
         for name in shown(store, plans):
             for known in (name, *store.bases(name)):
-                base = store.base(known)
-                if base is None: records.setdefault(known.lower(), known)
-                elif base and store.file(base, '.json') is None: wanted.setdefault(base.lower(), base)
+                base_mat = store.base(known)
+                if base_mat is None: records.setdefault(known.lower(), known)
+                elif base_mat and store.file(base_mat, '.json') is None: wanted.setdefault(base_mat.lower(), base_mat)
         records, wanted = ([name for key, name in rows.items() if key not in asked and name not in failed] for rows in (records, wanted))
         if not records and not wanted: break
         asked.update(name.lower() for name in (*records, *wanted))
         for rows, size, kind in ((records, CLASSES_PER_JOB, 'metadata'), (wanted, ASSETS_PER_JOB, 'export')):
             batch(run, folder, 'batch-', rows, size, failed, lost, character, 'shared materials',
                   lambda part: {'schema': 'agent-asset-export-job/1', 'name': 'Skin materials others are made from', 'items': [{'path': package_file(name), 'kind': kind} for name in part]}, 'Results')
+        # Incrementally register only newly finished batch folders and invalidate only newly exported keys.
+        for root in finished(folder, 'batch-'):
+            if root.name not in seen_batches:
+                store.assets.append(root)
+                seen_batches.add(root.name)
+        for name in (*records, *wanted):
+            k = name.lower()
+            store.found.pop((k, '.json', 'export'), None)
+            store.found.pop((k, '.properties.json', 'materials'), None)
     return failed
 
 
@@ -287,7 +372,13 @@ def batch(run, folder, prefix, names, size, failed, lost, tool, what, document, 
         for root in finished(folder, part[1].name):
             failed.update((package_name(row['Path']), said(row['Error'])) for row in read_json(root / 'export-results.json')[results] if row.get('Error'))
         write_json(lost, failed, overwrite=True); done += 1; show()
-    if parts: show(); side_by_side(parts, lambda part: run.split(tool, *part), ended)
+    if parts:
+        show()
+        if getattr(run, 'uses_server', False):
+            for part in parts:
+                ended(part, run.split(tool, *part))
+        else:
+            side_by_side(parts, lambda part: run.split(tool, *part), ended)
 
 
 def prepare(run, pack, version, skins, buddies, character, animation):
@@ -298,17 +389,20 @@ def prepare(run, pack, version, skins, buddies, character, animation):
     log(f'{len(open_skins)} skins and {len(open_buddies)} buddies to make, {len(kept)} already here')
     report = {'schema': SCHEMA, 'game_version': version, 'kept': [row['key'] for row in kept], 'made': [], 'default': [], 'left_out': []}
     if open_skins or open_buddies:
-        plans, _ = resolve(run, open_skins, open_buddies, character)
-        write_json(run.out / 'plans.json', plans, overwrite=True)
-        useful = [plan for plan in plans.values() if plan['status'] in ('skin', 'buddy')]
-        for plan in plans.values():
-            if plan['status'] == 'default':
-                target = pack / plan['key']; before = set_aside(target); stage_skin.stage_default(plan, target, version); report['default'].append(plan['key'])
-                if before: shutil.rmtree(long_path(before))
-            elif plan['status'] == 'unreadable': report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or plan.get('source') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plan['reason']})
-        lost = {**export_assets(run, useful, character), **export_clips(run, useful, animation)}
+        try:
+            plans, _ = resolve(run, open_skins, open_buddies, character)
+            write_json(run.out / 'plans.json', plans, overwrite=True)
+            useful = [plan for plan in plans.values() if plan['status'] in ('skin', 'buddy')]
+            for plan in plans.values():
+                if plan['status'] == 'default':
+                    target = pack / plan['key']; before = set_aside(target); stage_skin.stage_default(plan, target, version); report['default'].append(plan['key'])
+                    if before: shutil.rmtree(long_path(before))
+                elif plan['status'] == 'unreadable': report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or plan.get('source') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plan['reason']})
+            lost = {**export_assets(run, useful, character), **export_clips(run, useful, animation)}
+        finally:
+            run.close()
         store = _ThreadSafeStore(finished(run.out / 'assets', 'batch-'), finished(run.out / 'clips', 'clips-'), pack / 'library', lost)
-        workers = max(1, min(8, (os.cpu_count() or 2)))
+        workers = max(1, min(12, (os.cpu_count() or 2)))
 
         def stage_worker(plan):
             target = pack / plan['key']

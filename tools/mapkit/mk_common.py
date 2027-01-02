@@ -586,6 +586,278 @@ def run_native(exe, arguments, timeout_minutes=60):
     return run_locked(exe, [BUNDLE, PAKS, USMAP, *arguments], timeout_minutes)
 
 
+class PersistentNativeServer:
+    """Keeps a single native exporter process alive in --server JSONL mode under the same machine mutex,
+    VALORANT check, RSS limit and disk/RAM guard as run_locked, amortizing CUE4Parse mount cost across
+    many sequential rounds/jobs. Falls back cleanly on close or error."""
+
+    def __init__(self, exe, output_root, startup_timeout=180):
+        self.exe = plain_path(Path(exe).resolve())
+        self.output_root = plain_path(Path(output_root))
+        self.startup_timeout = startup_timeout
+        self.proc = None
+        self._turn = None
+        self._watchdog_stop = threading.Event()
+        self._watchdog_thread = None
+        self._stderr_lines = []
+        self._stderr_thread = None
+        self._abort_reason = None
+        self._peak_ws = 0
+        self._min_avail = (1 << 63) - 1
+        self._lock = threading.Lock()
+        self._limit = int(os.environ.get('MVM_MEMORY_LIMIT_BYTES') or 1342177280)
+        self._floor = int(os.environ.get('MVM_AVAILABLE_RAM_FLOOR') or 419430400)
+        self._disk_floor = int(os.environ.get('MVM_FREE_DISK_FLOOR') or 16106127360)
+        self._record_root = Path(os.environ.get('MVM_TASK5') or plain_path(TASK5))
+        self._records = self._record_root / 'run-records'
+        self._records.mkdir(parents=True, exist_ok=True)
+        self._started_utc = None
+        self._started_mono = 0.0
+        self._jobs_run = 0
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    @property
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None and self._abort_reason is None
+
+    def start(self):
+        if self.alive:
+            return
+        if not Path(self.exe).is_file():
+            raise SystemExit(f'MapKit executable does not exist: {self.exe}')
+        for setting, path, kind, description in (
+                ('MVM_PAKS', PAKS, 'directory', 'the installed Paks directory'),
+                ('MVM_USMAP', USMAP, 'file', 'the mapping file for the installed game build'),
+                ('MVM_BUNDLE', BUNDLE, 'directory', 'the native tool bundle directory')):
+            if path is None or not (path.is_dir() if kind == 'directory' else path.is_file()):
+                raise SystemExit(f'MapKit native inputs are unavailable: {setting} ({description})')
+        if valorant_running():
+            raise Stopped(OUTSIDE[0][1])
+        wait_seconds = int(os.environ.get('MVM_WAIT_SECONDS') or 900)
+        wait_deadline = time.monotonic() + wait_seconds
+        available = free_memory()
+        while os.name == 'nt' and available < 1073741824 and time.monotonic() < wait_deadline and not valorant_running():
+            time.sleep(min(5.0, max(0.05, wait_deadline - time.monotonic())))
+            available = free_memory()
+        if valorant_running():
+            raise Stopped(OUTSIDE[0][1])
+        if os.name == 'nt' and available < 1073741824:
+            raise Stopped(OUTSIDE[1][1])
+        if shutil.disk_usage(self._record_root).free < self._disk_floor:
+            raise Stopped(OUTSIDE[3][1])
+
+        if os.environ.get('MVM_GUARD_TURN') != 'held':
+            self._turn = Turn(seconds=wait_seconds)
+            self._turn.__enter__()
+
+        self._abort_reason = None
+        self._peak_ws = 0
+        self._min_avail = available
+        self._stderr_lines = []
+        self._watchdog_stop.clear()
+        self._started_utc = datetime.now(timezone.utc)
+        self._started_mono = time.monotonic()
+        self._jobs_run = 0
+
+        cmd = [self.exe, plain_path(BUNDLE), plain_path(PAKS), plain_path(USMAP), '--server', self.output_root]
+        self.proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self._stderr_thread.start()
+        self._watchdog_thread = threading.Thread(target=self._watchdog, daemon=True)
+        self._watchdog_thread.start()
+
+        # Wait for SERVER_READY
+        deadline = time.monotonic() + self.startup_timeout
+        startup_lines = []
+        while True:
+            if time.monotonic() > deadline:
+                self._abort_reason = 'hard deadline'
+                self._kill()
+                raise RuntimeError(f'{Path(self.exe).name} --server timed out during mount')
+            line = self.proc.stdout.readline()
+            if not line:
+                rc = self.proc.wait()
+                self._check_abort_stopped()
+                raise RuntimeError(f'{Path(self.exe).name} --server exited before ready (exit {rc}): ' + ' | '.join((startup_lines + self._stderr_lines)[-6:]))
+            text = line.rstrip('\r\n')
+            if text.startswith('SERVER_READY'):
+                return
+            startup_lines.append(text)
+
+    def _drain_stderr(self):
+        proc = self.proc
+        if proc is None or proc.stderr is None:
+            return
+        try:
+            for line in proc.stderr:
+                self._stderr_lines.append(line.rstrip('\r\n'))
+        except OSError:
+            pass
+
+    def _watchdog(self):
+        low_since = None
+        scarce_since = None
+        while not self._watchdog_stop.wait(0.2):
+            proc = self.proc
+            if proc is None or proc.poll() is not None:
+                break
+            if os.name == 'nt':
+                ws, pws = _process_memory_bytes(getattr(proc, '_handle', None))
+                self._peak_ws = max(self._peak_ws, ws, pws)
+                available = free_memory()
+                self._min_avail = min(self._min_avail, available)
+                now = time.monotonic()
+                if available >= self._floor:
+                    low_since = None
+                elif low_since is None:
+                    low_since = now
+                if available >= self._floor // 2:
+                    scarce_since = None
+                elif scarce_since is None:
+                    scarce_since = now
+                reason = None
+                if valorant_running():
+                    reason = 'VALORANT game started'
+                elif ws > self._limit:
+                    reason = 'own process RSS limit'
+                elif (low_since is not None and now - low_since > 60) or (scarce_since is not None and now - scarce_since > 20):
+                    reason = 'available physical RAM floor'
+                elif shutil.disk_usage(self._record_root).free < self._disk_floor:
+                    reason = f'free disk space below {self._disk_floor / (1024 ** 3):.1f} GiB'
+                if reason:
+                    self._abort_reason = reason
+                    _terminate_tree(proc)
+                    break
+
+    def _check_abort_stopped(self):
+        reason = self._abort_reason
+        if not reason:
+            return
+        for text, outside_reason in OUTSIDE:
+            if text in reason:
+                raise Stopped(outside_reason)
+
+    def _kill(self):
+        self._watchdog_stop.set()
+        if self.proc is not None:
+            _terminate_tree(self.proc)
+
+    def request(self, payload, timeout_minutes=30, on_line=None):
+        """Send one JSONL job request and return (exit_code, output_lines)."""
+        with self._lock:
+            if valorant_running():
+                raise Stopped(OUTSIDE[0][1])
+            if not self.alive:
+                self.start()
+            job_start = time.monotonic()
+            lines = []
+            try:
+                self.proc.stdin.write(json.dumps(payload, ensure_ascii=False) + '\n')
+                self.proc.stdin.flush()
+            except OSError as exc:
+                self._kill()
+                self._check_abort_stopped()
+                return 98, [str(exc), *self._stderr_lines[-8:]]
+
+            deadline = job_start + max(1, int(timeout_minutes)) * 60
+            while True:
+                if time.monotonic() > deadline:
+                    self._abort_reason = 'hard deadline'
+                    self._kill()
+                    return 97, [*lines, 'GUARD: hard deadline', 'exit=97']
+                line = self.proc.stdout.readline()
+                if not line:
+                    rc = self.proc.wait()
+                    self._watchdog_stop.set()
+                    self._check_abort_stopped()
+                    out_lines = [*lines, *self._stderr_lines[-10:]]
+                    if self._abort_reason:
+                        out_lines.append(f'GUARD: {self._abort_reason}')
+                        return 97, [*out_lines, 'exit=97']
+                    return (rc if rc is not None else 1), [*out_lines, f'exit={rc}']
+                text = line.rstrip('\r\n')
+                if text.startswith('JOB_DONE '):
+                    self._jobs_run += 1
+                    try:
+                        meta = json.loads(text[len('JOB_DONE '):])
+                        code = int(meta.get('exit', 0))
+                        if meta.get('error'):
+                            lines.append(str(meta['error']))
+                    except (ValueError, TypeError):
+                        code = 1
+                    if code == 3:
+                        raise Stopped(OUTSIDE[0][1])
+                    lines.append(f'exit={code}')
+                    return code, lines
+                lines.append(text)
+                if on_line is not None:
+                    on_line(text)
+
+    def close(self):
+        proc = self.proc
+        self.proc = None
+        exit_code = 0
+        if proc is not None:
+            try:
+                if proc.poll() is None and proc.stdin is not None:
+                    try:
+                        proc.stdin.write('{"cmd":"quit"}\n')
+                        proc.stdin.flush()
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                    try:
+                        proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        _terminate_tree(proc)
+                exit_code = int(proc.returncode or 0)
+            finally:
+                self._watchdog_stop.set()
+                if self._watchdog_thread is not None:
+                    self._watchdog_thread.join(timeout=2)
+                if self._stderr_thread is not None:
+                    self._stderr_thread.join(timeout=2)
+                try:
+                    if self._started_utc is not None:
+                        utc_now = self._started_utc
+                        run_id = f'{Path(self.exe).name}-server-{utc_now.strftime("%Y%m%dT%H%M%S")}{utc_now.microsecond // 1000:03d}-{os.getpid()}'
+                        record = {
+                            'Exe': self.exe,
+                            'Arguments': [plain_path(BUNDLE), plain_path(PAKS), plain_path(USMAP), '--server', self.output_root, f'jobs={self._jobs_run}'],
+                            'StartedUtc': utc_now.isoformat().replace('+00:00', 'Z'),
+                            'Seconds': round(time.monotonic() - self._started_mono, 2),
+                            'PeakWorkingSetBytes': self._peak_ws,
+                            'MinimumAvailablePhysicalBytes': self._min_avail,
+                            'ProcessLimitBytes': self._limit,
+                            'AvailableFloorBytes': self._floor,
+                            'TimeoutSeconds': 0,
+                            'ExitCode': 97 if self._abort_reason else exit_code,
+                            'AbortReason': self._abort_reason,
+                        }
+                        write_json(self._records / f'{run_id}.json', record, overwrite=True)
+                except OSError:
+                    pass
+        if self._turn is not None:
+            turn, self._turn = self._turn, None
+            turn.__exit__(None, None, None)
+
+
 def material_item(path):
     """One material for the exporter: its parameters with what it takes from the instances it is made from, and their pictures."""
     return dict(kind='material_instance', path=path, textures=True, inherited=True)

@@ -26,7 +26,18 @@ internal sealed partial class NativeVfx
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
  // Fades: the material exposes both FadeIn and FadeOut scalars (Iso's SEQ_X_1P_transition_MAT), which the owning FXC's fade timelines drive.
  internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,bool Fades=false,int FlipColumns=0,int FlipRows=0,string? TintParameter=null,MaterialFlipbook? Flipbook=null,string? TintVector=null,double RimPower=0,double RimMultiply=0,double NearOffset=0,double NearFade=0)
- {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);internal bool PinnedTexture{get;init;}}
+ {
+  byte[]? bgra=Bgra;
+  internal Func<byte[]>? PixelLoader {get;init;}
+  public byte[] Bgra {get=>Volatile.Read(ref bgra)??LoadPixels();init=>bgra=value;}
+  byte[] LoadPixels()
+  {
+   var loaded=PixelLoader?.Invoke()??[];
+   return Interlocked.CompareExchange(ref bgra,loaded,null)??loaded;
+  }
+  internal void ReleaseCpuPixels(){if(PixelLoader is not null)Volatile.Write(ref bgra,null);}
+  internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);internal bool PinnedTexture{get;init;}
+ }
  // NamedMaterials: the required module's NamedMaterialOverrides resolved through the system's NamedMaterialSlots (mesh section i uses
  // entry i; a sprite uses entry 0). Generates: the (CustomName, event type) pairs of its ParticleModuleEventGenerator; Receives: its
  // ParticleModuleEventReceiverSpawn (event name, type, module properties).
@@ -95,17 +106,51 @@ internal sealed partial class NativeVfx
    return bundled;
   }
  }
+ internal static void ClearBundled()
+ {
+  lock(gate)
+  {
+   if(bundled is { } held)
+   {
+    held.DisposeDocuments();
+    held.surfaces.Clear();held.auditSurfaces.Clear();held.spriteSurfaces.Clear();held.erodedSurfaces.Clear();held.meshes.Clear();
+    bundled=null;
+   }
+  }
+ }
+ internal static void ReleaseBundledCpuPixels()
+ {
+  NativeVfx? held;lock(gate)held=bundled;
+  held?.ReleaseCpuPixels();
+ }
+ internal void ReleaseCpuPixels()
+ {
+  foreach(var surface in surfaces.Values)surface?.ReleaseCpuPixels();
+  foreach(var surface in auditSurfaces.Values)surface?.ReleaseCpuPixels();
+  foreach(var surface in spriteSurfaces.Values)surface?.ReleaseCpuPixels();
+  foreach(var surface in erodedSurfaces.Values)surface.ReleaseCpuPixels();
+ }
+ void DisposeDocuments()
+ {
+  foreach(var doc in documents)doc.Dispose();
+  documents.Clear();
+ }
  NativeVfx Keyed(string key){sourceKey=key;return this;}
  internal NativeVfx(IReadOnlyList<EffectSets.Source> sources)
  {
   directory=sources[0].Folder;folders=[..sources.Select(EffectSets.AgentFolder).Distinct(StringComparer.OrdinalIgnoreCase)];
-  foreach(var s in sources)
+  try
   {
-   var path=ReplayPacks.Inside(s.Folder,s.File);if(new FileInfo(path).Length>128<<20)throw new InvalidDataException("Native VFX data is too large.");var bytes=File.ReadAllBytes(path);
-   using var manifest=s.Sha256 is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(s.Folder,"manifest.json"))):null;
-   if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=(s.Sha256??Text(manifest!.RootElement,"native-vfx.json")))throw new InvalidDataException("Native VFX bundle changed after packaging.");
-   Read(bytes,s.Folder,null,manifest);
+   foreach(var s in sources)
+   {
+    var path=ReplayPacks.Inside(s.Folder,s.File);if(new FileInfo(path).Length>128<<20)throw new InvalidDataException("Native VFX data is too large.");var bytes=File.ReadAllBytes(path);
+    using var manifest=s.Sha256 is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(s.Folder,"manifest.json"))):null;
+    if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=(s.Sha256??Text(manifest!.RootElement,"native-vfx.json")))throw new InvalidDataException("Native VFX bundle changed after packaging.");
+    Read(bytes,s.Folder,null,manifest);
+   }
+   LoadWorldFx();
   }
+  finally{DisposeDocuments();}
  }
  IReadOnlyList<RecordedEffect> recordedEffects=[];
  internal IReadOnlyList<RecordedEffect> RecordedEffects=>RecordedEffectsFor(ReplayPacks.Active);
@@ -151,15 +196,16 @@ internal sealed partial class NativeVfx
   var bytes=pins is null?File.ReadAllBytes(Path.Combine(directory,"native-vfx.json")):pins.Read("native-vfx.json",128<<20);
   using var manifest=pins is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"manifest.json"))):null;
   if(pins is null&&Convert.ToHexStringLower(SHA256.HashData(bytes))!=Text(manifest!.RootElement,"native-vfx.json"))throw new InvalidDataException("Native VFX bundle changed after packaging.");
-  Read(bytes,directory,pins,manifest);
+  try{Read(bytes,directory,pins,manifest);LoadWorldFx();}
+  finally{DisposeDocuments();}
  }
  void Read(byte[] bytes,string at,PinnedAssets? pins,JsonDocument? manifest)
  {
   var document=JsonDocument.Parse(bytes);documents.Add(document);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
-  foreach(var m in root.GetProperty("materials").EnumerateObject())materials.TryAdd(m.Name,m.Value);
+  foreach(var m in root.GetProperty("materials").EnumerateObject())if(!materials.ContainsKey(m.Name))materials.Add(m.Name,m.Value.Clone());
   foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles.TryAdd(m.Name,(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]));
   if(Field(root,"looks").ValueKind==JsonValueKind.Object)try{looks.Read(root.GetProperty("looks"),LookFile);}catch(Exception e)when(LayerRows.Unreadable(e)){/* These materials keep the older translation. */}
-  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"),looks);
+  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters").Clone(),meshFiles.ContainsKey,Field(s.Value,"named_slots"),looks);
   foreach(var a in root.GetProperty("actors").EnumerateObject())
   {
    if(actors.ContainsKey(a.Name))continue;var comps=new List<Component>();
@@ -180,14 +226,14 @@ internal sealed partial class NativeVfx
    if(fxc.Remove("FXC_SmokeLoop",out var smokeLoop))fxc.TryAdd("FXC_SmokeIntroLoop",smokeLoop);// the smoke parent class renamed it (13.08 to 13.11)
    var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Grown(Vec(Field(x,"scale"),1,1,1)),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
-   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[],
+   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves") is {ValueKind:JsonValueKind.Object} actorCurves?actorCurves.Clone():default,hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[],
     Wall=Field(a.Value,"wall") is {ValueKind:JsonValueKind.Object} w&&Num(w,"height") is >1 and <1e5 and var height?new(height,Math.Max(0,Num(w,"masked_side")),Math.Max(0,Num(w,"masked_top")),Text(w,"ally"),Text(w,"enemy")):null,
     Script=Said("materials"),ScriptParticles=Said("particles"),ScriptMeshes=Said("meshes"),ScriptEffects=ScriptStarts(a.Name,Said("effects"))};
    string[] Said(string what)=>Field(Field(a.Value,"script"),what) is {ValueKind:JsonValueKind.Array} said?[..said.EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!)]:[];
   }
   if(Field(root,"skeleton_sockets").ValueKind==JsonValueKind.Object)foreach(var k in root.GetProperty("skeleton_sockets").EnumerateObject())
   {var map=new Dictionary<string,SkeletonSocket>(StringComparer.Ordinal);foreach(var x in k.Value.EnumerateObject())if(Text(x.Value,"bone") is { } bone)map[x.Name]=new(bone,Vec(Field(x.Value,"location")),Rot(Field(x.Value,"rotation")),Vec(Field(x.Value,"scale"),1,1,1));skeletonSockets.TryAdd(k.Name,map);}
-  if(Field(root,"component_classes").ValueKind==JsonValueKind.Object)foreach(var c in root.GetProperty("component_classes").EnumerateObject())componentClasses.TryAdd(c.Name,c.Value);
+  if(Field(root,"component_classes").ValueKind==JsonValueKind.Object)foreach(var c in root.GetProperty("component_classes").EnumerateObject())if(!componentClasses.ContainsKey(c.Name))componentClasses.Add(c.Name,c.Value.Clone());
   // Recorded effect timeline (optional) of the app's own match: hash-pinned by both the bundle and its manifest file list. Every other
   // match brings its own list (RecordedAbilityEffects), so a prepared agent file has none, and a list of any other match is not used.
   if(manifest is null&&pins is null)return;
@@ -314,7 +360,7 @@ internal sealed partial class NativeVfx
  }
  // Verification only: a system built from emitter JSON in bundle form (no assets: materials resolve to no surface; a mesh emitter
  // evaluates without its mesh being loaded).
- internal static ParticleSystemData Synthetic(string path,string emittersJson)=>ParseSystem(path,JsonDocument.Parse(emittersJson).RootElement,_=>true);
+ internal static ParticleSystemData Synthetic(string path,string emittersJson){using var doc=JsonDocument.Parse(emittersJson);return ParseSystem(path,doc.RootElement.Clone(),_=>true);}
  // Cascade module type without the _Seeded suffix: a seeded variant (its random-seed info) differs from its base module only in
  // the random stream it draws from, and every stream here is reconstructed.
  internal static string ModuleType(VfxNode module)=>module.ModuleType;
@@ -1045,23 +1091,33 @@ internal sealed partial class NativeVfx
  // Sprites/ribbons whose material sets no texture: the procedural sphere mask of the glow parents (Radius/Density, defaults .5/1),
  // never a solid square.
  readonly ConcurrentDictionary<string,Surface?> spriteSurfaces=new(StringComparer.Ordinal);
+ static byte[] BuildRadialPixels(double radius,double density)
+ {
+  const int n=64;var px=new byte[n*n*4];
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var a=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
+  return px;
+ }
  internal Surface? SpriteSurfaceFor(string? material)
  {
   if(SurfaceFor(material) is not { } surface||surface.Key!="white"||surface.Opaque)return SurfaceFor(material);var spriteKey=(InAuditContext?"audit|":"")+material;if(spriteSurfaces.TryGetValue(spriteKey,out var cached))return cached;
-  var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??(InAuditContext?Scalar(m,"falloff"):null)??1;const int n=64;var px=new byte[n*n*4];
-  for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var a=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
-  return spriteSurfaces.GetOrAdd(spriteKey,surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"});
+  var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??(InAuditContext?Scalar(m,"falloff"):null)??1;const int n=64;var px=BuildRadialPixels(radius,density);
+  return spriteSurfaces.GetOrAdd(spriteKey,surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,PixelLoader=()=>BuildRadialPixels(radius,density),LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"});
  }
  // Masked particle materials whose particle carries an Erode dynamic parameter (Iso's SEQ_X_1P_transitionMasked_MAT): the opacity mask
  // is the colour texture's luminance against Erode (visible where luminance >= Erode). The erosion wiring is inferred from the names; the
  // graph is not exported. Quantised to 1/32 and decoded at <= 256 px so the variants stay small.
  readonly ConcurrentDictionary<string,Surface> erodedSurfaces=new(StringComparer.Ordinal);
+ static byte[] BuildErodedPixels(Surface s,double q,int w,int h,int step)
+ {
+  var src=s.Bgra;var px=new byte[w*h*4];
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){var j=((y*step)*s.Width+x*step)*4;var lum=Math.Max(src[j],Math.Max(src[j+1],src[j+2]))/255d;var i=(y*w+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)(lum>=q&&q<1?255:0);}
+  return px;
+ }
  internal Surface ErodedSurface(Surface s,double erode)
  {
   var q=Math.Clamp(Math.Round(erode*32)/32,0,1);var key=s.Key+"|erode:"+q.ToString("0.#####",CultureInfo.InvariantCulture);if(erodedSurfaces.TryGetValue(key,out var cached))return cached;
-  var step=Math.Max(1,Math.Max(s.Width,s.Height)/256);var w=Math.Max(1,s.Width/step);var h=Math.Max(1,s.Height/step);var px=new byte[w*h*4];
-  for(var y=0;y<h;y++)for(var x=0;x<w;x++){var j=((y*step)*s.Width+x*step)*4;var lum=Math.Max(s.Bgra[j],Math.Max(s.Bgra[j+1],s.Bgra[j+2]))/255d;var i=(y*w+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)(lum>=q&&q<1?255:0);}
-  return erodedSurfaces.GetOrAdd(key,s with{Key=key,Width=w,Height=h,Bgra=px,TextureParameter=s.TextureParameter+" (Erode mask)"});
+  var step=Math.Max(1,Math.Max(s.Width,s.Height)/256);var w=Math.Max(1,s.Width/step);var h=Math.Max(1,s.Height/step);var px=BuildErodedPixels(s,q,w,h,step);
+  return erodedSurfaces.GetOrAdd(key,s with{Key=key,Width=w,Height=h,Bgra=px,PixelLoader=()=>BuildErodedPixels(s,q,w,h,step),TextureParameter=s.TextureParameter+" (Erode mask)"});
  }
  // Sova's sonar dome (ReverseDepthTest_v2): the thin vertical bar mask on the grid cylinder's per-cell UVs gives the scan grid lines.
  // Iso's arena sky motifs (SEQ_X_SkyPattern_MAT, additive): its parent defaults are the hexaflower motif SEQ_X_Gear_TFX, a vertical fade
@@ -1089,14 +1145,21 @@ internal sealed partial class NativeVfx
  internal Surface? SurfaceFor(string? material)
  {
   if(material is null||DepthOnly(material))return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
-  var audit=InAuditContext;var cache=audit?auditSurfaces:surfaces;if(cache.TryGetValue(cacheKey,out var cached))return cached;Surface? surface=null;
+  var audit=InAuditContext;var cache=audit?auditSurfaces:surfaces;if(cache.TryGetValue(cacheKey,out var cached))return cached;
+  var surface=BuildSurface(material,fullMask,audit,true);
+  if(surface is null&&audit&&materials.TryGetValue(material,out var suppressed)&&AuditSuppressed(suppressed) is not null){cache[material]=null;return null;}
+  return cache.GetOrAdd(cacheKey,surface);
+ }
+ Surface? BuildSurface(string material,bool fullMask,bool audit,bool recordAudit)
+ {
+  Surface? surface=null;
   // BLEND_ColoredTransmittanceOnly (only Reyna's Vampire_C_FakeLighting cards) multiplies the scene by a transmittance colour; the
   // renderer has no modulate blend, so these parts are not drawn rather than drawn as bright cards.
   if(materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true)
   {
    // audit: while an audited actor is placed (InAuditContext) the audit translation rules below apply; everywhere else every material
    // translates exactly as before. Graphs that need scene depth are not drawn at all (AuditSuppressed lists why).
-   if(audit&&AuditSuppressed(m) is not null){cache[material]=null;return null;}
+   if(audit&&AuditSuppressed(m) is not null)return null;
    var blend=Text(m,"blend")??"EBlendMode::BLEND_Translucent";var shading=Text(m,"shading")??"";var unlit=shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);var opaqueBlend=blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal);
    var textures=Field(m,"textures");var all=textures.ValueKind==JsonValueKind.Object?textures.EnumerateObject().Where(t=>Text(t.Value,"file") is not null).ToList():[];
    // Static switches named <Input>_aToggle (the generic VFX parents) turn a texture input on or off: a disabled input never contributes.
@@ -1134,7 +1197,7 @@ internal sealed partial class NativeVfx
    // Jett's smoke-ball trails). A mask that stays bright across V gives no cross-section and is not drawn there either (Clove's decay trail
    // Wraith_hand_energy_mask, 512 x 128, varies only along U; drawn, its ribbon was a flat opaque band through its LUT): RibbonMask below.
    var gradientMask=audit&&own.Count==0&&color is { } gradientRef&&Text(gradientRef.Value,"path") is { } gradientPath&&gradientPath.Contains("/VFX/Textures/AlphaGradient/",StringComparison.Ordinal)?gradientPath.Split('/')[^1]:null;
-   if(gradientMask is not null)auditGradient[material]=$"graph-only alpha-gradient input ({gradientMask}) with no readable colour role on a sprite/mesh particle, not drawn";
+   if(recordAudit&&gradientMask is not null)auditGradient[material]=$"graph-only alpha-gradient input ({gradientMask}) with no readable colour role on a sprite/mesh particle, not drawn";
    var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name&&!(audit&&t.Name.StartsWith("2nd",StringComparison.OrdinalIgnoreCase))).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // An all-zero TeamColor vector is the placeholder the team-colour particle module overwrites at runtime by viewer relation (not
    // recorded): it is not taken as the tint.
@@ -1156,7 +1219,7 @@ internal sealed partial class NativeVfx
    {
     string? Named(string part)=>all.Where(t=>t.Name.Contains(part,StringComparison.OrdinalIgnoreCase)).Select(t=>Text(t.Value,"file")).FirstOrDefault();
     var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<217)opaqueAlpha=false;var key=file;
-    if(gradientMask is not null)auditRibbonMasks[material]=RibbonProfile(gradientMask,w,h,px);
+    if(recordAudit&&gradientMask is not null)auditRibbonMasks[material]=RibbonProfile(gradientMask,w,h,px);
     // audit: a coverage alpha vanishes at a sprite's border. A colour texture whose border is black yet whose alpha there is substantial
     // (mean > 0.15) carries packed data in that channel, not this colour's coverage (Clove's butterfly SMO_Butterfly_TFX: a corner
     // gradient; drawn with it each butterfly was a dark square): its opacity is the colour's luminance, as for an opaque-alpha mask.
@@ -1245,7 +1308,7 @@ internal sealed partial class NativeVfx
      for(var y=0;y<mh;y++)for(var x=0;x<mw;x++){var dx=(x+.5)/mw-.5;var dy=(y+.5)/mh-.5;if(dx*dx+dy*dy>=.25)continue;var j=(y*mw+x)*4;b+=mpx[j];g+=mpx[j+1];r+=mpx[j+2];count++;}
      if(count>0){b/=count*255;g/=count*255;r/=count*255;for(var i=0;i<px.Length;i+=4){px[i]=(byte)Math.Round(px[i]*b);px[i+1]=(byte)Math.Round(px[i+1]*g);px[i+2]=(byte)Math.Round(px[i+2]*r);}key+="+audit-matcap:"+capFile;}
     }
-    surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name){PinnedTexture=pinnedAssets is not null};
+    surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name){PinnedTexture=pinnedAssets is not null,PixelLoader=recordAudit?()=>BuildSurface(material,fullMask,audit,false)!.Bgra:null};
     var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().FindIndex(n=>n=="AnimPhase"||audit&&IsPhase(n)):-1;
     if(slot is>=0 and<4&&Field(expression,"functions") is {ValueKind:JsonValueKind.Array} functions&&functions.EnumerateArray().Any(f=>f.ValueKind==JsonValueKind.String&&f.GetString()=="/Engine/Functions/Engine_MaterialFunctions02/Texturing/FlipBook"))
     {
@@ -1258,7 +1321,7 @@ internal sealed partial class NativeVfx
     // procedural sphere-mask glow: alpha = saturate(1 - r/Radius)^Density over the particle UV square (r from the centre)
     const int n=64;var px=new byte[n*n*4];var density=Scalar(m,"Density")??1;
     for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var r=Math.Sqrt(dx*dx+dy*dy);var a=Math.Pow(Math.Clamp(1-r/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
-    surface=new("radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),material,blend,shading,n,n,px,emissive,opacity,tint,false,"procedural radial falloff");
+    surface=new("radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),material,blend,shading,n,n,px,emissive,opacity,tint,false,"procedural radial falloff"){PixelLoader=recordAudit?()=>BuildRadialPixels(radius,density):null};
    }
    else surface=new("white",material,blend,shading,1,1,[255,255,255,255],emissive,opacity,tint,true,"");
    // Mesh vertex colour switches: parent 0_GenericA01_MAT defaults both to false (its CachedExpressionData static switch values);
@@ -1277,7 +1340,7 @@ internal sealed partial class NativeVfx
    // of the camera; translated as an opacity fade over that range (a camera-offset bloom card no longer veils the screen up close).
    if(audit&&surface is not null&&Switch("WPO Shrink when near",false))surface=surface with{NearOffset=Scalar(m,"ShrinkOffset")??100,NearFade=Scalar(m,"ShrinkFadeLength")??100};
   }
-  return cache.GetOrAdd(cacheKey,surface);
+  return surface;
  }
  // Bilinear resample of a BGRA image (texel centres, clamped at the edges).
  static byte[] Resample(byte[] px,int w,int h,int nw,int nh)

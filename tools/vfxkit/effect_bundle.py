@@ -1,7 +1,7 @@
 """Turns one agent's EffectAssetExport into the effect bundle the program reads (schema mvm-native-vfx-1): every ability class with
 its inherited components, every effect container, the Cascade particle systems they use, material parameters with their parent
 defaults, pictures and meshes. Values are the game's own; nothing is invented. What is missing is listed with its reason."""
-import hashlib, json, os, re, sys
+import hashlib, json, math, os, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'mapkit'))
 from mk_common import long_path, sha256  # noqa: E402
@@ -12,9 +12,19 @@ DRAWN = ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponen
 # Property that carries each component field, so a child's template overrides only what it states itself.
 FIELDS = {'location': ('RelativeLocation',), 'rotation': ('RelativeRotation',), 'scale': ('RelativeScale3D',), 'visible': ('bVisible',), 'hidden': ('bHiddenInGame',), 'auto_activate': ('bAutoActivate',),
           'particle': ('Template',), 'mesh': ('StaticMesh', 'SkeletalMesh'), 'materials': ('OverrideMaterials',), 'warmup': ('WarmupTime',)}
-PERSPECTIVE = {'HUD_Particle_Template': 'HUD', 'EmitterTemplate1P': '1P', 'EmitterTemplate3P': '3P', 'ParticleTemplate': 'HUD', 'Template': 'component', 'EnemyTemplate': 'team-enemy', 'AllyTemplate': 'team-ally'}
+PERSPECTIVE = {'HUD_Particle_Template': 'HUD', 'EmitterTemplate1P': '1P', 'EmitterTemplate3P': '3P', 'AllyTemplate3P': '3P', 'EnemyTemplate3P': '3P', 'Template1P': '1P', 'ParticleTemplate': 'HUD', 'Template': 'component', 'EnemyTemplate': 'team-enemy', 'AllyTemplate': 'team-ally'}
 ATTACH = {'1P': ('AttachPoint1P', 'EmitterOffset1P', 'EmitterRotation1P', 'EmitterScale1P'), '3P': ('AttachPoint3P', 'EmitterOffset3P', 'EmitterRotation3P', 'EmitterScale3P')}
 SPAWNERS = {'Comp_FXC_SpawnParticle_Team': ('AllyTemplate', 'EnemyTemplate'), 'EffectParticlesComponent': ('AllyTemplate3P', 'EnemyTemplate3P')}
+CAMERA_SOCKETS = ('Camera', 'CameraSocket', 'VFX_Camera', 'VFX_CameraSocket')
+# World-actor effect containers spawned purely from blueprint script without a CDO FXC property.
+ACTOR_FXC_LINKS = {
+    '/game/characters/paprika/s0/ability_4/gameobject_paprika_4_pullblast': (
+        ('ActiveTelegraphFXC', '/Game/Characters/Paprika/S0/Ability_4/FXC_Paprika_4_PullBlastTelegraph'),
+    ),
+    '/game/characters/paprika/s0/ability_x/gameobject_paprika_x_levitatezone': (
+        ('ExplosionFXC', '/Game/Characters/Paprika/S0/Ability_X/FXC_PAPRIKADOME_X_Explosion'),
+    ),
+}
 WALL = {'height': 'WallHeight', 'height_offset': 'MaxWallHeightOffset', 'end_padding': 'WallEndPadding', 'subdivisions': 'ClientNumSubdivisions', 'masked_side': 'MaskedSideOffset', 'masked_top': 'MaskedTopOffset'}
 ALLIANCE = ('SetupAllianceParticles', 'SetupParticleAlliance', 'UpdateParticlePerspective', 'UpdateAllyEnemyFresnel')
 COMPONENTS = '/Game/Characters/Components/'
@@ -22,6 +32,41 @@ SKELETONS = ('/Game/Characters/_Core/1P/Models/FP_Core_Skeleton', '/Game/Charact
 
 
 def number(value): return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def quat_to_rotator(q):
+    """Converts a UE quaternion dict {X, Y, Z, W} to a UE rotator dict {Pitch, Yaw, Roll} in degrees."""
+    if not isinstance(q, dict): return None
+    x, y, z, w = (float(q.get(k, d)) for k, d in (('X', 0.0), ('Y', 0.0), ('Z', 0.0), ('W', 1.0)))
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n < 1e-12: return {'Pitch': 0.0, 'Yaw': 0.0, 'Roll': 0.0}
+    x, y, z, w = x / n, y / n, z / n, w / n
+    sing = z * x - w * y
+    yaw_y = 2.0 * (w * z + x * y)
+    yaw_x = 1.0 - 2.0 * (y * y + z * z)
+    deg = 180.0 / math.pi
+    if sing < -0.4999995:
+        pitch = -90.0; yaw = math.atan2(yaw_y, yaw_x) * deg; roll = -yaw - 2.0 * math.atan2(x, w) * deg
+    elif sing > 0.4999995:
+        pitch = 90.0; yaw = math.atan2(yaw_y, yaw_x) * deg; roll = yaw - 2.0 * math.atan2(x, w) * deg
+    else:
+        pitch = math.asin(max(-1.0, min(1.0, 2.0 * sing))) * deg
+        yaw = math.atan2(yaw_y, yaw_x) * deg
+        roll = math.atan2(-2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)) * deg
+    return {'Pitch': round(pitch, 6), 'Yaw': round(yaw, 6), 'Roll': round(roll, 6)}
+
+
+def attach_transform(attach):
+    """(bone, translation, rotation_deg, scale) extracted from an EffectParticlesComponent Attach3P/Attach1P struct."""
+    if not isinstance(attach, dict): return None, None, None, None
+    bone = attach.get('Bone')
+    bone = bone if isinstance(bone, str) and bone and bone != 'None' else None
+    rel = attach.get('RelativeTransform')
+    if not isinstance(rel, dict): return bone, None, None, None
+    loc = rel.get('Translation') if isinstance(rel.get('Translation'), dict) else None
+    rot = quat_to_rotator(rel.get('Rotation')) if isinstance(rel.get('Rotation'), dict) else None
+    scale = rel.get('Scale3D') if isinstance(rel.get('Scale3D'), dict) else None
+    return bone, loc, rot, scale
 
 
 def graph_switches(cached):
@@ -42,6 +87,12 @@ class Bundle:
         found = self.s.name(self.s.parent(path)); return found if found and found.startswith('/Game/') and found != path else None  # a native parent is not part of a bundle
 
     def picture(self, path): return self.s.kind(path) == 'texture' and self.s.file(path, '.png') is not None
+    def non_flat_texture(self, path):
+        if self.s.file(path, '.dds') is not None: return True
+        if (self.s.facts(path) or {}).get('Cube'): return True
+        if any(item.get('Type') in ('TextureCube', 'TextureRenderTarget2D', 'TextureRenderTargetCube', 'CanvasRenderTarget2D') for item in self.s.objects(path)): return True
+        name = leaf(path) or ''
+        return 'TextureRenderTarget' in name or 'DepthTextureCapture' in name or name.startswith(('Ares_HDRI_', 'TC_CGSkies_'))
     def model(self, path): return self.s.kind(path) == 'mesh' and self.s.file(path, '.glb') is not None
 
     # ---- materials: the instance chain's own values first, then the root graph's defaults
@@ -91,7 +142,7 @@ class Bundle:
             for name, value in found.items(): into.setdefault(name, value)
         for name, found in described.items(): named.setdefault(name, found)
         for found in {*textures.values(), *named.values()}:
-            if not self.picture(found): self.need(found, 'texture')
+            if not self.picture(found) and not self.non_flat_texture(found): self.need(found, 'texture')
         result = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit', 'scalars': scalars, 'vectors': vectors,
                   'textures': {k: v for k, v in textures.items() if self.picture(v)}, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': {k: v for k, v in named.items() if self.picture(v)}}
         if graph: result['switch_defaults'] = graph  # what the graph uses for a switch no instance states
@@ -170,6 +221,22 @@ class Bundle:
             if key and (name := read(used)): found.setdefault(key, []).append(name)
         return found
 
+    def component_props(self, path, name, data, depth=0):
+        """A component's properties merged over its Template chain (and same-named parent-class component defaults)."""
+        props = dict((data or {}).get('Properties') or {}); template = (data or {}).get('Template') or {}
+        if depth < 10 and isinstance(template, dict) and template.get('ObjectPath') and self.s.has(template['ObjectPath']):
+            found = self.s.resolve(template['ObjectPath'], template)
+            if found and found is not data:
+                for k, v in self.component_props(template['ObjectPath'], found.get('Name') or name, found, depth + 1).items():
+                    props.setdefault(k, v)
+        if depth == 0:
+            for parent in (self.s.chain(path) or ())[1:]:
+                base = self.s.named(parent, name)
+                if base and base is not data:
+                    for k, v in self.component_props(parent, name, base, 1).items():
+                        props.setdefault(k, v)
+        return props
+
     def actor(self, path):
         path = self.s.name(path)
         if not path or path in self.actors or path in self.visiting: return
@@ -203,17 +270,29 @@ class Bundle:
         templates = {k: self.particle(v) for k, v in defaults.items() if reference(v, 'ParticleSystem')}
         curves = {name: data.get('Properties') or {} for name, data in objects if name.startswith('CurveFloat') or name.endswith('_Template') and data.get('Type') == 'TimelineTemplate'}
         fxc = {k: v for k, v in ((k, self.fxc_reference(v)) for k, v in defaults.items()) if v}; curve_refs = {k: v for k, v in ((k, self.curve(v)) for k, v in defaults.items()) if v}
+        synth_fxc = {}
         for name, data in objects:
             if name.startswith('Default__'): continue
-            props = data.get('Properties') or {}
+            kind = data.get('Type') or ''; props = data.get('Properties') or {}
             for key in ('AppliedFXC', 'EffectClass'):
                 if self.fxc_reference(props.get(key)): fxc[f'{key}:{name}'] = self.fxc_reference(props[key])
             if any(reference(props.get(k), 'ParticleSystem') for k in ('EnemyTemplate', 'AllyTemplate')):
-                spawners.append({'component': name, 'type': data.get('Type'), 'ally': self.particle(props.get('AllyTemplate') or {}), 'enemy': self.particle(props.get('EnemyTemplate') or {}), 'scale': props.get('Scale'), 'offset': props.get('Offset'),
+                spawners.append({'component': name, 'type': kind, 'ally': self.particle(props.get('AllyTemplate') or {}), 'enemy': self.particle(props.get('EnemyTemplate') or {}), 'scale': props.get('Scale'), 'offset': props.get('Offset'),
                                  'rotation': props.get('Rotation'), 'stop_on_effect_stop': props.get('StopEmitterOnEffectStop'), 'stop_behavior': props.get('StopEffectBehavior')})
+            if kind == 'FlashbangExplosion_PopFlash_C' or any(reference(props.get(k), 'ParticleSystem') for k in ('FlashVFX', 'FlashVFX_FOE')):
+                ally_ps = self.particle(props.get('FlashVFX') or {}); enemy_ps = self.particle(props.get('FlashVFX_FOE') or {}) or ally_ps
+                if ally_ps or enemy_ps:
+                    spawners.append({'component': name, 'type': kind, 'ally': ally_ps, 'enemy': enemy_ps, 'scale': None, 'offset': None, 'rotation': None, 'stop_on_effect_stop': None, 'stop_behavior': None})
+                    synth_key = f'{path}_FlashbangExplosion'
+                    synth_scalars = {'InitialLifeSpan': float(props['FlashGrenadeDuration'])} if number(props.get('FlashGrenadeDuration')) and props['FlashGrenadeDuration'] > 0 else {}
+                    self.fxc_spawns[synth_key] = {'spawners': [{'component': name, 'type': kind, 'ally': ally_ps, 'enemy': enemy_ps, 'from': path}], 'scalars': synth_scalars, 'super': None}
+                    synth_fxc['DestroyedFlashExplosionFXC'] = synth_key
+        for fxc_key, target in ACTOR_FXC_LINKS.get(path.lower(), ()):
+            if self.s.has(target): fxc.setdefault(fxc_key, self.s.name(target))
         for key, field in (('ally', 'AllyOpaqueMaterial'), ('enemy', 'EnemyOpaqueMaterial')):
             if defaults.get(field): wall[key] = self.material(defaults[field])
         for found in list(fxc.values()): self.actor(found)
+        fxc.update(synth_fxc)
         duration = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
         if number(duration): scalars['DurationMagnitude'] = duration
         parent = self.parent(path)
@@ -239,13 +318,22 @@ class Bundle:
         if path in self.hud: return self.hud[path]
         self.hud[path] = []; own = []; raw = {}
         for item in self.s.objects(path):
-            props = (item.get('Data') or {}).get('Properties') or {}; raw[item['Name']] = props
+            data = item.get('Data') or {}
+            props = self.component_props(path, item['Name'], data) if item.get('Type') == 'EffectParticlesComponent' else (data.get('Properties') or {})
+            raw[item['Name']] = props
             for key, perspective in PERSPECTIVE.items():
                 if not reference(props.get(key), 'ParticleSystem'): continue
+                if key in ('AllyTemplate3P', 'EnemyTemplate3P') and props.get('bShowIn3P') is False: continue
+                if key == 'Template1P' and props.get('bShowIn1P') is False: continue
                 attach, offset, rotation, scale = ATTACH.get(perspective, (None,) * 4)
-                own.append({'component': item['Name'], 'particle': self.particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD')), 'key': key,
-                            'perspective': perspective, 'attach_point': props.get(attach) if attach else None, 'emitter_offset': props.get(offset) if offset else None, 'emitter_rotation': props.get(rotation) if rotation else None,
-                            'emitter_scale': props.get(scale) if scale else None, 'duration': props.get('ParticleDuration'), 'type': item['Type'], 'start_active': props.get('StartActive', True), 'cosmetic_mesh': props.get('AttachToCosmeticMesh', False)})
+                bone, rel_t, rel_r, rel_s = attach_transform(props.get('Attach3P') if key in ('AllyTemplate3P', 'EnemyTemplate3P') else props.get('Attach1P') if key == 'Template1P' else None)
+                start_active = props.get('StartActive', True)
+                if props.get('bAutoStart') is False or props.get('bAutoActivate') is False: start_active = False
+                own.append({'component': item['Name'], 'particle': self.particle(props[key]), 'offset': props.get('ParticleOffset') or rel_t, 'socket': props.get('AttachSocket'),
+                            'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD') or (key == 'Template1P' and bone in CAMERA_SOCKETS)), 'key': key,
+                            'perspective': perspective, 'attach_point': (props.get(attach) if attach else None) or bone, 'emitter_offset': (props.get(offset) if offset else None) or rel_t,
+                            'emitter_rotation': (props.get(rotation) if rotation else None) or rel_r, 'emitter_scale': (props.get(scale) if scale else None) or rel_s,
+                            'duration': props.get('ParticleDuration'), 'type': item['Type'], 'start_active': start_active, 'cosmetic_mesh': props.get('AttachToCosmeticMesh', False)})
         parent = (self.actors.get(path) or {}).get('parent'); inherited = []
         if parent and parent in self.actors and leaf(parent).startswith('FXC_'):
             mine = {(h['component'], h['key']) for h in own}
@@ -266,13 +354,20 @@ class Bundle:
         parent = self.parent(path); base = self.container_spawns(parent, depth + 1) if parent and depth < 8 else None
         entries = {e['component']: dict(e) for e in (base or {}).get('spawners', [])}
         for item in self.s.objects(path):
-            name = item['Name']; kind = item['Type'] or ''; props = (item.get('Data') or {}).get('Properties') or {}; spawner = next((k for k in SPAWNERS if kind.startswith(k)), None)
+            name = item['Name']; kind = item['Type'] or ''; data = item.get('Data') or {}; spawner = next((k for k in SPAWNERS if kind.startswith(k)), None)
             if spawner is None and kind not in DRAWN[:3]: continue
+            props = self.component_props(path, name, data) if spawner == 'EffectParticlesComponent' else (data.get('Properties') or {})
             e = entries.get(name) or {'component': name, 'type': spawner or kind}
             if spawner:
                 for key, field in zip(SPAWNERS[spawner], ('ally', 'enemy')):
                     if reference(props.get(key), 'ParticleSystem'): e[field] = self.particle(props[key])
-                copy = (('Offset', 'location'), ('Rotation', 'rotation'), ('Scale', 'scale'), ('StopEmitterOnEffectStop', 'stop_on_effect_stop'), ('bAutoStart', 'auto_start'), ('bShowIn1P', 'show_in_1p'))
+                copy = (('Offset', 'location'), ('Rotation', 'rotation'), ('Scale', 'scale'), ('StopEmitterOnEffectStop', 'stop_on_effect_stop'), ('bAutoStart', 'auto_start'), ('bAutoActivate', 'auto_start'), ('bShowIn1P', 'show_in_1p'))
+                if spawner == 'EffectParticlesComponent':
+                    bone, rel_t, rel_r, rel_s = attach_transform(props.get('Attach3P'))
+                    if bone: e['bone'] = bone
+                    if rel_t: e['location'] = rel_t
+                    if rel_r: e['rotation'] = rel_r
+                    if rel_s: e['scale'] = rel_s
             else:
                 if kind == 'ParticleSystemComponent' and isinstance(props.get('Template'), dict): e['ally'] = e['enemy'] = self.particle(props['Template'])
                 if isinstance(props.get('StaticMesh') or props.get('SkeletalMesh'), dict): e['mesh'] = self.mesh(props.get('StaticMesh') or props.get('SkeletalMesh'))
@@ -312,9 +407,10 @@ class Bundle:
             fxc = {k: found for c in reversed(chain) for k, found in ((k, self.fxc_reference(v)) for k, v in self.s.defaults(c).items()) if found}
             for o in self.actors[path].get('other_components') or []:
                 for k, v in (o.get('fxc') or {}).items(): fxc[o['name'].replace('_GEN_VARIABLE', '') + '.' + k] = v
-            if fxc:
-                self.actors[path]['fxc'] = {**self.actors[path].get('fxc', {}), **fxc}
-                for found in fxc.values(): self.container_spawns(found)
+            merged_fxc = {**self.actors[path].get('fxc', {}), **fxc}
+            if merged_fxc:
+                self.actors[path]['fxc'] = merged_fxc
+                for found in merged_fxc.values(): self.container_spawns(found)
         for path in extra_particles: self.particle(path)
         for actor in list(self.actors.values()):
             foe = {c['name']: f for c in actor.get('components') or [] if c.get('particle') in self.particles for f in [self.foe_sibling(c['particle'])] if f and f in self.particles}

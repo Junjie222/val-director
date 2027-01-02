@@ -1044,17 +1044,23 @@ class Walls(Layer):
 LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds, VoiceLines, GroundPatches, Walls)
 
 
-def lines(path, expected, statistics, budget):
-    hasher, total, count = hashlib.sha256(), 0, 0
-    with (gzip.open if path.suffix == '.gz' else open)(path, 'rb') as stream:
-        for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
-            total += len(line)
-            need(len(line) <= MAX_LINE and total <= STREAM_LIMIT, path.name + ' exceeds the scan limit')
-            hasher.update(line)
-            if count % 4096 == 0: budget.check()
+def lines(path, expected, statistics, budget, compact_events=False):
+    if compact_events:
+        from build_stream_match import iter_event_lines
+        stream_stats = {}
+        for count, line in iter_event_lines(path, stream_stats, budget, max_bytes=STREAM_LIMIT):
             yield count, line
+        total_rows = stream_stats.get('lines', 0)
+        need(expected is None or total_rows == expected, path.name + ' row count differs from its manifest')
+        statistics.update(rows=total_rows, uncompressed_sha256=stream_stats['uncompressed_sha256'])
+        return
+    from build_stream_match import iter_ndjson_lines
+    stream_stats = {}
+    count = 0
+    for count, line in enumerate(iter_ndjson_lines(path, stream_stats, budget, max_bytes=STREAM_LIMIT), 1):
+        yield count, line
     need(expected is None or count == expected, path.name + ' row count differs from its manifest')
-    statistics.update(rows=count, uncompressed_sha256=hasher.hexdigest())
+    statistics.update(rows=count, uncompressed_sha256=stream_stats['uncompressed_sha256'])
 
 
 def reduce_export(export, match, statistics, match_path=None):
@@ -1082,7 +1088,7 @@ def reduce_export(export, match, statistics, match_path=None):
 
     statistics['odd_rows'] = collections.Counter()
     events = statistics.setdefault('events', {})
-    for count, line in lines(source_stream(export, 'events.ndjson'), (manifest.get('counts') or {}).get('events'), events, budget):
+    for count, line in lines(source_stream(export, 'events.ndjson'), (manifest.get('counts') or {}).get('events'), events, budget, compact_events=True):
         matched = any_search(line) is not None
         door_export = False
         if not matched:

@@ -212,6 +212,12 @@ internal static class AbilityViewmodels
   if(FxEnabled)foreach(var p in ability.Particles)foreach(var e in equipmentEffects)
   {
    if(e.Fxc!=p.Fxc||p.Target=="camera"&&NativeVfxScene.DrawsOwnerCameraEffects(p.Fxc))continue;
+   // Hush RedirectCast exports 8 inactive directional EffectParticles{0..315} and ProjectileSkelMeshProxy exports an inactive Fizzle1P.
+   if(p.Fxc.Contains("Paprika",StringComparison.OrdinalIgnoreCase))
+   {
+    if(p.Component.Contains("Fizzle1P",StringComparison.OrdinalIgnoreCase)&&p.Fxc.Contains("ProjectileSkelMeshProxy",StringComparison.OrdinalIgnoreCase))continue;
+    if(p.Fxc.Contains("RedirectCast",StringComparison.OrdinalIgnoreCase)&&p.Component.StartsWith("EffectParticles",StringComparison.OrdinalIgnoreCase)&&!p.Component.StartsWith("EffectParticles0",StringComparison.OrdinalIgnoreCase))continue;
+   }
    if(e.Continuous?e.StopMs is { } stop&&t-stop>4000:t-e.PlayMs>8000)continue;effects.Add(new(p,e.PlayMs,e.StopMs,e.Continuous));
   }
   var top=instances.Where(i=>!i.Ended&&i.Weight>0&&i.Target=="arms").OrderBy(i=>i.StartMs).LastOrDefault();var phase=top is null?"idle":top.Montage;

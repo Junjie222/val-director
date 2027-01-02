@@ -10,7 +10,7 @@ public sealed record MatchPlayer(int Index,int CharacterGuid,int PlayerStateGuid
  char Team,bool TeamInferred,bool IsRecordingPlayer,uint ColorArgb,string Label);
 // Winner, reason and attacking side are the game's own result rows, or worked out from the spike, the kills and the starting places (…Inferred).
 // '?' = unknown. Score = rounds won after this round; null from the first round without a known winner. EndPhaseMs = the round-end phase change.
-public sealed record MatchRound(int Number,long StartMs,long EndMs)
+public sealed record MatchRound(int Number,long StartMs,long EndMs,long? CombatStartMs=null)
 {
  public char Winner {get;init;}='?';public string WinReason {get;init;}="";public bool WinnerInferred {get;init;}
  public char Attackers {get;init;}='?';public bool AttackersInferred {get;init;}
@@ -129,9 +129,9 @@ public sealed partial class MatchData
   var names=new Dictionary<char,string>();if(evidence.ValueKind==JsonValueKind.Object&&evidence.TryGetProperty("names",out var named)&&named.ValueKind==JsonValueKind.Object)foreach(var n in named.EnumerateObject())
   {Require(n.Name is "A" or "B"&&n.Value.GetString() is {Length:>0 and <=24} text&&text.All(char.IsAsciiLetterOrDigit),"team names");names[n.Name[0]]=n.Value.GetString()!;}
   Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&(builtIn?players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid:players.Count(p=>p.IsRecordingPlayer)==(pack.RecordingGuid is null?0:1)&&players.Where(p=>p.IsRecordingPlayer).All(p=>p.CharacterGuid==pack.RecordingGuid))&&players.Select(p=>p.CharacterGuid).Distinct().Count()==players.Length&&MatchTeams.RosterValid(players,EvidenceText("status"),unresolved)&&(!builtIn||players.Count(p=>p.Team=='A')==5),"player roster");
-  var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())
+  var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64(),r.TryGetProperty("combat_start_ms",out var combat)&&combat.ValueKind==JsonValueKind.Number?combat.GetInt64():null)
    {Winner=RoundTeam(r,"winner")??RoundTeam(r,"winner_inferred")??'?',WinReason=RoundText(r,"win_reason")??RoundText(r,"win_reason_inferred")??"",WinnerInferred=RoundText(r,"winner_source")!="recorded",Attackers=RoundTeam(r,"attackers")??'?',AttackersInferred=RoundText(r,"attackers_source")!="recorded",EndPhaseMs=r.TryGetProperty("end_phase_ms",out var end)&&end.ValueKind==JsonValueKind.Number?end.GetInt64():-1}).ToArray();
-  Require(rounds.Length==cn.Rounds&&rounds.Length>0&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,$"{cn.Rounds} contiguous rounds");
+  Require(rounds.Length==cn.Rounds&&rounds.Length>0&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(r.CombatStartMs is null||r.CombatStartMs>=r.StartMs&&r.CombatStartMs<=r.EndMs)&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,$"{cn.Rounds} contiguous rounds");
   Require(rounds.All(r=>r.Winner=='?'&&r.Attackers=='?')||players.Any(p=>MatchTeams.Known(p.Team)),"a side or winner without teams");
   // The score follows the winners; a written score has to say the same.
   (int A,int B)? score=(0,0);var ri=0;foreach(var r in d.GetProperty("rounds").EnumerateArray())
@@ -224,6 +224,7 @@ public sealed partial class MatchData
  public PovKind PovKindAt(int player,long timeMs)
  {var b=P(player).Bands;var lo=0;var hi=b.Length-1;if(timeMs<0||timeMs>DurationMs)return PovKind.None;while(lo<hi){var mid=(lo+hi+1)>>1;if(b[mid].StartMs<=timeMs)lo=mid;else hi=mid-1;}return b[lo].Kind;}
  public MatchRound? RoundAt(long timeMs)=>Rounds.FirstOrDefault(r=>timeMs>=r.StartMs&&timeMs<=r.EndMs);
+ internal bool IsBuyPhase(long timeMs)=>RoundAt(timeMs) is {CombatStartMs:{} combat} r&&timeMs>=r.StartMs&&timeMs<combat;
  // Recorded AresInventory current equippable name (parser name or class short name); cosmetics are not resolved.
  // Recorded held state belongs to the pawn that emitted it, including when
  // the same PlayerState later possesses a replacement of that pawn.

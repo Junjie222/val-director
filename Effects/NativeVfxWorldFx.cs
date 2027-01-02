@@ -398,7 +398,10 @@ internal static partial class NativeVfxScene
  internal static bool EndsAt(Func<double,Matrix3D> path,AbilityData.Object projectile,AbilityData.Object placed)
  {
   if(placed.ActorGuid==projectile.ActorGuid||placed.StartMs<=projectile.StartMs||placed.StartMs>projectile.EndMsExclusive+500)return false;
-  var m=path((placed.StartMs-projectile.StartMs)/1000d);return (Ue(placed.LocationCm)-new Point3D(m.OffsetX,m.OffsetY,m.OffsetZ)).Length<=300;
+  var m=path((placed.StartMs-projectile.StartMs)/1000d);
+  var tailGapMs=HavenSovaMotion.Flight(projectile) is {Count:>0} fl&&placed.StartMs>fl[^1].TimeMs?placed.StartMs-fl[^1].TimeMs:0;
+  var maxDist=300+Math.Min(1200,tailGapMs*4.5);
+  return (Ue(placed.LocationCm)-new Point3D(m.OffsetX,m.OffsetY,m.OffsetZ)).Length<=maxDist;
  }
  static Dictionary<int,AbilityData.Object> AssignImpacts(AbilityData data)
  {
@@ -529,7 +532,7 @@ internal static partial class NativeVfxScene
   // <component>.<property>: of the containers blueprint components name, only the projectile's play-until-trigger effect plays on the
   // actor itself (target handlers apply theirs to other players; footstep, melee-impact and use effects have no recorded moment)
   // and a GrenadePlayEffectContainer's effect type (the projectile's detonation burst) plays where the projectile's recorded life ended
-  if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)?FxcWhen.Lifetime:p.StartsWith("grenadeplayeffectcontainer.",StringComparison.Ordinal)?FxcWhen.End:FxcWhen.None;
+  if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)||p.Contains("redirectcosmetictrail.",StringComparison.Ordinal)?FxcWhen.Lifetime:p.StartsWith("grenadeplayeffectcontainer.",StringComparison.Ordinal)?FxcWhen.End:FxcWhen.None;
   if(p.Contains("windup",StringComparison.Ordinal))return p.Contains("projectile",StringComparison.Ordinal)?FxcWhen.None:FxcWhen.Windup;
   if(p.StartsWith("explode",StringComparison.Ordinal))return FxcWhen.Explode;// at the class's own ExplodeTimer (Hush's pull: 0.8 s, then 0.5 s of pull)
   if(p.Contains("destroyed",StringComparison.Ordinal)||p.Contains("timedout",StringComparison.Ordinal))return FxcWhen.End;
@@ -556,13 +559,15 @@ internal static partial class NativeVfxScene
    AddSystem(parts,vfx,system,new(Placed(Matrix3D.Identity,from,false),age-from,to-from,o.ActorGuid*7919+(int)(from*1000),o.ClassPath+" / "+path,fixedTransform:false),eye,false);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {LastPart(path)} ({from:0.###}-{to:0.###} s, from the times of its class)");
   }
   // What the match says it played, when it says so. An effect the match records anywhere is never started from its property's name.
-  var things=ThingEffects.LoadBundled();var endPlayed=false;var n=0;
+  var things=ThingEffects.LoadBundled();var endPlayed=false;var n=0;double? redirectAt=null;
   // What rides a thrown thing is drawn by AddProjectileEffects. Two properties that name the same effect at the same moment play it once.
   var riding=new HashSet<string>(StringComparer.Ordinal);var played=new HashSet<(string,double)>();
   if(NativeVfx.SmokesOn&&o.Kind=="projectile"&&actor.Fxc is not null)foreach(var (key,path) in actor.Fxc)if(key.StartsWith("EffectClass:",StringComparison.Ordinal)&&vfx.ActorFor(path) is { } rides)foreach(var c in rides.Components)if(c.Visible&&c.Particle is { } p)riding.Add(p);
   foreach(var e in things.For(o))
   {
-   n++;var begin=Math.Max(0,(e.StartMs-o.StartMs)/1000d);var fxc=vfx.Fxc(e.Path);var life=fxc is not null&&fxc.Scalars.TryGetValue("InitialLifeSpan",out var own)&&own>0?own:1d;
+   n++;var begin=Math.Max(0,(e.StartMs-o.StartMs)/1000d);
+   if(e.Path.Contains("RedirectActivated",StringComparison.OrdinalIgnoreCase))redirectAt??=begin;
+   var fxc=vfx.Fxc(e.Path);var life=fxc is not null&&fxc.Scalars.TryGetValue("InitialLifeSpan",out var own)&&own>0?own:1d;
    var length=e.EndMs is { } end?Math.Max(0,(end-e.StartMs)/1000d):life;var last=begin>=stop-.05;endPlayed|=last&&e.EndMs is null;
    PlayWhole(e.Path,"recorded effect",begin,length,last,n,e.EndMs is not null);
    notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {LastPart(e.Path)} (recorded, {begin:0.###}+{length:0.###} s)");
@@ -606,7 +611,13 @@ internal static partial class NativeVfxScene
    var when=When(property);if(when==FxcWhen.None||vfx.Fxc(fxcPath) is not { } fxc||!fxc.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null)||things.Knows(fxcPath))continue;
    if(when==FxcWhen.End){if(!o.EndRecorded||endPlayed)continue;endPlayed=true;}
    var life=fxc.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:0;
-   List<(double Start,double Length)> windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),FxcWhen.Explode=>ExplodeAt(actor,stop) is { } fuse?[(fuse,life>0?life:1d)]:[],_=>new List<(double,double)>()};
+   var isPreRedirect=property.Contains("PreRedirectCosmeticTrail",StringComparison.OrdinalIgnoreCase);
+   var isPostRedirect=property.Contains("PostRedirectCosmeticTrail",StringComparison.OrdinalIgnoreCase);
+   var isUnderhand=o.ClassPath.Contains("Underhand",StringComparison.OrdinalIgnoreCase);
+   List<(double Start,double Length)> windows;
+   if(isPreRedirect)windows=isUnderhand?[]:[(0d,Math.Max(0,Math.Min(stop,redirectAt??stop)))];
+   else if(isPostRedirect)windows=redirectAt is { } r?[(r,Math.Max(0,stop-r))]:isUnderhand?[(0d,stop)]:[];
+   else windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),FxcWhen.Explode=>ExplodeAt(actor,stop) is { } fuse?[(fuse,life>0?life:1d)]:[],_=>new List<(double,double)>()};
    var scale=fxc.Scalars.TryGetValue("ParticleSystemBaseRadius",out var baseRadius)&&baseRadius>0&&actor.Scalars.TryGetValue("Radius",out var radius)&&radius>0?radius/baseRadius:1;var k=0;
    foreach(var (start,length) in windows)
    {
@@ -636,6 +647,7 @@ internal static partial class NativeVfxScene
  static List<(double Start,double Length)> WindupWindows(NativeVfx.Actor actor,double stop)
  {
   var list=new List<(double,double)>();if(!actor.Scalars.ContainsKey("WindupDuration")&&ExplodeAt(actor,stop) is { } fuse){list.Add((0,fuse));return list;}
+  if(actor.Path.Contains("Paprika_Q_RedirectFlash",StringComparison.OrdinalIgnoreCase)&&stop>0){var d0=Math.Min(stop,.6);list.Add((Math.Max(0,stop-d0),d0));return list;}
   if(!actor.Scalars.TryGetValue("WindupDuration",out var w)||!actor.Scalars.TryGetValue("ThumpDuration",out var d)||w<=0||d<=0)return list;
   for(var slam=w;slam<=stop+1e-6&&list.Count<64;slam+=d)list.Add((slam-w,w));return list;
  }

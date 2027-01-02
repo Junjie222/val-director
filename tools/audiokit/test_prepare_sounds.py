@@ -17,10 +17,10 @@ def node(parent=0, curves=(), out=0, **values):
     driven = pack('H', len(curves)) + b''.join(pack('IBB', parameter, 0, 0) + bytes([target]) + pack('IBH', 1, scaling, len(points)) + b''.join(pack('ffI', x, y, 4) for x, y in points) for parameter, target, scaling, points in curves)
     return bytes([0, 0, 0, 0, 0]) + pack('IIB', out, parent, 0) + props(own) + b'\0' + b'\0' + b'\0' + pack('I', 0) + bytes(6) + b'\0' + b'\0' + driven
 def sound(media, stream=0, plugin=kit.VORBIS, size=4, **more): return wwise.SOUND, pack('IBIIB', plugin, stream, media, size, 0) + node(**more)
-def random(children, **more): return wwise.RANDOM, node(**more) + pack('HHH', 1, 0, 0) + bytes(12) + pack('H', 0) + bytes(4) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('H', len(children)) + b''.join(pack('Ii', c, 50) for c in children)
-def switch(cases, default, **more):
+def random(children, sequence=False, **more): return wwise.RANDOM, node(**more) + pack('HHH', 1, 0, 0) + bytes(12) + pack('H', 0) + bytes([0, 0, 1 if sequence else 0, 0]) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('H', len(children)) + b''.join(pack('Ii', c, 50) for c in children)
+def switch(cases, default, group=kit.VIEW, **more):
     children = [c for row in cases.values() for c in row]
-    return wwise.SWITCH, node(**more) + pack('BIIB', 0, kit.VIEW, default, 0) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('I', len(cases)) + b''.join(pack('II', value, len(row)) + b''.join(pack('I', c) for c in row) for value, row in cases.items()) + pack('I', 0)
+    return wwise.SWITCH, node(**more) + pack('BIIB', 0, group, default, 0) + pack('I', len(children)) + b''.join(pack('I', c) for c in children) + pack('I', len(cases)) + b''.join(pack('II', value, len(row)) + b''.join(pack('I', c) for c in row) for value, row in cases.items()) + pack('I', 0)
 def action(target, delay=0): return wwise.ACTION, pack('HIB', 0x0403, target, 0) + props({wwise.ACTION_DELAY: delay} if delay else {}) + b'\0' + b'\0' + pack('I', 0)
 def channel(parent=0, **levels): return wwise.BUS, pack('I', parent) + (b'' if parent else bytes(4)) + props({getattr(wwise, key.upper()): value for key, value in levels.items()}) + bytes(30)
 def event(*actions): return wwise.EVENT, bytes([len(actions)]) + b''.join(pack('I', a) for a in actions)
@@ -191,11 +191,35 @@ class PrepareTests(unittest.TestCase):
 
     def test_a_name_can_say_who_hears_it(self):
         heard = lambda event, name='FXC_X', kind=BASIC: kit.Effects([part(name + '.uasset', ('Sound', kind, START, event))]).heard(name + '.uasset'); both = lambda *sides: ({'start': dict(zip(('first', 'third'), sides))}, [])
-        self.assertEqual(heard('Play_X_Cast'), both(['Play_X_Cast'], ['Play_X_Cast'])); self.assertEqual(heard('Play_X_StartCaster'), both(['Play_X_StartCaster'], [])); self.assertEqual(heard('Play_X', 'FXC_X_Audio_3P'), both([], ['Play_X']))
-        self.assertEqual(heard('Play_X_Enemy'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_FXC_AudioBasic_Alliance_C'), ({}, [kit.SOME])); self.assertEqual(heard('Play_X', kind='Comp_New_C'), ({}, [kit.UNKNOWN_PART]))
+        self.assertEqual(heard('Play_X_Cast'), both(['Play_X_Cast'], ['Play_X_Cast']))
+        self.assertEqual(heard('Play_X_StartCaster'), ({'start': {'first': ['Play_X_StartCaster'], 'third': [], 'audience': 'self'}}, []))
+        self.assertEqual(heard('Play_X', 'FXC_X_Audio_3P'), both([], ['Play_X']))
+        self.assertEqual(heard('Play_X_Enemy'), ({'start': {'first': [], 'third': ['Play_X_Enemy'], 'audience': 'enemies'}}, []))
+        self.assertEqual(heard('Play_X_Ally', 'FXC_HealAlly'), ({'start': {'first': ['Play_X_Ally'], 'third': ['Play_X_Ally'], 'audience': 'allies'}}, []))
+        self.assertEqual(heard('Play_X', kind='Comp_FXC_AudioBasic_Alliance_C'), both(['Play_X'], ['Play_X']))
+        self.assertEqual(heard('Play_Buff_Blind_Base', 'FXC_Guide_E_HawkFlash_Blinded', kind='Comp_FXC_Audio_RTPC_C'), ({'start': {'first': ['Play_Buff_Blind_Base'], 'third': [], 'audience': 'self'}}, []))
+        self.assertEqual(heard('Play_Warn', 'FXC_Trap_EnemyDetected', kind='Comp_FXC_HUD_WarningMessage_C'), ({'start': {'first': ['Play_Warn'], 'third': [], 'audience': 'self'}}, []))
+        self.assertEqual(heard('Play_X', kind='Comp_New_C'), ({}, [kit.UNKNOWN_PART]))
         # The effect's own class names the same sound once more: heard already, so nothing is missing. Another sound there still is.
         twice = lambda other: kit.Effects([part('FXC_X.uasset', ('Default', 'FXC_X_C', 'Properties.Grab.ObjectName', other), ('Sound', BASIC, START, 'Play_X'))]).heard('FXC_X.uasset')
         self.assertEqual(twice('Play_X'), both(['Play_X'], ['Play_X'])); self.assertEqual(twice('Play_X_B')[1], [kit.UNKNOWN_PART])
+
+    def test_cause_b_sequence_switch_surfacetype_and_ares_audio(self):
+        seq = kit.Effects([part('FXC_Seq.uasset',
+            ('Seq', 'Comp_FXC_AudioBasic_Sequence_C', 'Properties.SequencerEvents[0].ObjectName', 'Play_Step_1'),
+            ('Seq', 'Comp_FXC_AudioBasic_Sequence_C', 'Properties.SequencerEvents[1].ObjectName', 'Play_Step_2'),
+            ('Seq', 'Comp_FXC_AudioBasic_Sequence_C', 'Properties.SequencerEvents[2].ObjectName', 'Play_Silence'))]).heard('FXC_Seq.uasset')
+        self.assertEqual(seq, ({'start': {'first': ['Play_Step_1'], 'third': ['Play_Step_1']}}, []))
+        surf = kit.Effects([part('FXC_Surf.uasset', ('S', 'Comp_FXC_AudioBasic_SurfaceType_Floor_C', 'Properties.PlayOnStart.ObjectName', 'Play_Slide'))]).heard('FXC_Surf.uasset')
+        self.assertEqual(surf, ({'start': {'first': ['Play_Slide'], 'third': ['Play_Slide']}}, []))
+        sw = kit.Effects([part('FXC_Sw.uasset', ('S', 'Comp_FXC_Audio_Switch_C', 'Properties.PlayOnStart.ObjectName', 'Play_Damage'))]).heard('FXC_Sw.uasset')
+        self.assertEqual(sw, ({'start': {'first': ['Play_Damage'], 'third': ['Play_Damage']}}, []))
+        ares = kit.Effects([part('FXC_Inspect.uasset', ('A', 'AresAudioComponent', 'Properties.AkAudioEvent.ObjectName', 'Play_Inspect_Music'))]).heard('FXC_Inspect.uasset')
+        self.assertEqual(ares, ({'start': {'first': ['Play_Inspect_Music'], 'third': ['Play_Inspect_Music']}}, []))
+        extra_field = kit.Effects([part('FXC_Foot.uasset',
+            ('Default', 'FXC_Foot_C', 'Properties.AdditiveFootstepSounds[0].ObjectName', 'Play_Foot_Extra'),
+            ('Sound', BASIC, START, 'Play_Cast'))]).heard('FXC_Foot.uasset')
+        self.assertEqual(extra_field, ({'start': {'first': ['Play_Cast'], 'third': ['Play_Cast']}}, []))
 
     def test_sounds_of_the_native_part_and_of_the_effect_itself(self):
         def heard(*rows): return kit.Effects([part('FXC_X.uasset', *rows)]).heard('FXC_X.uasset')
@@ -264,9 +288,12 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(child['events'], ['Play_Shoe_Jump', 'Play_Shoe_Run'])  # its own sound in the part it sets, and the other part of what it is made from
         self.assertEqual({clip['name'].split('-')[-3] for clip in self.job['clips'] if any(layer.get('loop') for layer in clip['layers'])}, {'loop'})  # only what repeats keeps its silent end
         self.assertEqual(heard(field['loop']), [['401']]); self.assertNotIn('third', field); self.assertNotIn('end', field)
-        self.assertEqual((listed['silent'], sorted(listed['lacking'].values())), ([SPELL + 'FXC_Quiet'], [kit.SOME, 'The installed game has no readable effect of this name.']))
-        self.assertEqual({row['part'] for row in manifest['left_out'] if row['part'].startswith('FXC_')}, {'FXC_Mark_Enemy', 'FXC_Unknown'})
-        self.assertEqual((manifest['wanted'], manifest['kit'], manifest['effects']), (WISHES, kit.KIT, sorted(SPELL + name for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field'))))
+        self.assertEqual((listed['silent'], sorted(listed['lacking'].values())), ([SPELL + 'FXC_Quiet'], ['The installed game has no readable effect of this name.']))
+        self.assertEqual(listed['effects'][SPELL + 'FXC_Mark_Enemy']['audience'], 'enemies')
+        self.assertEqual(listed['effects'][SPELL + 'FXC_Mark_Enemy']['first'], [])
+        self.assertTrue(listed['effects'][SPELL + 'FXC_Mark_Enemy']['third'])
+        self.assertEqual({row['part'] for row in manifest['left_out'] if row['part'].startswith('FXC_')}, {'FXC_Unknown'})
+        self.assertEqual((manifest['wanted'], manifest['kit'], manifest['effects']), (WISHES, kit.KIT, sorted(SPELL + name for name in ('FXC_Cast', 'FXC_Child', 'FXC_Field', 'FXC_Mark_Enemy'))))
 
     def test_a_skin_has_its_own_shot_and_reload_and_says_what_is_the_plain_gun(self):
         _, listed = self.wish(); vandal = listed['weapons']['Vandal']; first, third = WISHES['skins'][0]['level'], WISHES['skins'][1]['level']
@@ -398,6 +425,51 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(eff.under(AK, r'FXC_'), [AK + 'FXC_AK_Fire.uasset'])
         eff.packages |= {EXTRA[6]['Path']: EXTRA[6]}
         self.assertEqual(eff.under(AK, r'FXC_'), sorted([AK + 'FXC_AK_Fire.uasset', EXTRA[6]['Path']]))
+
+    def test_hit_confirm_headshot_and_zero_default_switches(self):
+        head_id, other_id = wwise.name_id('Play_Hit_Confirm_Head'), wwise.name_id('Play_Zero_Default')
+        items = {
+            1: sound(701), 2: sound(702),
+            3: switch({kit.SHOOTER: [1], kit.OBSERVER: [2]}, 0, group=kit.HIT_ROLE),
+            4: action(3), head_id: event(4),
+            5: sound(703), 6: sound(704),
+            7: switch({20: [6], 10: [5]}, 0, group=144088151),
+            8: action(7), other_id: event(8),
+        }
+        folder = self.root / 'sw'; (folder / 'banks').mkdir(parents=True)
+        (folder / 'banks' / '11.bnk').write_bytes(bank(items, {701: b'head', 702: b'obs', 703: b'ten', 704: b'twen'}))
+        media = kit.Media(self.root, [folder])
+        first_layers, _ = media.layers([('Play_Hit_Confirm_Head', 0.0)], kit.FIRST)
+        third_layers, _ = media.layers([('Play_Hit_Confirm_Head', 0.0)], kit.THIRD)
+        zero_layers, _ = media.layers([('Play_Zero_Default', 0.0)], kit.FIRST)
+        self.assertEqual(first_layers[0][0]['sound'], '701')
+        self.assertEqual(third_layers[0][0]['sound'], '702')
+        self.assertEqual(zero_layers[0][0]['sound'], '703')
+
+    def test_sequence_does_not_fallback_to_shared_step_when_head_is_unreadable(self):
+        eid = wwise.name_id('Play_VO_Agent_DeathEffort')
+        items = {
+            1: sound(710, stream=2, size=8000),  # unreadable localized vocal (step 0)
+            2: sound(711, stream=0, size=4),     # embedded shared collapse foley (step 1)
+            3: random([1, 2], sequence=True),
+            4: action(3), eid: event(4),
+        }
+        folder = self.root / 'seq'; (folder / 'banks').mkdir(parents=True)
+        (folder / 'banks' / '12.bnk').write_bytes(bank(items, {711: b'fall'}))
+        media = kit.Media(self.root, [folder])
+        result, lost = media.layers([('Play_VO_Agent_DeathEffort', 0.0)], kit.FIRST, most=1)
+        self.assertIsInstance(result, str)
+        self.assertEqual(lost, {710})
+        # Once step 0's own vocal clip is readable, it plays step 0 cleanly.
+        (folder / 'sounds').mkdir(); (folder / 'sounds' / '710.wem').write_bytes(b'voice')
+        media.add_folder(folder / 'sounds')
+        ready, lost2 = media.layers([('Play_VO_Agent_DeathEffort', 0.0)], kit.FIRST, most=1)
+        self.assertEqual((ready[0][0]['sound'], lost2), ('710', set()))
+
+    def test_group_of_separates_kills_and_groups_skin_fxcs(self):
+        self.assertEqual(kit.group_of({'place': ('kills', 'plain', '1')}), 'kills-plain')
+        self.assertEqual(kit.group_of({'place': ('kills', SHINY + 'Levels/AK_ShinyLv4_PrimaryAsset', '1')}), 'Vandal-Shiny')
+        self.assertEqual(kit.group_of({'place': ('effects', '/Game/Equippables/Guns/Sidearms/Luger/Yokai/FXC_Luger_Yokai_Inspect_Lv3')}), 'Ghost-Yokai')
 
 
 if __name__ == '__main__': unittest.main()

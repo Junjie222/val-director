@@ -37,12 +37,21 @@ sealed partial class RecordedPlayers
  {internal Matrix4x4 Matrix=>Matrix4x4.CreateScale(Scale)*Matrix4x4.CreateFromQuaternion(Rotation)*Matrix4x4.CreateTranslation(Translation);}
  sealed record Primitive(NVector3[] Positions,NVector3[] Normals,NVector3[] Uv,int[] Joints,float[] Weights,int[] Indices,Appearance Appearance);
  sealed record Appearance(Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
+ sealed class PoseRing
+ {
+  internal const int Size=3;
+  internal readonly float[][][] Buffers=new float[Size][][];
+  internal readonly string?[] Keys=new string?[Size];
+  internal Matrix4x4[]? Skin;
+  internal int Next;
+ }
  sealed class Rig
  {
   internal required string Code;internal required string[] Names;internal required int[] Parents,Joints,Core;internal required Trs[] Bind;
   internal required Matrix4x4[] InverseBind;internal required string[] Modes;internal required bool[] Face;internal required Primitive[] Primitives;
   internal required Matrix4x4[] BindMatrices;internal required TwistBinding[] Twists;internal required int[] TwistOrder;
   internal readonly Dictionary<string,(Part[] Parts,Matrix4x4 Socket)> Cache=new();internal readonly Queue<string> Order=new();
+  internal readonly Dictionary<(string ActorId,int Player),PoseRing> Rings=new();
  }
  readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
   readonly NativeDeathData nativeDeaths;readonly Dictionary<string,NativeDeathMontage> deathMontages;
@@ -610,15 +619,29 @@ sealed partial class RecordedPlayers
  }
  (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
  {
-  var weapon=state.Weapon;var key=PoseKey(state);if(rig.Cache.TryGetValue(key,out var cached))return cached;
-  var measureClock=FreecamMeasure.Active?System.Diagnostics.Stopwatch.StartNew():null;var global=GlobalsAt(rig,state);if(measureClock is not null){FreecamMeasure.PoseMisses++;FreecamMeasure.GlobalsMs+=measureClock.Elapsed.TotalMilliseconds;}var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
-  var parts=new List<Part>();foreach(var p in rig.Primitives)
+  var key=PoseKey(state);
+  lock(rig.Cache)
   {
-   var v=new float[p.Positions.Length*12];SkinPrimitive(p,skin,v);
-   parts.Add(new(v,p.Indices,p.Appearance.Material,p.Appearance.DoubleSided,p.Appearance.Blend,p.Appearance.OpaqueAlpha));
+   if(rig.Cache.TryGetValue(key,out var cached))return cached;
+   var measureClock=FreecamMeasure.Active?System.Diagnostics.Stopwatch.StartNew():null;var global=GlobalsAt(rig,state);if(measureClock is not null){FreecamMeasure.PoseMisses++;FreecamMeasure.GlobalsMs+=measureClock.Elapsed.TotalMilliseconds;}
+   var slotKey=(state.Actor is null?"":"actor",state.Player);
+   if(!rig.Rings.TryGetValue(slotKey,out var ring))rig.Rings[slotKey]=ring=new();
+   var slotIndex=ring.Next;ring.Next=(slotIndex+1)%PoseRing.Size;
+   if(ring.Keys[slotIndex] is { } evicted)rig.Cache.Remove(evicted);
+   var skin=ring.Skin??=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
+   var primBuffers=ring.Buffers[slotIndex]??=new float[rig.Primitives.Length][];
+   var parts=new Part[rig.Primitives.Length];
+   for(var i=0;i<rig.Primitives.Length;i++)
+   {
+    var p=rig.Primitives[i];
+    var v=primBuffers[i]??=new float[p.Positions.Length*12];
+    SkinPrimitive(p,skin,v);
+    parts[i]=new(v,p.Indices,p.Appearance.Material,p.Appearance.DoubleSided,p.Appearance.Blend,p.Appearance.OpaqueAlpha);
+   }
+   var socket=HeldWeaponSocket(rig,state,global);
+   cached=(parts,socket);rig.Cache[key]=cached;ring.Keys[slotIndex]=key;
+   return cached;
   }
-  var socket=HeldWeaponSocket(rig,state,global);
-  cached=(parts.ToArray(),socket);rig.Cache.Add(key,cached);rig.Order.Enqueue(key);while(rig.Order.Count>PoseCacheLimitPerAgent)rig.Cache.Remove(rig.Order.Dequeue());return cached;
  }
  readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldGunRegistrations=new();
  internal static Matrix4x4? CachedHeldGrip(Dictionary<(string Agent,string Weapon),Matrix4x4?> cache,string agent,string weapon,Func<Matrix4x4?> load)
@@ -701,22 +724,47 @@ sealed partial class RecordedPlayers
   return(weapon=="Melee"?Matrix4x4.Identity:Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f)))*(socketIndex>=0?global[socketIndex]:Matrix4x4.Identity);
  }
  // Playback stalled 200-500 ms each time a carried weapon skin first appeared: its native model loaded and converted on the UI thread
- // (measured 50-180 ms) before its materials were built. This converts every recorded carried cosmetic of the replay on a worker thread
- // (the models are frozen, so readable from any thread); WeaponParts then takes the ready parts. MVM_PREWARM_OFF=1 = load on first use only.
+ // (measured 50-180 ms) before its materials were built. This converts up to PrewarmWeaponLimit recorded carried cosmetics on a worker
+ // thread while free physical RAM stays above MinPrewarmFreeRamBytes; WeaponParts then takes the ready parts. MVM_PREWARM_OFF=1 = on demand only.
+ internal const int PrewarmWeaponLimit=16;
+ const ulong MinPrewarmFreeRamBytes=3UL<<30;
  readonly System.Collections.Concurrent.ConcurrentDictionary<string,Part[]> prewarmedWeapons=new(StringComparer.Ordinal);
+ readonly Queue<string> prewarmedOrder=new();readonly object prewarmGate=new();
+ static bool LowAvailableMemory()
+ {
+  try{if(HostMemory.Read() is { } mem)return mem.Available<MinPrewarmFreeRamBytes;}
+  catch(Exception error)when(error is DllNotFoundException or EntryPointNotFoundException){}
+  var info=GC.GetGCMemoryInfo();
+  return info.TotalAvailableMemoryBytes>0&&info.TotalAvailableMemoryBytes-info.MemoryLoadBytes<(long)MinPrewarmFreeRamBytes;
+ }
  // `busy` pauses the worker between models while the user plays or flies: a load holds the native rig library's lock, which the UI
  // thread also takes while posing players.
  internal Task PrewarmWeaponCosmeticsAsync(CancellationToken token,Func<bool> busy)
  {
-  if(cosmetics is not { } data||!PovRigAnimation.Available||Environment.GetEnvironmentVariable("MVM_PREWARM_OFF")=="1")return Task.CompletedTask;
+  if(cosmetics is not { } data||!PovRigAnimation.Available||Environment.GetEnvironmentVariable("MVM_PREWARM_OFF")=="1"||LowAvailableMemory())return Task.CompletedTask;
   return Task.Run(()=>
   {
    var library=PovRigAnimation.LoadBundled();
    foreach(var key in data.TuplesByFirstUse().Select(PresentationBindings.ShownKey).Distinct(StringComparer.Ordinal))
    {
     while(busy()&&!token.IsCancellationRequested)Thread.Sleep(100);
-    if(token.IsCancellationRequested)return;if(prewarmedWeapons.ContainsKey(key))continue;
-    try{if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {} parts&&HasGeometry(parts)){PreparedPictures.ReadAhead(parts.SelectMany(p=>PreparedPictures.For(p.Material)),token,busy);prewarmedWeapons.TryAdd(key,parts);}}
+    if(token.IsCancellationRequested||LowAvailableMemory()||prewarmedWeapons.Count>=PrewarmWeaponLimit)return;
+    if(prewarmedWeapons.ContainsKey(key))continue;
+    try
+    {
+     if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {} parts&&HasGeometry(parts))
+     {
+      PreparedPictures.ReadAhead(parts.SelectMany(p=>PreparedPictures.For(p.Material)),token,busy);
+      lock(prewarmGate)
+      {
+       if(prewarmedWeapons.TryAdd(key,parts))
+       {
+        prewarmedOrder.Enqueue(key);
+        while(prewarmedOrder.Count>PrewarmWeaponLimit)prewarmedWeapons.TryRemove(prewarmedOrder.Dequeue(),out _);
+       }
+      }
+     }
+    }
     catch(Exception error)when(error is InvalidDataException or IOException or InvalidOperationException or NotSupportedException){}// the on-demand path loads and reports it
    }
   },token);
@@ -826,7 +874,7 @@ sealed partial class RecordedPlayers
  internal IReadOnlyList<Instance> Sample(long time,int excludeGuid=-1,IReadOnlyList<CineSkinOverride>? skins=null,IReadOnlySet<int>? hiddenPlayers=null)
  {
   // Cached poses hold a socket chosen for the selected cosmetic.
-  if(!ReferenceEquals(authoredSkins,skins)){authoredSkins=skins;foreach(var r in rigs.Values){r.Cache.Clear();r.Order.Clear();}}
+  if(!ReferenceEquals(authoredSkins,skins)){authoredSkins=skins;foreach(var r in rigs.Values){lock(r.Cache){r.Cache.Clear();r.Order.Clear();foreach(var ring in r.Rings.Values)Array.Clear(ring.Keys);}}}
   LastCosmeticWeaponsDrawn=LastDefaultWeaponFallbacks=0;var keys=new HashSet<string>(StringComparer.Ordinal);var list=new List<Instance>();FreecamMeasure.Lap("players-before-sample");foreach(var player in match.Players)
   {
    if(player.CharacterGuid==excludeGuid||hiddenPlayers?.Contains(player.Index)==true||AnimationAt(player.Index,time) is not { } state)continue;var sample=state.Sample;FreecamMeasure.Lap("players/animation-state");

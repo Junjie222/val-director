@@ -24,7 +24,7 @@ static class FastPictures
     static readonly ConcurrentDictionary<string, (string RelativePng, string DiskPath)> WrittenByObjectPath = new(StringComparer.OrdinalIgnoreCase);
 
     public static readonly SKPngEncoderOptions Packing = new(SKPngEncoderFilterFlags.NoFilters, 1);
-    public const int AtOnce = 4;
+    public static readonly int AtOnce = Math.Clamp(Environment.ProcessorCount, 4, 12);
 
     static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     static readonly byte[] IendChunk = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
@@ -343,6 +343,14 @@ static class FastPictures
         }
     }
 
+    /// <summary>Decodes raw BC7 blocks into tight BGRA8888 unpremultiplied bytes directly via AssetRipper, avoiding CUE4Parse's managed BC7 R/B swap.</summary>
+    public static byte[]? DecodeBc7Bgra(byte[]? data, int width, int height)
+    {
+        if (data is null || width is < 1 or > 16384 || height is < 1 or > 16384 || data.Length < (width + 3) / 4 * ((height + 3) / 4) * 16) return null;
+        AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorBGRA<byte>, byte>(data, width, height, out byte[] bgra);
+        return bgra;
+    }
+
     /// <summary>Verifies that our fast PNG encoder produces valid PNGs with byte-for-byte identical decoded pixels.</summary>
     public static bool SelfTest()
     {
@@ -382,6 +390,26 @@ static class FastPictures
             for (var i = 0; i < bgra.Length; i += 4)
                 if (ogot[i] != bgra[i] || ogot[i + 1] != bgra[i + 1] || ogot[i + 2] != bgra[i + 2] || ogot[i + 3] != 255) return false;
         }
+        // Verify BC7 decode + PNG encode preserves Red in the red channel (no R/B channel swap).
+        var redBlock = new byte[16];
+        BitConverter.GetBytes(0x40UL | 0x3FFFUL << 7 | 0x3FFFUL << 49).CopyTo(redBlock, 0); // mode 6 opaque red block
+        if (DecodeBc7Bgra(redBlock, 4, 4) is not { } bc7Bgra || bc7Bgra[0] != 0 || bc7Bgra[1] != 0 || bc7Bgra[2] != 254 || bc7Bgra[3] != 254) return false;
+        if (DecodeBc7Bgra(redBlock, 8, 4) is not null) return false;
+        var bc7Png = EncodePngBgra(bc7Bgra, 4, 4);
+        using (var bms = new MemoryStream(bc7Png))
+        using (var bcodec = SKCodec.Create(bms))
+        {
+            if (bcodec is null || bcodec.Info.Width != 4 || bcodec.Info.Height != 4) return false;
+            var rgba = new byte[4 * 4 * 4];
+            var rgbaInfo = new SKImageInfo(4, 4, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            var bhandle = GCHandle.Alloc(rgba, GCHandleType.Pinned);
+            try
+            {
+                if (bcodec.GetPixels(rgbaInfo, bhandle.AddrOfPinnedObject()) != SKCodecResult.Success) return false;
+            }
+            finally { bhandle.Free(); }
+            if (rgba[0] != 254 || rgba[1] != 0 || rgba[2] != 0 || rgba[3] != 254) return false;
+        }
         return true;
     }
 
@@ -402,6 +430,11 @@ static class FastPictures
             if (File.Exists(localPath))
                 return [new ExportFile("png", File.ReadAllBytes(localPath))];
             ct.ThrowIfCancellationRequested();
+            if (texture.Format == EPixelFormat.PF_BC7 && texture.GetFirstMip() is { } bc7Mip
+                && DecodeBc7Bgra(bc7Mip.BulkData?.Data, bc7Mip.SizeX, bc7Mip.SizeY) is { } bc7Bgra)
+            {
+                return [new ExportFile("png", EncodePngBgra(bc7Bgra, bc7Mip.SizeX, bc7Mip.SizeY))];
+            }
             var decoded = texture.DecodeMip(texture.GetFirstMipIndex(), ETexturePlatform.DesktopMobile) ?? throw new InvalidDataException("Failed to decode texture");
             using var bitmap = decoded.ToSkBitmap();
             using var pixels = bitmap.PeekPixels();

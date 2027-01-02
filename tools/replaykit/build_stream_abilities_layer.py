@@ -31,7 +31,7 @@ import re
 import shutil
 import struct
 
-from build_stream_match import Budget, MAX_LINE, need, sha, source_stream
+from build_stream_match import Budget, MAX_LINE, _REMOTE_MOVE_RPC, iter_ndjson_lines, need, sha, source_stream
 
 
 SCHEMA = 'mvm-ability-data-1'
@@ -211,66 +211,61 @@ def kind_of(path, archetype):
 
 def observe(path, expected_events, pawns, statistics):
     """One bounded streaming pass; only rows that can matter are parsed."""
-    opener = gzip.open if path.suffix == '.gz' else open
-    budget, hasher = Budget(), hashlib.sha256()
+    budget = Budget()
     spawns, classes, closes, inventory = {}, {}, collections.defaultdict(list), collections.defaultdict(list)
     contexts, names, instigators, reused = collections.defaultdict(set), {}, {}, []
     arena_plays = []
-    total, count = 0, 0
+    from build_stream_match import iter_event_lines
     needles_search = NEEDLES_RE.search
-    with opener(path, 'rb') as stream:
-        for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
-            total += len(line)
-            need(len(line) <= MAX_LINE and total <= STREAM_LIMIT, 'events exceed bounded ability scan limit')
-            need(count <= expected_events, 'export event count differs from manifest')
-            hasher.update(line)
-            if count % 4096 == 0:
-                budget.check()
-            if needles_search(line) is None:
-                continue
-            row = json.loads(line)
-            kind = row.get('type')
-            if kind == 'actor_spawned':
-                actor = row['actor_net_guid']
-                class_path, archetype = row.get('replication_class_path') or '', row.get('archetype_path') or ''
-                if actor in classes:
-                    if considered(class_path, archetype):
-                        reused.append({key: row.get(key) for key in SPAWN_FIELDS})
-                    continue
-                classes[actor] = class_path or archetype.replace('Default__', '')
+    stream_stats = {}
+    for count, line in iter_event_lines(path, stream_stats, budget, max_bytes=STREAM_LIMIT):
+        need(count <= expected_events, 'export event count differs from manifest')
+        if needles_search(line) is None:
+            continue
+        row = json.loads(line)
+        kind = row.get('type')
+        if kind == 'actor_spawned':
+            actor = row['actor_net_guid']
+            class_path, archetype = row.get('replication_class_path') or '', row.get('archetype_path') or ''
+            if actor in classes:
                 if considered(class_path, archetype):
-                    spawns[actor] = {key: row.get(key) for key in SPAWN_FIELDS}
-            elif kind == 'actor_closed':
-                closes[row['actor_net_guid']].append(row['time_ms'])
-            elif kind == 'export_group_received':
+                    reused.append({key: row.get(key) for key in SPAWN_FIELDS})
+                continue
+            classes[actor] = class_path or archetype.replace('Default__', '')
+            if considered(class_path, archetype):
+                spawns[actor] = {key: row.get(key) for key in SPAWN_FIELDS}
+        elif kind == 'actor_closed':
+            closes[row['actor_net_guid']].append(row['time_ms'])
+        elif kind == 'export_group_received':
+            payload = row.get('payload') or {}
+            actor = row['actor_net_guid']
+            if row.get('is_actor') and guid(payload.get('Instigator')) and actor not in instigators:
+                instigators[actor] = guid(payload['Instigator'])
+            if 'AresInventory' in (row.get('export_group_path') or '') and (
+                    'CurrentEquippable' in payload or 'NewCurrentEquippable' in payload):
+                character = guid(payload.get('Character')) or actor
+                if character in pawns:
+                    field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
+                    inventory[character].append((row['time_ms'], guid(payload[field])))
+        elif kind == 'rpc_received':
+            if row.get('function_name') in EFFECT_RPCS and row['actor_net_guid'] in pawns:
                 payload = row.get('payload') or {}
-                actor = row['actor_net_guid']
-                if row.get('is_actor') and guid(payload.get('Instigator')) and actor not in instigators:
-                    instigators[actor] = guid(payload['Instigator'])
-                if 'AresInventory' in (row.get('export_group_path') or '') and (
-                        'CurrentEquippable' in payload or 'NewCurrentEquippable' in payload):
-                    character = guid(payload.get('Character')) or actor
-                    if character in pawns:
-                        field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
-                        inventory[character].append((row['time_ms'], guid(payload[field])))
-            elif kind == 'rpc_received':
-                if row.get('function_name') in EFFECT_RPCS and row['actor_net_guid'] in pawns:
-                    payload = row.get('payload') or {}
-                    if str(payload.get('EffectContainerPackagePath')).endswith(WHILE_IN_ARENA):
-                        arena_plays.append((row['time_ms'], pawns[row['actor_net_guid']]))
-                    context = guid(named(payload.get('FunctionObjectValues'), 'FXC.EffectContext'))
-                    if context > 0:
-                        contexts[context].add(row['actor_net_guid'])
-            elif kind == 'valorant_shot_received':
-                equip = (row.get('shot') or {}).get('equippable') or {}
-                if equip.get('class_path') and equip.get('name'):
-                    names.setdefault(equip['class_path'].split('.')[0], equip['name'])
-    need(count == expected_events, 'export event count differs from manifest')
+                if str(payload.get('EffectContainerPackagePath')).endswith(WHILE_IN_ARENA):
+                    arena_plays.append((row['time_ms'], pawns[row['actor_net_guid']]))
+                context = guid(named(payload.get('FunctionObjectValues'), 'FXC.EffectContext'))
+                if context > 0:
+                    contexts[context].add(row['actor_net_guid'])
+        elif kind == 'valorant_shot_received':
+            equip = (row.get('shot') or {}).get('equippable') or {}
+            if equip.get('class_path') and equip.get('name'):
+                names.setdefault(equip['class_path'].split('.')[0], equip['name'])
+    total_events = stream_stats.get('lines', 0)
+    need(total_events == expected_events, 'export event count differs from manifest')
     budget.check()
-    statistics.update(events=count, uncompressed_bytes=total, uncompressed_sha256=hasher.hexdigest(),
-                      file_sha256=sha(path), completed=True)
+    statistics.update(events=total_events, uncompressed_bytes=stream_stats['bytes'], uncompressed_sha256=stream_stats['uncompressed_sha256'],
+                      file_sha256=stream_stats['sha256'], completed=True)
     return dict(spawns=spawns, classes=classes, closes=closes, inventory=inventory, contexts=contexts,
-                names=names, instigators=instigators, arena_plays=arena_plays, reused=reused, lines=count)
+                names=names, instigators=instigators, arena_plays=arena_plays, reused=reused, lines=total_events)
 
 
 def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manifest_sha256, generator_sha256):

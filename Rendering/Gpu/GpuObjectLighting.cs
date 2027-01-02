@@ -40,7 +40,7 @@ sealed partial class GpuWorldRenderer
   {
    var p=lights[i];var o=p.Object;var pos=p.Position;var f=p.Direction(new(1,0,0));var r=p.Direction(new(0,1,0));var u=p.Direction(new(0,0,1));var c=SceneObjects.Colour(o);static float Linear(double v)=>(float)(v<=.04045?v/12.92:Math.Pow((v+.055)/1.055,2.4));
    void V(string name,double x,double y,double z,double w)=>GL.Uniform4(GL.GetUniformLocation(shader,name+"["+i+"]"),(float)x,(float)y,(float)z,(float)w);
-   V("uObjA",pos.X,pos.Y,pos.Z,o.RangeCm);V("uObjB",f.X,f.Y,f.Z,o.Kind=="rect"?2:o.Kind=="spot"?1:0);V("uObjC",Linear(c.R),Linear(c.G),Linear(c.B),o.Intensity*10000);V("uObjD",r.X,r.Y,r.Z,o.WidthCm*o.ScaleY);V("uObjE",u.X,u.Y,u.Z,o.HeightCm*o.ScaleZ);V("uObjF",Math.Cos(Math.Min(o.InnerCone,o.OuterCone)*Math.PI/180),Math.Cos(o.OuterCone*Math.PI/180),o.RadiusCm,o.Shadows?1:0);
+   V("uObjA",pos.X,pos.Y,pos.Z,o.RangeCm);V("uObjB",f.X,f.Y,f.Z,o.Kind=="rect"?2:o.Kind=="spot"?1:0);V("uObjC",Linear(c.R),Linear(c.G),Linear(c.B),o.Intensity*Math.Clamp(o.Opacity,0,1)*10000);V("uObjD",r.X,r.Y,r.Z,o.WidthCm*o.ScaleY);V("uObjE",u.X,u.Y,u.Z,o.HeightCm*o.ScaleZ);V("uObjF",Math.Cos(Math.Min(o.InnerCone,o.OuterCone)*Math.PI/180),Math.Cos(o.OuterCone*Math.PI/180),o.RadiusCm,o.Shadows?1:0);
   }
  }
 }

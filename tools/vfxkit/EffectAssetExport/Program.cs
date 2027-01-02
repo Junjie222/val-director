@@ -1,6 +1,7 @@
 // Offline export of effect data from an installed game's unencrypted archives. The game folder is read-only input.
 // Usage: EffectAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> <output-root>
 //        EffectAssetExport <bundle> <paks> <mapping> --batch <batch.json> <output-root>
+//        EffectAssetExport <bundle> <paks> <mapping> --server <output-root>
 //        EffectAssetExport <bundle> --self-test
 // Job: effect-export-job/1 {schema, folders:[...], exclude:[regex...], roots:[package...], follow:bool}
 //   folders  every blueprint class package below these folders is exported (found from the package headers, never from a replay)
@@ -16,6 +17,7 @@
 // It never launches the game, uses the network, reads keys or writes inside the installation; the game must be closed.
 // Exit: 0 finished, 1 a source archive changed or the export stopped, 2 arguments or refusal, 3 the game is running, 4 path/reparse refusal.
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -40,6 +42,7 @@ using CUE4Parse.UE4.Versions;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Animations;
 using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json.Linq;
 
 static class Program
@@ -48,10 +51,12 @@ static class Program
     static int Main(string[] args)
     {
         var test = args.Length == 2 && args[1] == "--self-test";
-        if (args.Length != 6 && !test)
+        var server = args.Length == 5 && args[3] == "--server";
+        if (args.Length != 6 && !test && !server)
         {
             Console.Error.WriteLine("Usage: EffectAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> <output-root>");
             Console.Error.WriteLine("       EffectAssetExport <bundle> <paks> <mapping> --batch <batch.json> <output-root>");
+            Console.Error.WriteLine("       EffectAssetExport <bundle> <paks> <mapping> --server <output-root>");
             return 2;
         }
         Bundle = Path.GetFullPath(args[0]);
@@ -69,7 +74,7 @@ static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int RunSelfTest() => Job.SelfTest();
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static int Start(string[] args) => args[3] == "--batch" ? Exporter.RunBatch(args) : Exporter.Run(args);
+    static int Start(string[] args) => args[3] == "--server" ? Exporter.RunServer(args) : args[3] == "--batch" ? Exporter.RunBatch(args) : Exporter.Run(args);
 }
 
 sealed record BatchJobEntry(string JobPath, string OutputDir);
@@ -206,10 +211,22 @@ static class Exporter
     static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase); // package -> kind, "" = not wanted (safe to share across batch)
     static readonly Queue<(string Package, string Via)> Queue = new();
     static readonly HashSet<string> Queued = new(StringComparer.OrdinalIgnoreCase);
-    static readonly List<object> Rows = [];
-    static List<ShaderText.Library>? Shaders; // shader archive index (safe to share across batch)
+    static readonly List<PackageRow> Rows = [];
+    static List<ShaderText.Library>? Shaders; // shader archive index (safe to share across batch/server)
     static readonly HashSet<string> Kept = [];
-    static readonly Dictionary<string, string> BatchKeptShaders = new(StringComparer.OrdinalIgnoreCase); // shader hash name -> first written disk path
+    static readonly ConcurrentDictionary<string, string> BatchKeptShaders = new(StringComparer.OrdinalIgnoreCase); // shader hash name -> first written disk path
+    static readonly Dictionary<string, (bool HasDrawn, string? DrawnJson, string? NotDrawn, string[] ShaderFiles)> BatchMaterialShaders = new(StringComparer.OrdinalIgnoreCase);
+
+    sealed class PackageRow
+    {
+        public string Package { get; init; } = "";
+        public string Kind { get; init; } = "";
+        public string? Via { get; init; }
+        public string? File { get; set; }
+        public List<string> Files { get; init; } = [];
+        public string? Error { get; set; }
+        public double Seconds { get; set; }
+    }
 
     sealed record ContainerMeta(string Path, string Sha256, long Length, DateTime LastWriteUtc);
     sealed record BatchJobResult(int Index, string Job, string Out, int ExitCode, bool Passed, double Seconds, string? Error);
@@ -292,9 +309,24 @@ static class Exporter
     static object SkeletonInfo(USkeleton skeleton) => new { Object = skeleton.GetPathName(), BoneCount = skeleton.ReferenceSkeleton.FinalRefBoneInfo.Length, Bones = Bones(skeleton.ReferenceSkeleton),
         BoneTranslationRetargeting = skeleton.BoneTree?.Select(x => x.ToString()).ToArray(), Sockets = Sockets(skeleton.Sockets) };
 
-    static async Task<string[]> Convert_(UObject obj)
+    static readonly ConcurrentDictionary<string, (string RelUnderExport, string DiskPath)[]> BatchKeptMeshes = new(StringComparer.OrdinalIgnoreCase);
+
+    static async Task<string[]> Convert_(UObject obj, string? outputDir = null)
     {
-        var exportDir = Path.Combine(Output, "export");
+        var outRoot = outputDir ?? Output;
+        var exportDir = Path.Combine(outRoot, "export");
+        var objPath = obj.GetPathName();
+        if (obj is UStaticMesh or USkeletalMesh && BatchKeptMeshes.TryGetValue(objPath, out var cached) && cached.Length > 0 && cached.All(c => File.Exists(c.DiskPath)))
+        {
+            var linked = new string[cached.Length];
+            for (var i = 0; i < cached.Length; i++)
+            {
+                var dest = Path.GetFullPath(Path.Combine(exportDir, cached[i].RelUnderExport.Replace('/', Path.DirectorySeparatorChar)));
+                FastPictures.LinkOrCopy(cached[i].DiskPath, dest);
+                linked[i] = Path.GetRelativePath(outRoot, dest).Replace('\\', '/');
+            }
+            return linked;
+        }
         var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce }; if (obj is UTexture2D) FastPictures.AddTo(session, obj, exportDir); session.Add(obj);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var results = await session.RunAsync(exportDir, new ExportOptions(meshFormat: EMeshFormat.Gltf2, textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: false, exportMorphTargets: false), ct: timeout.Token);
@@ -302,7 +334,13 @@ static class Exporter
         session.Clear();
         if (results.Count == 0) throw new InvalidDataException("the converter wrote nothing for " + obj.Name);
         if (results.FirstOrDefault(r => !r.Success) is { } bad) throw new InvalidDataException(bad.Error?.GetBaseException().Message ?? "conversion failed");
-        return results.SelectMany(r => r.DiskFilePaths ?? []).Select(p => Rel(Path.GetFullPath(p))).ToArray();
+        var diskPaths = results.SelectMany(r => r.DiskFilePaths ?? []).Select(Path.GetFullPath).ToArray();
+        if (obj is UStaticMesh or USkeletalMesh && diskPaths.Length > 0)
+        {
+            var fullExport = Path.GetFullPath(exportDir);
+            BatchKeptMeshes[objPath] = diskPaths.Select(p => (Path.GetRelativePath(fullExport, p).Replace('\\', '/'), p)).ToArray();
+        }
+        return diskPaths.Select(p => Path.GetRelativePath(outRoot, p).Replace('\\', '/')).ToArray();
     }
 
     /// <summary>A BC7 picture as it is stored. The reader's own conversion with the managed decoder writes red and blue the wrong way round.</summary>
@@ -331,29 +369,46 @@ static class Exporter
     }
 
     /// <summary>One sequence as facts plus sampled poses on its own skeleton; additive clips are accumulated onto their base pose.</summary>
-    static object Clip(UAnimSequence sequence, string package)
+    static object Clip(UAnimSequence sequence, string package, List<Action> pkgWork)
     {
         if (!sequence.Skeleton.TryLoad<USkeleton>(out var skeleton) || skeleton is null) throw new InvalidDataException("the clip's skeleton is not readable");
         Ask(Job.PackageOf(skeleton.GetPathName()) ?? "", package);
         var converted = AnimConverter.ConvertAnims(skeleton, sequence).Sequences.Single(); var info = skeleton.ReferenceSkeleton.FinalRefBoneInfo; var bind = skeleton.ReferenceSkeleton.FinalRefBonePose;
         if (converted.NumFrames is <= 0 or > 8192 || converted.Tracks.Count != info.Length) throw new InvalidDataException($"the clip has {converted.NumFrames} frames and {converted.Tracks.Count} of {info.Length} bone tracks");
-        var path = Destination("clips", package, ".f32"); var row = new byte[info.Length * 40];
-        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
-            for (var frame = 0; frame < converted.NumFrames; frame++)
+        var path = Destination("clips", package, ".f32");
+        var boneCount = info.Length;
+        var numFrames = converted.NumFrames;
+        var expectedBytes = (long)numFrames * boneCount * 40L;
+        pkgWork.Add(() =>
+        {
+            var row = new byte[boneCount * 40];
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16);
+            for (var frame = 0; frame < numFrames; frame++)
             {
-                for (var i = 0; i < info.Length; i++)
+                for (var i = 0; i < boneCount; i++)
                 {
-                    var q = bind[i].Rotation; var v = bind[i].Translation; var s = bind[i].Scale3D; converted.Tracks[i].GetBoneTransform(frame, converted.NumFrames, ref q, ref v, ref s);
-                    var at = row.AsSpan(i * 40); ReadOnlySpan<float> values = [q.X, q.Y, q.Z, q.W, v.X, v.Y, v.Z, s.X, s.Y, s.Z];
-                    for (var k = 0; k < 10; k++) BinaryPrimitives.WriteSingleLittleEndian(at[(k * 4)..], values[k]);
+                    var q = bind[i].Rotation; var v = bind[i].Translation; var s = bind[i].Scale3D;
+                    converted.Tracks[i].GetBoneTransform(frame, numFrames, ref q, ref v, ref s);
+                    var at = row.AsSpan(i * 40);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[0..], q.X);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[4..], q.Y);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[8..], q.Z);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[12..], q.W);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[16..], v.X);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[20..], v.Y);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[24..], v.Z);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[28..], s.X);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[32..], s.Y);
+                    BinaryPrimitives.WriteSingleLittleEndian(at[36..], s.Z);
                 }
                 stream.Write(row);
             }
+        });
         var reference = sequence.RefPoseSeq?.GetPathName(); if (Job.PackageOf(reference) is { } basePose) Ask(basePose, package);
         bool Keyed(int bone) { try { return sequence.FindTrackForBoneIndex(bone) >= 0; } catch { return false; } }
         return new { sequence.Name, converted.NumFrames, converted.FramesPerSecond, converted.IsAdditive, AdditiveAnimType = sequence.AdditiveAnimType.ToString(), RefPoseType = sequence.RefPoseType.ToString(), RefPoseSeq = reference,
             sequence.RefFrameIndex, sequence.RateScale, sequence.SequenceLength, SkeletonPath = skeleton.GetPathName(), SkeletonBones = info.Length, Keyed = string.Concat(info.Select((_, i) => Keyed(i) ? '1' : '0')),
-            Frames = Rel(path), Bytes = new FileInfo(path).Length };
+            Frames = Rel(path), Bytes = expectedBytes };
     }
     static object Montage(UAnimMontage montage, string package)
     {
@@ -380,38 +435,63 @@ static class Exporter
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static async Task<bool> Export(string package, string via)
+    static async Task<Task?> Export(string package, string via)
     {
-        var watch = Stopwatch.StartNew(); var kind = KindOf(package); var files = new List<string>(); string? file = null; string? error = null; var heavy = false;
+        var watch = Stopwatch.StartNew(); var kind = KindOf(package); var files = new List<string>(); var pkgWork = new List<Action>();
         try
         {
             if (kind == "missing") throw new FileNotFoundException("not in the game's readable archives");
             var loaded = Provider.LoadPackage(package); var rows = new JArray(); object? facts = null; JToken? description = null; var follow = Work.Follow;
+            var ioPkg = loaded as IoPackage;
             for (var ordinal = 0; ordinal < loaded.ExportsLazy.Length; ordinal++)
             {
-                Provider.ReadShaderMaps = kind == "material"; var obj = loaded.ExportsLazy[ordinal].Value; Provider.ReadShaderMaps = false; var type = obj.ExportType; var entry = new JObject { ["Ordinal"] = ordinal, ["Name"] = obj.Name, ["Type"] = type }; rows.Add(entry);
+                if (ioPkg is not null && ordinal < ioPkg.ExportMap.Length)
+                {
+                    var rawExport = ioPkg.ExportMap[ordinal];
+                    var rawType = ioPkg.ResolveObjectIndex(rawExport.ClassIndex)?.Name.Text ?? "";
+                    if (rawType is "Function" or "SkeletalBodySetup" or "BodySetup" or "NavCollision")
+                    {
+                        var rawName = new FName(rawExport.ObjectName, ioPkg.NameMap).Text;
+                        rows.Add(new JObject { ["Ordinal"] = ordinal, ["Name"] = rawName, ["Type"] = rawType });
+                        continue;
+                    }
+                    Provider.ReadShaderMaps = kind == "material" && rawType is "Material" or "MaterialInstanceConstant";
+                }
+                else
+                {
+                    Provider.ReadShaderMaps = kind == "material";
+                }
+                var obj = loaded.ExportsLazy[ordinal].Value; Provider.ReadShaderMaps = false; var type = obj.ExportType; var entry = new JObject { ["Ordinal"] = ordinal, ["Name"] = obj.Name, ["Type"] = type }; rows.Add(entry);
                 switch (obj)
                 {
                     case UStaticMesh mesh when kind == "mesh":
                     {
-                        heavy = true; files.AddRange(await Convert_(mesh)); var slots = (mesh.StaticMaterials ?? []).Select((slot, i) => new { Index = i, Slot = slot.MaterialSlotName.Text, Material = PathOf(slot.MaterialInterface) }).ToArray();
+                        var slots = (mesh.StaticMaterials ?? []).Select((slot, i) => new { Index = i, Slot = slot.MaterialSlotName.Text, Material = PathOf(slot.MaterialInterface) }).ToArray();
                         facts = new { mesh.Name, MaterialSlots = slots }; if (follow) foreach (var slot in slots) if (Job.PackageOf(slot.Material) is { } m) Ask(m, package);
+                        var capturedMesh = mesh;
+                        var capturedOutput = Output;
+                        pkgWork.Add(() => files.AddRange(Convert_(capturedMesh, capturedOutput).GetAwaiter().GetResult()));
                         continue;
                     }
                     case USkeletalMesh mesh when kind == "mesh":
                     {
-                        heavy = true; files.AddRange(await Convert_(mesh)); var slots = (mesh.SkeletalMaterials ?? []).Select((slot, i) => new { Index = i, Slot = slot.MaterialSlotName.Text, Material = PathOf(slot.Material) }).ToArray();
+                        var slots = (mesh.SkeletalMaterials ?? []).Select((slot, i) => new { Index = i, Slot = slot.MaterialSlotName.Text, Material = PathOf(slot.Material) }).ToArray();
                         USkeleton? skeleton = null; try { if (mesh.Skeleton is { IsNull: false } bound && bound.TryLoad<USkeleton>(out var loadedSkeleton)) skeleton = loadedSkeleton; } catch { }
                         facts = new { mesh.Name, SkeletonPath = PathOf(mesh.Skeleton), BoneCount = mesh.ReferenceSkeleton.FinalRefBoneInfo.Length, Bones = Bones(mesh.ReferenceSkeleton), MaterialSlots = slots, Sockets = Sockets(mesh.Sockets).Concat(skeleton is null ? [] : Sockets(skeleton.Sockets)).ToArray() };
                         if (follow) foreach (var slot in slots) if (Job.PackageOf(slot.Material) is { } m) Ask(m, package);
+                        var capturedMesh = mesh;
+                        var capturedOutput = Output;
+                        pkgWork.Add(() => files.AddRange(Convert_(capturedMesh, capturedOutput).GetAwaiter().GetResult()));
                         continue;
                     }
                     case UCurveLinearColorAtlas gradients when kind == "texture":
                     {
                         // Colour gradients as rows of one picture. They are kept as an ordinary picture file, which holds 0 to 1 in 255 steps.
                         if (gradients.Format != EPixelFormat.PF_FloatRGBA || gradients.GetFirstMip() is not { } kept) throw new InvalidDataException("the gradients are not stored as expected");
-                        heavy = true; var place = Path.Combine(Output, "export", package.TrimStart('/') + ".png"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
-                        WritePng(place, Gradients(kept.BulkData?.Data, kept.SizeX, kept.SizeY), kept.SizeX, kept.SizeY); files.Add(Rel(Path.GetFullPath(place)));
+                        var place = Path.GetFullPath(Path.Combine(Output, "export", package.TrimStart('/') + ".png"));
+                        var gradData = kept.BulkData?.Data; var gradW = kept.SizeX; var gradH = kept.SizeY;
+                        files.Add(Rel(place));
+                        pkgWork.Add(() => WritePng(place, Gradients(gradData, gradW, gradH), gradW, gradH));
                         facts = new { gradients.Name, SRGB = false, Compression = "TC_VectorDisplacementmap", AddressX = "TA_Clamp", AddressY = "TA_Clamp", SetFilter = SetFilter(gradients), Format = "PF_B8G8R8A8", Gradients = true };
                         continue;
                     }
@@ -425,33 +505,65 @@ static class Exporter
                         }
                         else if (texture.Format == EPixelFormat.PF_BC7 && texture.GetFirstMip() is { } bc7Mip)
                         {
-                            // Direct BC7 decode + fast PNG write (avoids double decoding/encoding through Convert_).
-                            heavy = true;
+                            // Direct BC7 decode + fast PNG write offloaded to worker pool.
                             var savePath = FastPictures.SavePathOf(texture);
                             var place = Path.GetFullPath(Path.Combine(exportDir, savePath.Replace('/', Path.DirectorySeparatorChar) + ".png"));
                             if (!place.StartsWith(Output + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A generated path left the output folder.");
-                            WritePng(place, Bc7(bc7Mip.BulkData?.Data, bc7Mip.SizeX, bc7Mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), bc7Mip.SizeX, bc7Mip.SizeY);
-                            FastPictures.RecordWritten(objPath, savePath + ".png", place);
+                            var bc7Data = bc7Mip.BulkData?.Data; var bc7W = bc7Mip.SizeX; var bc7H = bc7Mip.SizeY;
+                            var relPng = savePath + ".png";
                             files.Add(Rel(place));
+                            pkgWork.Add(() =>
+                            {
+                                var bgra = Bc7(bc7Data, bc7W, bc7H) ?? throw new InvalidDataException("the BC7 picture has an unexpected size");
+                                WritePng(place, bgra, bc7W, bc7H);
+                                FastPictures.RecordWritten(objPath, relPng, place);
+                            });
                         }
                         else
                         {
-                            heavy = true;
-                            var exported = await Convert_(texture);
-                            files.AddRange(exported);
-                            if (exported.SingleOrDefault(f => f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture)
+                            var savePath = FastPictures.SavePathOf(texture);
+                            var place = Path.GetFullPath(Path.Combine(exportDir, savePath.Replace('/', Path.DirectorySeparatorChar) + ".png"));
+                            if (!place.StartsWith(Output + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A generated path left the output folder.");
+                            var decoded = texture.DecodeMip(texture.GetFirstMipIndex(), ETexturePlatform.DesktopMobile);
+                            if (decoded is not null)
                             {
-                                var fullPic = Path.GetFullPath(Path.Combine(Output, picture));
-                                if (texture.Format == EPixelFormat.PF_BC7 && texture.GetFirstMip() is { } mip)
-                                    WritePng(fullPic, Bc7(mip.BulkData?.Data, mip.SizeX, mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), mip.SizeX, mip.SizeY);
-                                FastPictures.RecordWritten(objPath, Path.GetRelativePath(exportDir, fullPic), fullPic);
+                                var relPng = savePath + ".png";
+                                files.Add(Rel(place));
+                                pkgWork.Add(() =>
+                                {
+                                    using var bitmap = decoded.ToSkBitmap();
+                                    using var pixels = bitmap.PeekPixels();
+                                    var pngBytes = FastPictures.EncodePng(pixels);
+                                    var dir = Path.GetDirectoryName(place);
+                                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                                    File.WriteAllBytes(place, pngBytes);
+                                    FastPictures.RecordWritten(objPath, relPng, place);
+                                });
+                            }
+                            else
+                            {
+                                var exported = await Convert_(texture);
+                                files.AddRange(exported);
+                                if (exported.SingleOrDefault(f => f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture)
+                                {
+                                    var fullPic = Path.GetFullPath(Path.Combine(Output, picture));
+                                    FastPictures.RecordWritten(objPath, Path.GetRelativePath(exportDir, fullPic), fullPic);
+                                }
                             }
                         }
                         // One that holds more light than an ordinary picture file can is kept as the game has it, beside the ordinary one.
                         if (texture.Format is EPixelFormat.PF_FloatRGBA or EPixelFormat.PF_BC6H)
                         {
-                            var place = Path.Combine(Output, "export", package.TrimStart('/') + ".dds"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
-                            File.WriteAllBytes(place, CubePicture.Flat(texture.Format.ToString(), (texture.PlatformData?.Mips ?? []).Select(m => new CubePicture.Mip(m.SizeX, m.SizeY, m.BulkData?.Data ?? [])).ToArray())); files.Add(Rel(Path.GetFullPath(place)));
+                            var place = Path.GetFullPath(Path.Combine(Output, "export", package.TrimStart('/') + ".dds"));
+                            var hdrFormat = texture.Format.ToString();
+                            var hdrMips = (texture.PlatformData?.Mips ?? []).Select(m => new CubePicture.Mip(m.SizeX, m.SizeY, m.BulkData?.Data ?? [])).ToArray();
+                            files.Add(Rel(place));
+                            pkgWork.Add(() =>
+                            {
+                                var dir = Path.GetDirectoryName(place);
+                                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                                File.WriteAllBytes(place, CubePicture.Flat(hdrFormat, hdrMips));
+                            });
                         }
                         facts = new { texture.Name, texture.SRGB, Compression = texture.CompressionSettings.ToString(), AddressX = texture.GetTextureAddressX().ToString(), AddressY = texture.GetTextureAddressY().ToString(), SetFilter = SetFilter(texture), Format = texture.Format.ToString() };
                         continue;
@@ -459,14 +571,22 @@ static class Exporter
                     case UTextureCube around when kind == "texture":
                     {
                         // Six faces, kept exactly as the game stores them.
-                        heavy = true; var place = Path.Combine(Output, "export", package.TrimStart('/') + ".dds"); Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                        var place = Path.GetFullPath(Path.Combine(Output, "export", package.TrimStart('/') + ".dds"));
                         var faces = (around.PlatformData?.Mips ?? []).Select(m => new CubePicture.Mip(m.SizeX, m.SizeY, m.BulkData?.Data ?? [])).ToArray();
-                        File.WriteAllBytes(place, CubePicture.File(around.Format.ToString(), faces)); files.Add(Rel(Path.GetFullPath(place)));
-                        facts = new { around.Name, around.SRGB, Compression = around.CompressionSettings.ToString(), SetFilter = SetFilter(around), Format = around.Format.ToString(), Cube = true, Side = faces[0].Width, Sizes = faces.Length };
+                        var side = faces[0].Width;
+                        var cubeFormat = around.Format.ToString();
+                        files.Add(Rel(place));
+                        pkgWork.Add(() =>
+                        {
+                            var dir = Path.GetDirectoryName(place);
+                            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                            File.WriteAllBytes(place, CubePicture.File(cubeFormat, faces));
+                        });
+                        facts = new { around.Name, around.SRGB, Compression = around.CompressionSettings.ToString(), SetFilter = SetFilter(around), Format = cubeFormat, Cube = true, Side = side, Sizes = faces.Length };
                         continue;
                     }
                     case USkeleton skeleton: facts = SkeletonInfo(skeleton); continue;
-                    case UAnimSequence sequence: heavy = true; facts = Clip(sequence, package); break;
+                    case UAnimSequence sequence: facts = Clip(sequence, package, pkgWork); break;
                     case UAnimMontage montage: facts = Montage(montage, package); break;
                     case UBlendSpaceBase blend: facts = Blend(blend, package); break;
                     case UMaterialInterface material when kind == "material":
@@ -476,9 +596,45 @@ static class Exporter
                         var textures = parameters.Textures.ToDictionary(pair => pair.Key, pair => pair.Value.GetPathName());
                         description = new JObject { ["Textures"] = JObject.FromObject(textures), ["Parameters"] = JObject.FromObject(parameters) };
                         if (follow) foreach (var texture in textures.Values) if (Job.PackageOf(texture) is { } t) Ask(t, package);
-                        // What the game itself draws this material with; the material is described without it when it cannot be read.
-                        try { if (ShaderText.Effect(Shaders ??= ShaderText.Libraries(Provider), material, Keep) is { } drawn) description["Drawn"] = JToken.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(drawn)); }
-                        catch (Exception e) when (e is not OutOfMemoryException) { description["NotDrawn"] = e.GetBaseException().Message; }
+                        // What the game itself draws this material with; cached across agents in batch/server mode so shared shaders are decoded once.
+                        var matPath = material.GetPathName();
+                        if (BatchMaterialShaders.TryGetValue(matPath, out var cachedShader))
+                        {
+                            foreach (var shaderName in cachedShader.ShaderFiles)
+                            {
+                                if (Kept.Add(shaderName) && BatchKeptShaders.TryGetValue(shaderName, out var existing) && File.Exists(existing))
+                                {
+                                    Directory.CreateDirectory(Path.Combine(Output, "shaders"));
+                                    FastPictures.LinkOrCopy(existing, Path.Combine(Output, shaderName.Replace('/', Path.DirectorySeparatorChar)));
+                                }
+                            }
+                            if (cachedShader.HasDrawn && cachedShader.DrawnJson is not null) description["Drawn"] = JToken.Parse(cachedShader.DrawnJson);
+                            else if (cachedShader.NotDrawn is not null) description["NotDrawn"] = cachedShader.NotDrawn;
+                        }
+                        else
+                        {
+                            var shaderFiles = new List<string>();
+                            string KeepTracked(object program) { var n = Keep(program); shaderFiles.Add(n); return n; }
+                            try
+                            {
+                                if (ShaderText.Effect(Shaders ??= ShaderText.Libraries(Provider), material, KeepTracked) is { } drawn)
+                                {
+                                    var drawnJson = Newtonsoft.Json.JsonConvert.SerializeObject(drawn);
+                                    BatchMaterialShaders[matPath] = (true, drawnJson, null, shaderFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+                                    description["Drawn"] = JToken.Parse(drawnJson);
+                                }
+                                else
+                                {
+                                    BatchMaterialShaders[matPath] = (false, null, null, []);
+                                }
+                            }
+                            catch (Exception e) when (e is not OutOfMemoryException)
+                            {
+                                var errMsg = e.GetBaseException().Message;
+                                BatchMaterialShaders[matPath] = (false, null, errMsg, []);
+                                description["NotDrawn"] = errMsg;
+                            }
+                        }
                         break;
                     }
                 }
@@ -498,13 +654,38 @@ static class Exporter
             }
             if (facts is not null) document["Facts"] = JToken.Parse(JsonSerializer.Serialize(facts));
             if (description is not null) document["Description"] = description;
-            var path = Destination("packages", package, ".json"); file = Rel(path);
-            using var writer = new Newtonsoft.Json.JsonTextWriter(new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16), new UTF8Encoding(false))) { Formatting = Newtonsoft.Json.Formatting.None };
-            document.WriteTo(writer);
+            var pkgPath = Destination("packages", package, ".json");
+            var row = new PackageRow { Package = Job.Game(package), Kind = kind, Via = via.Length == 0 ? null : Job.Game(via), File = Rel(pkgPath), Files = files, Error = null, Seconds = 0 };
+            Rows.Add(row);
+            return Task.Run(() =>
+            {
+                try
+                {
+                    foreach (var act in pkgWork) act();
+                    using var writer = new Newtonsoft.Json.JsonTextWriter(new StreamWriter(new FileStream(pkgPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16), new UTF8Encoding(false))) { Formatting = Newtonsoft.Json.Formatting.None };
+                    document.WriteTo(writer);
+                }
+                catch (Exception e)
+                {
+                    var msg = e.GetBaseException().GetType().Name + ": " + e.GetBaseException().Message.ReplaceLineEndings(" ");
+                    if (msg.Length > 300) msg = msg[..300];
+                    row.Error = msg;
+                    row.File = null;
+                    try { if (File.Exists(pkgPath)) File.Delete(pkgPath); } catch { }
+                }
+                finally
+                {
+                    row.Seconds = Math.Round(watch.Elapsed.TotalSeconds, 2);
+                }
+            });
         }
-        catch (Exception e) { error = e.GetBaseException().GetType().Name + ": " + e.GetBaseException().Message.ReplaceLineEndings(" "); if (error.Length > 300) error = error[..300]; }
-        Rows.Add(new { Package = Job.Game(package), Kind = kind, Via = via.Length == 0 ? null : Job.Game(via), File = error is null ? file : null, Files = files, Error = error, Seconds = Math.Round(watch.Elapsed.TotalSeconds, 2) });
-        return heavy;
+        catch (Exception e)
+        {
+            var error = e.GetBaseException().GetType().Name + ": " + e.GetBaseException().Message.ReplaceLineEndings(" ");
+            if (error.Length > 300) error = error[..300];
+            Rows.Add(new PackageRow { Package = Job.Game(package), Kind = kind, Via = via.Length == 0 ? null : Job.Game(via), File = null, Files = files, Error = error, Seconds = Math.Round(watch.Elapsed.TotalSeconds, 2) });
+            return null;
+        }
     }
 
     static (DefaultFileProvider Provider, Dictionary<string, string> Sources, List<ContainerMeta> Metas, List<string> Encrypted, int Mounted, string[] AllUassets, Dictionary<string, Dictionary<string, string>> Enums)
@@ -512,21 +693,30 @@ static class Exporter
     {
         // Every unencrypted container in the folder is mounted, so a package is read from wherever this build keeps it;
         // encrypted containers are never opened further and are listed in the results.
-        var sources = new Dictionary<string, string>();
-        var metas = new List<ContainerMeta>();
+        var utocPaths = Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+        var unencryptedPaths = new List<string>(utocPaths.Length);
         var encrypted = new List<string>();
-        foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        foreach (var path in utocPaths)
         {
             int flags; using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) { stream.Position = 80; flags = stream.ReadByte(); }
             if (flags < 0) throw new InvalidDataException("Invalid archive refused: " + Path.GetFileName(path));
             if ((flags & 2) != 0) encrypted.Add(Path.GetFileName(path));
-            else
-            {
-                var sha = Sha(path);
-                var info = new FileInfo(path);
-                sources[path] = sha;
-                metas.Add(new ContainerMeta(path, sha, info.Length, info.LastWriteTimeUtc));
-            }
+            else unencryptedPaths.Add(path);
+        }
+        var hashed = new ContainerMeta[unencryptedPaths.Count];
+        Parallel.For(0, unencryptedPaths.Count, new ParallelOptions { MaxDegreeOfParallelism = FastPictures.AtOnce }, i =>
+        {
+            var path = unencryptedPaths[i];
+            var sha = Sha(path);
+            var info = new FileInfo(path);
+            hashed[i] = new ContainerMeta(path, sha, info.Length, info.LastWriteTimeUtc);
+        });
+        var sources = new Dictionary<string, string>(unencryptedPaths.Count);
+        var metas = new List<ContainerMeta>(unencryptedPaths.Count);
+        foreach (var m in hashed)
+        {
+            sources[m.Path] = m.Sha256;
+            metas.Add(m);
         }
         if (!sources.Keys.Any(p => Path.GetFileName(p).Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The archive folder has no readable global container.");
@@ -537,7 +727,7 @@ static class Exporter
         var provider = new DefaultFileProvider(emptyDir, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
         try
         {
-            provider.OnDemandOptions = null; provider.CustomEncryption = null; provider.UseLazyPackageSerialization = false; provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
+            provider.OnDemandOptions = null; provider.CustomEncryption = null; provider.UseLazyPackageSerialization = true; provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
             provider.Initialize(); foreach (var path in sources.Keys) provider.RegisterVfs(path);
             var mounted = provider.Mount();
             if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0) throw new InvalidDataException("Unexpected archive keys.");
@@ -572,6 +762,29 @@ static class Exporter
         return true;
     }
 
+    static bool ContainersShaUnchanged(Dictionary<string, string> sources)
+    {
+        if (sources.Count == 0) return false;
+        var ok = 1;
+        Parallel.ForEach(sources, new ParallelOptions { MaxDegreeOfParallelism = FastPictures.AtOnce }, (source, state) =>
+        {
+            try
+            {
+                if (Sha(source.Key) != source.Value)
+                {
+                    Interlocked.Exchange(ref ok, 0);
+                    state.Stop();
+                }
+            }
+            catch
+            {
+                Interlocked.Exchange(ref ok, 0);
+                state.Stop();
+            }
+        });
+        return Volatile.Read(ref ok) == 1;
+    }
+
     static async Task<(int ExitCode, string? Fatal)> ExecuteJobAsync(
         string jobPath, string outputDir, Job work, string mappingSha, string toolSha, string readerSha,
         Dictionary<string, string> sources, List<ContainerMeta> metas, List<string> encrypted, int mounted,
@@ -594,7 +807,20 @@ static class Exporter
         var unreadable = new List<string>();
         var listed = 0;
 
-        void Collect() { if (GC.GetTotalMemory(false) < ready + 160L * 1024 * 1024) return; GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); }
+        void Collect()
+        {
+            var mem = GC.GetTotalMemory(false);
+            if (mem < ready + 420L * 1024 * 1024) return;
+            if (mem >= ready + 600L * 1024 * 1024)
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+            }
+            else
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false, false);
+            }
+        }
 
         if (Work.Folders.Length > 0)
         {
@@ -609,17 +835,44 @@ static class Exporter
         }
         foreach (var package in Work.Roots) if (Queued.Add(package)) Queue.Enqueue((package, ""));
 
-        long peak = 0; var light = 0;
-        while (Queue.TryDequeue(out var next))
+        var maxPending = Math.Clamp(Environment.ProcessorCount, 4, 12);
+        var pending = new List<Task>(maxPending);
+        async Task WaitPendingSlotAsync()
         {
-            if (Rows.Count >= MaxPackages) { fatal = $"more than {MaxPackages} packages were asked for"; exitCode = 1; break; }
-            if (Rows.Count % 50 == 0 && NativeSafety.GameRunning()) { fatal = "REFUSED: the game was started during the export"; exitCode = 3; break; }
-            // Package objects belong to a no-inline method, so collecting here releases every finished package.
-            if (await Export(next.Package, next.Via) || ++light % 12 == 0) Collect();
-            if (Rows.Count % 25 == 0) { using var self = Process.GetCurrentProcess(); peak = Math.Max(peak, self.WorkingSet64); Console.WriteLine($"packages {Rows.Count}, waiting {Queue.Count}, {self.WorkingSet64 >> 20} MB"); }
+            if (pending.Count < maxPending) return;
+            var finished = await Task.WhenAny(pending);
+            pending.Remove(finished);
+            await finished;
+        }
+
+        long peak = 0; var processed = 0;
+        try
+        {
+            while (Queue.TryDequeue(out var next))
+            {
+                if (Rows.Count >= MaxPackages) { fatal = $"more than {MaxPackages} packages were asked for"; exitCode = 1; break; }
+                if (Rows.Count % 50 == 0 && NativeSafety.GameRunning()) { fatal = "REFUSED: the game was started during the export"; exitCode = 3; break; }
+                // Package objects belong to a no-inline method; heavy CPU/IO work runs on the bounded worker pool.
+                var bg = await Export(next.Package, next.Via);
+                if (bg is not null)
+                {
+                    pending.Add(bg);
+                    await WaitPendingSlotAsync();
+                }
+                if (++processed % 20 == 0) Collect();
+                if (Rows.Count % 25 == 0) { using var self = Process.GetCurrentProcess(); peak = Math.Max(peak, self.WorkingSet64); Console.WriteLine($"packages {Rows.Count}, waiting {Queue.Count}, {self.WorkingSet64 >> 20} MB"); }
+            }
+        }
+        finally
+        {
+            if (pending.Count > 0)
+            {
+                await Task.WhenAll(pending);
+                pending.Clear();
+            }
         }
         var unchanged = fullShaCheck
-            ? sources.All(source => Sha(source.Key) == source.Value)
+            ? ContainersShaUnchanged(sources)
             : ContainersMetadataUnchanged(metas);
         if (!unchanged) { fatal ??= "a source archive changed during the export"; if (exitCode == 0) exitCode = 1; }
         using (var self = Process.GetCurrentProcess()) peak = Math.Max(peak, self.PeakWorkingSet64);
@@ -645,7 +898,7 @@ static class Exporter
         if (Directory.Exists(outputDir) || File.Exists(outputDir)) throw new IOException("The output already exists; an export is never overwritten.");
         if (NativeSafety.GameRunning()) { Console.Error.WriteLine("REFUSED: the game is running; close it before an offline export."); return 3; }
         var work = Job.Read(File.ReadAllText(jobPath));
-        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
         Directory.CreateDirectory(outputDir);
         var (provider, sources, metas, encrypted, mounted, allUassets, enums) = MountProvider(paks, mapping, Path.Combine(outputDir, "empty-provider-root"));
         using (provider)
@@ -683,7 +936,7 @@ static class Exporter
             parsed[i] = Job.Read(File.ReadAllText(entries[i].JobPath));
         }
 
-        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
         var mappingSha = Sha(mapping);
         var toolSha = Sha(typeof(Program).Assembly.Location);
         var readerSha = Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll"));
@@ -753,14 +1006,20 @@ static class Exporter
                 }
                 if (jobExit != 0) anyJobFailed = true;
 
-                // Release per-job managed memory between agents so RSS stays comfortably below the guard limit.
+                // Release per-job managed memory between agents if heap grew significantly.
                 Queue.Clear();
                 Queued.Clear();
                 Rows.Clear();
                 Kept.Clear();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                if (GC.GetTotalMemory(false) >= ready + 360L * 1024 * 1024)
+                {
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, true, false);
+                    if (GC.GetTotalMemory(false) >= ready + 520L * 1024 * 1024)
+                    {
+                        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                        GC.WaitForPendingFinalizers();
+                    }
+                }
             }
         }
         catch (Exception error)
@@ -775,7 +1034,7 @@ static class Exporter
             try { if (Directory.Exists(emptyDir)) Directory.Delete(emptyDir, true); } catch { }
         }
 
-        var unchanged = sources.Count > 0 && sources.All(source => Sha(source.Key) == source.Value);
+        var unchanged = sources.Count > 0 && ContainersShaUnchanged(sources);
         if (!unchanged)
         {
             batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + "a source archive changed during the export";
@@ -807,5 +1066,197 @@ static class Exporter
             }, Indented), new UTF8Encoding(false));
         }
         return batchExit;
+    }
+
+    public static int RunServer(string[] args) => RunServerAsync(args).GetAwaiter().GetResult();
+    static async Task<int> RunServerAsync(string[] args)
+    {
+        var paks = Path.GetFullPath(args[1]);
+        var mapping = Path.GetFullPath(args[2]);
+        var root = Path.GetFullPath(args[4]).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The output root must be an existing directory.");
+        if (NativeSafety.GameRunning()) { Console.Error.WriteLine("REFUSED: the game is running; close it before an offline export."); return 3; }
+
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
+        var mappingSha = Sha(mapping);
+        var toolSha = Sha(typeof(Program).Assembly.Location);
+        var readerSha = Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll"));
+        var emptyDir = Path.Combine(root, ".mvm-empty-provider-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N"));
+        DefaultFileProvider? provider = null;
+        Dictionary<string, string> sources = [];
+        List<ContainerMeta> metas = [];
+        List<string> encrypted = [];
+        var mounted = 0;
+        string[] allUassets = [];
+        Dictionary<string, Dictionary<string, string>> enums = [];
+        var serverExit = 0;
+
+        static void EmitJobDone(int exit, double seconds, string? error)
+        {
+            Console.WriteLine("JOB_DONE " + JsonSerializer.Serialize(new { exit, seconds = Math.Round(seconds, 3), error }));
+            Console.Out.Flush();
+        }
+
+        try
+        {
+            var mountWatch = Stopwatch.StartNew();
+            (provider, sources, metas, encrypted, mounted, allUassets, enums) = MountProvider(paks, mapping, emptyDir);
+            Provider = provider;
+            var mountSeconds = mountWatch.Elapsed.TotalSeconds;
+            var ready = GC.GetTotalMemory(true);
+            var firstJob = true;
+
+            Console.WriteLine("SERVER_READY " + JsonSerializer.Serialize(new { mountSeconds = Math.Round(mountSeconds, 3) }));
+            Console.Out.Flush();
+
+            string? line;
+            while ((line = Console.ReadLine()) is not null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var jobWatch = Stopwatch.StartNew();
+                JsonDocument doc;
+                try { doc = JsonDocument.Parse(line); }
+                catch (Exception ex) { EmitJobDone(2, jobWatch.Elapsed.TotalSeconds, "Invalid request JSON: " + ex.GetBaseException().Message); continue; }
+
+                using (doc)
+                {
+                    var req = doc.RootElement;
+                    var cmd = req.TryGetProperty("cmd", out var cmdProp) ? cmdProp.GetString() : null;
+                    if (string.Equals(cmd, "quit", StringComparison.OrdinalIgnoreCase)) break;
+
+                    if (NativeSafety.GameRunning())
+                    {
+                        var msg = "REFUSED: the game was started during the export";
+                        EmitJobDone(3, jobWatch.Elapsed.TotalSeconds, msg);
+                        serverExit = 3;
+                        break;
+                    }
+                    if (!ContainersMetadataUnchanged(metas))
+                    {
+                        var msg = "a source archive changed during the export";
+                        EmitJobDone(1, jobWatch.Elapsed.TotalSeconds, msg);
+                        serverExit = 1;
+                        break;
+                    }
+
+                    if (string.Equals(cmd, "listing", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            var prefixes = req.GetProperty("prefixes").EnumerateArray().Select(p => p.GetString() ?? "").ToArray();
+                            if (prefixes.Length is < 1 or > 64 || prefixes.Any(p => !p.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) || !p.EndsWith('/') || p.Contains("..")))
+                                throw new InvalidDataException("Listing prefixes must be 1 to 64 folders under ShooterGame/Content/ that end with a slash.");
+                            var outRaw = req.GetProperty("out").GetString();
+                            if (string.IsNullOrWhiteSpace(outRaw)) throw new InvalidDataException("Listing request requires a non-empty 'out' path.");
+                            var outDir = Path.GetFullPath(outRaw).TrimEnd(Path.DirectorySeparatorChar);
+                            if (!outDir.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The output must be inside the output root: " + outDir);
+                            if (!NativeSafety.OutputAllowed(outDir, paks, Program.Bundle))
+                            {
+                                EmitJobDone(4, jobWatch.Elapsed.TotalSeconds, "REFUSED: the output, the game installation and the reader folder must be separate folders without links.");
+                                continue;
+                            }
+                            if (Directory.Exists(outDir) || File.Exists(outDir)) throw new IOException("The output already exists; an export is never overwritten: " + outDir);
+
+                            var listedPaths = allUassets
+                                .Where(p => prefixes.Any(prefix => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                                .ToArray();
+                            Directory.CreateDirectory(outDir);
+                            File.WriteAllText(Path.Combine(outDir, "listing.json"),
+                                JsonSerializer.Serialize(new { Schema = "mvm-package-listing-1", Prefixes = prefixes, Paths = listedPaths }, Indented),
+                                new UTF8Encoding(false));
+                            File.WriteAllText(Path.Combine(outDir, "export-results.json"),
+                                JsonSerializer.Serialize(new
+                                {
+                                    Schema = "mvm-animation-export-1",
+                                    JobSchema = "animation-listing-job/1",
+                                    MappingSha256 = mappingSha,
+                                    ToolSha256 = toolSha,
+                                    ReaderSha256 = readerSha,
+                                    MountedContainers = mounted,
+                                    Containers = sources.Select(s => new { Name = Path.GetFileName(s.Key), TocSha256 = s.Value }).ToArray(),
+                                    ContainersUnchanged = true,
+                                    EncryptedContainersLeftClosed = encrypted,
+                                    IndexedPaths = provider.Files.Count,
+                                    Listed = listedPaths.Length,
+                                    Failed = false,
+                                    NetworkEnabled = false,
+                                    GameLaunched = false,
+                                    KeysUsed = 0,
+                                    Seconds = Math.Round(jobWatch.Elapsed.TotalSeconds, 3),
+                                }, Indented),
+                                new UTF8Encoding(false));
+                            Console.WriteLine($"listed {listedPaths.Length} packages");
+                            EmitJobDone(0, jobWatch.Elapsed.TotalSeconds, null);
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            var code = ex is InvalidDataException or IOException or KeyNotFoundException ? 2 : 1;
+                            EmitJobDone(code, jobWatch.Elapsed.TotalSeconds, ex.GetBaseException().Message);
+                        }
+                        continue;
+                    }
+
+                    // Standard effect export job request: {"job": "<job.json>", "out": "<NEW-out-dir>"}
+                    try
+                    {
+                        var jobRaw = req.GetProperty("job").GetString();
+                        var outRaw = req.GetProperty("out").GetString();
+                        if (string.IsNullOrWhiteSpace(jobRaw) || string.IsNullOrWhiteSpace(outRaw))
+                            throw new InvalidDataException("Job request requires non-empty 'job' and 'out' paths.");
+                        var jobPath = Path.GetFullPath(jobRaw);
+                        var outDir = Path.GetFullPath(outRaw).TrimEnd(Path.DirectorySeparatorChar);
+                        if (!outDir.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The output must be inside the output root: " + outDir);
+                        if (!NativeSafety.OutputAllowed(outDir, paks, Program.Bundle))
+                        {
+                            EmitJobDone(4, jobWatch.Elapsed.TotalSeconds, "REFUSED: the output, the game installation and the reader folder must be separate folders without links.");
+                            continue;
+                        }
+                        if (Directory.Exists(outDir) || File.Exists(outDir)) throw new IOException("The output already exists; an export is never overwritten: " + outDir);
+                        var work = Job.Read(File.ReadAllText(jobPath));
+
+                        var (jobExit, jobFatal) = await ExecuteJobAsync(jobPath, outDir, work, mappingSha, toolSha, readerSha,
+                            sources, metas, encrypted, mounted, allUassets, enums, firstJob ? mountSeconds : 0.0, ready, fullShaCheck: false);
+                        firstJob = false;
+
+                        Queue.Clear();
+                        Queued.Clear();
+                        Rows.Clear();
+                        Kept.Clear();
+                        if (GC.GetTotalMemory(false) >= ready + 360L * 1024 * 1024)
+                        {
+                            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, true, false);
+                            if (GC.GetTotalMemory(false) >= ready + 520L * 1024 * 1024)
+                            {
+                                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                                GC.WaitForPendingFinalizers();
+                            }
+                        }
+
+                        EmitJobDone(jobExit, jobWatch.Elapsed.TotalSeconds, jobFatal);
+                        if (jobExit == 3) { serverExit = 3; break; }
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        var code = ex is InvalidDataException or IOException or KeyNotFoundException ? 2 : 1;
+                        EmitJobDone(code, jobWatch.Elapsed.TotalSeconds, ex.GetBaseException().Message);
+                    }
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.GetBaseException().Message);
+            serverExit = 1;
+        }
+        finally
+        {
+            provider?.Dispose();
+            try { if (Directory.Exists(emptyDir)) Directory.Delete(emptyDir, true); } catch { }
+        }
+
+        var unchanged = sources.Count > 0 && ContainersShaUnchanged(sources);
+        if (!unchanged && serverExit == 0) serverExit = 1;
+        if (NativeSafety.GameRunning()) serverExit = 3;
+        return serverExit;
     }
 }

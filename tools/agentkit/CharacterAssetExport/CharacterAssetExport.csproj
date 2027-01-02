@@ -16,5 +16,6 @@
     <Reference Include="OffiUtils"><HintPath>$(MvmBundle)/OffiUtils.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(MvmBundle)/Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="SkiaSharp"><HintPath>$(MvmBundle)/SkiaSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="AssetRipper.TextureDecoder"><HintPath>$(MvmBundle)/AssetRipper.TextureDecoder.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

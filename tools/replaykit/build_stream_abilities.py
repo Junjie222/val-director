@@ -177,27 +177,24 @@ def reduce_typed_abilities(rows, match, match_sha256):
 
 def selected_rows(path, expected_events, statistics):
     """One bounded streaming pass; source line hashes cover original bytes."""
-    opener = gzip.open if path.suffix == ".gz" else open
-    budget, digest = Budget(), hashlib.sha256()
-    total, count = 0, 0
+    from build_stream_match import iter_event_lines
+    budget = Budget()
+    stream_stats = {}
     prefix_search = PREFIXES_RE.search
-    with opener(path, "rb") as stream:
-        for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b""), 1):
-            total += len(line)
-            need(len(line) <= MAX_LINE and total <= STREAM_LIMIT, "typed ability stream byte limit")
-            need(count <= expected_events, "export event count differs from manifest")
-            digest.update(line)
-            if count % 4096 == 0:
-                budget.check()
-            if prefix_search(line) is not None:
-                row = json.loads(line)
-                need(isinstance(row, dict), "typed source row must be an object")
-                row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}
-                yield row
-    need(count == expected_events, "export event count differs from manifest")
+    for count, line in iter_event_lines(path, stream_stats, budget, max_bytes=STREAM_LIMIT, max_line=MAX_LINE):
+        need(count <= expected_events, "export event count differs from manifest")
+        if b'"valorant_' not in line[:64]:
+            continue
+        if prefix_search(line[:64]) is not None:
+            row = json.loads(line)
+            need(isinstance(row, dict), "typed source row must be an object")
+            row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}
+            yield row
+    total_events = stream_stats.get("lines", 0)
+    need(total_events == expected_events, "export event count differs from manifest")
     budget.check()
-    statistics.update(events=count, uncompressed_bytes=total, uncompressed_sha256=digest.hexdigest(),
-                      file_sha256=sha(path), completed=True, peak_working_set_bytes=budget.peak)
+    statistics.update(events=total_events, uncompressed_bytes=stream_stats["bytes"], uncompressed_sha256=stream_stats["uncompressed_sha256"],
+                      file_sha256=stream_stats["sha256"], completed=True, peak_working_set_bytes=budget.peak)
 
 
 def bounded_load(path, limit):

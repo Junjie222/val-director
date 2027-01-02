@@ -77,18 +77,18 @@ def fill(intervals):
 
 def appearance_rows(event_path):
     """(line number, event) of the rows that can carry an appearance; other lines are only counted."""
-    opener = gzip.open if event_path.suffix == '.gz' else open
-    number = 0
-    with opener(event_path, 'rb') as stream:
-        for number, line in enumerate(iter(lambda: stream.readline(16 << 20), b''), 1):
-            need(len(line) < 16 << 20, 'event line exceeds 16 MiB bounded-reader limit')
-            if b'/Game/Equippables/' not in line or b'"export_group_received"' not in line:
-                continue
-            event = json.loads(line)
-            group = event.get('export_group_path') or ''
-            if event['type'] == 'export_group_received' and event.get('is_actor') and group.startswith((GUNS, MELEE)):
-                yield number, event
-    yield number, None
+    from build_stream_match import iter_event_lines
+    stats = {}
+    for number, line in iter_event_lines(event_path, stats):
+        if b'"export_group_received"' not in line[:48]:
+            continue
+        if b'/Game/Equippables/' not in line:
+            continue
+        event = json.loads(line)
+        group = event.get('export_group_path') or ''
+        if event['type'] == 'export_group_received' and event.get('is_actor') and group.startswith((GUNS, MELEE)):
+            yield number, event
+    yield stats.get('lines', 0), None
 
 
 def build(export, match_path, weapon_path, out):

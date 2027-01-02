@@ -145,6 +145,34 @@ sealed partial class GpuWorldRenderer
  sealed class FxTarget{public int Texture,Framebuffer,Width,Height;}
  readonly Dictionary<string,FxTarget> fxTargets=[];int kernelTexture,streakTexture;
  int depthCopyTexture,depthCopyFramebuffer,depthCopyWidth,depthCopyHeight;SizedInternalFormat depthCopyFormat;
+ (int Source,int Width,int Height,int DepthBits,int StencilBits,int ComponentType,SizedInternalFormat Format)? depthCopyMeta;
+ int meterPbo0,meterPbo1,meterPendingPbo=-1,meterFrameCounter;float[]? lastMeterGrid,meterStaging;
+ void DisposeLookFx()
+ {
+  foreach(var p in fxPrograms.Values)if(p!=0)GL.DeleteProgram(p);
+  fxPrograms.Clear();
+  if(fxVao!=0){GL.DeleteVertexArray(fxVao);fxVao=0;}
+  if(probeProgram!=0){GL.DeleteProgram(probeProgram);probeProgram=0;}
+  if(probeVao!=0){GL.DeleteVertexArray(probeVao);probeVao=0;}
+  if(probeQueryPassed!=0){GL.DeleteQuery(probeQueryPassed);probeQueryPassed=0;}
+  if(probeQueryTotal!=0){GL.DeleteQuery(probeQueryTotal);probeQueryTotal=0;}
+  foreach(var probe in new[]{movingWorldSun,movingViewmodelSun})
+  {
+   if(probe.Passed!=0){GL.DeleteQuery(probe.Passed);probe.Passed=0;}
+   if(probe.Total!=0){GL.DeleteQuery(probe.Total);probe.Total=0;}
+   probe.Pending=false;
+  }
+  foreach(var t in fxTargets.Values){if(t.Framebuffer!=0)GL.DeleteFramebuffer(t.Framebuffer);if(t.Texture!=0)GL.DeleteTexture(t.Texture);}
+  fxTargets.Clear();
+  if(kernelTexture!=0){GL.DeleteTexture(kernelTexture);kernelTexture=0;}
+  if(streakTexture!=0){GL.DeleteTexture(streakTexture);streakTexture=0;}
+  if(depthCopyFramebuffer!=0){GL.DeleteFramebuffer(depthCopyFramebuffer);depthCopyFramebuffer=0;}
+  if(depthCopyTexture!=0){GL.DeleteTexture(depthCopyTexture);depthCopyTexture=0;}
+  depthCopyWidth=depthCopyHeight=0;depthCopyMeta=null;
+  if(meterPbo0!=0){GL.DeleteBuffer(meterPbo0);meterPbo0=0;}
+  if(meterPbo1!=0){GL.DeleteBuffer(meterPbo1);meterPbo1=0;}
+  meterPendingPbo=-1;meterFrameCounter=0;lastMeterGrid=null;meterStaging=null;
+ }
  static readonly float[] LinearUniform=CompositionProcessor.LinearF;
  int FxProgram(string name,string body)
  {
@@ -181,11 +209,50 @@ sealed partial class GpuWorldRenderer
   if(grade is { } g){GL.Uniform3(GL.GetUniformLocation(program,"uGain"),g.GainR,g.GainG,g.GainB);GL.Uniform1(GL.GetUniformLocation(program,"uContrast"),g.Contrast);GL.Uniform1(GL.GetUniformLocation(program,"uSaturation"),g.Saturation);}
  }
  // Mean linear luminance per 64 × 36 cell of the composition copy (top-down cells, as AutoExposureMath.MeterGrid).
+ // During interactive playback/flying, meters at most every 4th frame through double-buffered async PBOs so the GPU
+ // pipeline never stalls on a synchronous CPU readback. Idle, paused, export and check frames stay exact and synchronous.
  float[] MeterComposition(int width,int height)
  {
-  var program=FxProgram("meter",FxMeter);var target=Target("meter",AutoExposureMath.GridWidth,AutoExposureMath.GridHeight);SetSource(program,width,height);Pass(program,target);
-  var grid=new float[AutoExposureMath.GridWidth*AutoExposureMath.GridHeight*4];GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,target.Framebuffer);GL.ReadBuffer(ReadBufferMode.ColorAttachment0);GL.ReadPixels(0,0,AutoExposureMath.GridWidth,AutoExposureMath.GridHeight,GlPixelFormat.Rgba,PixelType.Float,grid);
-  return [..Enumerable.Range(0,grid.Length/4).Select(i=>grid[i*4])];
+  const int cells=AutoExposureMath.GridWidth*AutoExposureMath.GridHeight;
+  if(!AtmosphereInteractionActive||lastMeterGrid is null)
+  {
+   var program=FxProgram("meter",FxMeter);var target=Target("meter",AutoExposureMath.GridWidth,AutoExposureMath.GridHeight);SetSource(program,width,height);Pass(program,target);
+   meterStaging??=new float[cells*4];
+   GL.BindBuffer(BufferTarget.PixelPackBuffer,0);
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,target.Framebuffer);GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+   GL.ReadPixels(0,0,AutoExposureMath.GridWidth,AutoExposureMath.GridHeight,GlPixelFormat.Rgba,PixelType.Float,meterStaging);
+   var result=new float[cells];for(var i=0;i<cells;i++)result[i]=meterStaging[i*4];
+   lastMeterGrid=result;meterPendingPbo=-1;meterFrameCounter=0;
+   return result;
+  }
+  meterFrameCounter++;
+  if((meterFrameCounter&3)!=0)return lastMeterGrid;
+  if(meterPbo0==0)
+  {
+   var bytes=cells*4*sizeof(float);
+   meterPbo0=GL.GenBuffer();GL.BindBuffer(BufferTarget.PixelPackBuffer,meterPbo0);GL.BufferData(BufferTarget.PixelPackBuffer,bytes,IntPtr.Zero,BufferUsageHint.StreamRead);
+   meterPbo1=GL.GenBuffer();GL.BindBuffer(BufferTarget.PixelPackBuffer,meterPbo1);GL.BufferData(BufferTarget.PixelPackBuffer,bytes,IntPtr.Zero,BufferUsageHint.StreamRead);
+   GL.BindBuffer(BufferTarget.PixelPackBuffer,0);
+  }
+  try
+  {
+   if(meterPendingPbo>=0)
+   {
+    meterStaging??=new float[cells*4];
+    GL.BindBuffer(BufferTarget.PixelPackBuffer,meterPendingPbo==0?meterPbo0:meterPbo1);
+    GL.GetBufferSubData(BufferTarget.PixelPackBuffer,IntPtr.Zero,meterStaging.Length*sizeof(float),meterStaging);
+    var updated=new float[cells];for(var i=0;i<cells;i++)updated[i]=meterStaging[i*4];
+    lastMeterGrid=updated;
+   }
+   var program=FxProgram("meter",FxMeter);var target=Target("meter",AutoExposureMath.GridWidth,AutoExposureMath.GridHeight);SetSource(program,width,height);Pass(program,target);
+   var writeSlot=meterPendingPbo==0?1:0;
+   GL.BindBuffer(BufferTarget.PixelPackBuffer,writeSlot==0?meterPbo0:meterPbo1);
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,target.Framebuffer);GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+   GL.ReadPixels(0,0,AutoExposureMath.GridWidth,AutoExposureMath.GridHeight,GlPixelFormat.Rgba,PixelType.Float,IntPtr.Zero);
+   meterPendingPbo=writeSlot;
+  }
+  finally{GL.BindBuffer(BufferTarget.PixelPackBuffer,0);}
+  return lastMeterGrid;
  }
  // How much of the sun's disc is open sky in the bound framebuffer's depth (an occlusion query against the far plane), before edge fade.
  float ProbeSunVisibility(float u,float v,int width,int height,DeferredSunProbe? deferred=null)
@@ -349,18 +416,42 @@ sealed partial class GpuWorldRenderer
  {
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);
   GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);
-  GL.GetInteger(GetPName.TextureBinding2D,out var texture);
   var scissor=GL.IsEnabled(EnableCap.ScissorTest);
   depthCopyError=null;
+  if(depthCopyMeta is { } cached&&cached.Source==source&&cached.Width==width&&cached.Height==height&&depthCopyFramebuffer!=0&&depthCopyWidth==width&&depthCopyHeight==height&&depthCopyFormat==cached.Format)
+  {
+   try
+   {
+    if(scissor)GL.Disable(EnableCap.ScissorTest);
+    GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,depthCopyFramebuffer);
+    GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.DepthBufferBit,BlitFramebufferFilter.Nearest);
+    return true;
+   }
+   finally
+   {
+    if(scissor)GL.Enable(EnableCap.ScissorTest);
+    GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);
+    GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);
+   }
+  }
+  GL.GetInteger(GetPName.TextureBinding2D,out var texture);
   try
   {
-   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);var attachment=source==0?FramebufferAttachment.Depth:FramebufferAttachment.DepthAttachment;
-   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentDepthSize,out int depthBits);
-   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,source==0?FramebufferAttachment.Stencil:FramebufferAttachment.StencilAttachment,FramebufferParameterName.FramebufferAttachmentStencilSize,out int stencilBits);
-   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentComponentType,out int componentType);
-   while(GL.GetError()!=ErrorCode.NoError){}
-   if(depthBits<=0){depthCopyError="no depth attachment";return false;}var isFloat=componentType==(int)All.Float;
-   var format=stencilBits>0?(isFloat?SizedInternalFormat.Depth32fStencil8:SizedInternalFormat.Depth24Stencil8):isFloat?SizedInternalFormat.DepthComponent32f:depthBits>=32?SizedInternalFormat.DepthComponent32:depthBits<=16?SizedInternalFormat.DepthComponent16:SizedInternalFormat.DepthComponent24;
+   int depthBits,stencilBits,componentType;SizedInternalFormat format;
+   if(depthCopyMeta is { } meta&&meta.Source==source&&meta.Width==width&&meta.Height==height)
+   {
+    depthBits=meta.DepthBits;stencilBits=meta.StencilBits;componentType=meta.ComponentType;format=meta.Format;
+   }
+   else
+   {
+    GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);var attachment=source==0?FramebufferAttachment.Depth:FramebufferAttachment.DepthAttachment;
+    GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentDepthSize,out depthBits);
+    GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,source==0?FramebufferAttachment.Stencil:FramebufferAttachment.StencilAttachment,FramebufferParameterName.FramebufferAttachmentStencilSize,out stencilBits);
+    GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentComponentType,out componentType);
+    while(GL.GetError()!=ErrorCode.NoError){}
+    if(depthBits<=0){depthCopyError="no depth attachment";return false;}var isFloat=componentType==(int)All.Float;
+    format=stencilBits>0?(isFloat?SizedInternalFormat.Depth32fStencil8:SizedInternalFormat.Depth24Stencil8):isFloat?SizedInternalFormat.DepthComponent32f:depthBits>=32?SizedInternalFormat.DepthComponent32:depthBits<=16?SizedInternalFormat.DepthComponent16:SizedInternalFormat.DepthComponent24;
+   }
    if(depthCopyFramebuffer==0||depthCopyWidth!=width||depthCopyHeight!=height||depthCopyFormat!=format)
    {
     if(depthCopyFramebuffer!=0)
@@ -379,8 +470,9 @@ sealed partial class GpuWorldRenderer
    if(scissor)GL.Disable(EnableCap.ScissorTest);
    GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,depthCopyFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.DepthBufferBit,BlitFramebufferFilter.Nearest);
    var error=GL.GetError();
-   if(error!=ErrorCode.NoError)depthCopyError=$"{error} (depth {depthBits} bits, stencil {stencilBits}, type {componentType})";
-   return error==ErrorCode.NoError;
+   if(error!=ErrorCode.NoError){depthCopyError=$"{error} (depth {depthBits} bits, stencil {stencilBits}, type {componentType})";depthCopyMeta=null;return false;}
+   depthCopyMeta=(source,width,height,depthBits,stencilBits,componentType,format);
+   return true;
   }
   finally
   {

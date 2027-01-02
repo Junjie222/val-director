@@ -11,7 +11,7 @@ sealed class MapSurfaces
 {
  internal const string Schema="mvm-map-surfaces-1",LayerName="surfaces";
  internal const int CustomValues=36;const int MostPrograms=256,MostLooks=4096,MostMeshes=2048,MostDraws=60_000,MostRows=4096,MostPictures=16,MostVertices=400_000,MaxBytes=64<<20;
- internal enum Blend{Translucent,Additive,Premultiplied,Multiplied,Solid}internal enum Edge{Wrap,Clamp,Mirror}
+ internal enum Blend{Translucent,Additive,Premultiplied,Multiplied,Solid}internal enum Edge{Wrap,Clamp,Mirror}internal enum SurfacePhase{Always,BuyPhase}
  // What a buffer or a picture slot of a program is filled with. The tools name it; a name this program does not know makes the map unreadable
  // here instead of drawn wrong.
  internal enum Source{View,Primitive,Material,Fog,Fade,Sun,Mirrored,Indirect,Mesh,Picture,Depth,TextureCoordinates,Tangents,VertexColours,NoVolumetricFog,Nothing,Around,SkyAround,NoiseVolume,NoiseFlat,Behind}
@@ -30,7 +30,11 @@ sealed class MapSurfaces
   internal int Stride=>10+2*CoordinateSets+(Colours?4:0);
  }
  // Matrix: the mesh's X, Y and Z axis and its place in the world, UE centimetres, rows of three.
- internal sealed record Draw(int Look,int Mesh,int First,int Count,double[] Matrix,float[] Values,int Order,double SortOffset,double Nearest,double Farthest);
+ // Phase: Always for permanent map effects, BuyPhase for pre-round spawn barriers shown only before combat starts.
+ internal sealed record Draw(int Look,int Mesh,int First,int Count,double[] Matrix,float[] Values,int Order,double SortOffset,double Nearest,double Farthest,SurfacePhase Phase=SurfacePhase.Always)
+ {
+  internal bool BuyPhaseOnly=>Phase==SurfacePhase.BuyPhase;
+ }
  internal IReadOnlyList<Shader> Shaders {get;private init;}=[];internal IReadOnlyList<Look> Looks {get;private init;}=[];
  internal IReadOnlyList<Mesh> Meshes {get;private init;}=[];internal IReadOnlyList<Draw> Draws {get;private init;}=[];
  internal static MapSurfaces Load(MapPack map)
@@ -70,9 +74,15 @@ sealed class MapSurfaces
    if(shader.Slots.Any(s=>s.Lacks(look.Pictures)))throw new InvalidDataException("an effect surface lacks a picture");
    if(shader.Buffers.Any(b=>b.Kind==Source.Material&&b.Rows*4>look.Values.Length))throw new InvalidDataException("an effect surface lacks shader values");
   }
+  static SurfacePhase PhaseOf(JsonElement e)
+  {
+   if(!e.TryGetProperty("phase",out var v)||v.ValueKind==JsonValueKind.Null)return SurfacePhase.Always;
+   if(v.ValueKind!=JsonValueKind.String)throw new InvalidDataException("phase is no string");
+   return v.GetString()!.ToLowerInvariant() switch{"always"=>SurfacePhase.Always,"buy"=>SurfacePhase.BuyPhase,var other=>throw new InvalidDataException("unknown phase: "+other)};
+  }
   var meshes=Rows(root,"meshes",MostMeshes).Select(e=>new Mesh(Inside(e),Sha(e),Whole(e,"vertices",3,MostVertices),Whole(e,"indices",3,MostVertices*3),Whole(e,"coordinate_sets",1,8),Yes(e,"colours"),Numbers(e,"low",3),Numbers(e,"high",3))).ToArray();
   var draws=Rows(root,"draws",MostDraws).Select(e=>new Draw(Whole(e,"look",0,looks.Length-1),Whole(e,"mesh",0,meshes.Length-1),Whole(e,"first",0,int.MaxValue),Whole(e,"count",3,int.MaxValue),Numbers(e,"matrix",12),
-   [..Numbers(e,"values",CustomValues).Select(v=>(float)v)],Whole(e,"order",-32768,32767),Number(e,"sort_offset",0),Number(e,"nearest",0),Number(e,"farthest",0))).ToArray();
+   [..Numbers(e,"values",CustomValues).Select(v=>(float)v)],Whole(e,"order",-32768,32767),Number(e,"sort_offset",0),Number(e,"nearest",0),Number(e,"farthest",0),PhaseOf(e))).ToArray();
   if(draws.Any(d=>(long)d.First+d.Count>meshes[d.Mesh].Indices||d.Count%3!=0))throw new InvalidDataException("an effect surface lies outside its mesh");
   return new(){Shaders=shaders,Looks=looks,Meshes=meshes,Draws=draws};
  }

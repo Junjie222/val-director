@@ -57,6 +57,7 @@ internal sealed class WorldRays
  }
  internal static WorldRays Of(string identity,IEnumerable<(MeshGeometry3D Mesh,string? Material,bool Solid)> walls)=>new(identity,walls.Where(w=>w.Mesh.Positions.Count>0&&w.Mesh.TriangleIndices.Count>=3).Select(w=>new Leaf(w.Mesh.Bounds,w.Mesh,w.Material,w.Solid)).ToArray());
  internal static void BindForChecks(WorldRays? rays)=>Volatile.Write(ref current,rays);
+ internal static void Clear()=>Volatile.Write(ref current,null);
  internal WorldRays(string identity,IEnumerable<MeshGeometry3D> meshes){Identity=identity;leaves=meshes.Where(m=>m.Positions.Count>0&&m.TriangleIndices.Count>=3).Select(m=>new Leaf(m.Bounds,m)).ToArray();groups=GroupsOf(leaves);}
  WorldRays(string identity,Leaf[] subset){Identity=identity;leaves=subset;groups=GroupsOf(leaves);}
  static Group? GroupsOf(Leaf[] leaves)=>leaves.Length==0?null:Grouped(leaves,Enumerable.Range(0,leaves.Length).ToArray());

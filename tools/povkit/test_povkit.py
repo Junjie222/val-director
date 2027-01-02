@@ -310,10 +310,112 @@ class StageTests(unittest.TestCase):
             self.assertEqual([material['name'] for material in weapon['materials']], ['Test_MI']); self.assertTrue(weapon['materials'][0]['double_sided'])
             self.assertEqual(weapon['omitted_materials'], [{'slot': 'Glow_MI', 'reason': 'no base-colour texture parameter'}])
             magazine = weapon['attachments'][0]
-            self.assertEqual((magazine['socket'], magazine['component'], magazine['translation_ue_cm'], magazine['rotation_ue_quat'], magazine['scale']), ('Magazine_Main', 'Magazine_1P_GEN_VARIABLE', [1, 2, 3], [0.0, 0.0, 0.0, 1.0], [1, 1, 1]))
+            self.assertEqual((magazine['socket'], magazine['component'], magazine['mount'], magazine['translation_ue_cm'], magazine['rotation_ue_quat'], magazine['scale']), ('Magazine_Main', 'Magazine_1P_GEN_VARIABLE', 'component', [1, 2, 3], [0.0, 0.0, 0.0, 1.0], [1, 1, 1]))
             for pin in [weapon['rig'], weapon['mesh_info'], weapon['materials'][0]['base_color'], magazine['rig'], manifest['bindings']]:
                 self.assertEqual(sha((out / pin['file']).read_bytes()), pin['sha256'])
+            self.assertNotIn('recoil_profiles', manifest)
             self.assertTrue(json.loads((out / 'pov-validation.json').read_text(encoding='utf-8'))['passed'])
+
+    def test_luger_silencer_1p_attachment_from_forced_attachment_and_component(self):
+        def glb(materials):
+            document = json.dumps({'asset': {'version': '2.0'}, 'materials': [{'name': name} for name in materials]}).encode(); document += b' ' * (-len(document) % 4)
+            return b'glTF' + struct.pack('<II', 2, 20 + len(document)) + struct.pack('<II', len(document), 0x4e4f534a) + document
+
+        # Path B: Luger via ForcedAttachments -> Attachment_Base_Muzzle_Silencer -> GN_Silencer_S0_Staticmesh
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run)
+            sil = 'Equippables/Guns/Attachments/Silencer/S0/1P/Models/GN_Silencer_S0_Staticmesh'
+            att_rec = GUN + '/Attachments/Silencer/Attachment_Luger_Silencer_PrimaryAsset'
+            att_cls = 'Equippables/Guns/Attachments/Silencer/Attachment_Base_Muzzle_Silencer'
+            # Rename weapon to Luger in weapons.json + meshes folder, add LugerPrimaryAsset with ForcedAttachments
+            wj = json.loads((run / 'jobs/weapons.json').read_text(encoding='utf-8'))
+            luger = wj['weapons'].pop('Test'); luger['classes'].append(GUN + '/LugerPrimaryAsset.uasset')
+            wj['weapons']['Luger'] = luger; write(run / 'jobs/weapons.json', wj)
+            (run / 'meshes-Test').rename(run / 'meshes-Luger')
+            # Add MuzzlePoint -> Muzzle socket to gun skeleton
+            sk_path = run / f'gun-clips/info/{C}{stage_pov.GUN_SKELETON}.skeleton.json'
+            sk = json.loads(sk_path.read_text(encoding='utf-8'))
+            sk['Sockets'] = [{'Name': 'MuzzlePoint', 'Bone': 'Muzzle', 'RelativeLocationUECm': [0, 0, 0], 'RelativeRotationUEDeg': {'Pitch': 0, 'Yaw': 0, 'Roll': 0}, 'RelativeScale': [1, 1, 1]}]
+            write(sk_path, sk)
+            meta = run / 'classes-1/metadata' / C
+            write(meta / (GUN + '/LugerPrimaryAsset--0000--Default__LugerPrimaryAsset_C.json'), {'Type': 'LugerPrimaryAsset_C', 'Name': 'Default__LugerPrimaryAsset_C', 'Flags': 'RF_ClassDefaultObject',
+                  'Properties': {'ForcedAttachments': [{'AssetPathName': f'/Game/{att_rec}.Attachment_Luger_Silencer_PrimaryAsset_C'}]}})
+            write(meta / (att_rec + '--0000--Default__Attachment_Luger_Silencer_PrimaryAsset_C.json'), {'Type': 'Attachment_Luger_Silencer_PrimaryAsset_C', 'Name': 'Default__Attachment_Luger_Silencer_PrimaryAsset_C', 'Flags': 'RF_ClassDefaultObject',
+                  'Properties': {'Attachment': {'AssetPathName': f'/Game/{att_cls}.Attachment_Base_Muzzle_Silencer_C'}}})
+            write(meta / (att_cls + '--0000--Default__Attachment_Base_Muzzle_Silencer_C.json'), {'Type': 'Attachment_Base_Muzzle_Silencer_C', 'Name': 'Default__Attachment_Base_Muzzle_Silencer_C', 'Flags': 'RF_ClassDefaultObject',
+                  'Properties': {'SocketName': 'MuzzlePoint', '1p Mesh': {'ObjectPath': f'/Game/{sil}.0'}, 'Scale': {'X': 1.0, 'Y': 1.0, 'Z': 1.0}}})
+            write(run / f'meshes-Luger/export/{C}{sil}.glb', glb(['Silencer_MI']))
+            write(run / f'meshes-Luger/export/{C}Equippables/Guns/Attachments/Silencer/S0/1P/Materials/Silencer_MI.json', {'Textures': {'Albedo': '/Game/Equippables/Guns/Attachments/Silencer/S0/1P/Materials/Silencer_DF.Silencer_DF'}, 'Parameters': {}})
+            write(run / f'meshes-Luger/export/{C}Equippables/Guns/Attachments/Silencer/S0/1P/Materials/Silencer_DF.png', b'\x89PNG\r\n\x1a\nsilencer')
+            failed, summary = stage_pov.Stage(run, out).build(); self.assertEqual(failed, []); self.assertEqual(summary['attachments'], 2)
+            weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']
+            silencer = next(a for a in weapon['attachments'] if a['component'] == 'Silencer_1P_GEN_VARIABLE')
+            self.assertEqual((silencer['socket'], silencer['socket_bone'], silencer['mount'], silencer['rig']['file']), ('MuzzlePoint', 'Muzzle', 'component', 'attachments/GN_Silencer_S0_Staticmesh.glb'))
+            self.assertEqual(sha((out / silencer['rig']['file']).read_bytes()), silencer['rig']['sha256'])
+
+        # Path A: Explicit Silencer_1P_GEN_VARIABLE + SCS_Node on a weapon class
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run)
+            sil = GUN + '/S0/1P/Models/GN_Test_Silencer_S0_Staticmesh'
+            meta = run / 'classes-1/metadata' / C
+            write(meta / 'Equippables/Guns/_Core/Gun--0003--SCS_Node_2.json', {'Type': 'SCS_Node', 'Name': 'SCS_Node_2', 'Properties': {'InternalVariableName': 'Silencer_1P', 'AttachToName': 'MuzzlePoint'}})
+            write(meta / (GUN + '/TestGun--0004--Silencer_1P_GEN_VARIABLE.json'), {'Type': 'StaticMeshComponent', 'Name': 'Silencer_1P_GEN_VARIABLE', 'Properties': {'StaticMesh': {'ObjectPath': f'/Game/{sil}.0'}, 'RelativeLocation': {'X': 5, 'Y': 0, 'Z': 0}}})
+            write(run / f'meshes-Test/export/{C}{sil}.glb', glb(['Test_MI']))
+            failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, [])
+            weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']
+            silencer = next(a for a in weapon['attachments'] if a['component'] == 'Silencer_1P_GEN_VARIABLE')
+            self.assertEqual((silencer['socket'], silencer['socket_bone'], silencer['mount'], silencer['translation_ue_cm']), ('MuzzlePoint', 'Muzzle', 'component', [5, 0, 0]))
+
+    def test_tritium_and_holo_translucent_materials_are_staged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run)
+            mesh = GUN + '/S0/1P/Models/GN_Test_S0_Skelmesh'; meshes = run / 'meshes-Test'
+            document = json.dumps({'asset': {'version': '2.0'}, 'materials': [{'name': n} for n in ('Test_MI', 'Tritium_MI', 'Weapon_Holo_Translucent_Mi', 'MaskedNoTex_MI', 'Glow_MI')]}).encode()
+            document += b' ' * (-len(document) % 4)
+            write(meshes / f'export/{C}{mesh}.glb', b'glTF' + struct.pack('<II', 2, 20 + len(document)) + struct.pack('<II', len(document), 0x4e4f534a) + document)
+            mat_dir = meshes / f'export/{C}{GUN}/S0/1P/Materials'
+            write(meshes / f'info/{C}{mesh}.mesh-info.json', {'SkeletonPath': '/Game/Equippables/Guns/_Core/Models/GN_Core_Skeleton.GN_Core_Skeleton',
+                  'MaterialSlots': [{'Slot': n, 'Material': f'/Game/{GUN}/S0/1P/Materials/{n}.{n}'} for n in ('Test_MI', 'Tritium_MI', 'Weapon_Holo_Translucent_Mi', 'MaskedNoTex_MI', 'Glow_MI')], 'Bones': []})
+            write(mat_dir / 'Tritium_MI.json', {'Textures': {}, 'Parameters': {'BlendMode': 0, 'Colors': {'ColorA': {'R': 1.0, 'G': 0.1337, 'B': 0.0, 'A': 0.0}, 'ColorB': {'R': 1.5, 'G': 1.45, 'B': 0.15, 'A': 0.0}},
+                  'Scalars': {'Fresnel Exponent': 3.0}, 'Properties': {'BasePropertyOverrides': {'TwoSided': True}}}})
+            write(mat_dir / 'Weapon_Holo_Translucent_Mi.json', {'Textures': {}, 'Parameters': {'BlendMode': 2, 'Colors': {'BaseColor': {'R': 0.83, 'G': 0.21, 'B': 0.006, 'A': 1.0}},
+                  'Scalars': {'Opacity': 0.492661}, 'Properties': {'BasePropertyOverrides': {'TwoSided': True, 'BlendMode': 'EBlendMode::BLEND_TranslucentGreyTransmittance'}}}})
+            write(mat_dir / 'MaskedNoTex_MI.json', {'Textures': {}, 'Parameters': {'BlendMode': 1, 'Colors': {'BaseColor': {'R': 1, 'G': 0, 'B': 0, 'A': 1}}}})
+            failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, [])
+            weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']
+            by_name = {m['name']: m for m in weapon['materials']}
+            self.assertEqual(sorted(by_name), ['Test_MI', 'Tritium_MI', 'Weapon_Holo_Translucent_Mi'])
+            self.assertTrue(by_name['Tritium_MI']['double_sided'])
+            self.assertEqual(by_name['Tritium_MI']['native_parameters']['Colors']['ColorA']['R'], 1.0)
+            self.assertEqual(by_name['Weapon_Holo_Translucent_Mi']['native_parameters']['BlendMode'], 2)
+            self.assertAlmostEqual(by_name['Weapon_Holo_Translucent_Mi']['native_parameters']['Scalars']['Opacity'], 0.492661)
+            self.assertEqual([row['slot'] for row in weapon['omitted_materials']], ['MaskedNoTex_MI', 'Glow_MI'])
+
+    def test_recoil_profiles_are_exported_when_gun_metadata_present(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run); meta = run / 'classes-1/metadata' / C
+            fs_path = meta / (GUN + '/TestGun--0001--FiringState_GEN_VARIABLE.json')
+            fs = json.loads(fs_path.read_text(encoding='utf-8'))
+            fs['Properties']['AnimPunchTuning'] = {'Punch': -5.0, 'Height': 0.0, 'Rotation': -1.15, 'ADSPunch': -2.5}
+            write(fs_path, fs)
+            write(meta / (GUN + '/TestGun--0005--Stability_GEN_VARIABLE.json'), {'Type': 'StabilityComponent', 'Name': 'Stability_GEN_VARIABLE', 'Properties': {'GunRecoveryTimeInSeconds': 0.375}})
+            write(meta / (GUN + '/TestGun--0006--StabilityVisualization_GEN_VARIABLE.json'), {'Type': 'StabilityVisualizationComponent', 'Name': 'StabilityVisualization_GEN_VARIABLE',
+                  'Properties': {'CameraTuning': {'CameraPopTuning': {'PitchMinPop': 5.0, 'PitchMaxPop': 7.0, 'YawMaxPop': 2.0,
+                      'PitchPopCurve': {'EditorCurveData': {'Keys': [{'Time': 0.0, 'Value': 0.0, 'InterpMode': 'RCIM_Linear', 'ArriveTangent': 0.0, 'LeaveTangent': 0.0},
+                                                                     {'Time': 0.01, 'Value': 0.25, 'InterpMode': 'RCIM_Cubic', 'ArriveTangent': -0.059, 'LeaveTangent': -0.059}]},
+                                        'ExternalCurve': {'ObjectName': "CurveFloat'Pop15'", 'ObjectPath': '/Game/Equippables/Guns/_Core/Pop15.0'}}},
+                      'AdsCameraPopTuning': {'WeaponPitchCameraPopPercent': 0.8}, 'bAdsAnimationEnabled': True}}})
+            failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, [])
+            manifest = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))
+            pin = manifest['recoil_profiles']; self.assertEqual(pin['file'], 'pov-recoil-profiles.json')
+            raw = (out / pin['file']).read_bytes(); self.assertEqual(sha(raw), pin['sha256'])
+            recoil = json.loads(raw.decode('utf-8'))
+            self.assertEqual(recoil['schema'], 'mvm-pov-recoil-profiles-1')
+            row, = recoil['profiles']
+            self.assertEqual((row['weapon'], row['punch'], row['ads_punch'], row['rotation'], row['recovery_seconds'], row['pitch_min_pop'], row['ads_animation_enabled']),
+                             ('Test', -5.0, -2.5, -1.15, 0.375, 5.0, True))
+            self.assertEqual(len(row['pitch_pop_curve']), 2)
+            self.assertEqual(row['pitch_pop_external_curve']['ObjectPath'], '/Game/Equippables/Guns/_Core/Pop15.0')
 
     def zoomed(self, levels, scoped, settings=None):
         """The weapon row of a made-up run whose class zooms in these steps; scoped puts the shared scoped class between it and the shared weapon class."""

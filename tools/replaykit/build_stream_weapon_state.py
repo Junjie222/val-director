@@ -136,103 +136,103 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
     counts = collections.Counter()
     types = collections.Counter()
     native_states = native_weapon_states.NativeWeaponStates()
-    digest = hashlib.sha256()
+    from build_stream_match import iter_event_lines
     peak = working_set()
-    opener = gzip.open if event_path.suffix == '.gz' else open
-    line_number = 0
+    stream_stats = {}
     EXPORT_NEEDLES_SEARCH = re.compile(b'AresInventory|AmmoComponent|ZoomMultiplierComponent|EquippableStateMachineComponent').search
-    with opener(event_path, 'rb') as stream:
-        for line_number, line in enumerate(iter(lambda: stream.readline(16 << 20), b''), 1):
-            need(len(line) < 16 << 20, 'event line exceeds 16 MiB bounded-reader limit')
-            digest.update(line)
-            if line_number % 4096 == 0:
-                peak = max(peak, working_set())
-                need(peak <= memory_limit, 'weapon reduction exceeded working-set budget')
-            tpos = line.find(b'"type":"')
-            if tpos >= 0:
-                tend = line.find(b'"', tpos + 8)
-                raw_kind = line[tpos + 8:tend] if tend > tpos else b''
-                if raw_kind == b'rpc_received':
-                    types['rpc_received'] += 1
-                    continue
-                if raw_kind == b'export_group_received' and EXPORT_NEEDLES_SEARCH(line) is None:
-                    types['export_group_received'] += 1
-                    continue
-            event = json.loads(line)
-            kind, time = event['type'], event['time_ms']
-            types[kind] += 1
-            if type(time) is not int or not 0 <= time <= duration:
-                counts['dropped_rows_outside_replay_time'] += 1
+    seen_rows = 0
+    for line_number, line in iter_event_lines(event_path, stream_stats):
+        seen_rows += 1
+        if (seen_rows & 4095) == 0:
+            peak = max(peak, working_set())
+            need(peak <= memory_limit, 'weapon reduction exceeded working-set budget')
+        tpos = line.find(b'"type":"', 0, 48)
+        if tpos >= 0:
+            tend = line.find(b'"', tpos + 8, 64)
+            raw_kind = line[tpos + 8:tend] if tend > tpos else b''
+            if raw_kind == b'rpc_received':
+                types['rpc_received'] += 1
                 continue
-            actor, packet = event.get('actor_net_guid'), event.get('packet_id', 0)
-            if kind == 'actor_spawned':
-                if actor in spawned:
-                    counts['dropped_repeated_actor_spawns'] += 1
-                    continue
-                spawned[actor] = {'time_ms': time, 'packet': packet, 'event_line': line_number,
-                                  'class_path': event.get('replication_class_path')}
-            elif kind == 'actor_closed':
-                closed.setdefault(actor, {'time_ms': time, 'packet': packet, 'event_line': line_number,
-                                          'reason': event.get('reason')})
-            elif kind == 'export_group_received':
-                path = event.get('export_group_path')
-                if path == INVENTORY:
-                    payload = event.get('payload') or {}
-                    if manifest['schema_version'] == 9:
-                        payload = payload_guids(payload)
-                    counts['inventory_rows'] += 1
-                    character = payload.get('Character') or actor
-                    field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
-                    if character in inventory and field in payload:
-                        guid = payload[field]
-                        if type(guid) is not int or not 0 <= guid < 2**31:
-                            counts['dropped_invalid_equipment_rows'] += 1
-                            continue
-                        inventory[character].append({'time_ms': time, 'actor_guid': guid,
-                            'field': field, 'packet': packet, 'event_line': line_number})
-                        counts[field + '_observations'] += 1
-                elif path == AMMO:
-                    payload = event.get('payload') or {}
-                    if manifest['schema_version'] == 9:
-                        payload = payload_guids(payload)
-                    counts['ammo_component_rows'] += 1
-                    if 'AuthResourceAmount' in payload:
-                        role, value = event.get('object_path'), payload['AuthResourceAmount']
-                        if role in ROLES:
-                            if type(value) is not int or not -2**31 <= value < 2**31:
-                                counts['dropped_invalid_ammo_rows'] += 1
-                                continue
-                            ammo[actor].append({'time_ms': time, 'role': role, 'value': value,
-                                'component_guid': event['object_net_guid'], 'packet': packet, 'event_line': line_number})
-                            counts['named_ammo_observations'] += 1
-                        else:
-                            counts['unknown_ammo_roles'] += 1
-                elif path == ZOOM:
-                    payload = event.get('payload') or {}
-                    if manifest['schema_version'] == 9:
-                        payload = payload_guids(payload)
-                    if payload:
-                        change = {key: payload[key] for key in ZOOM_NUMBERS if native_weapon_states.number(payload.get(key))}
-                        change |= {key: payload[key] for key in ZOOM_WHOLE if native_weapon_states.integer(payload.get(key), -2**31)}
-                        if change:
-                            zooms[actor].append((time, change))
-                elif path == STATE:
-                    counts['decoded_native_state_rows'] += 1
-                    native_states.observe(event, line_number)
-            elif kind == 'valorant_shot_received':
-                counts['shot_events'] += 1
-                shot = event.get('shot') or {}
+            if raw_kind == b'export_group_received' and EXPORT_NEEDLES_SEARCH(line) is None:
+                types['export_group_received'] += 1
+                continue
+        event = json.loads(line)
+        kind, time = event['type'], event['time_ms']
+        types[kind] += 1
+        if type(time) is not int or not 0 <= time <= duration:
+            counts['dropped_rows_outside_replay_time'] += 1
+            continue
+        actor, packet = event.get('actor_net_guid'), event.get('packet_id', 0)
+        if kind == 'actor_spawned':
+            if actor in spawned:
+                counts['dropped_repeated_actor_spawns'] += 1
+                continue
+            spawned[actor] = {'time_ms': time, 'packet': packet, 'event_line': line_number,
+                              'class_path': event.get('replication_class_path')}
+        elif kind == 'actor_closed':
+            closed.setdefault(actor, {'time_ms': time, 'packet': packet, 'event_line': line_number,
+                                      'reason': event.get('reason')})
+        elif kind == 'export_group_received':
+            path = event.get('export_group_path')
+            if path == INVENTORY:
+                payload = event.get('payload') or {}
                 if manifest['schema_version'] == 9:
-                    shot = payload_guids(shot)
-                equippable = shot.get('equippable') or {}
-                guid = equippable.get('net_guid')
-                if type(guid) is int and 0 < guid < 2**31:
-                    shots[guid].append({'time_ms': time, 'packet': packet, 'event_line': line_number,
-                        **{key: shot.get(key) for key in ('effect_id', 'ammo_remaining', 'firing_state',
-                           'firing_player_state', 'effect_equippable', 'start_movement_time')},
-                        'equippable_basis': 'parser resolved equippable context; no cosmetic or owner inference'})
-    need(line_number == manifest['counts']['events'], 'stream event count differs from manifest')
-    counts['event_rows'] = line_number
+                    payload = payload_guids(payload)
+                counts['inventory_rows'] += 1
+                character = payload.get('Character') or actor
+                field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
+                if character in inventory and field in payload:
+                    guid = payload[field]
+                    if type(guid) is not int or not 0 <= guid < 2**31:
+                        counts['dropped_invalid_equipment_rows'] += 1
+                        continue
+                    inventory[character].append({'time_ms': time, 'actor_guid': guid,
+                        'field': field, 'packet': packet, 'event_line': line_number})
+                    counts[field + '_observations'] += 1
+            elif path == AMMO:
+                payload = event.get('payload') or {}
+                if manifest['schema_version'] == 9:
+                    payload = payload_guids(payload)
+                counts['ammo_component_rows'] += 1
+                if 'AuthResourceAmount' in payload:
+                    role, value = event.get('object_path'), payload['AuthResourceAmount']
+                    if role in ROLES:
+                        if type(value) is not int or not -2**31 <= value < 2**31:
+                            counts['dropped_invalid_ammo_rows'] += 1
+                            continue
+                        ammo[actor].append({'time_ms': time, 'role': role, 'value': value,
+                            'component_guid': event['object_net_guid'], 'packet': packet, 'event_line': line_number})
+                        counts['named_ammo_observations'] += 1
+                    else:
+                        counts['unknown_ammo_roles'] += 1
+            elif path == ZOOM:
+                payload = event.get('payload') or {}
+                if manifest['schema_version'] == 9:
+                    payload = payload_guids(payload)
+                if payload:
+                    change = {key: payload[key] for key in ZOOM_NUMBERS if native_weapon_states.number(payload.get(key))}
+                    change |= {key: payload[key] for key in ZOOM_WHOLE if native_weapon_states.integer(payload.get(key), -2**31)}
+                    if change:
+                        zooms[actor].append((time, change))
+            elif path == STATE:
+                counts['decoded_native_state_rows'] += 1
+                native_states.observe(event, line_number)
+        elif kind == 'valorant_shot_received':
+            counts['shot_events'] += 1
+            shot = event.get('shot') or {}
+            if manifest['schema_version'] == 9:
+                shot = payload_guids(shot)
+            equippable = shot.get('equippable') or {}
+            guid = equippable.get('net_guid')
+            if type(guid) is int and 0 < guid < 2**31:
+                shots[guid].append({'time_ms': time, 'packet': packet, 'event_line': line_number,
+                    **{key: shot.get(key) for key in ('effect_id', 'ammo_remaining', 'firing_state',
+                       'firing_player_state', 'effect_equippable', 'start_movement_time')},
+                    'equippable_basis': 'parser resolved equippable context; no cosmetic or owner inference'})
+    types['rpc_received'] += stream_stats.get('skipped_remote_move_count', 0)
+    total_lines = stream_stats.get('lines', 0)
+    need(total_lines == manifest['counts']['events'], 'stream event count differs from manifest')
+    counts['event_rows'] = total_lines
     emitted_players = []
     equipped = set()
     for player in players:
@@ -308,7 +308,7 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                     'dependencies': {'native_weapon_states.py': sha_file(Path(native_weapon_states.__file__))}},
         'inputs': {'export_manifest': {'path': str(manifest_path.relative_to(root)), 'sha256': sha_file(manifest_path)},
                    'match': {'path': str(match_path.relative_to(root)), 'sha256': sha_file(match_path)},
-                   'events': {'path': str(event_path.relative_to(root)), 'sha256': sha_file(event_path), 'uncompressed_sha256': digest.hexdigest()}},
+                   'events': {'path': str(event_path.relative_to(root)), 'sha256': stream_stats['sha256'], 'uncompressed_sha256': stream_stats['uncompressed_sha256']}},
         'roster': [[p['index'], p['character_guid']] for p in emitted_players], 'event_types': dict(types), 'counts': dict(counts),
         'equipment_actor_guids_without_spawn': sorted(equipped - spawned.keys()),
         'ammo_actor_guids_without_spawn': sorted(set(ammo) - spawned.keys()),

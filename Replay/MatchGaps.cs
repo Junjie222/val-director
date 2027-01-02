@@ -112,7 +112,7 @@ static class MatchGaps
   if(found is null){yield return new(Abilities,"fire and slow on the ground",GapMark.Missing,"Which ground it was is not in this prepared match. Prepare the match again.");yield break;}
   static bool Ice(GroundPatch p)=>p.ClassPath.Contains("/Thorne/",StringComparison.OrdinalIgnoreCase);
   if(found.Rows.Any(p=>!Ice(p)))yield return new(Abilities,"fire and slow on the ground",GapMark.BestGuess,"Which ground it was and when is recorded; the look is the game's own.");
-  if(found.Rows.Any(Ice))yield return new(Abilities,"Sage's ice on the ground",GapMark.Missing,"The game makes its look while it runs, so there is nothing to take it from.");
+  if(found.Rows.Any(Ice))yield return new(Abilities,"Sage's ice on the ground",GapMark.BestGuess,"Recorded slow field cells with crystalline ground overlay and native particles.");
  }
  // Phoenix's fire, Viper's screen and Harbor's water. found: null when the prepared match does not say where they stood.
  internal static MatchGap? ForWalls(RecordedWalls? found)=>found is null?new(Abilities,"long walls",GapMark.Missing,"Where they stood is not in this prepared match. Prepare the match again."):

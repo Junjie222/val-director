@@ -590,26 +590,20 @@ def validate_layer(path, match, *, match_sha256=None):
 
 
 def selected_rows(path, expected_events, statistics):
-    opener = gzip.open if path.suffix == ".gz" else open
-    budget, digest = Budget(), hashlib.sha256()
-    total_bytes = 0
-    count = 0
+    from build_stream_match import iter_event_lines
+    budget = Budget()
+    stream_stats = {}
     needles_search = NEEDLES_RE.search
-    with opener(path, "rb") as stream:
-        for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b""), 1):
-            total_bytes += len(line)
-            need(len(line) <= MAX_LINE and total_bytes <= STREAM_LIMIT, "events exceed bounded FXC scan limit")
-            need(count <= expected_events, "export event count differs from manifest")
-            digest.update(line)
-            if count % 4096 == 0:
-                budget.check()
-            if needles_search(line) is not None:
-                row = json.loads(line)
-                row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}
-                yield row
-    need(count == expected_events, "export event count differs from manifest")
-    statistics.update(events=count, uncompressed_bytes=total_bytes, uncompressed_sha256=digest.hexdigest(),
-                      file_sha256=sha(path), completed=True)
+    for count, line in iter_event_lines(path, stream_stats, budget, max_bytes=STREAM_LIMIT):
+        need(count <= expected_events, "export event count differs from manifest")
+        if needles_search(line) is not None:
+            row = json.loads(line)
+            row["_source"] = {"line": count, "sha256": hashlib.sha256(line).hexdigest()}
+            yield row
+    total_events = stream_stats.get("lines", 0)
+    need(total_events == expected_events, "export event count differs from manifest")
+    statistics.update(events=total_events, uncompressed_bytes=stream_stats["bytes"], uncompressed_sha256=stream_stats["uncompressed_sha256"],
+                      file_sha256=stream_stats["sha256"], completed=True)
 
 
 def build(export, match_path, out):

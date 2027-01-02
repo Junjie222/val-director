@@ -99,6 +99,8 @@ sealed class CineProject
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLoop? Loop {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
+ // 1:1 VALORANT in-game HUD overlay (ValorantHudOverlay.cs); omitted while off so older projects round-trip byte-identically.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool ShowGameHud {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineSmoothView? SmoothView {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CinePlayerView? PlayerView {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLookShader? LookShader {get;set;}

@@ -60,19 +60,46 @@ sealed partial class NativeReplayAudioSession
    if(start>=0&&start<=DurationFrames&&(e.CharacterGuid>0||e.At is not null))
    {
     long? stop=e.EndMs is { } last&&last>e.StartMs?Math.Min(checked(last*TimelineSampleRate/1000),DurationFrames):null;var id="effect-"+n.ToString("D6",CultureInfo.InvariantCulture);var far=kind==1?SpikeFarCm:EffectFarCm;
-    if(once is not null)Add(added,id,once,n,start,null,false,e,far);
-    if(goes is not null&&stop>start)Add(added,id+"-loop",goes,0,start,stop,true,e,far);
-    if(end is not null&&e.Stopped&&stop is { } over)Add(added,id+"-end",end,n,over,null,false,e,far);
+    if(once is not null)Add(added,id,once,n,start,null,false,e,far,EffectAudience(sounds.Catalog,e.Path));
+    if(goes is not null&&stop>start)Add(added,id+"-loop",goes,0,start,stop,true,e,far,EffectAudience(sounds.Catalog,e.Path,"loop"));
+    if(end is not null&&e.Stopped&&stop is { } over)Add(added,id+"-end",end,n,over,null,false,e,far,EffectAudience(sounds.Catalog,e.Path,"end"));
    }
    if(added.Count>before){sounded[kind]++;continue;}
-   var why=lacking.TryGetValue(e.Path,out var reason)?reason:goes is not null||end is not null?NoEnd:once is not null?e.At is null?"Its place is not recorded.":NoOwner:sounds.Lists("effects",e.Path)?NoClip:OldSet;without[e.Path]=(without.GetValueOrDefault(e.Path).Count+1,why);
+   var hasEnded=e.EndMs is { } endMs&&endMs>e.StartMs;
+   var why=lacking.TryGetValue(e.Path,out var reason)?reason:goes is not null&&!hasEnded||end is not null&&(!e.Stopped||!hasEnded)?NoEnd:once is not null||goes is not null||end is not null?e.CharacterGuid<=0&&e.At is null?"Its place is not recorded.":NoOwner:sounds.Lists("effects",e.Path)?NoClip:OldSet;without[e.Path]=(without.GetValueOrDefault(e.Path).Count+1,why);
   }
   Replace(AudioFamily.Effects,added,sounds);UnheardEffects=[..without.OrderByDescending(m=>m.Value.Count).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value.Count,m.Value.Reason))];
   return(IReadOnlyList<ActionCoverage>)[..EffectKinds.Select((name,i)=>new ActionCoverage(name,total[i],sounded[i]))];
  });
- // One clip of several, or all of them for a sound that goes on. What the player hears of their own effect has no distance, unless it has a place of its own.
- static void Add(List<AudioEvent> to,string id,GunClips clips,int pick,long start,long? stop,bool loop,EffectSound e,double far)
+ static string? EffectAudience(JsonElement catalog,string path,string? moment=null)
  {
+  if(!catalog.TryGetProperty("effects",out var all)||all.ValueKind!=JsonValueKind.Object||!all.TryGetProperty(path,out var row)||row.ValueKind!=JsonValueKind.Object)return null;
+  if(moment is not null&&(!row.TryGetProperty(moment,out row)||row.ValueKind!=JsonValueKind.Object))return null;
+  return row.TryGetProperty("audience",out var aud)&&aud.ValueKind==JsonValueKind.String?aud.GetString():null;
+ }
+ // One clip of several, or all of them for a sound that goes on. What the player hears of their own effect has no distance, unless it has a place of its own.
+ // Tagged audibility ("self", "allies", "enemies") routes through NativeAudioAudibility so team/owner-scoped effects stay restricted to their audience.
+ static void Add(List<AudioEvent> to,string id,GunClips clips,int pick,long start,long? stop,bool loop,EffectSound e,double far,string? audience=null)
+ {
+  if(audience=="self")
+  {
+   if(e.CharacterGuid<=0)return;var side=clips.First.Length>0?clips.First:clips.Third;
+   for(var i=0;i<side.Length;i++)if(loop||i==pick%side.Length)to.Add(new(id+"-first"+(loop?i.ToString(CultureInfo.InvariantCulture):""),side[i],start,stop,0,loop,clips.Gain,clips.Gain,1,new(e.CharacterGuid,true,true,false,false,null){At=e.At},AudioFamily.Effects,e.At is null?0:far));
+   return;
+  }
+  if(audience=="allies")
+  {
+   if(e.CharacterGuid<=0)return;
+   for(var i=0;i<clips.First.Length;i++)if(loop||i==pick%clips.First.Length)to.Add(new(id+"-first"+(loop?i.ToString(CultureInfo.InvariantCulture):""),clips.First[i],start,stop,0,loop,clips.Gain,clips.Gain,1,new(e.CharacterGuid,true,true,false,false,null){At=e.At},AudioFamily.Effects,e.At is null?0:far));
+   for(var i=0;i<clips.Third.Length;i++)if(loop||i==pick%clips.Third.Length)to.Add(new(id+"-third"+(loop?i.ToString(CultureInfo.InvariantCulture):""),clips.Third[i],start,stop,0,loop,clips.Gain,clips.Gain,1,new(e.CharacterGuid,false,false,true,false,null),AudioFamily.Effects,far));
+   return;
+  }
+  if(audience=="enemies")
+  {
+   if(e.CharacterGuid<=0)return;var side=clips.Third.Length>0?clips.Third:clips.First;
+   for(var i=0;i<side.Length;i++)if(loop||i==pick%side.Length)to.Add(new(id+"-third"+(loop?i.ToString(CultureInfo.InvariantCulture):""),side[i],start,stop,0,loop,clips.Gain,clips.Gain,1,new(e.CharacterGuid,false,false,false,true,null),AudioFamily.Effects,far));
+   return;
+  }
   foreach(var own in new[]{true,false})
   {
    if(own&&e.CharacterGuid<=0)continue;var side=own?clips.First:clips.Third;

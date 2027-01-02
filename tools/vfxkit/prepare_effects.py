@@ -28,14 +28,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 for kit in ('vfxkit', 'agentkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
 import gun_effects  # noqa: E402
-from mk_common import Stopped, is_game_refusal, log, long_path, plain_path, progress, read_json, sha256, write_json  # noqa: E402
+import mk_common  # noqa: E402
+from mk_common import PersistentNativeServer, Stopped, is_game_refusal, log, long_path, plain_path, progress, read_json, sha256, write_json  # noqa: E402
 from prepare_characters import AGENT, MEMORY_TRIES, Run, game_version, last_words, link, move_aside, tool  # noqa: E402
 
 SCHEMA, WANTED, JOB, BATCH_SCHEMA, CHARACTERS = 'mvm-effects-set-1', 'mvm-effects-wanted-1', 'effect-export-job/1', 'mvm-exporter-batch/1', 'ShooterGame/Content/Characters/'
 KIT = 3  # the same number as EffectSets.Kit in the app; raise both when older sets have to be made again
 CLASSES_BATCH_CHUNK = 5  # agents per single-mount EffectAssetExport --batch call (keeps RSS comfortably under 1.25 GiB)
 CLIPS_BATCH_CHUNK = 6
-STAGE_WORKERS = max(1, min(os.cpu_count() or 1, 6))
+STAGE_WORKERS = max(1, min(os.cpu_count() or 1, 10))
 # Not part of an ability in a match: other platforms, menus, the agent's own body class and its body and arms (made with the characters).
 # What an effect, a material or a mesh draws with is read all the same.
 EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/Characters/\w+/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
@@ -249,6 +250,85 @@ def export_batch(run, effect, items, minutes, chunk_size, phase, on_done=None):
     return errors
 
 
+def _server_listing(server, run, prefixes, folder):
+    """Produces out/listing/listing.json through the already-mounted EffectAssetExport --server process."""
+    if (folder / 'finished').is_file():
+        return
+    last_lines = []
+    for attempt in range(MEMORY_TRIES):
+        move_aside(folder)
+        try:
+            code, lines = server.request({'cmd': 'listing', 'prefixes': list(prefixes), 'out': plain_path(folder)}, timeout_minutes=15)
+        except Stopped as stop:
+            if 'memory' not in str(stop) or attempt >= MEMORY_TRIES - 1:
+                raise
+            server.close()
+            time.sleep(20)
+            continue
+        last_lines = lines
+        if is_game_refusal(code, lines):
+            raise Stopped('VALORANT is running. Close the game first.')
+        if code == 0 and (folder / 'listing.json').is_file():
+            (folder / 'finished').write_text('', encoding='ascii')
+            return
+        if code in (97, 98) and attempt < MEMORY_TRIES - 1:
+            server.close()
+            continue
+        break
+    raise SystemExit(f'The game files could not be listed: {last_words(last_lines, run.out)}')
+
+
+def _export_via_server(server, run, items, minutes, on_done=None):
+    """Exports each uncached (key, job_path, folder) sequentially through one live EffectAssetExport --server,
+    firing on_done(key, problem) right after each single agent finishes so live progress advances smoothly.
+    Restarts the server cleanly if RSS limit (exit 97) or pipe loss (exit 98) occurs."""
+    errors = {}
+    for key, job_path, folder in items:
+        problem = None
+        for attempt in range(MEMORY_TRIES):
+            move_aside(folder)
+            try:
+                code, lines = server.request({'job': plain_path(job_path), 'out': plain_path(folder)}, timeout_minutes=minutes)
+            except Stopped as stop:
+                ok, _ = _export_results_ok(folder)
+                if ok:
+                    (folder / 'finished').write_text('', encoding='ascii')
+                    problem = None
+                    break
+                if 'memory' not in str(stop) or attempt >= MEMORY_TRIES - 1:
+                    raise
+                server.close()
+                time.sleep(20)
+                continue
+
+            if is_game_refusal(code, lines):
+                raise Stopped('VALORANT is running. Close the game first.')
+
+            ok, fatal = _export_results_ok(folder)
+            if code == 0 and ok:
+                (folder / 'finished').write_text('', encoding='ascii')
+                problem = None
+                break
+
+            if code in (97, 98):
+                server.close()
+                rss_killed = code == 97 and any('own process RSS limit' in line for line in lines)
+                # Restart once cleanly on a fresh server when accumulated RSS hit the guard limit or pipe closed.
+                if attempt == 0:
+                    continue
+                if not rss_killed and attempt < MEMORY_TRIES - 1:
+                    time.sleep(20)
+                    continue
+
+            problem = fatal or last_words(lines, run.out)
+            break
+
+        errors[key] = problem
+        if on_done:
+            on_done(key, problem)
+    return errors
+
+
 def common(run, version, effect):
     """Exports and builds what belongs to no agent; returns None, or why it could not be made."""
     folder = run.out / 'shared' / COMMON; stamp = scripts()
@@ -304,152 +384,241 @@ def _parallel_map(items, worker, on_done=None, max_workers=STAGE_WORKERS):
 def prepare(run, pack, version, animation, effect, wanted=None, asked=None):
     out = run.out; shared = asked is None or COMMON in asked
     if asked is not None: wanted = ','.join(name for name in asked if name != COMMON)
-    progress('Listing the abilities of the installed game')
-    run.need(animation, run.job(out / 'listing.job.json', listing_job()), out / 'listing', 'The game files could not be listed')
-    listing = out / 'listing' / 'listing.json'
-    paths = read_json(listing)['Paths']
-    codes, unknown = chosen(agent_codes(paths), wanted) if wanted or asked is None else ([], []); left = [{'agent': name, 'class': None, 'reason': 'The installed game has no agent of this name'} for name in unknown]
-    if not codes and not (asked and shared): raise SystemExit('The installed game holds no agent this tool knows how to read.')
-    done = []
-    stamp = scripts()
-    exp_stamp = exporter_stamp(effect)
+    use_server = run.native is mk_common.run_native and os.name == 'nt' and os.environ.get('MVM_USE_PS_GUARD') != '1'
+    server = PersistentNativeServer(effect, run.out) if use_server else None
+    try:
+        progress('Listing the abilities of the installed game')
+        listing_job_path = run.job(out / 'listing.job.json', listing_job())
+        if server is not None:
+            _server_listing(server, run, LISTED, out / 'listing')
+        else:
+            run.need(animation, listing_job_path, out / 'listing', 'The game files could not be listed')
+        listing = out / 'listing' / 'listing.json'
+        paths = read_json(listing)['Paths']
+        codes, unknown = chosen(agent_codes(paths), wanted) if wanted or asked is None else ([], []); left = [{'agent': name, 'class': None, 'reason': 'The installed game has no agent of this name'} for name in unknown]
+        if not codes and not (asked and shared): raise SystemExit('The installed game holds no agent this tool knows how to read.')
+        done = []
+        stamp = scripts()
+        exp_stamp = exporter_stamp(effect)
 
-    def folder_of(code): return out / ('shared' if code == COMMON else 'agents') / code
+        def folder_of(code): return out / ('shared' if code == COMMON else 'agents') / code
 
-    def pass_over(batch_codes, what, tag):
-        """Batched single-mount classes export -> parallel clip planning -> batched single-mount clips export -> parallel bundle staging."""
-        started = time.monotonic()
-        total = len(batch_codes)
-        if not total: return []
-        again = []
-        progress(f'{what}, part 1 of {total}')
+        def pass_over(batch_codes, what, tag):
+            """Single-mount pipelined export/plan/clips/stage in server mode; batched fallback when server is disabled."""
+            started = time.monotonic()
+            total = len(batch_codes)
+            if not total: return []
+            again = []
+            progress(f'{what}, part 1 of {total}')
 
-        # 1) Prepare & batch all uncached classes exports (_Common + agents).
-        classes_todo = []
-        for code in batch_codes:
-            doc = common_job(paths) if code == COMMON else classes_job(code, paths)
-            job_path = prepare_slot(run, doc, folder_of(code) / 'classes', exp_stamp)
-            if job_path is not None:
-                classes_todo.append((code, job_path, folder_of(code) / 'classes'))
+            def plan_one(code):
+                folder = folder_of(code)
+                plan = folder / 'clips.plan.json'; plan.unlink(missing_ok=True)
+                code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, plan])
+                if code_ != 0: return said, None
+                return None, read_json(plan)
 
-        classes_done = total - len(classes_todo)
-        def on_classes_done(code, problem):
-            nonlocal classes_done
-            classes_done += 1
-            progress(f'{what}, part {min(classes_done + 1, total)} of {total}')
-        classes_errors = export_batch(run, effect, classes_todo, 90, CLASSES_BATCH_CHUNK, f'{tag}-classes', on_classes_done)
+            def stage_one(code, clips, still):
+                t0 = time.monotonic()
+                folder = folder_of(code)
+                if code == COMMON:
+                    code_, said = run.script(HERE / 'build_effects.py', ['common', folder / 'classes', folder / 'bundle', version, run.out])
+                    if code_ != 0: return said, None, time.monotonic() - t0
+                    log(said); (folder / 'finished').write_text(stamp, encoding='ascii')
+                    return None, None, time.monotonic() - t0
+                code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', clips, listing, folder / 'bundle', version, run.out, *([still[:300]] if still else [])])
+                if code_ != 0: return said, None, time.monotonic() - t0
+                log(said)
+                if not still: (folder / 'finished').write_text(stamp, encoding='ascii')
+                return None, still, time.monotonic() - t0
 
-        # Separate failed vs ready vs already-completely-finished targets.
-        to_build = []
-        for code in batch_codes:
-            if problem := classes_errors.get(code):
-                left.append({'agent': code, 'class': None, 'reason': problem}); log(f'{code} left out: {problem}')
-            elif current(folder_of(code) / 'finished', stamp):
-                done.append(code); log(f'{code}: cached')
-            else:
-                to_build.append(code)
+            if server is not None:
+                # Pipelined server mode: overlap Python clip-planning and bundle-staging with EffectAssetExport --server!
+                plan_futures = {}
+                stage_futures = {}
+                done_progress = 0
 
-        if not to_build:
+                def finish_planned(code, plan_err, plan_doc, pool):
+                    if plan_err:
+                        left.append({'agent': code, 'class': None, 'reason': plan_err}); log(f'{code} left out: {plan_err}')
+                        return
+                    clips_folder = '-'
+                    still = None
+                    if plan_doc['roots']:
+                        folder = folder_of(code) / 'clips'
+                        job_path = prepare_slot(run, plan_doc, folder, exp_stamp)
+                        if job_path is not None:
+                            clip_errs = _export_via_server(server, run, [(code, job_path, folder)], 60)
+                            still = clip_errs.get(code)
+                            if still:
+                                log(f'agent {code}: its animations are left out: {still}')
+                            else:
+                                clips_folder = folder
+                        else:
+                            clips_folder = folder
+                    move_aside(folder_of(code) / 'bundle')
+                    stage_futures[pool.submit(stage_one, code, clips_folder, still)] = code
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    for code in batch_codes:
+                        doc = common_job(paths) if code == COMMON else classes_job(code, paths)
+                        job_path = prepare_slot(run, doc, folder_of(code) / 'classes', exp_stamp)
+                        problem = None
+                        if job_path is not None:
+                            problem = _export_via_server(server, run, [(code, job_path, folder_of(code) / 'classes')], 90).get(code)
+                        done_progress += 1
+                        progress(f'{what}, part {min(done_progress + 1, total)} of {total}')
+                        if problem:
+                            left.append({'agent': code, 'class': None, 'reason': problem}); log(f'{code} left out: {problem}')
+                        elif current(folder_of(code) / 'finished', stamp):
+                            done.append(code); log(f'{code}: cached')
+                        elif code == COMMON:
+                            move_aside(folder_of(code) / 'bundle')
+                            stage_futures[pool.submit(stage_one, COMMON, '-', None)] = COMMON
+                        else:
+                            plan_futures[pool.submit(plan_one, code)] = code
+
+                        # Opportunistically drain any finished plans immediately so staging runs while remaining classes export!
+                        for pf in [f for f in list(plan_futures) if f.done()]:
+                            p_code = plan_futures.pop(pf)
+                            p_err, p_doc = pf.result()
+                            finish_planned(p_code, p_err, p_doc, pool)
+
+                    for pf in as_completed(list(plan_futures)):
+                        p_code = plan_futures.pop(pf)
+                        p_err, p_doc = pf.result()
+                        finish_planned(p_code, p_err, p_doc, pool)
+
+                    for sf in as_completed(list(stage_futures)):
+                        s_code = stage_futures[sf]
+                        problem, still, seconds = sf.result()
+                        if problem: left.append({'agent': s_code, 'class': None, 'reason': problem}); log(f'{s_code} left out: {problem}')
+                        else: done.append(s_code); log(f'{s_code}: {seconds:.0f} s')
+                        if still: again.append(s_code)
+
+                log(f'{what}: {len(batch_codes)} part(s) in {time.monotonic() - started:.1f} s')
+                return again
+
+            # 1) Prepare & export all uncached classes (_Common + agents).
+            classes_todo = []
+            for code in batch_codes:
+                doc = common_job(paths) if code == COMMON else classes_job(code, paths)
+                job_path = prepare_slot(run, doc, folder_of(code) / 'classes', exp_stamp)
+                if job_path is not None:
+                    classes_todo.append((code, job_path, folder_of(code) / 'classes'))
+
+            classes_done = total - len(classes_todo)
+            def on_classes_done(code, problem):
+                nonlocal classes_done
+                classes_done += 1
+                progress(f'{what}, part {min(classes_done + 1, total)} of {total}')
+            classes_errors = export_batch(run, effect, classes_todo, 90, CLASSES_BATCH_CHUNK, f'{tag}-classes', on_classes_done)
+
+            # Separate failed vs ready vs already-completely-finished targets.
+            to_build = []
+            for code in batch_codes:
+                if problem := classes_errors.get(code):
+                    left.append({'agent': code, 'class': None, 'reason': problem}); log(f'{code} left out: {problem}')
+                elif current(folder_of(code) / 'finished', stamp):
+                    done.append(code); log(f'{code}: cached')
+                else:
+                    to_build.append(code)
+
+            if not to_build:
+                return again
+
+            # 2) Plan clips in parallel for all agents that need building.
+            agent_to_plan = [code for code in to_build if code != COMMON]
+            plan_results = _parallel_map(agent_to_plan, plan_one)
+
+            # 3) Prepare & export all uncached clips for agents whose plans have roots.
+            clips_todo = []
+            clips_folder_for = {}  # code -> folder or '-'
+            plan_errors = {}
+            for code in agent_to_plan:
+                plan_err, plan_doc = plan_results[code]
+                if plan_err:
+                    plan_errors[code] = plan_err
+                    continue
+                if plan_doc['roots']:
+                    folder = folder_of(code) / 'clips'
+                    job_path = prepare_slot(run, plan_doc, folder, exp_stamp)
+                    if job_path is not None:
+                        clips_todo.append((code, job_path, folder))
+                    else:
+                        clips_folder_for[code] = folder
+                else:
+                    clips_folder_for[code] = '-'
+
+            clips_done = 0
+            def on_clips_done(code, problem):
+                nonlocal clips_done
+                clips_done += 1
+                if clips_todo:
+                    progress(f'{what}, animations {min(clips_done, len(clips_todo))} of {len(clips_todo)}')
+            clips_errors = export_batch(run, effect, clips_todo, 60, CLIPS_BATCH_CHUNK, f'{tag}-clips', on_clips_done)
+
+            # 4) Stage bundles in parallel across CPU cores. Move old bundle dirs aside first so held(work) never sees a moving dir.
+            stage_items = []
+            still_by_code = {}
+            for code in to_build:
+                if code in plan_errors:
+                    left.append({'agent': code, 'class': None, 'reason': plan_errors[code]}); log(f'{code} left out: {plan_errors[code]}')
+                    continue
+                if code != COMMON:
+                    still = clips_errors.get(code)
+                    if still:
+                        log(f'agent {code}: its animations are left out: {still}')
+                        clips_folder_for[code] = '-'
+                        still_by_code[code] = still
+                    elif code not in clips_folder_for:
+                        clips_folder_for[code] = folder_of(code) / 'clips'
+                move_aside(folder_of(code) / 'bundle')
+                stage_items.append(code)
+
+            staged_count = total - len(stage_items)
+            def on_staged(code, result):
+                nonlocal staged_count
+                problem, still, seconds = result
+                if problem: left.append({'agent': code, 'class': None, 'reason': problem}); log(f'{code} left out: {problem}')
+                else: done.append(code); log(f'{code}: {seconds:.0f} s')
+                if still: again.append(code)
+                staged_count += 1
+                progress(f'{what}, part {min(staged_count + 1, total)} of {total}')
+            _parallel_map(stage_items, lambda code: stage_one(code, clips_folder_for.get(code, '-'), still_by_code.get(code)), on_staged)
+            log(f'{what}: {len(batch_codes)} part(s) in {time.monotonic() - started:.1f} s')
             return again
 
-        # 2) Plan clips in parallel for all agents that need building.
-        agent_to_plan = [code for code in to_build if code != COMMON]
-        def plan_one(code):
-            folder = folder_of(code)
-            plan = folder / 'clips.plan.json'; plan.unlink(missing_ok=True)
-            code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, plan])
-            if code_ != 0: return said, None
-            return None, read_json(plan)
-        plan_results = _parallel_map(agent_to_plan, plan_one)
-
-        # 3) Prepare & batch all uncached clips exports for agents whose plans have roots.
-        clips_todo = []
-        clips_folder_for = {}  # code -> folder or '-'
-        plan_errors = {}
-        for code in agent_to_plan:
-            plan_err, plan_doc = plan_results[code]
-            if plan_err:
-                plan_errors[code] = plan_err
-                continue
-            if plan_doc['roots']:
-                folder = folder_of(code) / 'clips'
-                job_path = prepare_slot(run, plan_doc, folder, exp_stamp)
-                if job_path is not None:
-                    clips_todo.append((code, job_path, folder))
-                else:
-                    clips_folder_for[code] = folder
-            else:
-                clips_folder_for[code] = '-'
-
-        clips_done = 0
-        def on_clips_done(code, problem):
-            nonlocal clips_done
-            clips_done += 1
-            if clips_todo:
-                progress(f'{what}, animations {min(clips_done, len(clips_todo))} of {len(clips_todo)}')
-        clips_errors = export_batch(run, effect, clips_todo, 60, CLIPS_BATCH_CHUNK, f'{tag}-clips', on_clips_done)
-
-        # 4) Stage bundles in parallel across CPU cores. Move old bundle dirs aside first so held(work) never sees a moving dir.
-        stage_items = []
-        still_by_code = {}
-        for code in to_build:
-            if code in plan_errors:
-                left.append({'agent': code, 'class': None, 'reason': plan_errors[code]}); log(f'{code} left out: {plan_errors[code]}')
-                continue
-            if code != COMMON:
-                still = clips_errors.get(code)
-                if still:
-                    log(f'agent {code}: its animations are left out: {still}')
-                    clips_folder_for[code] = '-'
-                    still_by_code[code] = still
-                elif code not in clips_folder_for:
-                    clips_folder_for[code] = folder_of(code) / 'clips'
-            move_aside(folder_of(code) / 'bundle')
-            stage_items.append(code)
-
-        def stage_one(code):
-            t0 = time.monotonic()
-            folder = folder_of(code)
-            if code == COMMON:
-                code_, said = run.script(HERE / 'build_effects.py', ['common', folder / 'classes', folder / 'bundle', version, run.out])
-                if code_ != 0: return said, None, time.monotonic() - t0
-                log(said); (folder / 'finished').write_text(stamp, encoding='ascii')
-                return None, None, time.monotonic() - t0
-            still = still_by_code.get(code)
-            clips = clips_folder_for[code]
-            code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', clips, listing, folder / 'bundle', version, run.out, *([still[:300]] if still else [])])
-            if code_ != 0: return said, None, time.monotonic() - t0
-            log(said)
-            if not still: (folder / 'finished').write_text(stamp, encoding='ascii')
-            return None, still, time.monotonic() - t0
-
-        staged_count = total - len(stage_items)
-        def on_staged(code, result):
-            nonlocal staged_count
-            problem, still, seconds = result
-            if problem: left.append({'agent': code, 'class': None, 'reason': problem}); log(f'{code} left out: {problem}')
-            else: done.append(code); log(f'{code}: {seconds:.0f} s')
-            if still: again.append(code)
-            staged_count += 1
-            progress(f'{what}, part {min(staged_count + 1, total)} of {total}')
-        _parallel_map(stage_items, stage_one, on_staged)
-        log(f'{what}: {len(batch_codes)} part(s) in {time.monotonic() - started:.1f} s')
-        return again
-
-    if again := pass_over([*([COMMON] if shared else []), *codes], 'Preparing the abilities', 'pass1'):
-        for code in again: done.remove(code)
-        pass_over(again, 'Trying the ability animations again', 'retry')
+        if again := pass_over([*([COMMON] if shared else []), *codes], 'Preparing the abilities', 'pass1'):
+            for code in again: done.remove(code)
+            pass_over(again, 'Trying the ability animations again', 'retry')
+    finally:
+        if server is not None:
+            server.close()
     order = [*codes, COMMON]; done.sort(key=order.index); left.sort(key=lambda row: order.index(row['agent']) if row['agent'] in order else -1)
     if not done or codes and done == [COMMON]: raise SystemExit('No agent could be made: ' + next(row['reason'] for row in left if row['agent'] in codes or not codes))
 
     progress('Putting the ability effects together')
     move_aside(pack); pack.mkdir(parents=True); rows = []
-    for code, folder in ((code, out / ('shared' if code == COMMON else 'agents') / code) for code in done):
-        shutil.copytree(folder / 'bundle', pack / code, copy_function=link); report = read_json(folder / 'bundle.report.json')
+    pairs = [(code, out / ('shared' if code == COMMON else 'agents') / code) for code in done]
+    if len(pairs) > 1:
+        with ThreadPoolExecutor(max_workers=min(STAGE_WORKERS, len(pairs))) as pool:
+            list(pool.map(lambda pair: shutil.copytree(pair[1] / 'bundle', pack / pair[0], copy_function=link), pairs))
+    else:
+        for code, folder in pairs:
+            shutil.copytree(folder / 'bundle', pack / code, copy_function=link)
+    for code, folder in pairs:
+        report = read_json(folder / 'bundle.report.json')
         row = {'code': code, 'manifest': f'{code}/native-vfx.json', **report['native-vfx.json'], 'files_manifest_sha256': sha256(pack / code / 'manifest.json'), 'classes_in_game': report['classes_in_game'], 'classes_exported': report['classes_exported'], 'total_bytes': report['bytes']}
         rows.append({**row, 'guns': report['counts']['guns'], **{name: f'{code}/{path}' for name, path in PARTS.items() if (pack / code / path).is_file()}} if code == COMMON else {**row, 'first_person': len(report['first_person']), 'third_person': report['third_person'], 'creatures': len(report['creatures'])})
         left += [{'agent': code, 'class': row['class'], 'reason': row['reason'] + (f" ({row['particle'].rsplit('/', 1)[-1]})" if row.get('particle') else '')} for row in report['left_out']]
-    files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': path.stem if len(path.stem) == 64 else sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
+    pack_paths = [path for path in sorted(pack.rglob('*')) if path.is_file()]
+    def _pack_entry(path): return {'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': path.stem if len(path.stem) == 64 else sha256(path)}
+    if len(pack_paths) >= 16:
+        with ThreadPoolExecutor(max_workers=STAGE_WORKERS) as pool:
+            files = list(pool.map(_pack_entry, pack_paths))
+    else:
+        files = [_pack_entry(path) for path in pack_paths]
     write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'kit': KIT, **({} if asked is None else {'asked': sorted(asked)}), 'game_version': version, 'replay_builds': [version], 'made': [row['code'] for row in rows], 'agents': rows, 'ability_supplements': [{'agent': row['code'], 'file': f"{row['code']}/{SUPPLEMENT}", 'sha256': sha256(pack / row['code'] / SUPPLEMENT)} for row in rows if (pack / row['code'] / SUPPLEMENT).is_file()], 'left_out': [{**row, 'part': f"{row['agent']} {row['class'] or ''}".strip()} for row in left], 'files': files,
                'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, ability animations and held models in first and third person, creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs, with the ultimate orbs themselves. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
     log(json.dumps({'agents': len([code for code in done if code != COMMON]), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows)}))

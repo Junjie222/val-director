@@ -46,6 +46,21 @@ def with_defaults(source, data, depth=0):
     return props
 
 
+def component_props(source, effect, name, data):
+    """A component's properties over its Template chain and any same-named component in parent effect classes."""
+    props = with_defaults(source, data)
+    for parent in (source.chain(effect) or ())[1:]:
+        base = source.named(parent, name)
+        if base and base is not data:
+            for k, v in with_defaults(source, base).items(): props.setdefault(k, v)
+    return props
+
+
+def auto_active(props):
+    """False when a particle component explicitly disables auto-activation (activated only by blueprint script)."""
+    return props.get('bAutoActivate') is not False and props.get('bAutoStart') is not False
+
+
 def containers(source, chain, listed):
     """The effect containers of an ability: named by its classes, or lying in their folders."""
     agent = owner(chain[0]); own = [c for c in chain if owner(c) == agent]; folders = {c.rsplit('/', 1)[0] + '/' for c in own}; found = set()
@@ -168,16 +183,16 @@ def find(source, classes):
                     p = with_defaults(source, data); clip = reference(p.get('1P_Animation'))
                     if clip: montages.append({**at, 'target': 'gun' if 'Equippable' in kind else 'arms', 'montage': clip, 'stop_with_effect': bool(p.get('StopAnimWhenEffectIsDestroyed', False)), 'play_rate': p.get('1P_PlayRate', 1.0)})
                 elif kind in ('Comp_FXC_SpawnParticle_ShooterCharacter_C', 'Comp_FXC_SpawnParticle_Equippable_C'):
-                    p = with_defaults(source, data); system = reference(p.get('EmitterTemplate1P'))
-                    if system: particles.append({**at, 'particle': system, 'kind': 'spawn', 'target': 'gun' if 'Equippable' in kind else 'arms', 'attach': p.get('AttachPoint1P'), 'camera': bool(p.get('Attach1PEffectToCamera', False)), 'offset': p.get('EmitterOffset1P'),
+                    p = component_props(source, effect, item['Name'], data); system = reference(p.get('EmitterTemplate1P'))
+                    if system and auto_active(p): particles.append({**at, 'particle': system, 'kind': 'spawn', 'target': 'gun' if 'Equippable' in kind else 'arms', 'attach': p.get('AttachPoint1P'), 'camera': bool(p.get('Attach1PEffectToCamera', False)), 'offset': p.get('EmitterOffset1P'),
                                                  'rotation': p.get('EmitterRotation1P'), 'scale': p.get('EmitterScale1P'), 'stop_behavior': p.get('StopEffectBehavior')})
                 elif kind.startswith('Comp_FXC_HUD_Particle'):
                     # Screen particles ride the camera; only a socket the component names itself puts one on the hands.
-                    p = with_defaults(source, data); system = reference(p.get('HUD_Particle_Template')); socket = (data.get('Properties') or {}).get('AttachSocket')
-                    if system and socket and socket not in CAMERA: particles.append({**at, 'particle': system, 'kind': 'spawn', 'target': 'arms', 'attach': socket, 'camera': False, 'offset': p.get('ParticleOffset'), 'rotation': p.get('ParticleRotation'), 'scale': p.get('ParticleScale'), 'stop_behavior': None})
+                    p = component_props(source, effect, item['Name'], data); system = reference(p.get('HUD_Particle_Template')); socket = (data.get('Properties') or {}).get('AttachSocket')
+                    if system and socket and socket not in CAMERA and auto_active(p): particles.append({**at, 'particle': system, 'kind': 'spawn', 'target': 'arms', 'attach': socket, 'camera': False, 'offset': p.get('ParticleOffset'), 'rotation': p.get('ParticleRotation'), 'scale': p.get('ParticleScale'), 'stop_behavior': None})
                 elif kind == 'EffectParticlesComponent':
-                    p = data.get('Properties') or {}; system = reference(p.get('Template1P')); a = p.get('Attach1P') or {}
-                    if system and p.get('bShowIn1P') is not False: particles.append({**at, 'particle': system, 'kind': 'effect', 'attach': a.get('Bone'), 'runtime': ((a.get('Component') or {}).get('Mode') or '').endswith('Property'), 'transform': a.get('RelativeTransform') or {}})
+                    p = component_props(source, effect, item['Name'], data); system = reference(p.get('Template1P')); a = p.get('Attach1P') or {}
+                    if system and p.get('bShowIn1P') is not False and auto_active(p): particles.append({**at, 'particle': system, 'kind': 'effect', 'attach': a.get('Bone'), 'runtime': ((a.get('Component') or {}).get('Mode') or '').endswith('Property'), 'transform': a.get('RelativeTransform') or {}})
         special = SPECIAL.get(name, {}); wanted = {v for role, k in ARMS_SLOTS.items() if (v := arms.get(k))} | {v for k in GUN_SLOTS.values() if (v := gun.get(k))} | {m['montage'] for m in montages}
         if not wanted: continue
         lens = zoom(source, chain); aim = slot_map(source, chain, 'CharacterAnimsAltmode1P') if lens else {}; wanted |= {v for k in AIM_SLOTS.values() if (v := aim.get(k))}

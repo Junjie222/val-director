@@ -92,7 +92,8 @@ internal static class PresentationBindings
  }
  internal static Projection ProjectionAt(RecordedWeaponState.Zoom zoom,long timeMs)
  {
-  var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):zoom.TargetZoomLevel is >=0?1d:0;
+  // When duration is 0 or omitted, the replicated target state takes effect immediately (including instant unzoom).
+  var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):1d;
   double? Blend(double? source,double? target,double? endpoint)
   {if(source is { } a&&target is { } b)return a==b?b:a+(b-a)*alpha;return endpoint;}
   // A match import records the world lens only; the lens for hands and gun is then the one that goes with it.

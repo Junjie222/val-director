@@ -11,8 +11,8 @@ internal sealed class NdjsonWriter : IDisposable
 
     public NdjsonWriter(Stream stream)
     {
-        _stream = new BufferedStream(stream, 262144);
-        _writer = new Utf8JsonWriter(_buffer);
+        _stream = stream;
+        _writer = new Utf8JsonWriter(_buffer, new JsonWriterOptions { SkipValidation = true });
     }
 
     public static NdjsonWriter Create(string path)

@@ -693,8 +693,9 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
     verify_source(request)
     result.update(parser_completed=True,parser_diagnostics=0)
     script('envelope','envelope_events.py',[request['source_file'],work/'envelope','--root',root])
+    compact_events = work/'tmp/events-compact.ndjson'
     script('build_match','build_stream_match.py',['--export',work/'export','--vrf',request['source_file'],
-           '--envelope-events',work/'envelope/events.ndjson','--out',work/'match'],timeout=300)
+           '--envelope-events',work/'envelope/events.ndjson','--out',work/'match','--compact-events',compact_events],timeout=300)
     verify_desktop_sizes(work/'match')
     match=load(work/'match/match-data.json')
     codes=sorted({p['agent_codename'] for p in match['players']})
@@ -730,21 +731,28 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
         'validate_match', 'build_weapon_state', 'build_recorded_effects', 'build_movement_state',
         'build_typed_abilities', 'build_ability_layer', 'build_layers', 'build_cosmetics'))}
     stage_mark = len(runner.stages)
-    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
-    if workers == 1:
-        for task in tasks:
-            task()
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(task) for task in tasks]
+    workers = min(6, max(1, (os.cpu_count() or 2) // 2))
+    try:
+        if workers == 1:
+            for task in tasks:
+                task()
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(task) for task in tasks]
+                try:
+                    for future in as_completed(futures):
+                        future.result()
+                except BaseException:
+                    runner.stop()
+                    for future in futures:
+                        future.cancel()
+                    raise
+    finally:
+        for temp_compact in (compact_events, compact_events.with_suffix(compact_events.suffix + '.json')):
             try:
-                for future in as_completed(futures):
-                    future.result()
-            except BaseException:
-                runner.stop()
-                for future in futures:
-                    future.cancel()
-                raise
+                temp_compact.unlink(missing_ok=True)
+            except OSError:
+                pass
     runner.stages[stage_mark:] = sorted(runner.stages[stage_mark:], key=lambda entry: stage_order.get(entry['stage'], 99))
     verify_desktop_sizes(work/'match',work/'weapon/weapon-state-data.json')
     receipt = save_prepared(work, prepared, codes, request, recipe)

@@ -2,17 +2,12 @@ using System.Windows;
 using System.Windows.Controls;
 namespace ValorantMvm;
 
-// The choices that are changed most often between renders, in the Render menu and under the arrow beside the Render button. They are the same
+// The choices that are changed most often between renders, in the Render menu. They are the same
 // settings as in the Render window: a choice here shows there, is kept in the project and is used by "Render current frame (last settings)".
 sealed partial class StudioWindow
 {
  MenuItem renderMenu=null!;Separator renderMenuLine=null!;
  internal MenuItem RenderMenuForChecks=>renderMenu;
- Button RenderOptionsButton()
- {
-  var b=new Button{Name="RenderOptions",Content="▾",ToolTip="Render options",Focusable=false,Height=28,Padding=new(7,0,7,0),Margin=new(1,0,0,0),Style=TryFindResource("Primary") as Style};
-  System.Windows.Automation.AutomationProperties.SetName(b,"Render options");b.Click+=(s,e)=>Act(()=>{var m=new ContextMenu();foreach(var i in RenderOptionItems())m.Items.Add(i);ShowMenu(m,b);});return b;
- }
  void FillRenderMenu()
  {
   while(renderMenu.Items.Count>0&&!ReferenceEquals(renderMenu.Items[^1],renderMenuLine))renderMenu.Items.RemoveAt(renderMenu.Items.Count-1);

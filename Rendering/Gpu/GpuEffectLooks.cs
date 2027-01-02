@@ -111,7 +111,7 @@ sealed partial class GpuWorldRenderer
   EffectLooks.Look? lastLook=null;SurfaceProgram? lastUse=null;
   // Solid things first, with a depth of their own: they hide each other and what is see-through behind them.
   static bool Solid(EffectBatch b)=>b.Look.Blend==MapSurfaces.Blend.Solid&&!b.Decal;var solids=batches.Any(Solid);
-  if(solids){batches=[..batches.Where(Solid),..batches.Where(b=>!Solid(b))];surfaceSolids=true;GL.DepthMask(true);GL.ClearBuffer(ClearBuffer.Depth,0,new float[]{0});GL.DepthFunc(DepthFunction.Gequal);}
+  if(solids){batches=[..batches.Where(Solid),..batches.Where(b=>!Solid(b))];var hadSolids=surfaceSolids;surfaceSolids=true;GL.DepthMask(true);if(!hadSolids)GL.ClearBuffer(ClearBuffer.Depth,0,new float[]{0});GL.DepthFunc(DepthFunction.Gequal);}
   foreach(var b in batches)
   {
    if(solids){if(b.Decal)GL.Disable(EnableCap.DepthTest);else GL.Enable(EnableCap.DepthTest);GL.DepthMask(Solid(b));}

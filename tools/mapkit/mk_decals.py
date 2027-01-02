@@ -18,6 +18,8 @@ from mk_glb import Glb, gltf_node_to_ue, matmul, quat_matrix
 
 LIFT_CM, LIFT_STEP_CM = .4, .08  # in front of the wall, and between marks that lie on each other
 EDGE_ON = .08                    # a surface this close to parallel to the throw shows only a smear of single pixels
+BOX_EPS = 1e-4                   # float32 tolerance along the throw axis so surfaces flush with the decal box face are kept
+AABB_EPS_CM = 1e-2               # tiny world-space AABB tolerance (cm) so flush surfaces pass the broadphase test
 MAX_PIECE_TRIANGLES, MAX_TRIANGLES = 20_000, 300_000
 MAP_ENV = Path(os.environ.get('MVM_MAP_ENV') or HERE / 'MapEnv' / 'bin' / 'Release' / 'net10.0' / 'MapEnv.exe')
 LIST, UNREADABLE = 'marks.json', 'without a readable picture'
@@ -55,11 +57,12 @@ def meet(a, b):
 def clip(polygon):
     """The part of a polygon inside the box -1..1. A corner is (x, y, z, ...) with everything after it following along."""
     for axis in range(3):
+        limit = 1 + (BOX_EPS if axis == 0 else 0.0)
         for side in (1, -1):
             kept = []
             for n, corner in enumerate(polygon):
                 before = polygon[n - 1]
-                here, there = 1 - side * corner[axis], 1 - side * before[axis]
+                here, there = limit - side * corner[axis], limit - side * before[axis]
                 if (here >= 0) != (there >= 0):
                     t = there / (there - here)
                     kept.append(tuple(p + (q - p) * t for p, q in zip(before, corner)))
@@ -108,10 +111,11 @@ def cut(decal, to_decal, surface, lift):
         return len(out_pos) // 3 - 1
 
     idx = surface['idx']
+    limits = (1 + BOX_EPS, 1.0, 1.0)
     for t in range(0, len(idx), 3):
         i0, i1, i2 = idx[t], idx[t + 1], idx[t + 2]
         p0, p1, p2 = local[i0], local[i1], local[i2]
-        if any(p0[k] > 1 and p1[k] > 1 and p2[k] > 1 or p0[k] < -1 and p1[k] < -1 and p2[k] < -1 for k in range(3)):
+        if any(p0[k] > limits[k] and p1[k] > limits[k] and p2[k] > limits[k] or p0[k] < -limits[k] and p1[k] < -limits[k] and p2[k] < -limits[k] for k in range(3)):
             continue
         corners = [[sum(decal[r][k] * p[k] for k in range(3)) for r in range(3)] for p in (p0, p1, p2)]
         u, v = [corners[1][k] - corners[0][k] for k in range(3)], [corners[2][k] - corners[0][k] for k in range(3)]
@@ -132,7 +136,7 @@ def cut(decal, to_decal, surface, lift):
         if not front:
             face = [-q for q in face]
         polygon = [(*local[k], *((nrm[3 * k], nrm[3 * k + 1], nrm[3 * k + 2]) if nrm is not None else (0, 0, 0)), *((lm[2 * k], lm[2 * k + 1]) if lm is not None else ())) for k in (i0, i1, i2)]
-        if all(-1 <= q <= 1 for p in (p0, p1, p2) for q in p):
+        if all(-limits[axis] <= p[axis] <= limits[axis] for p in (p0, p1, p2) for axis in range(3)):
             facing = tuple(round(q, 3) for q in face)
             made = []
             for k, corner in zip((i0, i1, i2), polygon):
@@ -319,7 +323,7 @@ class Surfaces:
             world = gltf_node_to_ue(node['matrix'])
             for prim, q in enumerate(self.doc['meshes'][node['mesh']]['primitives']):
                 material = self.doc['materials'][q['material']] if q.get('material') is not None else {}
-                why = 'see-through or cut-out' if material.get('alphaMode', 'OPAQUE') != 'OPAQUE' else 'without normals' if 'NORMAL' not in q['attributes'] else None
+                why = 'see-through or cut-out' if material.get('alphaMode', 'OPAQUE') != 'OPAQUE' else None
                 if why:
                     self.skipped[why] = self.skipped.get(why, 0) + 1
                     continue
@@ -339,9 +343,9 @@ class Surfaces:
                 self.read.pop(next(iter(self.read)))
             q = self.doc['meshes'][mesh]['primitives'][prim]
             _, _, pos = self.glb.accessor(q['attributes']['POSITION'])
-            _, _, nrm = self.glb.accessor(q['attributes']['NORMAL'])
+            nrm = swapped(self.glb.accessor(q['attributes']['NORMAL'])[2], 1) if 'NORMAL' in q['attributes'] else None
             _, _, idx = self.glb.accessor(q['indices'])
-            self.read[key] = dict(pos=swapped(pos, 100), nrm=swapped(nrm, 1), idx=idx, lm=self.light.get(key))
+            self.read[key] = dict(pos=swapped(pos, 100), nrm=nrm, idx=idx, lm=self.light.get(key))
         return dict(self.read[key], world=world)
 
 
@@ -360,7 +364,8 @@ def stick(writer, marks, placements, lm_floats, lm_index):
         if back is None:
             left['a box without volume'] = left.get('a box without volume', 0) + 1
             continue
-        reach, found, count = bounds(mark['box']), [], 0
+        lo, hi = bounds(mark['box'])
+        reach, found, count = ([v - AABB_EPS_CM for v in lo], [v + AABB_EPS_CM for v in hi]), [], 0
         for area, number, mesh, prim, world in surfaces.rows:
             if not meet(area, reach):
                 continue

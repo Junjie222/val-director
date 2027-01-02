@@ -12,7 +12,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, base64, bisect, collections, ctypes, gzip, hashlib, itertools
-import json, math, os, pathlib, re, struct, sys, time
+import json, math, os, pathlib, re, struct, sys, time, zlib
 
 MAX_LINE = 16 << 20
 MEMORY_LIMIT = 350 << 20
@@ -66,18 +66,259 @@ MATCH_EVENT_NEEDLES_RE = compile_needles((
     b'"ReplayPlayContinuousEffectAtLocation"', b'"MulticastSectionLifeChange"',
 ))
 
+_MATCH_EXPORT_RE = compile_needles((
+    b'"PlayerState"', b'"Controller"', b'"CrouchHeld"',
+    b'"PossessedCharacter"', b'"SpawnedCharacter"',
+    b'CurrentEquippable', b'"Instigator"',
+    b'CombatReport', b'"AssignedTeamState"', b'"Subject"', b'"RoundResults"', b'BaseTeamState',
+))
+_MATCH_RPC_RE = compile_needles((
+    b'"ClientGamePhaseBegin"', b'"MulticastNotifyKilledEnemy"',
+    b'"MulticastNotifyDamage_Point"', b'"MulticastNotifyDamage_Base"',
+    b'"BombPlantedRPC"', b'"BombDefusedRPC"',
+    b'"BombPickedUpRPC"', b'"BombPlantStartRPC"', b'"BombDefuseStartRPC"',
+    b'"ReplayPlayContinuousEffectAtLocation"', b'"MulticastSectionLifeChange"',
+))
+
+_REMOTE_MOVE_RPC = b'"ReplaysClientReceiveRemoteCharacterUpdates'
+
+MOVEMENT_LINE_RE = re.compile(
+    rb'\A\{"type":"remote_character_movement","time_ms":(-?\d+),"shooter_character_net_guid":(-?\d+),'
+    rb'"position":\{"x":(-?\d+(?:\.\d+)?),"y":(-?\d+(?:\.\d+)?),"z":(-?\d+(?:\.\d+)?)\},'
+    rb'"yaw":(-?\d+(?:\.\d+)?),"pitch":(-?\d+(?:\.\d+)?),'
+    rb'"timestamp":(\d+),"raw_yaw":(\d+),"raw_pitch":(\d+)\}\r?\n?\Z'
+)
+
+
+def iter_ndjson_chunks(path, stats, budget=None, max_bytes=None, max_line=MAX_LINE):
+    """Stream chunks of raw NDJSON lines from plain or .gz files using 1 MiB chunked zlib decompression,
+    computing both file SHA-256 and uncompressed SHA-256 in a single pass. Yields (start_line_1based, lines_list)."""
+    path = pathlib.Path(path)
+    is_gz = path.suffix == '.gz'
+    file_h = hashlib.sha256()
+    uncomp_h = hashlib.sha256()
+    stats.update(lines=0, bytes=0, path=str(path), compressed=is_gz)
+    line_count = 0
+    total_bytes = 0
+    max_observed = 0
+    carry = b''
+    read_size = 1 << 20
+    check_budget = budget.check if budget is not None else None
+
+    def process(data):
+        nonlocal carry, line_count, total_bytes, max_observed
+        uncomp_h.update(data)
+        total_bytes += len(data)
+        if max_bytes is not None and total_bytes > max_bytes:
+            raise ValueError(path.name + ' exceeds bounded stream byte limit')
+        buf = carry + data if carry else data
+        parts = buf.splitlines(True)
+        stats['bytes'] = total_bytes
+        if parts and not parts[-1].endswith(b'\n'):
+            carry = parts.pop()
+            cl = len(carry)
+            if cl > max_line:
+                raise ValueError('NDJSON line byte limit exceeded')
+            if cl > max_observed:
+                max_observed = cl
+        else:
+            carry = b''
+        if parts:
+            if max_line < MAX_LINE or len(buf) > max_line:
+                for line in parts:
+                    ll = len(line)
+                    if ll > max_line:
+                        raise ValueError('NDJSON line byte limit exceeded')
+                    if ll > max_observed:
+                        max_observed = ll
+            else:
+                if len(buf) > max_observed:
+                    max_observed = max(max_observed, max(map(len, parts)))
+            start_line = line_count + 1
+            line_count += len(parts)
+            stats['lines'] = line_count
+            if check_budget is not None:
+                check_budget()
+            return start_line, parts
+        return None
+
+    with open(path, 'rb') as f:
+        if is_gz:
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            while True:
+                raw = f.read(read_size)
+                if not raw:
+                    break
+                file_h.update(raw)
+                chunk = dec.decompress(raw)
+                if chunk:
+                    out = process(chunk)
+                    if out is not None:
+                        yield out
+                while dec.eof and dec.unused_data:
+                    rest = dec.unused_data
+                    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    chunk = dec.decompress(rest)
+                    if chunk:
+                        out = process(chunk)
+                        if out is not None:
+                            yield out
+            tail = dec.flush()
+            if tail:
+                out = process(tail)
+                if out is not None:
+                    yield out
+        else:
+            while True:
+                raw = f.read(read_size)
+                if not raw:
+                    break
+                file_h.update(raw)
+                out = process(raw)
+                if out is not None:
+                    yield out
+
+    if carry:
+        cl = len(carry)
+        if cl > max_line:
+            raise ValueError('NDJSON line byte limit exceeded')
+        if cl > max_observed:
+            max_observed = cl
+        start_line = line_count + 1
+        line_count += 1
+        stats['lines'] = line_count
+        stats['bytes'] = total_bytes
+        if check_budget is not None:
+            check_budget()
+        yield start_line, [carry]
+
+    stats.update(
+        lines=line_count,
+        bytes=total_bytes,
+        max_observed_line=max_observed,
+        uncompressed_sha256=uncomp_h.hexdigest(),
+        sha256=file_h.hexdigest(),
+        file_bytes=path.stat().st_size,
+        completed=True,
+    )
+
+
+def iter_ndjson_lines(path, stats, budget=None, max_bytes=None, max_line=MAX_LINE):
+    """Stream raw NDJSON lines from plain or .gz files using chunked zlib decompression."""
+    for start_line, parts in iter_ndjson_chunks(path, stats, budget, max_bytes=max_bytes, max_line=max_line):
+        ln = start_line
+        for line in parts:
+            stats['lines'] = ln
+            ln += 1
+            yield line
+
+
+def iter_event_lines(path, stats, budget=None, max_bytes=None, max_line=MAX_LINE):
+    """Yield (orig_line_1based, raw_line) for all non-remote-character-update event lines.
+
+    When MVM_COMPACT_EVENTS points to a verified same-attempt compact stream produced by
+    build_stream_match.py, reads the ~16x smaller uncompressed file directly instead of
+    re-decompressing and re-hashing 2+ GB of gzipped events in every downstream reducer.
+    Falls back transparently to full streaming decompression of `path` otherwise.
+    """
+    path = pathlib.Path(path)
+    compact_env = os.environ.get('MVM_COMPACT_EVENTS')
+    if not compact_env:
+        tmp_dir = os.environ.get('TEMP') or os.environ.get('TMP')
+        if tmp_dir:
+            cand = pathlib.Path(tmp_dir) / 'events-compact.ndjson'
+            if cand.is_file():
+                compact_env = str(cand)
+    if compact_env:
+        cp = pathlib.Path(compact_env)
+        mp = cp.with_suffix(cp.suffix + '.json')
+        if cp.is_file() and mp.is_file():
+            try:
+                meta = json.loads(mp.read_bytes())
+                st = path.stat()
+                if (meta.get('source_path') == str(path.resolve()) and
+                        meta.get('file_bytes') == st.st_size and
+                        meta.get('mtime_ns') == st.st_mtime_ns and
+                        meta.get('completed') is True):
+                    if max_bytes is not None and meta['bytes'] > max_bytes:
+                        raise ValueError(path.name + ' exceeds bounded stream byte limit')
+                    if meta.get('max_observed_line', 0) > max_line:
+                        raise ValueError('NDJSON line byte limit exceeded')
+                    check_budget = budget.check if budget is not None else None
+                    carry = b''
+                    stats.update(lines=0, bytes=meta['bytes'], path=str(path), compressed=meta['compressed'])
+                    with open(cp, 'rb') as f:
+                        while True:
+                            raw = f.read(1 << 20)
+                            if not raw:
+                                break
+                            buf = carry + raw if carry else raw
+                            parts = buf.splitlines(True)
+                            if parts and not parts[-1].endswith(b'\n'):
+                                carry = parts.pop()
+                            else:
+                                carry = b''
+                            if check_budget is not None:
+                                check_budget()
+                            for entry in parts:
+                                tab = entry.find(b'\t')
+                                ln = int(entry[:tab])
+                                stats['lines'] = ln
+                                yield ln, entry[tab + 1:]
+                    if carry:
+                        tab = carry.find(b'\t')
+                        ln = int(carry[:tab])
+                        stats['lines'] = ln
+                        yield ln, carry[tab + 1:]
+                    stats.update(
+                        lines=meta['lines'],
+                        bytes=meta['bytes'],
+                        skipped_remote_move_count=meta.get('skipped_remote_move_count', 0),
+                        uncompressed_sha256=meta['uncompressed_sha256'],
+                        sha256=meta['sha256'],
+                        file_bytes=meta['file_bytes'],
+                        completed=True,
+                    )
+                    return
+            except ValueError:
+                raise
+            except OSError:
+                pass
+    skipped_remote = 0
+    for start_line, parts in iter_ndjson_chunks(path, stats, budget, max_bytes=max_bytes, max_line=max_line):
+        ln = start_line
+        for line in parts:
+            if _REMOTE_MOVE_RPC not in line[:320]:
+                stats['lines'] = ln
+                yield ln, line
+            else:
+                skipped_remote += 1
+            ln += 1
+    stats['skipped_remote_move_count'] = skipped_remote
+    stats['lines'] = stats.get('lines', 0)
+
+
 def stream(path,stats,budget,needles=None):
-    h=hashlib.sha256();stats.update(lines=0,bytes=0,path=str(path),compressed=path.suffix=='.gz')
     matcher=compile_needles(needles).search if needles is not None else None
-    with (gzip.open if path.suffix=='.gz' else open)(path,'rb') as f:
-        while True:
-            line=f.readline(MAX_LINE+1)
-            if not line: break
-            need(len(line)<=MAX_LINE,'NDJSON line exceeds 16 MiB');h.update(line);stats['lines']+=1;stats['bytes']+=len(line)
-            if stats['lines']%4096==0: budget.check()
-            if matcher is not None and matcher(line) is None: continue
+    if isinstance(needles, re.Pattern):
+        skip_remote_move = b'ReplaysClient' not in needles.pattern
+    elif isinstance(needles, (tuple, list)):
+        skip_remote_move = not any(b'ReplaysClient' in n for n in needles)
+    else:
+        skip_remote_move = matcher is not None
+    for start_line, parts in iter_ndjson_chunks(path, stats, budget):
+        ln = start_line
+        for line in parts:
+            if skip_remote_move and _REMOTE_MOVE_RPC in line[:320]:
+                ln += 1
+                continue
+            if matcher is not None and matcher(line) is None:
+                ln += 1
+                continue
+            stats['lines'] = ln
+            ln += 1
             yield json.loads(line)
-    stats.update(uncompressed_sha256=h.hexdigest(),sha256=sha(path),file_bytes=path.stat().st_size,completed=True)
+        stats['lines'] = start_line + len(parts) - 1
 
 def source_stream(export,name):
     for p in (export/(name+'.gz'),export/name):
@@ -620,7 +861,7 @@ def match_teams(recorded,rounds,players,kills,events,switches,deaths=()):
     return {'players':rows,'evidence':evidence}
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--export',required=True);ap.add_argument('--vrf',required=True);ap.add_argument('--envelope-events',required=True);ap.add_argument('--out',required=True)
+    ap=argparse.ArgumentParser();ap.add_argument('--export',required=True);ap.add_argument('--vrf',required=True);ap.add_argument('--envelope-events',required=True);ap.add_argument('--out',required=True);ap.add_argument('--compact-events',default=None)
     a=ap.parse_args();start=time.monotonic();out=pathlib.Path(a.out).resolve();need(not out.exists(),'output directory must be new');out.mkdir(parents=True)
     export=pathlib.Path(a.export).resolve();man=load(export/'manifest.json');duration=man['duration_ms'];replay_sha=man['source_sha256'];budget=Budget()
     need(man['schema_version'] in (8, 9) and man['parse_status']=='completed' and man.get('total_diagnostic_count')==0,'requires completed schema 8 or 9 export without diagnostics')
@@ -631,49 +872,152 @@ def main():
     instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};shot_class={};odd=collections.Counter();recorded=RecordedTeams()
     rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC',*SPIKE_RPCS,'ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
     alive_again=collections.defaultdict(list);unread=unread_fields(man)
-    for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget,needles=MATCH_EVENT_NEEDLES_RE):
-        kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
-        if kind=='export_group_received':recorded.read(r,t,g,p)
-        if man['schema_version']==9: p=payload_guids(p)
-        if kind=='actor_spawned':
-            opens[g].append({'time_ms':t,'channel':r.get('channel'),'event_line':inputs['events']['lines']});spawned[g]={'t':t,'cls':r.get('replication_class_path'),'arch':r.get('archetype_path'),'loc':r.get('location')}
-        elif kind=='actor_closed':closed[g].append({'time_ms':t,'reason':r.get('reason'),'channel':r.get('channel'),'event_line':inputs['events']['lines']})
-        elif kind=='export_group_received':
-            path=r.get('export_group_path') or ''
-            if pc_class(path) and g==r.get('object_net_guid'):
-                d=pc.setdefault(g,{'path':path,'ps':None,'ctrl':None,'ps_observations':set()})
-                if p.get('PlayerState'):d['ps']=p['PlayerState'];d['ps_observations'].add(p['PlayerState'])
-                if p.get('Controller'):d['ctrl']=p['Controller']
-                if 'CrouchHeld' in p:crouch[g].append((t,bool(p['CrouchHeld'])))
-            if g==r.get('object_net_guid') and ('PlayerState' in path or 'CharacterState' in path):
-                if 'PossessedCharacter' in p:
-                    poss[g].append((t,p['PossessedCharacter']));state_poss_rows[g].append({'time_ms':t,'value':p['PossessedCharacter'],'event_line':inputs['events']['lines']})
-                if 'SpawnedCharacter' in p:
-                    state_spawn_rows[g].append({'time_ms':t,'value':p['SpawnedCharacter'],'event_line':inputs['events']['lines']})
-                    if p['SpawnedCharacter']:state_spawns[g].add(p['SpawnedCharacter'])
-            if path=='/Script/ShooterGame.AresInventory':
-                field='CurrentEquippable' if 'CurrentEquippable' in p else 'NewCurrentEquippable' if 'NewCurrentEquippable' in p else None
-                if field is not None:inv[p.get('Character') or g].append((t,p[field],field))
-            if p.get('Instigator') and r.get('is_actor'):instig.setdefault(g,p['Instigator'])
-        elif kind=='rpc_received' and r.get('function_name') in rpcs:
-            fn=r['function_name']
-            p['_source_event_line']=inputs['events']['lines'];p['_source_packet_id']=r.get('packet_id')
-            if fn=='ClientGamePhaseBegin' and g is not None:phases_by_actor[g].append((t,p.get('NewPhase')))
-            elif fn=='MulticastNotifyKilledEnemy':kill_rpc.append((t,g,p))
-            elif fn in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):damage.append((t,g,p,'point' if fn.endswith('_Point') else 'base'))
-            elif fn in ('BombPlantedRPC','BombDefusedRPC') or fn in SPIKE_RPCS:bomb.append((t,fn,p))
-            elif fn=='MulticastSectionLifeChange':
-                if life_restored(p):alive_again[g].append(t)
-            elif fn=='ReplayPlayContinuousEffectAtLocation':
-                ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
-                if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
-                # The references in p are reduced to numbers above; the class of the firing effect is only in the raw row.
-                effect=(r.get('payload') or {}).get('EffectContainer');effect=effect.get('path') if isinstance(effect,dict) else None
-                if effect:shot_class[(r['packet_id'],p.get('EffectId'))]=effect
-        elif kind=='valorant_shot_received':
-            shot=r['shot']
-            shots.append((t,r['packet_id'],payload_guids(shot) if man['schema_version']==9 else shot))
-    need(inputs['events']['lines']==man['counts']['events'],'event count differs from parser manifest')
+    events_path = source_stream(export, 'events.ndjson')
+    events_stats = inputs.setdefault('events', {})
+    compact_path = pathlib.Path(a.compact_events).resolve() if a.compact_events else None
+    compact_file = open(compact_path, 'wb', buffering=1 << 20) if compact_path is not None else None
+    skipped_remote_move = 0
+    export_search = _MATCH_EXPORT_RE.search
+    rpc_search = _MATCH_RPC_RE.search
+    fallback_search = MATCH_EVENT_NEEDLES_RE.search
+    try:
+        for start_line, parts in iter_ndjson_chunks(events_path, events_stats, budget):
+            ln = start_line
+            if compact_file is not None:
+                cwrite = compact_file.write
+                for line in parts:
+                    head = line[:320]
+                    if _REMOTE_MOVE_RPC in head:
+                        skipped_remote_move += 1
+                        ln += 1
+                        continue
+                    cwrite(f'{ln}\t'.encode('ascii'))
+                    cwrite(line if line.endswith(b'\n') else line + b'\n')
+                    p48 = head[:48]
+                    if b'"export_group_received"' in p48:
+                        if export_search(line) is None:
+                            ln += 1; continue
+                    elif b'"rpc_received"' in p48:
+                        if rpc_search(head) is None and rpc_search(line) is None:
+                            ln += 1; continue
+                    elif b'"actor_spawned"' in p48 or b'"actor_closed"' in p48 or b'"valorant_shot_received"' in p48:
+                        pass
+                    elif b'"valorant_' in p48:
+                        ln += 1; continue
+                    elif fallback_search(line) is None:
+                        ln += 1; continue
+                    r = json.loads(line)
+                    kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
+                    if kind=='export_group_received':recorded.read(r,t,g,p)
+                    if man['schema_version']==9: p=payload_guids(p)
+                    if kind=='actor_spawned':
+                        opens[g].append({'time_ms':t,'channel':r.get('channel'),'event_line':ln});spawned[g]={'t':t,'cls':r.get('replication_class_path'),'arch':r.get('archetype_path'),'loc':r.get('location')}
+                    elif kind=='actor_closed':closed[g].append({'time_ms':t,'reason':r.get('reason'),'channel':r.get('channel'),'event_line':ln})
+                    elif kind=='export_group_received':
+                        path=r.get('export_group_path') or ''
+                        if pc_class(path) and g==r.get('object_net_guid'):
+                            d=pc.setdefault(g,{'path':path,'ps':None,'ctrl':None,'ps_observations':set()})
+                            if p.get('PlayerState'):d['ps']=p['PlayerState'];d['ps_observations'].add(p['PlayerState'])
+                            if p.get('Controller'):d['ctrl']=p['Controller']
+                            if 'CrouchHeld' in p:crouch[g].append((t,bool(p['CrouchHeld'])))
+                        if g==r.get('object_net_guid') and ('PlayerState' in path or 'CharacterState' in path):
+                            if 'PossessedCharacter' in p:
+                                poss[g].append((t,p['PossessedCharacter']));state_poss_rows[g].append({'time_ms':t,'value':p['PossessedCharacter'],'event_line':ln})
+                            if 'SpawnedCharacter' in p:
+                                state_spawn_rows[g].append({'time_ms':t,'value':p['SpawnedCharacter'],'event_line':ln})
+                                if p['SpawnedCharacter']:state_spawns[g].add(p['SpawnedCharacter'])
+                        if path=='/Script/ShooterGame.AresInventory':
+                            field='CurrentEquippable' if 'CurrentEquippable' in p else 'NewCurrentEquippable' if 'NewCurrentEquippable' in p else None
+                            if field is not None:inv[p.get('Character') or g].append((t,p[field],field))
+                        if p.get('Instigator') and r.get('is_actor'):instig.setdefault(g,p['Instigator'])
+                    elif kind=='rpc_received' and r.get('function_name') in rpcs:
+                        fn=r['function_name']
+                        p['_source_event_line']=ln;p['_source_packet_id']=r.get('packet_id')
+                        if fn=='ClientGamePhaseBegin' and g is not None:phases_by_actor[g].append((t,p.get('NewPhase')))
+                        elif fn=='MulticastNotifyKilledEnemy':kill_rpc.append((t,g,p))
+                        elif fn in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):damage.append((t,g,p,'point' if fn.endswith('_Point') else 'base'))
+                        elif fn in ('BombPlantedRPC','BombDefusedRPC') or fn in SPIKE_RPCS:bomb.append((t,fn,p))
+                        elif fn=='MulticastSectionLifeChange':
+                            if life_restored(p):alive_again[g].append(t)
+                        elif fn=='ReplayPlayContinuousEffectAtLocation':
+                            ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
+                            if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
+                            effect=(r.get('payload') or {}).get('EffectContainer');effect=effect.get('path') if isinstance(effect,dict) else None
+                            if effect:shot_class[(r['packet_id'],p.get('EffectId'))]=effect
+                    elif kind=='valorant_shot_received':
+                        shot=r['shot']
+                        shots.append((t,r['packet_id'],payload_guids(shot) if man['schema_version']==9 else shot))
+                    ln += 1
+            else:
+                for line in parts:
+                    head = line[:320]
+                    if _REMOTE_MOVE_RPC in head:
+                        ln += 1
+                        continue
+                    p48 = head[:48]
+                    if b'"export_group_received"' in p48:
+                        if export_search(line) is None:
+                            ln += 1; continue
+                    elif b'"rpc_received"' in p48:
+                        if rpc_search(head) is None and rpc_search(line) is None:
+                            ln += 1; continue
+                    elif b'"actor_spawned"' in p48 or b'"actor_closed"' in p48 or b'"valorant_shot_received"' in p48:
+                        pass
+                    elif b'"valorant_' in p48:
+                        ln += 1; continue
+                    elif fallback_search(line) is None:
+                        ln += 1; continue
+                    r = json.loads(line)
+                    kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
+                    if kind=='export_group_received':recorded.read(r,t,g,p)
+                    if man['schema_version']==9: p=payload_guids(p)
+                    if kind=='actor_spawned':
+                        opens[g].append({'time_ms':t,'channel':r.get('channel'),'event_line':ln});spawned[g]={'t':t,'cls':r.get('replication_class_path'),'arch':r.get('archetype_path'),'loc':r.get('location')}
+                    elif kind=='actor_closed':closed[g].append({'time_ms':t,'reason':r.get('reason'),'channel':r.get('channel'),'event_line':ln})
+                    elif kind=='export_group_received':
+                        path=r.get('export_group_path') or ''
+                        if pc_class(path) and g==r.get('object_net_guid'):
+                            d=pc.setdefault(g,{'path':path,'ps':None,'ctrl':None,'ps_observations':set()})
+                            if p.get('PlayerState'):d['ps']=p['PlayerState'];d['ps_observations'].add(p['PlayerState'])
+                            if p.get('Controller'):d['ctrl']=p['Controller']
+                            if 'CrouchHeld' in p:crouch[g].append((t,bool(p['CrouchHeld'])))
+                        if g==r.get('object_net_guid') and ('PlayerState' in path or 'CharacterState' in path):
+                            if 'PossessedCharacter' in p:
+                                poss[g].append((t,p['PossessedCharacter']));state_poss_rows[g].append({'time_ms':t,'value':p['PossessedCharacter'],'event_line':ln})
+                            if 'SpawnedCharacter' in p:
+                                state_spawn_rows[g].append({'time_ms':t,'value':p['SpawnedCharacter'],'event_line':ln})
+                                if p['SpawnedCharacter']:state_spawns[g].add(p['SpawnedCharacter'])
+                        if path=='/Script/ShooterGame.AresInventory':
+                            field='CurrentEquippable' if 'CurrentEquippable' in p else 'NewCurrentEquippable' if 'NewCurrentEquippable' in p else None
+                            if field is not None:inv[p.get('Character') or g].append((t,p[field],field))
+                        if p.get('Instigator') and r.get('is_actor'):instig.setdefault(g,p['Instigator'])
+                    elif kind=='rpc_received' and r.get('function_name') in rpcs:
+                        fn=r['function_name']
+                        p['_source_event_line']=ln;p['_source_packet_id']=r.get('packet_id')
+                        if fn=='ClientGamePhaseBegin' and g is not None:phases_by_actor[g].append((t,p.get('NewPhase')))
+                        elif fn=='MulticastNotifyKilledEnemy':kill_rpc.append((t,g,p))
+                        elif fn in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):damage.append((t,g,p,'point' if fn.endswith('_Point') else 'base'))
+                        elif fn in ('BombPlantedRPC','BombDefusedRPC') or fn in SPIKE_RPCS:bomb.append((t,fn,p))
+                        elif fn=='MulticastSectionLifeChange':
+                            if life_restored(p):alive_again[g].append(t)
+                        elif fn=='ReplayPlayContinuousEffectAtLocation':
+                            ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
+                            if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
+                            effect=(r.get('payload') or {}).get('EffectContainer');effect=effect.get('path') if isinstance(effect,dict) else None
+                            if effect:shot_class[(r['packet_id'],p.get('EffectId'))]=effect
+                    elif kind=='valorant_shot_received':
+                        shot=r['shot']
+                        shots.append((t,r['packet_id'],payload_guids(shot) if man['schema_version']==9 else shot))
+                    ln += 1
+    finally:
+        if compact_file is not None:
+            compact_file.close()
+    need(events_stats['lines']==man['counts']['events'],'event count differs from parser manifest')
+    if compact_path is not None:
+        st_ev = events_path.stat()
+        meta = dict(events_stats, source_path=str(events_path.resolve()), mtime_ns=st_ev.st_mtime_ns,
+                    skipped_remote_move_count=skipped_remote_move)
+        write(compact_path.with_suffix(compact_path.suffix + '.json'), meta)
     phase_controller_actor_guid,phases=select_phase_controller(phases_by_actor,env,duration)
     groups=join_primary_players(spawned,pc,poss,state_spawns)
     lifecycle,generations=terminal_lifecycles(groups,spawned,opens,closed,state_spawn_rows,state_poss_rows,kill_rpc,duration)
@@ -703,49 +1047,102 @@ def main():
     supplemental_path=out/'nonprimary-movement.ndjson.gz'
     supplemental_raw=supplemental_path.open('wb');supplemental=gzip.GzipFile(filename='',mode='wb',fileobj=supplemental_raw,compresslevel=3,mtime=0)
     teleport_sq=(TELEPORT_CM*100)**2
-    n_starts=len(starts);round_idx={g:0 for g in chars};crouch_idx={g:0 for g in slot};crouch_len={g:len(crouch_times[g]) for g in slot}
-    isfinite=math.isfinite;round_=round
-    track_cols={g:(tracks[g]['t'],tracks[g]['tick'],tracks[g]['x'],tracks[g]['y'],tracks[g]['z'],tracks[g]['yaw'],tracks[g]['pitch'],tracks[g]['flags']) for g in chars}
-    crouch_vals={g:[x[1] for x in crouch[g]] for g in slot}
-    lifecycle_end={g:lc['destroyed_ms'] for g,lc in lifecycle.items()}
-    gen_start={g:gen['start_ms'] for g,gen in generations.items()}
+    n_starts=len(starts)
+    isfinite=math.isfinite;round_=round;inv_65536=360.0/65536.0
+    # Per-slot shared state: [has_any, last_t, last_tick, last_x, last_y, last_z, ri, last_pawn]
+    root_state = {r: [False, 0, 0, 0, 0, 0, 0, None] for r in chars}
+    # Single dict lookup per movement line by pawn guid `g`:
+    # (root_st, dt_app, dtick_app, dx_app, dy_app, dz_app, dyaw_app, dpitch_app, dflags_app, lc_end, gs, ct, cl, cv, ci_box)
+    pawn_state = {}
+    for g, root in slot.items():
+        tr = tracks[root]
+        ct = crouch_times[g]
+        cv = [x[1] for x in crouch[g]]
+        pawn_state[g] = (
+            root_state[root],
+            tr['t'].append, tr['tick'].append, tr['x'].append, tr['y'].append,
+            tr['z'].append, tr['yaw'].append, tr['pitch'].append, tr['flags'].append,
+            lifecycle[g]['destroyed_ms'] if g in lifecycle else None,
+            generations[g]['start_ms'] if g in generations else None,
+            ct, len(ct), cv, [0],
+        )
+    pawn_get = pawn_state.get
+    mov_match = MOVEMENT_LINE_RE.match
     try:
-        for r in stream(source_stream(export,'movement.ndjson'),inputs.setdefault('movement',{}),budget):
-            g=r['shooter_character_net_guid']
-            root=slot.get(g)
-            if root is None:
-                nonprimary_count+=1;supplemental.write((json.dumps(r,separators=(',',':'),allow_nan=False)+'\n').encode('ascii'));continue
-            dt,dtick,dx_arr,dy_arr,dz_arr,dyaw,dpitch,dflags=track_cols[root]
-            t=r['time_ms'];p=r['position'];px,py,pz=p['x'],p['y'],p['z']
-            qx,qy,qz=round_(px*100),round_(py*100),round_(pz*100);tick=r['timestamp']
-            if dt and t<=dt[-1]: raise ValueError('movement time not strictly increasing')
-            lc_end=lifecycle_end.get(g)
-            if lc_end is not None and t>lc_end: raise ValueError('unsupported replay layout: movement after terminal Destroyed')
-            gs=gen_start.get(g)
-            if gs is not None and t<gs: raise ValueError('unsupported replay layout: movement before primary generation opening')
-            if not (isfinite(px) and abs(qx-px*100)<1e-5 and isfinite(py) and abs(qy-py*100)<1e-5 and isfinite(pz) and abs(qz-pz*100)<1e-5): raise ValueError('position not exact 1/100cm')
-            ry,rp=r['raw_yaw'],r['raw_pitch']
-            if r['yaw']!=ry*360/65536 or r['pitch']!=rp*360/65536: raise ValueError('raw angle parity')
-            prev_ri=ri=round_idx[root]
-            while ri<n_starts and starts[ri]<=t: ri+=1
-            if ri!=prev_ri: round_idx[root]=ri
-            cut=False
-            if lc_end is not None and t==lc_end: cuts['actor_closed']+=1;cut=True
-            if not dt: cuts['first']+=1;cut=True
-            elif g!=last_pawn[root]: cuts['actor_replacement']+=1;cut=True
-            else:
-                if t-dt[-1]>GAP_MS: cuts['gap']+=1;cut=True
-                if tick<=dtick[-1]: cuts['tick_not_advancing']+=1;cut=True
-                if ri!=prev_ri: cuts['round']+=1;cut=True
-                ddx=qx-dx_arr[-1];ddy=qy-dy_arr[-1];ddz=qz-dz_arr[-1]
-                if ddx*ddx+ddy*ddy+ddz*ddz>teleport_sq: cuts['teleport']+=1;teleports.append([g,t]);cut=True
-            ci=crouch_idx[g];ct=crouch_times[g];cl=crouch_len[g]
-            if ci<cl and ct[ci]<=t:
-                while ci<cl and ct[ci]<=t: ci+=1
-                crouch_idx[g]=ci
-            flag=(1 if ci>0 and crouch_vals[g][ci-1] else 0)|(2 if cut else 0)
-            dt.append(t);dtick.append(tick);dx_arr.append(qx);dy_arr.append(qy);dz_arr.append(qz);dyaw.append(ry);dpitch.append(rp);dflags.append(flag)
-            last_pawn[root]=g
+        for _, parts in iter_ndjson_chunks(source_stream(export,'movement.ndjson'),inputs.setdefault('movement',{}),budget):
+            for line in parts:
+                m = mov_match(line)
+                if m is not None:
+                    s_t, s_g, s_x, s_y, s_z, s_yaw, s_pitch, s_tick, s_ry, s_rp = m.groups()
+                    g = int(s_g)
+                    ps_entry = pawn_get(g)
+                    if ps_entry is None:
+                        nonprimary_count += 1
+                        supplemental.write(line if line.endswith(b'\n') else line + b'\n')
+                        continue
+                    t = int(s_t)
+                    px, py, pz = float(s_x), float(s_y), float(s_z)
+                    yaw_val, pitch_val = float(s_yaw), float(s_pitch)
+                    tick = int(s_tick); ry = int(s_ry); rp = int(s_rp)
+                    fast_finite = True
+                else:
+                    r = json.loads(line)
+                    g = r['shooter_character_net_guid']
+                    ps_entry = pawn_get(g)
+                    if ps_entry is None:
+                        nonprimary_count += 1; supplemental.write((json.dumps(r,separators=(',',':'),allow_nan=False)+'\n').encode('ascii')); continue
+                    t = r['time_ms']; p = r['position']; px, py, pz = p['x'], p['y'], p['z']
+                    yaw_val, pitch_val = r['yaw'], r['pitch']
+                    tick = r['timestamp']; ry, rp = r['raw_yaw'], r['raw_pitch']
+                    fast_finite = False
+                rst, dt_app, dtick_app, dx_app, dy_app, dz_app, dyaw_app, dpitch_app, dflags_app, lc_end, gs, ct, cl, cv, ci_box = ps_entry
+                px100 = px * 100.0; py100 = py * 100.0; pz100 = pz * 100.0
+                qx = round_(px100); qy = round_(py100); qz = round_(pz100)
+                if not fast_finite and not (isfinite(px) and isfinite(py) and isfinite(pz)):
+                    raise ValueError('position not exact 1/100cm')
+                if abs(qx - px100) >= 1e-5 or abs(qy - py100) >= 1e-5 or abs(qz - pz100) >= 1e-5:
+                    raise ValueError('position not exact 1/100cm')
+                if yaw_val != ry * inv_65536 or pitch_val != rp * inv_65536:
+                    raise ValueError('raw angle parity')
+                if lc_end is not None and t > lc_end:
+                    raise ValueError('unsupported replay layout: movement after terminal Destroyed')
+                if gs is not None and t < gs:
+                    raise ValueError('unsupported replay layout: movement before primary generation opening')
+                ri = rst[6]
+                prev_ri = ri
+                if ri < n_starts and starts[ri] <= t:
+                    while ri < n_starts and starts[ri] <= t:
+                        ri += 1
+                    rst[6] = ri
+                cut = False
+                if lc_end is not None and t == lc_end:
+                    cuts['actor_closed'] += 1; cut = True
+                if not rst[0]:
+                    rst[0] = True
+                    cuts['first'] += 1; cut = True
+                else:
+                    if t <= rst[1]:
+                        raise ValueError('movement time not strictly increasing')
+                    if g != rst[7]:
+                        cuts['actor_replacement'] += 1; cut = True
+                    else:
+                        if t - rst[1] > GAP_MS:
+                            cuts['gap'] += 1; cut = True
+                        if tick <= rst[2]:
+                            cuts['tick_not_advancing'] += 1; cut = True
+                        if ri != prev_ri:
+                            cuts['round'] += 1; cut = True
+                        ddx = qx - rst[3]; ddy = qy - rst[4]; ddz = qz - rst[5]
+                        if ddx * ddx + ddy * ddy + ddz * ddz > teleport_sq:
+                            cuts['teleport'] += 1; teleports.append([g, t]); cut = True
+                ci = ci_box[0]
+                if ci < cl and ct[ci] <= t:
+                    while ci < cl and ct[ci] <= t:
+                        ci += 1
+                    ci_box[0] = ci
+                flag = (1 if ci > 0 and cv[ci - 1] else 0) | (2 if cut else 0)
+                dt_app(t); dtick_app(tick); dx_app(qx); dy_app(qy); dz_app(qz); dyaw_app(ry); dpitch_app(rp); dflags_app(flag)
+                rst[1] = t; rst[2] = tick; rst[3] = qx; rst[4] = qy; rst[5] = qz; rst[7] = g
     finally:
         supplemental.close();supplemental_raw.close()
     need(inputs['movement']['lines']==man['counts']['movement'],'movement count differs from parser manifest');budget.check()
