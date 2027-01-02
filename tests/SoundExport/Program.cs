@@ -20,6 +20,7 @@ using (var pak = new PakEntries(path))
     Check("The entries of an earlier walk are found again by their places", pak.Walk(entries.Select(e => e.Offset)).Zip(entries).All(p => (p.First.Offset, p.First.Data, p.First.Size, p.First.Method, p.First.Encrypted) == (p.Second.Offset, p.Second.Data, p.Second.Size, p.Second.Method, p.Second.Encrypted)) && Refused(() => pak.Walk([entries[0].Offset + 1]).ToArray()));
     Check("A plain entry is read back", pak.Content(entries[0], Unpack).AsSpan().SequenceEqual(plain));
     Check("A packed entry is unpacked block by block", pak.Content(entries[1], Unpack).AsSpan().SequenceEqual(packed) && pak.Content(entries[1], Unpack, 1).AsSpan().SequenceEqual(packed.AsSpan(0, Archive.Block)));
+    Check("Head reads only the requested prefix for plain entries and first block for packed", pak.Head(entries[0], Unpack, 16).AsSpan().SequenceEqual(plain.AsSpan(0, 16)) && pak.Head(entries[1], Unpack, 16).AsSpan().SequenceEqual(packed.AsSpan(0, Archive.Block)));
     Check("An encrypted entry is never opened", Refused(() => pak.Content(entries[2], Unpack)));
 }
 var listing = (byte[])made.Clone(); var names = listing.AsSpan(listing.Length - 160); names.Clear(); "Oodle"u8.CopyTo(names[32..]); File.WriteAllBytes(path + "1", listing);
@@ -42,6 +43,9 @@ const int n = 256, line = 21, packets = 9; var (file, height) = Tone.Make(n, lin
 var expected = new double[n / 2 * (packets - 1)]; double Wave(int i) => height * Math.Cos(2 * Math.PI / n * (i + .5 + n / 4d) * (line + .5)); double Slope(int i) => Math.Sin(Math.PI / 2 * Math.Pow(Math.Sin((i + .5) / n * Math.PI), 2));
 for (var t = 0; t < expected.Length; t++) { var i = t % (n / 2); expected[t] = Wave(n / 2 + i) * Slope(n / 2 - 1 - i) + Wave(i) * Slope(i); }
 Check("A one-line sound decodes to the wave the specification gives", tone.Channels == 1 && tone.Rate == 48_000 && tone.Frames == expected.Length && height != 0 && expected.Zip(tone.Samples).All(p => Math.Abs(p.First - p.Second) < 1e-4 * Math.Max(1, Math.Abs(height))));
+var parallelDecoded = new float[8][];
+Parallel.For(0, parallelDecoded.Length, i => parallelDecoded[i] = WwiseSound.Decode(file).Samples);
+Check("Parallel decoding with shared codebooks and pooled FFT buffers is bit-identical", parallelDecoded.All(s => s.AsSpan().SequenceEqual(tone.Samples)));
 Check("A cut sound is refused, not read past its end", Refused(() => WwiseSound.Decode(file.AsMemory(0, file.Length - 40))));
 var changed = (byte[])file.Clone(); BinaryPrimitives.WriteUInt16LittleEndian(changed.AsSpan(20), 0x3039); Check("Another codec is refused", Refused(() => WwiseSound.Decode(changed)));
 var damaged = 0; var random = new Random(5); for (var i = 0; i < 300; i++) { var copy = (byte[])file.Clone(); for (var k = 0; k < 3; k++) copy[random.Next(20, copy.Length)] = (byte)random.Next(256); try { WwiseSound.Decode(copy); } catch (InvalidDataException) { } catch (Exception e) { damaged++; Console.WriteLine(e.GetType().Name); } }
@@ -55,6 +59,8 @@ Check("Pitch by 1200 cents halves the length", Math.Abs(octave.Frames - 2400) <=
 Check("A level or delay out of range is refused", Refused(() => SoundMix.Mix([(click, 100, 0, 0)])) && Refused(() => SoundMix.Mix([(click, 1, -1, 0)])) && Refused(() => SoundMix.Mix([(click, double.NaN, 0, 0)])));
 Check("A sound that plays once loses its silent end, one that repeats keeps its length", SoundMix.Mix([(click, 1, 0, 0)]).Frames == 2 && SoundMix.Mix([(click, 1, 0, 0)], true) is { Frames: 4 } round && round.Samples[1] == .5f && round.Samples[3] == 0);
 var wave = SoundMix.Wave(pair); Check("A clip is written as float32", BinaryPrimitives.ReadInt16LittleEndian(wave.AsSpan(20)) == 3 && BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(24)) == 48_000 && BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(40)) == 16 && wave.Length == 60 && BinaryPrimitives.ReadSingleLittleEndian(wave.AsSpan(48)) == -.25f);
+using var waveStream = new MemoryStream(); SoundMix.WriteWave(waveStream, pair);
+Check("WriteWave produces byte-identical WAV output to Wave", waveStream.ToArray().AsSpan().SequenceEqual(wave));
 
 // ---- bank
 using var bank = new MemoryStream(); void Part(string name, byte[] body) { bank.Write(Encoding.ASCII.GetBytes(name)); bank.Write(BitConverter.GetBytes(body.Length)); bank.Write(body); }

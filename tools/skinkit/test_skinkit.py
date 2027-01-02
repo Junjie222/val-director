@@ -393,6 +393,20 @@ class RunTests(unittest.TestCase):
         if not linked: self.skipTest('this drive has no hard links')
         stray = library / ('0' * 64 + '.png'); stray.write_bytes(b'x'); self.prepare(layer(3)); self.assertFalse(stray.exists()); self.assertTrue(all(path.is_file() for path in linked))
 
+    def test_parallel_staging_matches_single_threaded_output(self):
+        layers = (layer(2), layer(2, chroma='Gold_Standard'), layer(3, charm=False))
+        with mock.patch.object(prepare_cosmetics.os, 'cpu_count', return_value=1):
+            r_seq = self.prepare(*layers)
+        seq_files = {p.relative_to(self.root / 'pack').as_posix(): p.read_bytes()
+                     for p in sorted((self.root / 'pack').rglob('*')) if p.is_file() and p.name != 'cosmetics-report.json'}
+        (self.root / 'pack').rename(self.root / 'pack-seq')
+        with mock.patch.object(prepare_cosmetics.os, 'cpu_count', return_value=8):
+            r_par = self.prepare(*layers)
+        par_files = {p.relative_to(self.root / 'pack').as_posix(): p.read_bytes()
+                     for p in sorted((self.root / 'pack').rglob('*')) if p.is_file() and p.name != 'cosmetics-report.json'}
+        self.assertEqual([row['key'] for row in r_par['made']], [row['key'] for row in r_seq['made']])
+        self.assertEqual(par_files, seq_files)
+
 
 if __name__ == '__main__':
     unittest.main()

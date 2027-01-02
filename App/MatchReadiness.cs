@@ -9,7 +9,7 @@ enum MatchReady { Unknown, Needed, Allowed, Complete }
 // game update: that is written down, by its SHA-256 only. Allowed: something is missing that this PC cannot make now, which never holds a match back.
 sealed class MatchReadiness(string? file,Func<string,(MatchReady State,string Text)> look)
 {
- readonly object gate=new();readonly HashSet<string> kept=Load(file);readonly Dictionary<string,(MatchReady State,string Text)> answers=new(StringComparer.OrdinalIgnoreCase);
+ readonly object gate=new();readonly HashSet<string> kept=Load(file);readonly string? optionalFile=OptionalPath(file);readonly HashSet<string> partial=LoadSubset(OptionalPath(file),file);readonly Dictionary<string,(MatchReady State,string Text)> answers=new(StringComparer.OrdinalIgnoreCase);
  readonly Queue<string> waiting=new();readonly HashSet<string> queued=new(StringComparer.OrdinalIgnoreCase);bool working;
  // An answer is new or different. Raised on a background thread.
  internal event Action? Changed;
@@ -26,10 +26,23 @@ sealed class MatchReadiness(string? file,Func<string,(MatchReady State,string Te
    Queue(sha);return demo with{Prepared=null};
   }
  }
+ internal bool IsKept(string? sha){if(sha is not {Length:>0})return false;lock(gate)return kept.Contains(sha);}
+ // True when the match was unlocked via fast-start while optional parts (skins, abilities, sounds) were skipped.
+ internal bool HasOptionalParts(string? sha){if(sha is not {Length:>0})return false;lock(gate)return partial.Contains(sha);}
  // After something was prepared: every match that lacked a part is looked at again. Until then its last answer holds.
- internal void LookAgain(){lock(gate)foreach(var sha in answers.Where(a=>a.Value.State!=MatchReady.Complete).Select(a=>a.Key).ToArray())Queue(sha);}
- // A preparation that went through every part once is done with this match, also when a part could not be made.
- internal void Remember(string sha){bool added;lock(gate){added=kept.Add(sha);if(added)Save();}if(added)Changed?.Invoke();}
+ internal void LookAgain(){lock(gate)foreach(var sha in answers.Where(a=>a.Value.State!=MatchReady.Complete).Select(a=>a.Key).Concat(partial).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())Queue(sha);}
+ // A preparation that finished its selected parts unlocks this match. optionalSkipped = true remembers that optional parts can still be prepared later.
+ internal void Remember(string sha,bool optionalSkipped=false)
+ {
+  bool changed;
+  lock(gate)
+  {
+   var keptAdded=kept.Add(sha);var partialChanged=optionalSkipped?partial.Add(sha):partial.Remove(sha);
+   if(keptAdded)Save(file,kept);if(partialChanged)Save(optionalFile,partial);
+   changed=keptAdded||partialChanged;
+  }
+  if(changed)Changed?.Invoke();
+ }
  void Queue(string sha)
  {
   if(!queued.Add(sha))return;waiting.Enqueue(sha);if(working)return;working=true;_=Task.Run(Work);
@@ -47,20 +60,30 @@ sealed class MatchReadiness(string? file,Func<string,(MatchReady State,string Te
     var known=answers.TryGetValue(sha,out var old);
     // Not listed as read just now, as happens while the packs are checked again: asked once more with the next list.
     if(found.State==MatchReady.Unknown){answers.Remove(sha);changed=false;}
-    else{answers[sha]=found;changed=!known||old!=found;if(found.State==MatchReady.Complete&&kept.Add(sha))Save();}
+    else
+    {
+     answers[sha]=found;changed=!known||old!=found;
+     if(found.State==MatchReady.Complete)
+     {
+      if(kept.Add(sha))Save(file,kept);
+      if(partial.Remove(sha)){Save(optionalFile,partial);changed=true;}
+     }
+    }
    }
    if(changed)Changed?.Invoke();
   }
  }
+ static string? OptionalPath(string? file)=>file is null?null:Path.Combine(Path.GetDirectoryName(file)!,Path.GetFileNameWithoutExtension(file)+"-optional"+Path.GetExtension(file));
+ static HashSet<string> LoadSubset(string? optionalFile,string? keptFile){var set=Load(optionalFile);if(set.Count>0)set.IntersectWith(Load(keptFile));return set;}
  static HashSet<string> Load(string? file)
  {
   try{if(file is null||!File.Exists(file)||new FileInfo(file).Length>1024*1024)return new(StringComparer.OrdinalIgnoreCase);return new((JsonSerializer.Deserialize<string?[]>(File.ReadAllText(file))??[]).OfType<string>().Where(ReplayPreparationPaths.IsSha),StringComparer.OrdinalIgnoreCase);}
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException){return new(StringComparer.OrdinalIgnoreCase);}
  }
- void Save()
+ static void Save(string? target,HashSet<string> set)
  {
-  if(file is null)return;var temporary=file+"."+Guid.NewGuid().ToString("N")+".partial";
-  try{Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(temporary,JsonSerializer.Serialize(kept.Order(StringComparer.Ordinal)));File.Move(temporary,file,true);}
+  if(target is null)return;var temporary=target+"."+Guid.NewGuid().ToString("N")+".partial";
+  try{Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.WriteAllText(temporary,JsonSerializer.Serialize(set.Order(StringComparer.Ordinal)));File.Move(temporary,target,true);}
   catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
   finally{try{File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}
  }

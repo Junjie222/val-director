@@ -1,5 +1,6 @@
 // Offline export of effect data from an installed game's unencrypted archives. The game folder is read-only input.
 // Usage: EffectAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> <output-root>
+//        EffectAssetExport <bundle> <paks> <mapping> --batch <batch.json> <output-root>
 //        EffectAssetExport <bundle> --self-test
 // Job: effect-export-job/1 {schema, folders:[...], exclude:[regex...], roots:[package...], follow:bool}
 //   folders  every blueprint class package below these folders is exported (found from the package headers, never from a replay)
@@ -13,7 +14,7 @@
 //   (float32 little-endian [frame][bone][qx,qy,qz,qw,tx,ty,tz,sx,sy,sz], bone-local, centimetres, left-handed Z-up), and
 //   export-results.json. A package that cannot be read is listed there with its reason; the others are still exported.
 // It never launches the game, uses the network, reads keys or writes inside the installation; the game must be closed.
-// Exit: 0 finished, 1 a source archive changed or the export stopped, 2 arguments or refusal, 3 the game is running.
+// Exit: 0 finished, 1 a source archive changed or the export stopped, 2 arguments or refusal, 3 the game is running, 4 path/reparse refusal.
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -47,7 +48,12 @@ static class Program
     static int Main(string[] args)
     {
         var test = args.Length == 2 && args[1] == "--self-test";
-        if (args.Length != 6 && !test) { Console.Error.WriteLine("Usage: EffectAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> <output-root>"); return 2; }
+        if (args.Length != 6 && !test)
+        {
+            Console.Error.WriteLine("Usage: EffectAssetExport <bundle> <paks> <mapping> <job.json> <NEW-output> <output-root>");
+            Console.Error.WriteLine("       EffectAssetExport <bundle> <paks> <mapping> --batch <batch.json> <output-root>");
+            return 2;
+        }
         Bundle = Path.GetFullPath(args[0]);
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         { var path = Path.Combine(Bundle, name.Name + ".dll"); return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null; };
@@ -56,17 +62,39 @@ static class Program
             var path = Path.Combine(Bundle, Path.GetFileName(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll"));
             return File.Exists(path) ? NativeLibrary.Load(path) : IntPtr.Zero;
         };
-        try { return test ? Job.SelfTest() : Start(args); }
+        try { return test ? RunSelfTest() : Start(args); }
         catch (Exception error) { Console.Error.WriteLine("REFUSED: " + error.GetBaseException().Message); return 2; }
     }
     // Kept out of Main so the reader's types load only after the resolvers exist.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static int Start(string[] args) => Exporter.Run(args);
+    static int RunSelfTest() => Job.SelfTest();
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Start(string[] args) => args[3] == "--batch" ? Exporter.RunBatch(args) : Exporter.Run(args);
 }
+
+sealed record BatchJobEntry(string JobPath, string OutputDir);
 
 /// <summary>The job file and the package names in it; nothing here touches the reader library.</summary>
 sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow)
 {
+    public static BatchJobEntry[] ReadBatch(string text)
+    {
+        using var document = JsonDocument.Parse(text); var root = document.RootElement;
+        if (root.GetProperty("schema").GetString() != "mvm-exporter-batch/1") throw new InvalidDataException("Unknown batch schema.");
+        var entries = root.GetProperty("jobs").EnumerateArray().Select(entry =>
+        {
+            var job = entry.GetProperty("job").GetString();
+            var outDir = entry.GetProperty("out").GetString();
+            if (string.IsNullOrWhiteSpace(job) || string.IsNullOrWhiteSpace(outDir))
+                throw new InvalidDataException("Batch job entry requires non-empty 'job' and 'out' paths.");
+            return new BatchJobEntry(Path.GetFullPath(job), Path.GetFullPath(outDir).TrimEnd(Path.DirectorySeparatorChar));
+        }).ToArray();
+        if (entries.Length is < 1 or > 512) throw new InvalidDataException("Batch must contain 1..512 jobs.");
+        if (entries.Select(e => e.OutputDir).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Length)
+            throw new InvalidDataException("Duplicate batch output directories are refused.");
+        return entries;
+    }
+
     public static Job Read(string text)
     {
         using var document = JsonDocument.Parse(text); var root = document.RootElement;
@@ -142,9 +170,13 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
     {
         static void Check(bool ok, string what) { if (!ok) throw new InvalidOperationException("self test: " + what); }
         static bool Refuses(string text) { try { Read(text); return false; } catch (Exception e) when (e is InvalidDataException or KeyNotFoundException) { return true; } }
+        static bool RefusesBatch(string text) { try { ReadBatch(text); return false; } catch (Exception e) when (e is InvalidDataException or KeyNotFoundException) { return true; } }
         var job = Read("{\"schema\":\"effect-export-job/1\",\"folders\":[\"ShooterGame/Content/Characters/Test/\"],\"exclude\":[\"/Console/\"]}");
         Check(job.Follow && job.Roots.Length == 0 && job.Excluded("ShooterGame/Content/Characters/Test/Console/A.uasset") && !job.Excluded("ShooterGame/Content/Characters/Test/A.uasset"), "folders and exclusions"); Check(Draws("material") && !Draws("class") && !Draws(""), "what draws");
         foreach (var bad in new[] { "{\"schema\":\"other\"}", "{\"schema\":\"effect-export-job/1\"}", "{\"schema\":\"effect-export-job/1\",\"folders\":[\"ShooterGame/Content/../x/\"]}", "{\"schema\":\"effect-export-job/1\",\"roots\":[\"C:/x.uasset\"]}" }) Check(Refuses(bad), "refused job " + bad);
+        var batch = ReadBatch("{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[{\"job\":\"a.json\",\"out\":\"out-a\"},{\"job\":\"b.json\",\"out\":\"out-b\"}]}");
+        Check(batch.Length == 2, "batch manifest");
+        foreach (var bad in new[] { "{\"schema\":\"other\",\"jobs\":[{\"job\":\"a\",\"out\":\"b\"}]}", "{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[]}", "{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[{\"job\":\"a\",\"out\":\"dup\"},{\"job\":\"b\",\"out\":\"dup\"}]}" }) Check(RefusesBatch(bad), "refused batch " + bad);
         Check(PackageOf("/Game/A/B.12") == "ShooterGame/Content/A/B.uasset" && PackageOf("/Engine/A/B.B") == "Engine/Content/A/B.uasset" && PackageOf("/Script/Engine.Actor") is null && PackageOf("/Game/A/../B.B") is null, "package names");
         static byte[] Halves(params float[] values) => values.SelectMany(v => BitConverter.GetBytes((Half)v)).ToArray();
         static bool Dark(byte[] data, int width) { try { Exporter.Gradients(data, width, 1); return false; } catch (InvalidDataException) { return true; } }
@@ -159,7 +191,8 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
         Check(References(token, "", true).Any(x => x.Class == "Texture"), "texture references");
         Check(Exporter.Bc7Colours(), "BC7 colours");
         Check(CubePicture.Checks(), "round pictures");
-        Console.WriteLine("PASS: job, package names, references and picture colours (no game files read)"); return 0;
+        Check(FastPictures.SelfTest(), "fast PNG encoder pixel equality");
+        Console.WriteLine("PASS: job, batch manifest, package names, references, fast PNG and picture colours (no game files read)"); return 0;
     }
 }
 
@@ -170,18 +203,33 @@ static class Exporter
     static string Output = "";
     static DefaultFileProvider Provider = null!;
     static Job Work = null!;
-    static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase); // package -> kind, "" = not wanted
+    static readonly Dictionary<string, string> Known = new(StringComparer.OrdinalIgnoreCase); // package -> kind, "" = not wanted (safe to share across batch)
     static readonly Queue<(string Package, string Via)> Queue = new();
     static readonly HashSet<string> Queued = new(StringComparer.OrdinalIgnoreCase);
     static readonly List<object> Rows = [];
-    static List<ShaderText.Library>? Shaders;
+    static List<ShaderText.Library>? Shaders; // shader archive index (safe to share across batch)
     static readonly HashSet<string> Kept = [];
+    static readonly Dictionary<string, string> BatchKeptShaders = new(StringComparer.OrdinalIgnoreCase); // shader hash name -> first written disk path
 
-    /// <summary>One compiled program as text; many materials share one, so it is stored once under its hash.</summary>
+    sealed record ContainerMeta(string Path, string Sha256, long Length, DateTime LastWriteUtc);
+    sealed record BatchJobResult(int Index, string Job, string Out, int ExitCode, bool Passed, double Seconds, string? Error);
+
+    /// <summary>One compiled program as text; many materials share one, so it is stored once under its hash (and hardlinked across batch jobs).</summary>
     static string Keep(object program)
     {
         var bytes = Encoding.UTF8.GetBytes(Newtonsoft.Json.JsonConvert.SerializeObject(program)); var name = "shaders/" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..32] + ".json";
-        if (Kept.Add(name)) { Directory.CreateDirectory(Path.Combine(Output, "shaders")); File.WriteAllBytes(Path.Combine(Output, name.Replace('/', Path.DirectorySeparatorChar)), bytes); }
+        if (Kept.Add(name))
+        {
+            var dest = Path.Combine(Output, name.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.Combine(Output, "shaders"));
+            if (BatchKeptShaders.TryGetValue(name, out var existing) && File.Exists(existing))
+                FastPictures.LinkOrCopy(existing, dest);
+            else
+            {
+                File.WriteAllBytes(dest, bytes);
+                BatchKeptShaders[name] = dest;
+            }
+        }
         return name;
     }
 
@@ -246,9 +294,11 @@ static class Exporter
 
     static async Task<string[]> Convert_(UObject obj)
     {
-        var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce }; if (obj is UTexture2D) FastPictures.AddTo(session, obj, Path.Combine(Output, "export")); session.Add(obj);
+        var exportDir = Path.Combine(Output, "export");
+        var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce }; if (obj is UTexture2D) FastPictures.AddTo(session, obj, exportDir); session.Add(obj);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        var results = await session.RunAsync(Path.Combine(Output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: false, exportMorphTargets: false), ct: timeout.Token);
+        var results = await session.RunAsync(exportDir, new ExportOptions(meshFormat: EMeshFormat.Gltf2, textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: false, exportMorphTargets: false), ct: timeout.Token);
+        FastPictures.RecordResults(exportDir, results);
         session.Clear();
         if (results.Count == 0) throw new InvalidDataException("the converter wrote nothing for " + obj.Name);
         if (results.FirstOrDefault(r => !r.Success) is { } bad) throw new InvalidDataException(bad.Error?.GetBaseException().Message ?? "conversion failed");
@@ -273,11 +323,7 @@ static class Exporter
         }
         return bgra;
     }
-    static void WritePng(string path, byte[] bgra, int width, int height)
-    {
-        using var image = SkiaSharp.SKImage.FromPixelCopy(new SkiaSharp.SKImageInfo(width, height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), bgra); using var pixels = image.PeekPixels(); using var png = pixels.Encode(FastPictures.Packing);
-        File.WriteAllBytes(path, png.ToArray());
-    }
+    static void WritePng(string path, byte[] bgra, int width, int height) => FastPictures.WritePngBgra(path, bgra, width, height);
     public static bool Bc7Colours()
     {
         var block = new byte[16]; BitConverter.GetBytes(0x40UL | 0x3FFFUL << 7 | 0x3FFFUL << 49).CopyTo(block, 0); // one opaque red block (mode 6)
@@ -370,9 +416,37 @@ static class Exporter
                         continue;
                     }
                     case UTexture2D texture when kind == "texture":
-                        heavy = true; files.AddRange(await Convert_(texture));
-                        if (texture.Format == EPixelFormat.PF_BC7 && files.SingleOrDefault(file => file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture && texture.GetFirstMip() is { } mip)
-                            WritePng(Path.Combine(Output, picture), Bc7(mip.BulkData?.Data, mip.SizeX, mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), mip.SizeX, mip.SizeY);
+                    {
+                        var exportDir = Path.Combine(Output, "export");
+                        var objPath = texture.GetPathName();
+                        if (FastPictures.TryLinkCached(objPath, exportDir, out var linkedPng))
+                        {
+                            files.Add(Rel(linkedPng));
+                        }
+                        else if (texture.Format == EPixelFormat.PF_BC7 && texture.GetFirstMip() is { } bc7Mip)
+                        {
+                            // Direct BC7 decode + fast PNG write (avoids double decoding/encoding through Convert_).
+                            heavy = true;
+                            var savePath = FastPictures.SavePathOf(texture);
+                            var place = Path.GetFullPath(Path.Combine(exportDir, savePath.Replace('/', Path.DirectorySeparatorChar) + ".png"));
+                            if (!place.StartsWith(Output + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A generated path left the output folder.");
+                            WritePng(place, Bc7(bc7Mip.BulkData?.Data, bc7Mip.SizeX, bc7Mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), bc7Mip.SizeX, bc7Mip.SizeY);
+                            FastPictures.RecordWritten(objPath, savePath + ".png", place);
+                            files.Add(Rel(place));
+                        }
+                        else
+                        {
+                            heavy = true;
+                            var exported = await Convert_(texture);
+                            files.AddRange(exported);
+                            if (exported.SingleOrDefault(f => f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture)
+                            {
+                                var fullPic = Path.GetFullPath(Path.Combine(Output, picture));
+                                if (texture.Format == EPixelFormat.PF_BC7 && texture.GetFirstMip() is { } mip)
+                                    WritePng(fullPic, Bc7(mip.BulkData?.Data, mip.SizeX, mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), mip.SizeX, mip.SizeY);
+                                FastPictures.RecordWritten(objPath, Path.GetRelativePath(exportDir, fullPic), fullPic);
+                            }
+                        }
                         // One that holds more light than an ordinary picture file can is kept as the game has it, beside the ordinary one.
                         if (texture.Format is EPixelFormat.PF_FloatRGBA or EPixelFormat.PF_BC6H)
                         {
@@ -381,6 +455,7 @@ static class Exporter
                         }
                         facts = new { texture.Name, texture.SRGB, Compression = texture.CompressionSettings.ToString(), AddressX = texture.GetTextureAddressX().ToString(), AddressY = texture.GetTextureAddressY().ToString(), SetFilter = SetFilter(texture), Format = texture.Format.ToString() };
                         continue;
+                    }
                     case UTextureCube around when kind == "texture":
                     {
                         // Six faces, kept exactly as the game stores them.
@@ -432,45 +507,100 @@ static class Exporter
         return heavy;
     }
 
-    public static int Run(string[] args) => RunAsync(args).GetAwaiter().GetResult();
-    static async Task<int> RunAsync(string[] args)
+    static (DefaultFileProvider Provider, Dictionary<string, string> Sources, List<ContainerMeta> Metas, List<string> Encrypted, int Mounted, string[] AllUassets, Dictionary<string, Dictionary<string, string>> Enums)
+        MountProvider(string paks, string mapping, string emptyDir)
     {
-        var watch = Stopwatch.StartNew();
-        var paks = Path.GetFullPath(args[1]); var mapping = Path.GetFullPath(args[2]); var jobPath = Path.GetFullPath(args[3]); Output = Path.GetFullPath(args[4]).TrimEnd(Path.DirectorySeparatorChar); var root = Path.GetFullPath(args[5]).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The output root must be an existing directory.");
-        if (!Output.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The output must be inside the output root.");
-        if (!NativeSafety.OutputAllowed(Output, paks, Program.Bundle)) throw new InvalidDataException("The output, the game installation and the reader folder must be separate folders without links.");
-        if (Directory.Exists(Output) || File.Exists(Output)) throw new IOException("The output already exists; an export is never overwritten.");
-        if (NativeSafety.GameRunning()) { Console.Error.WriteLine("REFUSED: the game is running; close it before an offline export."); return 3; }
-        Work = Job.Read(File.ReadAllText(jobPath));
         // Every unencrypted container in the folder is mounted, so a package is read from wherever this build keeps it;
         // encrypted containers are never opened further and are listed in the results.
-        var sources = new Dictionary<string, string>(); var encrypted = new List<string>();
+        var sources = new Dictionary<string, string>();
+        var metas = new List<ContainerMeta>();
+        var encrypted = new List<string>();
         foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
             int flags; using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) { stream.Position = 80; flags = stream.ReadByte(); }
             if (flags < 0) throw new InvalidDataException("Invalid archive refused: " + Path.GetFileName(path));
-            if ((flags & 2) != 0) encrypted.Add(Path.GetFileName(path)); else sources[path] = Sha(path);
+            if ((flags & 2) != 0) encrypted.Add(Path.GetFileName(path));
+            else
+            {
+                var sha = Sha(path);
+                var info = new FileInfo(path);
+                sources[path] = sha;
+                metas.Add(new ContainerMeta(path, sha, info.Length, info.LastWriteTimeUtc));
+            }
         }
-        if (!sources.Keys.Any(p => Path.GetFileName(p).Equals("global.utoc", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("The archive folder has no readable global container.");
-        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
-        Directory.CreateDirectory(Output); File.Copy(jobPath, Path.Combine(Output, "job.json"));
-        var empty = Path.Combine(Output, "empty-provider-root"); Directory.CreateDirectory(empty);
+        if (!sources.Keys.Any(p => Path.GetFileName(p).Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The archive folder has no readable global container.");
+
+        Directory.CreateDirectory(emptyDir);
         // The managed texture decoder: the reader folder has no native one.
         CUE4Parse_Conversion.Textures.TextureDecoder.UseAssetRipperTextureDecoder = true;
-        using var provider = new DefaultFileProvider(empty, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase); Provider = provider;
-        provider.OnDemandOptions = null; provider.CustomEncryption = null; provider.UseLazyPackageSerialization = false; provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
-        provider.Initialize(); foreach (var path in sources.Keys) provider.RegisterVfs(path);
-        var mounted = provider.Mount();
-        if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0) throw new InvalidDataException("Unexpected archive keys.");
-        var mountSeconds = watch.Elapsed.TotalSeconds; string? fatal = null; var classes = new List<string>(); var unreadable = new List<string>(); var listed = 0;
-        var ready = GC.GetTotalMemory(true); // what the opened archives hold; a clean-up takes longer than a small package, so it waits until they add up
+        var provider = new DefaultFileProvider(emptyDir, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            provider.OnDemandOptions = null; provider.CustomEncryption = null; provider.UseLazyPackageSerialization = false; provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
+            provider.Initialize(); foreach (var path in sources.Keys) provider.RegisterVfs(path);
+            var mounted = provider.Mount();
+            if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0) throw new InvalidDataException("Unexpected archive keys.");
+
+            var allUassets = provider.Files.Values.Select(f => f.Path.Replace('\\', '/'))
+                .Select(p => p.StartsWith("../../../") ? p[9..] : p)
+                .Where(p => p.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
+
+            // The names behind the surface numbers of physical materials; impact tables use the names.
+            var enums = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var name in new[] { "EAresSurfaceType" })
+                if (provider.MappingsContainer.MappingsForGame?.Enums.TryGetValue(name, out var values) == true) enums[name] = values.ToDictionary(v => v.Key.ToString()!, v => v.Value.ToString());
+
+            return (provider, sources, metas, encrypted, mounted, allUassets, enums);
+        }
+        catch
+        {
+            provider.Dispose();
+            throw;
+        }
+    }
+
+    static bool ContainersMetadataUnchanged(List<ContainerMeta> metas)
+    {
+        if (metas.Count == 0) return false;
+        foreach (var m in metas)
+        {
+            var info = new FileInfo(m.Path);
+            if (!info.Exists || info.Length != m.Length || info.LastWriteTimeUtc != m.LastWriteUtc) return false;
+        }
+        return true;
+    }
+
+    static async Task<(int ExitCode, string? Fatal)> ExecuteJobAsync(
+        string jobPath, string outputDir, Job work, string mappingSha, string toolSha, string readerSha,
+        Dictionary<string, string> sources, List<ContainerMeta> metas, List<string> encrypted, int mounted,
+        string[] allUassets, Dictionary<string, Dictionary<string, string>> enums, double mountSeconds, long ready, bool fullShaCheck)
+    {
+        var watch = Stopwatch.StartNew();
+        Output = outputDir;
+        Work = work;
+        Queue.Clear();
+        Queued.Clear();
+        Rows.Clear();
+        Kept.Clear();
+
+        Directory.CreateDirectory(Output);
+        File.Copy(jobPath, Path.Combine(Output, "job.json"));
+
+        string? fatal = null;
+        var exitCode = 0;
+        var classes = new List<string>();
+        var unreadable = new List<string>();
+        var listed = 0;
+
         void Collect() { if (GC.GetTotalMemory(false) < ready + 160L * 1024 * 1024) return; GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); }
+
         if (Work.Folders.Length > 0)
         {
-            foreach (var package in provider.Files.Values.Select(f => f.Path.Replace('\\', '/')).Select(p => p.StartsWith("../../../") ? p[9..] : p)
-                .Where(p => p.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) && Work.Folders.Any(f => p.StartsWith(f, StringComparison.OrdinalIgnoreCase)) && !Work.Excluded(p)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray())
+            foreach (var package in allUassets)
             {
+                if (!Work.Folders.Any(f => package.StartsWith(f, StringComparison.OrdinalIgnoreCase)) || Work.Excluded(package)) continue;
                 var kind = KindOf(package); listed++;
                 if (kind == "unreadable") unreadable.Add(Job.Game(package)); else if (kind == "class") { classes.Add(Job.Game(package)); Ask(package, ""); }
                 if (listed % 200 == 0) Collect();
@@ -478,29 +608,204 @@ static class Exporter
             Console.WriteLine($"classes {classes.Count} of {listed} packages");
         }
         foreach (var package in Work.Roots) if (Queued.Add(package)) Queue.Enqueue((package, ""));
-        // The names behind the surface numbers of physical materials; impact tables use the names.
-        var enums = new Dictionary<string, Dictionary<string, string>>();
-        foreach (var name in new[] { "EAresSurfaceType" })
-            if (provider.MappingsContainer.MappingsForGame?.Enums.TryGetValue(name, out var values) == true) enums[name] = values.ToDictionary(v => v.Key.ToString()!, v => v.Value.ToString());
+
         long peak = 0; var light = 0;
         while (Queue.TryDequeue(out var next))
         {
-            if (Rows.Count >= MaxPackages) { fatal = $"more than {MaxPackages} packages were asked for"; break; }
-            if (Rows.Count % 50 == 0 && NativeSafety.GameRunning()) { fatal = "the game was started during the export"; break; }
+            if (Rows.Count >= MaxPackages) { fatal = $"more than {MaxPackages} packages were asked for"; exitCode = 1; break; }
+            if (Rows.Count % 50 == 0 && NativeSafety.GameRunning()) { fatal = "REFUSED: the game was started during the export"; exitCode = 3; break; }
             // Package objects belong to a no-inline method, so collecting here releases every finished package.
             if (await Export(next.Package, next.Via) || ++light % 12 == 0) Collect();
             if (Rows.Count % 25 == 0) { using var self = Process.GetCurrentProcess(); peak = Math.Max(peak, self.WorkingSet64); Console.WriteLine($"packages {Rows.Count}, waiting {Queue.Count}, {self.WorkingSet64 >> 20} MB"); }
         }
-        var unchanged = sources.All(source => Sha(source.Key) == source.Value); if (!unchanged) fatal ??= "a source archive changed during the export";
+        var unchanged = fullShaCheck
+            ? sources.All(source => Sha(source.Key) == source.Value)
+            : ContainersMetadataUnchanged(metas);
+        if (!unchanged) { fatal ??= "a source archive changed during the export"; if (exitCode == 0) exitCode = 1; }
         using (var self = Process.GetCurrentProcess()) peak = Math.Max(peak, self.PeakWorkingSet64);
         File.WriteAllText(Path.Combine(Output, "export-results.json"), JsonSerializer.Serialize(new
         {
-            Schema = "mvm-effect-export-1", JobSha256 = Sha(jobPath), MappingSha256 = Sha(mapping), ToolSha256 = Sha(typeof(Program).Assembly.Location), ReaderSha256 = Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll")),
+            Schema = "mvm-effect-export-1", JobSha256 = Sha(jobPath), MappingSha256 = mappingSha, ToolSha256 = toolSha, ReaderSha256 = readerSha,
             MountedContainers = mounted, Containers = sources.Select(s => new { Name = Path.GetFileName(s.Key), TocSha256 = s.Value }).ToArray(), ContainersUnchanged = unchanged, EncryptedContainersLeftClosed = encrypted,
-            IndexedPaths = provider.Files.Count, PackagesListed = listed, Enums = enums, Classes = classes, Unreadable = unreadable, Packages = Rows, Failed = fatal is not null, Fatal = fatal,
+            IndexedPaths = Provider.Files.Count, PackagesListed = listed, Enums = enums, Classes = classes, Unreadable = unreadable, Packages = Rows, Failed = fatal is not null, Fatal = fatal,
             NetworkEnabled = false, GameLaunched = false, KeysUsed = 0, MountSeconds = Math.Round(mountSeconds, 1), Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1), PeakWorkingSetMB = peak >> 20,
         }, Indented), new UTF8Encoding(false));
         Console.WriteLine($"{Rows.Count} packages, {classes.Count} classes, {watch.Elapsed.TotalSeconds:0} s, peak {peak >> 20} MB, {(fatal is null ? "ok" : "FAILED: " + fatal)}");
-        return fatal is null ? 0 : 1;
+        return (exitCode, fatal);
+    }
+
+    public static int Run(string[] args) => RunAsync(args).GetAwaiter().GetResult();
+    static async Task<int> RunAsync(string[] args)
+    {
+        var watch = Stopwatch.StartNew();
+        var paks = Path.GetFullPath(args[1]); var mapping = Path.GetFullPath(args[2]); var jobPath = Path.GetFullPath(args[3]); var outputDir = Path.GetFullPath(args[4]).TrimEnd(Path.DirectorySeparatorChar); var root = Path.GetFullPath(args[5]).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The output root must be an existing directory.");
+        if (!outputDir.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The output must be inside the output root.");
+        if (!NativeSafety.OutputAllowed(outputDir, paks, Program.Bundle)) { Console.Error.WriteLine("REFUSED: the output, the game installation and the reader folder must be separate folders without links."); return 4; }
+        if (Directory.Exists(outputDir) || File.Exists(outputDir)) throw new IOException("The output already exists; an export is never overwritten.");
+        if (NativeSafety.GameRunning()) { Console.Error.WriteLine("REFUSED: the game is running; close it before an offline export."); return 3; }
+        var work = Job.Read(File.ReadAllText(jobPath));
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        Directory.CreateDirectory(outputDir);
+        var (provider, sources, metas, encrypted, mounted, allUassets, enums) = MountProvider(paks, mapping, Path.Combine(outputDir, "empty-provider-root"));
+        using (provider)
+        {
+            Provider = provider;
+            var mountSeconds = watch.Elapsed.TotalSeconds;
+            var ready = GC.GetTotalMemory(true);
+            var (exitCode, _) = await ExecuteJobAsync(jobPath, outputDir, work, Sha(mapping), Sha(typeof(Program).Assembly.Location), Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll")),
+                sources, metas, encrypted, mounted, allUassets, enums, mountSeconds, ready, fullShaCheck: true);
+            if (exitCode == 3 || NativeSafety.GameRunning()) return 3;
+            return exitCode;
+        }
+    }
+
+    public static int RunBatch(string[] args) => RunBatchAsync(args).GetAwaiter().GetResult();
+    static async Task<int> RunBatchAsync(string[] args)
+    {
+        var batchWatch = Stopwatch.StartNew();
+        var paks = Path.GetFullPath(args[1]);
+        var mapping = Path.GetFullPath(args[2]);
+        var batchPath = Path.GetFullPath(args[4]);
+        var root = Path.GetFullPath(args[5]).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The output root must be an existing directory.");
+        if (!File.Exists(batchPath)) throw new FileNotFoundException("The batch manifest does not exist.", batchPath);
+        if (NativeSafety.GameRunning()) { Console.Error.WriteLine("REFUSED: the game is running; close it before an offline export."); return 3; }
+
+        var entries = Job.ReadBatch(File.ReadAllText(batchPath));
+        var parsed = new Job[entries.Length];
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var outDir = entries[i].OutputDir;
+            if (!outDir.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The output must be inside the output root: " + outDir);
+            if (!NativeSafety.OutputAllowed(outDir, paks, Program.Bundle)) { Console.Error.WriteLine("REFUSED: the output, the game installation and the reader folder must be separate folders without links."); return 4; }
+            if (Directory.Exists(outDir) || File.Exists(outDir)) throw new IOException("The output already exists; an export is never overwritten: " + outDir);
+            parsed[i] = Job.Read(File.ReadAllText(entries[i].JobPath));
+        }
+
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        var mappingSha = Sha(mapping);
+        var toolSha = Sha(typeof(Program).Assembly.Location);
+        var readerSha = Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll"));
+        var emptyDir = Path.Combine(root, ".mvm-empty-provider-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N"));
+        DefaultFileProvider? provider = null;
+        Dictionary<string, string> sources = [];
+        List<ContainerMeta> metas = [];
+        List<string> encrypted = [];
+        var mounted = 0;
+        string[] allUassets = [];
+        Dictionary<string, Dictionary<string, string>> enums = [];
+        double mountSeconds = 0;
+        var jobResults = new List<BatchJobResult>(entries.Length);
+        string? batchFatal = null;
+        var batchExit = 0;
+        var anyJobFailed = false;
+
+        try
+        {
+            var mountWatch = Stopwatch.StartNew();
+            (provider, sources, metas, encrypted, mounted, allUassets, enums) = MountProvider(paks, mapping, emptyDir);
+            Provider = provider;
+            mountSeconds = mountWatch.Elapsed.TotalSeconds;
+            var ready = GC.GetTotalMemory(true);
+
+            for (var i = 0; i < entries.Length; i++)
+            {
+                if (NativeSafety.GameRunning())
+                {
+                    batchFatal = "REFUSED: the game was started during the batch export";
+                    batchExit = 3;
+                    Console.Error.WriteLine(batchFatal);
+                    break;
+                }
+                if (!ContainersMetadataUnchanged(metas))
+                {
+                    batchFatal = "a source archive changed during the batch export";
+                    batchExit = 1;
+                    Console.Error.WriteLine(batchFatal);
+                    break;
+                }
+
+                var entry = entries[i];
+                var jobWatch = Stopwatch.StartNew();
+                int jobExit;
+                string? jobFatal;
+                try
+                {
+                    (jobExit, jobFatal) = await ExecuteJobAsync(entry.JobPath, entry.OutputDir, parsed[i], mappingSha, toolSha, readerSha,
+                        sources, metas, encrypted, mounted, allUassets, enums, i == 0 ? mountSeconds : 0.0, ready, fullShaCheck: false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    jobExit = 1;
+                    jobFatal = ex.GetBaseException().Message;
+                }
+
+                jobResults.Add(new BatchJobResult(i + 1, entry.JobPath, entry.OutputDir, jobExit, jobExit == 0, Math.Round(jobWatch.Elapsed.TotalSeconds, 3), jobFatal));
+                Console.WriteLine($"BATCH_DONE {i + 1}/{entries.Length} {entry.OutputDir}");
+                Console.Out.Flush();
+
+                if (jobExit == 3)
+                {
+                    batchExit = 3;
+                    batchFatal = jobFatal ?? "REFUSED: the game was started during the export";
+                    break;
+                }
+                if (jobExit != 0) anyJobFailed = true;
+
+                // Release per-job managed memory between agents so RSS stays comfortably below the guard limit.
+                Queue.Clear();
+                Queued.Clear();
+                Rows.Clear();
+                Kept.Clear();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            }
+        }
+        catch (Exception error)
+        {
+            batchFatal = error.GetBaseException().Message;
+            batchExit = 1;
+            Console.Error.WriteLine(batchFatal);
+        }
+        finally
+        {
+            provider?.Dispose();
+            try { if (Directory.Exists(emptyDir)) Directory.Delete(emptyDir, true); } catch { }
+        }
+
+        var unchanged = sources.Count > 0 && sources.All(source => Sha(source.Key) == source.Value);
+        if (!unchanged)
+        {
+            batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + "a source archive changed during the export";
+            if (batchExit == 0) batchExit = 1;
+        }
+        if (NativeSafety.GameRunning())
+        {
+            batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + "REFUSED: the game is running at completion";
+            batchExit = 3;
+        }
+        if (batchExit == 0 && anyJobFailed) batchExit = 1;
+
+        for (var i = jobResults.Count; i < entries.Length; i++)
+            jobResults.Add(new BatchJobResult(i + 1, entries[i].JobPath, entries[i].OutputDir, batchExit, false, 0, batchFatal ?? "Not processed after fatal batch error."));
+
+        var resultsPath = batchPath + ".results.json";
+        if (resultsPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) || Path.GetDirectoryName(resultsPath) == Path.GetDirectoryName(batchPath))
+        {
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-exporter-batch-results/1",
+                batch = batchPath,
+                mountSeconds = Math.Round(mountSeconds, 3),
+                totalSeconds = Math.Round(batchWatch.Elapsed.TotalSeconds, 3),
+                containersUnchanged = unchanged,
+                exitCode = batchExit,
+                fatalError = batchFatal,
+                jobs = jobResults.Select(r => new { index = r.Index, job = r.Job, @out = r.Out, exitCode = r.ExitCode, passed = r.Passed, seconds = r.Seconds, error = r.Error }).ToArray()
+            }, Indented), new UTF8Encoding(false));
+        }
+        return batchExit;
     }
 }

@@ -243,7 +243,7 @@ def variant_id(mesh_path, materials):
     return hashlib.sha256(json.dumps([mesh_path, materials], separators=(',', ':')).encode()).hexdigest()[:16]
 
 
-def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes seconds, so a stopped run loses little
+def plan(out, map_path, mesh_batch=192, material_batch=72):  # larger batches amortize CUE4Parse mount overhead while staying <= 256 items/job
     code, map_package = map_identity(map_path)
     out = Path(out)
     census = read_json(out / 'census' / 'census.json')

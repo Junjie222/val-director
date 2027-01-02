@@ -151,11 +151,18 @@ sealed partial class LoaderWindow
  void ChooseSetup(string feature)
  {
   setupChosen=feature;foreach(var line in setupLines)line.Mark();if(setupPanel is not { } panel||setupLines.FirstOrDefault(l=>l.Item.Feature==feature).Item is not { } item)return;
-  panel.Children.Clear();foreach(var key in new[]{"setup-prepare","setup-tools-guide","setup-ffmpeg","setup-blender"})named.Remove(key);var (state,ink)=SetupState(item);
+  panel.Children.Clear();foreach(var key in new[]{"setup-prepare","setup-tools-guide","setup-ffmpeg","setup-blender","setup-workspace","setup-workspace-open","setup-workspace-reset"})named.Remove(key);var (state,ink)=SetupState(item);
   panel.Children.Add(Txt(WordsFor(feature).Name,13,TextB,FontWeights.SemiBold));panel.Children.Add(At(Txt(state,12,ink),0,2,0,9));panel.Children.Add(Txt(SetupText(item),12,TextB,null,double.PositiveInfinity,true));
   if(SetupPlace(item) is { } place){var text=At(Txt(place,11.5,MutedB,null,double.PositiveInfinity,true),0,8);panel.Children.Add(text);}
   var ready=item.State==ReadinessState.Ready;Pressable Act(string label,string name)=>ready?Secondary(label,null,name):Primary(label,name);
-  if(item.NextAction==ReadinessAction.PrepareMap)panel.Children.Add(Wide(Act("Prepare map","setup-prepare"),14,()=>Prepare(new MapPreparationWindow(this))));
+  if(item.Feature=="Preparation workspace")
+  {
+   panel.Children.Add(Wide(Act("Choose folder…","setup-workspace"),14,ChooseWorkspace));
+   if(SetupPlace(item) is { } currentFolder)panel.Children.Add(Wide(Secondary("Open folder",null,"setup-workspace-open"),8,()=>_=RevealAsync(currentFolder)));
+   if(PreparationStorage.SavedChoice() is not null&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT")))
+    panel.Children.Add(Wide(Secondary("Use default folder",null,"setup-workspace-reset"),8,ResetWorkspace));
+  }
+  else if(item.NextAction==ReadinessAction.PrepareMap)panel.Children.Add(Wide(Act("Prepare map","setup-prepare"),14,()=>Prepare(new MapPreparationWindow(this))));
   else if(item.Feature=="Replay preparation"&&!ready)panel.Children.Add(Wide(Act("Open the building guide","setup-tools-guide"),14,()=>CrashReporter.OpenReport(AppVersion.BuildingPage)));
   else if(item.NextAction==ReadinessAction.ChooseFfmpeg&&!ready)panel.Children.Add(Wide(Act("Locate ffmpeg","setup-ffmpeg"),14,ChooseFfmpeg));
   // Without the material pack Blender has no use here.
@@ -167,9 +174,9 @@ sealed partial class LoaderWindow
  {
   {TimedOut:true}=>"This PC was too busy to finish the check in time. Nothing is known to be wrong. Check again when less is running.",
   {Feature:"Native stills",State:ReadinessState.Ready}=>"This PC can draw matches and save stills and MP4 movies.",
-  {Feature:"Preparation workspace",State:ReadinessState.Ready}=>"Director can write here while it makes a map or reads a match.",
-  {Feature:"Preparation workspace"}=>"Director cannot write to its working folder. Check that the drive is there and has room.",
-  {Feature:"Replay preparation",State:ReadinessState.Ready}=>"Downloaded matches are read by themselves and appear under Demos.",
+  {Feature:"Preparation workspace",State:ReadinessState.Ready}=>"Prepared maps, agents, skins, sounds and read replays are stored here. Choose any folder outside the app folder (such as another drive).",
+  {Feature:"Preparation workspace"}=>"Director cannot write to its working folder. Choose a folder on a drive with free space.",
+  {Feature:"Replay preparation",State:ReadinessState.Ready}=>"Downloaded matches appear under Demos. Choose Read replay on any match to read it.",
   {Feature:"Replay preparation"}=>File.Exists(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"))
    ?"The replay tools are present but did not pass their check. Download the full build again, or make a fresh build with tools/Build-Release.ps1."
    :"This copy of Director has no replay tools. A plain source build does not include them, so demos cannot be opened yet. Make a full build with tools/Build-Release.ps1 (see the building guide), or use a release zip.",
@@ -195,5 +202,32 @@ sealed partial class LoaderWindow
  async void ChooseFfmpeg()
  {
   if(await FfmpegLocator.AskAsync(this) is not { } answer||closed||PageName!="setup")return;if(answer.Found)await(SetupChecking=RecheckSetupAsync());else SetupNote(answer.Text);
+ }
+ async void ChooseWorkspace()
+ {
+  var current=PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
+  var dialog=new OpenFolderDialog{Title="Choose working & cache folder (outside the app folder)",InitialDirectory=current is not null&&Directory.Exists(current)?current:""};
+  if(dialog.ShowDialog(this)!=true||closed||PageName!="setup")return;
+  try
+  {
+   PreparationStorage.SaveChoice(AppContext.BaseDirectory,dialog.FolderName);
+   ReplayPacks.Rediscover();
+   await(SetupChecking=RecheckSetupAsync());
+   SetupNote("Working folder saved. New map preparations use it right away; restart Director to move replay reading too.");
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
+  {SetupNote("Could not use that folder: "+error.Message);}
+ }
+ async void ResetWorkspace()
+ {
+  try
+  {
+   PreparationStorage.SaveChoice(AppContext.BaseDirectory,null);
+   ReplayPacks.Rediscover();
+   await(SetupChecking=RecheckSetupAsync());
+   SetupNote("Reset to the default working folder.");
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException)
+  {SetupNote("Could not reset the working folder: "+error.Message);}
  }
 }

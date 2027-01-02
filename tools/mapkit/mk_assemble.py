@@ -22,6 +22,7 @@ import struct
 import subprocess
 from array import array
 from collections import Counter, OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,6 +41,27 @@ APP_JSON_BYTES = 16 * 1024 * 1024
 BASE_KEYS = ('PM_Diffuse', 'Diffuse', 'Albedo', 'BaseColor', 'Base Color', 'Base_Color', 'DiffuseTexture', 'Color', 'Texture')
 COLOUR_KEYS = ('DiffuseColor', 'BaseColor', 'Base Color', 'Color', 'Tint', 'TintColor')
 BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate', 5: 'BLEND_AlphaComposite', 6: 'BLEND_AlphaHoldout'}
+
+
+def _io_workers(count):
+    return min(8, max(1, os.cpu_count() or 4), count)
+
+
+def _read_json_and_sha256(path):
+    raw = Path(path).read_bytes()
+    return json.loads(raw.decode('utf-8-sig')), hashlib.sha256(raw).hexdigest()
+
+
+def _safe_read_json(path):
+    try:
+        return read_json(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _read_png_dims(path):
+    with open(path, 'rb') as f:
+        return png_info(f.read(33))[:2]
 
 
 def words(name):
@@ -61,11 +83,21 @@ def painted_colours(rows, variants, meshes):
             if slot is None or slot >= len(v['materials']):
                 continue
             colour = colours[k] if k < len(colours) else None
-            total = sums.setdefault(v['materials'][slot], [0, [0.0] * 4, False])
+            total = sums.setdefault(v['materials'][slot], [0, [0.0, 0.0, 0.0, 0.0], False])
             count = section.get('MaxVertexIndex', 0) - section.get('MinVertexIndex', 0) + 1
             total[0] += count
-            total[1] = [t + count * c for t, c in zip(total[1], colour or (1, 1, 1, 1))]
-            total[2] |= colour is not None
+            acc = total[1]
+            if colour is None:
+                acc[0] += count
+                acc[1] += count
+                acc[2] += count
+                acc[3] += count
+            else:
+                acc[0] += count * colour[0]
+                acc[1] += count * colour[1]
+                acc[2] += count * colour[2]
+                acc[3] += count * colour[3]
+                total[2] = True
     return {package: [c / count for c in total] for package, (count, total, any_colour) in sums.items() if any_colour and count > 0}
 
 
@@ -102,18 +134,50 @@ class Materials:
         self.index = index
         self.painted = painted or {}
         self.cache = {}
+        self._props_cache = {}
+        self._chain_cache = {}
+        self._json_cache = {}
 
     def props(self, stem):
-        row = self.index['props'].get(stem.lower())
-        if not row:
-            return None
-        try:
-            return read_json(row['path'])
-        except (OSError, ValueError):
-            return None
+        key = stem.lower()
+        if key in self._props_cache:
+            return self._props_cache[key]
+        row = self.index['props'].get(key)
+        val = _safe_read_json(row['path']) if row else None
+        self._props_cache[key] = val
+        return val
+
+    def _mi_json(self, stem):
+        key = stem.lower()
+        if key in self._json_cache:
+            return self._json_cache[key]
+        row = self.index['json'].get(key)
+        val = _safe_read_json(row['path']) if row else None
+        self._json_cache[key] = val
+        return val
+
+    def preload(self, packages):
+        """Pre-reads unique MI JSON and direct property files concurrently to reduce disk latency."""
+        stems = sorted({logical(p).lower() for p in packages if p})
+        json_paths = [(k, self.index['json'][k]['path']) for k in stems if k not in self._json_cache and k in self.index['json']]
+        prop_paths = [(k, self.index['props'][k]['path']) for k in stems if k not in self._props_cache and k in self.index['props']]
+        total = len(json_paths) + len(prop_paths)
+        if total < 16:
+            return
+        with ThreadPoolExecutor(max_workers=_io_workers(total)) as pool:
+            j_futs = [(k, pool.submit(_safe_read_json, p)) for k, p in json_paths]
+            p_futs = [(k, pool.submit(_safe_read_json, p)) for k, p in prop_paths]
+            for k, fut in j_futs:
+                self._json_cache[k] = fut.result()
+            for k, fut in p_futs:
+                self._props_cache[k] = fut.result()
 
     def chain_state(self, stem):
         """Walks MI -> parents through the exported property chains. Returns native blend/domain/shading/two-sided/clip."""
+        cache_key = stem.lower()
+        cached = self._chain_cache.get(cache_key)
+        if cached is not None:
+            return cached
         state = dict(blend=None, domain=None, shading=None, two_sided=None, clip=None, chain=[], complete=False)
         seen = set()
         current = stem
@@ -147,6 +211,7 @@ class Materials:
             if not parent:
                 break
             current = game_ref_to_logical(parent)
+        self._chain_cache[cache_key] = state
         return state
 
     def resolve(self, package):
@@ -155,15 +220,10 @@ class Materials:
         stem = logical(package) if package else None
         row = dict(package=package, name=object_name(package) if package else 'mapkit_missing_material', status='ok',
                    texture=None, texture_key=None, colour=[1.0, 1.0, 1.0], opacity=1.0, notes=[])
-        j = None
         own = self.props(stem) if stem else None
         if own and own.get('Name'):
             row['name'] = own['Name']  # the object name (a package file name can differ in case or carry a suffix)
-        if stem and stem.lower() in self.index['json']:
-            try:
-                j = read_json(self.index['json'][stem.lower()]['path'])
-            except (OSError, ValueError):
-                j = None
+        j = self._mi_json(stem) if stem else None
         if j is None:
             row.update(status='material-export-missing', blend='BLEND_Opaque', domain='MD_Surface', shading='MSM_DefaultLit',
                        two_sided=True, clip=0.3333, colour=[0.5, 0.5, 0.5])
@@ -178,7 +238,7 @@ class Materials:
         row['shading'] = state['shading'] or 'MSM_DefaultLit'
         row['two_sided_native'] = state['two_sided']
         row['clip'] = state['clip'] if state['clip'] is not None else float(((params.get('Properties') or {}).get('BasePropertyOverrides') or {}).get('OpacityMaskClipValue', 0.3333))
-        row['chain'] = state['chain']
+        row['chain'] = list(state['chain'])
         row['chain_complete'] = state['complete']
         ref, key = None, None
         for k in BASE_KEYS:
@@ -326,14 +386,18 @@ class MeshSource:
             nrm = None
             if 'NORMAL' in attrs:
                 _, _, nrm = g.accessor(attrs['NORMAL'])
-                bad = 0
-                for v in range(n):
-                    x, y, z = nrm[3 * v], nrm[3 * v + 1], nrm[3 * v + 2]
-                    length = math.sqrt(x * x + y * y + z * z)
-                    if not length > 1e-12 or not math.isfinite(length):
-                        bad += 1
+                sqrt, isfinite = math.sqrt, math.isfinite
+                bad = False
+                for o in range(0, 3 * n, 3):
+                    x, y, z = nrm[o], nrm[o + 1], nrm[o + 2]
+                    length = sqrt(x * x + y * y + z * z)
+                    if not (length > 1e-12 and isfinite(length)):
+                        bad = True
                         break
-                    nrm[3 * v], nrm[3 * v + 1], nrm[3 * v + 2] = x / length, y / length, z / length
+                    if length != 1.0:
+                        nrm[o] = x / length
+                        nrm[o + 1] = y / length
+                        nrm[o + 2] = z / length
                 if bad:
                     nrm = None
                     self.notes.append(f'primitive {i}: zero/invalid normal; NORMAL dropped (app uses face normals)')
@@ -342,16 +406,16 @@ class MeshSource:
             lm = g.accessor(attrs[lm_key])[2] if lm_key in attrs else None
             if lm is None:
                 self.notes.append(f'primitive {i}: lightmap channel {lm_key} absent')
-            if not all(math.isfinite(x) for x in pos) or not all(math.isfinite(x) for x in uv0):
+            if not math.isfinite(sum(pos)) or not math.isfinite(sum(uv0)):
                 raise ValueError(f'non-finite positions/UVs in {path} primitive {i}')
             # local degeneracy: drop a primitive whose every triangle has exactly zero area (it can never become a leaf)
-            nonzero = 0
+            nonzero = False
             for t in range(0, len(idx), 3):
                 a, b, c = idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3
                 ux, uy, uz = pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]
                 vx, vy, vz = pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]
                 if (uy * vz - uz * vy) or (uz * vx - ux * vz) or (ux * vy - uy * vx):
-                    nonzero += 1
+                    nonzero = True
                     break
             if not nonzero:
                 self.notes.append(f'primitive {i}: every triangle degenerate; skipped')
@@ -363,19 +427,23 @@ class MeshSource:
                         accessor.get('normalized') or 'sparse' in accessor or 'bufferView' not in accessor):
                     raise ValueError(f'invalid native TEXCOORD_1 layout in {path} primitive {i}')
                 uv1 = lm if lmi == 1 else g.accessor(attrs['TEXCOORD_1'])[2]
-                if len(uv1) != 2 * n or not all(math.isfinite(x) for x in uv1):
+                if len(uv1) != 2 * n or not math.isfinite(sum(uv1)):
                     raise ValueError(f'invalid native TEXCOORD_1 values in {path} primitive {i}')
-            mins = [min(pos[k::3]) for k in range(3)]
-            maxs = [max(pos[k::3]) for k in range(3)]
+            mins, maxs = [], []
+            for k in range(3):
+                col = pos[k::3]
+                mins.append(min(col))
+                maxs.append(max(col))
+            ue_bounds = (mins[0] * 100, maxs[0] * 100, mins[2] * 100, maxs[2] * 100, mins[1] * 100, maxs[1] * 100)
             self.prims.append(dict(section=i, slot=slot, count=n, triangles=len(idx) // 3, pos=pos, nrm=nrm, uv0=uv0, uv1=uv1, lm=lm,
-                                   idx=idx, bounds=(mins, maxs), source_material=names[i]))
+                                   idx=idx, bounds=(mins, maxs), ue_bounds=ue_bounds, source_material=names[i]))
         self.accessors = None  # filled when written
 
     def write(self, writer):
         if self.accessors is None:
             self.accessors = []
             for p in self.prims:
-                acc = dict(POSITION=writer.floats(p['pos'], 'VEC3', bounds=True), TEXCOORD_0=writer.floats(p['uv0'], 'VEC2'))
+                acc = dict(POSITION=writer.floats(p['pos'], 'VEC3', bounds=p['bounds']), TEXCOORD_0=writer.floats(p['uv0'], 'VEC2'))
                 if p['nrm'] is not None:
                     acc['NORMAL'] = writer.floats(p['nrm'], 'VEC3')
                 self.accessors.append((acc, writer.indices(p['idx'])))
@@ -480,14 +548,24 @@ def translation_only(matrix):
 def baked_affine_values(primitive, linear, read):
     """Preserve source vertex order while baking the linear transform and any reflection."""
     def transformed(values, rows, normalize=False):
-        result = array('f')
+        r00, r01, r02 = rows[0]
+        r10, r11, r12 = rows[1]
+        r20, r21, r22 = rows[2]
+        result = array('f', bytes(len(values) * 4))
+        hypot = math.hypot
         for start in range(0, len(values), 3):
-            vertex = values[start:start + 3]
-            mapped = [sum(x * y for x, y in zip(row, vertex)) for row in rows]
+            x, y, z = values[start], values[start + 1], values[start + 2]
+            ox = r00 * x + r01 * y + r02 * z
+            oy = r10 * x + r11 * y + r12 * z
+            oz = r20 * x + r21 * y + r22 * z
             if normalize:
-                length = math.hypot(*mapped)
-                mapped = [value / length for value in mapped]
-            result.extend(mapped)
+                length = hypot(ox, oy, oz)
+                ox /= length
+                oy /= length
+                oz /= length
+            result[start] = ox
+            result[start + 1] = oy
+            result[start + 2] = oz
         return result
 
     cofactors = [tuple(a[j] * b[k] - a[k] * b[j] for j, k in ((1, 2), (2, 0), (0, 1)))
@@ -559,15 +637,17 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     for p in usable:
         used_variants.setdefault(p['variant_id'], variants[p['variant_id']])
     mats = Materials(index, painted_colours(usable, variants, meshes))
-    mat_rows = {m: mats.resolve(m) for v in used_variants.values() for m in v['materials']}
+    unique_packages = list(OrderedDict.fromkeys(m for v in used_variants.values() for m in v['materials']))
+    mats.preload(unique_packages)
+    mat_rows = {m: mats.resolve(m) for m in unique_packages}
     mat_rows[None] = mats.resolve(None)  # unmapped section or empty slot
     textured = {m: r for m, r in mat_rows.items() if r.get('texture') and r['domain'] == 'MD_Surface' and r['blend'] not in ('BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaHoldout')}
-    dims = {}
-    for r in textured.values():
-        path = r['texture']['path']
-        if path not in dims:
-            with open(path, 'rb') as f:
-                dims[path] = png_info(f.read(1 << 16))[:2]
+    unique_tex_paths = list(OrderedDict.fromkeys(r['texture']['path'] for r in textured.values()))
+    if len(unique_tex_paths) >= 16:
+        with ThreadPoolExecutor(max_workers=_io_workers(len(unique_tex_paths))) as pool:
+            dims = dict(zip(unique_tex_paths, pool.map(_read_png_dims, unique_tex_paths)))
+    else:
+        dims = {path: _read_png_dims(path) for path in unique_tex_paths}
     marks = mk_decals.ready(out) if product == 'world' else None
     mark_pixels = mk_decals.pixels(marks)
     caps = [c for c in (1024, 768, 512, 384, 320, 256, 192, 128) if c <= cap_max]
@@ -588,6 +668,12 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         r['embedded'] = dst
         jobs.append((src, dst, cap))
     report = resize_images(sorted(set(jobs)), cache)
+    unique_embedded = list(OrderedDict.fromkeys(rep['dst'] for rep in report.values() if 'error' not in rep and 'dst' in rep))
+    if len(unique_embedded) >= 16:
+        with ThreadPoolExecutor(max_workers=_io_workers(len(unique_embedded))) as pool:
+            embedded_bytes = dict(zip(unique_embedded, pool.map(lambda p: Path(p).read_bytes(), unique_embedded)))
+    else:
+        embedded_bytes = {}
     # ---- writer
     asset = OrderedDict(version='2.0', generator='VALORANT-MVM mapkit scene assembler (original; stdlib Python)')
     w = GlbWriter(asset)
@@ -614,7 +700,9 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             r['notes'].append('texture resize failed; untextured')
         if rep is not None:
             if rep['sha256'] not in image_index:
-                data = Path(rep['dst']).read_bytes()
+                data = embedded_bytes.pop(rep['dst'], None)
+                if data is None:
+                    data = Path(rep['dst']).read_bytes()
                 img = w.image(data, object_name(r['texture_stem'] + '.x'))
                 w.doc['textures'].append(dict(source=img, sampler=0))
                 image_index[rep['sha256']] = len(w.doc['textures']) - 1
@@ -662,10 +750,20 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                 uv1_slots.setdefault(variant['mesh'], set()).add(slot)
     lm_floats = array('f')
     lm_index, lm_by_source = {}, {}
+    unique_meshes = list(OrderedDict.fromkeys(v['mesh'] for v in used_variants.values()))
+    if len(unique_meshes) >= 4:
+        def _load_mesh(mesh_name):
+            src_path = index['glb'][logical(mesh_name).lower()]['path']
+            return MeshSource(src_path, meshes[mesh_name], uv1_slots.get(mesh_name, ()))
+        with ThreadPoolExecutor(max_workers=_io_workers(len(unique_meshes))) as pool:
+            futures = [(mesh_name, pool.submit(_load_mesh, mesh_name)) for mesh_name in unique_meshes]
+            for mesh_name, fut in futures:
+                sources[mesh_name] = fut.result()
+    else:
+        for mesh_name in unique_meshes:
+            src_path = index['glb'][logical(mesh_name).lower()]['path']
+            sources[mesh_name] = MeshSource(src_path, meshes[mesh_name], uv1_slots.get(mesh_name, ()))
     for vid, v in used_variants.items():
-        if v['mesh'] not in sources:
-            src_path = index['glb'][logical(v['mesh']).lower()]['path']
-            sources[v['mesh']] = MeshSource(src_path, meshes[v['mesh']], uv1_slots.get(v['mesh'], ()))
         src = sources[v['mesh']]
         accessors = src.write(w)
         prims, lm_rows = [], []
@@ -707,7 +805,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             sp['lm'] = sp['uv1'] = None
     # ---- nodes
     placements_out, basis_errors, triangles, leaves = [], [], 0, 0
-    baked_meshes, far_rows = {}, []
+    baked_meshes, far_rows, mesh_prim_stats = {}, [], {}
     bounds_min, bounds_max = [math.inf] * 3, [-math.inf] * 3
     roots = w.doc['scenes'][0]['nodes']
     for p in usable:
@@ -743,13 +841,39 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                 continue
             if where == 'far':
                 far_rows.append(dict(node=len(w.doc['nodes']), level=p['level'], owner=p['owner'], component=p['component'], instance=p['instance_index']))
+        r0, r1, r2 = mesh_world[0], mesh_world[1], mesh_world[2]
+        r00, r01, r02, r03 = r0[0], r0[1], r0[2], r0[3]
+        r10, r11, r12, r13 = r1[0], r1[1], r1[2], r1[3]
+        r20, r21, r22, r23 = r2[0], r2[1], r2[2], r2[3]
         for sp in src.prims:
-            mins, maxs = sp['bounds']
-            for corner in [(x, y, z) for x in (mins[0], maxs[0]) for y in (mins[1], maxs[1]) for z in (mins[2], maxs[2])]:
-                ue = apply(mesh_world, (corner[0] * 100, corner[2] * 100, corner[1] * 100))
-                for a in range(3):
-                    bounds_min[a] = min(bounds_min[a], ue[a])
-                    bounds_max[a] = max(bounds_max[a], ue[a])
+            x0, x1, y0, y1, z0, z1 = sp['ue_bounds']
+            ax0, ax1 = r00 * x0, r00 * x1
+            ay0, ay1 = r01 * y0, r01 * y1
+            az0, az1 = r02 * z0, r02 * z1
+            lo0 = (ax0 if ax0 < ax1 else ax1) + (ay0 if ay0 < ay1 else ay1) + (az0 if az0 < az1 else az1) + r03
+            hi0 = (ax1 if ax0 < ax1 else ax0) + (ay1 if ay0 < ay1 else ay0) + (az1 if az0 < az1 else az0) + r03
+            if lo0 < bounds_min[0]:
+                bounds_min[0] = lo0
+            if hi0 > bounds_max[0]:
+                bounds_max[0] = hi0
+            bx0, bx1 = r10 * x0, r10 * x1
+            by0, by1 = r11 * y0, r11 * y1
+            bz0, bz1 = r12 * z0, r12 * z1
+            lo1 = (bx0 if bx0 < bx1 else bx1) + (by0 if by0 < by1 else by1) + (bz0 if bz0 < bz1 else bz1) + r13
+            hi1 = (bx1 if bx0 < bx1 else bx0) + (by1 if by0 < by1 else by0) + (bz1 if bz0 < bz1 else bz0) + r13
+            if lo1 < bounds_min[1]:
+                bounds_min[1] = lo1
+            if hi1 > bounds_max[1]:
+                bounds_max[1] = hi1
+            cx0, cx1 = r20 * x0, r20 * x1
+            cy0, cy1 = r21 * y0, r21 * y1
+            cz0, cz1 = r22 * z0, r22 * z1
+            lo2 = (cx0 if cx0 < cx1 else cx1) + (cy0 if cy0 < cy1 else cy1) + (cz0 if cz0 < cz1 else cz1) + r23
+            hi2 = (cx1 if cx0 < cx1 else cx0) + (cy1 if cy0 < cy1 else cy0) + (cz1 if cz0 < cz1 else cz0) + r23
+            if lo2 < bounds_min[2]:
+                bounds_min[2] = lo2
+            if hi2 > bounds_max[2]:
+                bounds_max[2] = hi2
         node = dict(name=f'{p["owner"]} / {p["component"]} / {p["instance_index"]}', mesh=mi, matrix=node_matrix,
                     extras=dict(mvmSourceMap=p['level'], mvmSourceOwner=p['owner'], mvmSourceComponent=p['component'],
                                 mvmInstanceIndex=p['instance_index'], mvmVariantId=p['variant_id']))
@@ -757,9 +881,13 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             node['extras']['mvmMeshOriginUECm'] = src.origin_ue_cm
         w.doc['nodes'].append(node)
         roots.append(len(w.doc['nodes']) - 1)
-        prims = w.doc['meshes'][mi]['primitives']
-        leaves += len(prims)
-        triangles += sum(w.doc['accessors'][q['indices']]['count'] // 3 for q in prims)
+        stats = mesh_prim_stats.get(mi)
+        if stats is None:
+            prims = w.doc['meshes'][mi]['primitives']
+            stats = (len(prims), sum(w.doc['accessors'][q['indices']]['count'] // 3 for q in prims))
+            mesh_prim_stats[mi] = stats
+        leaves += stats[0]
+        triangles += stats[1]
         placements_out.append(dict(node=len(w.doc['nodes']) - 1, map_package=p['level'], owner=p['owner'], component=p['component'],
                                    instance_index=p['instance_index'], variant_id=p['variant_id'], mesh=p['mesh'], materials=p['materials'],
                                    map_build_data_ids=p.get('map_build_data_ids'), lightmap_coordinate_index=p.get('lightmap_coordinate_index'),
@@ -789,14 +917,16 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     tmp.write_bytes(data)
     os.replace(tmp, glb_path)
     mk_far.record(scene_dir, glb_path, far_rows)
-    scene_sha = sha256(glb_path)
+    scene_sha = hashlib.sha256(data).hexdigest()
     uv_path = scene_dir / f'{code.lower()}-{product}.lightmap-uv.bin'
-    uv_path.write_bytes(lm_floats.tobytes())
+    uv_bytes = lm_floats.tobytes()
+    uv_path.write_bytes(uv_bytes)
+    uv_sha = hashlib.sha256(uv_bytes).hexdigest()
     write_json(scene_dir / f'{code.lower()}-{product}.lightmap-uv.json', dict(
         schema='mapkit-lightmap-uv/1', SceneSha256=scene_sha, Note='Per (glTF mesh, primitive): float32 lightmap UV pairs in source vertex order '
         '(the same order as the primitive POSITION accessor), from the mesh LightMapCoordinateIndex channel of the exported LOD0. Layout matches '
         'SourceLightmaps Uv + Meshes; Atlas/Nodes/Coefficients come from the BuiltData stage.',
-        Uv=dict(File=uv_path.name, Sha256=sha256(uv_path), Floats=len(lm_floats)), Meshes=lm_index))
+        Uv=dict(File=uv_path.name, Sha256=uv_sha, Floats=len(lm_floats)), Meshes=lm_index))
     summary = OrderedDict(product=product, glb=str(glb_path), sha256=scene_sha, bytes=len(data), json_bytes=json_len,
                           nodes=len(w.doc['nodes']), placements=static_placements, marks=dict(drawn=len({r['mark'] for r in mark_rows}), pieces=len(mark_rows), left_out=marks_left), meshes=len(w.doc['meshes']),
                           source_meshes=len(sources), materials=len(w.doc['materials']), images=len(w.doc.get('images', [])),
@@ -825,7 +955,7 @@ def assemble_sample(out, map_path, keys, cap_max=384):
     code, _ = map_identity(map_path)
     out = Path(out)
     census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
-    census, placements = read_json(census_path), read_json(plan_path)
+    (census, census_sha), (placements, plan_sha) = _read_json_and_sha256(census_path), _read_json_and_sha256(plan_path)
     variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
     index = index_exports(out, f'map-{code.lower()}-')
     shape_rows, index['engine_shapes'] = library_entries(ENGINE_SHAPE_LIBRARY or out / 'engine-shapes' / 'engine-shapes.json', census)
@@ -833,7 +963,7 @@ def assemble_sample(out, map_path, keys, cap_max=384):
         index['glb'].setdefault(stem, row)
     want = {tuple(k) for k in keys}
     rows = [p for p in placements if (p['level'], p['owner'], p['component'], p['instance_index']) in want]
-    return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, sha256(census_path), sha256(plan_path))
+    return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, census_sha, plan_sha)
 
 
 def sky_size(row, meshes):
@@ -865,7 +995,7 @@ def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None, sky_d
     code, _ = map_identity(map_path)
     out = Path(out)
     census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
-    census, placements = read_json(census_path), read_json(plan_path)
+    (census, census_sha), (placements, plan_sha) = _read_json_and_sha256(census_path), _read_json_and_sha256(plan_path)
     variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
     index = index_exports(out, f'map-{code.lower()}-')
     shape_rows, index['engine_shapes'] = library_entries(engine_shapes or ENGINE_SHAPE_LIBRARY or out / 'engine-shapes' / 'engine-shapes.json', census)
@@ -874,7 +1004,6 @@ def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None, sky_d
     log(f'engine-shape library: {sum(1 for e in index["engine_shapes"] if e["used"])} usable of {len(index["engine_shapes"])}')
     log(f'export index: {len(index["glb"])} meshes, {len(index["json"])} material parameter files, {len(index["png"])} textures, '
         f'{len(index["props"])} property chains, {len(index["failed"])} failed items')
-    census_sha, plan_sha = sha256(census_path), sha256(plan_path)
     results = {}
     products = [('world', [p for p in placements if p['cls'] == 'art' and p['include']])]
     products += sky_products([p for p in placements if p['cls'] == 'sky'], sky_dome_owner, census['Meshes'])

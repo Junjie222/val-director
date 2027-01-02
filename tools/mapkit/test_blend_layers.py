@@ -78,6 +78,32 @@ class BlendLayers(unittest.TestCase):
     def test_words(self):
         self.assertEqual(words('Tile_M6_RoundDamagedTilesA_MI'), {'tile', 'round', 'damaged'})
 
+    def test_parent_chain_properties_are_cached_across_materials(self):
+        from unittest import mock
+        import mk_assemble
+        root = Path(self.temp.name)
+        master = root / 'M_Master.properties.json'
+        master.write_text(json.dumps(dict(Type='Material', Name='M_Master', Properties=dict(BlendMode='BLEND_Masked', MaterialDomain='MD_Surface', ShadingModel='MSM_DefaultLit', TwoSided=True, OpacityMaskClipValue=0.4))))
+        self.index['props']['shootergame/content/test/m_master'] = dict(path=str(master))
+        for i in range(4):
+            mi_prop = root / f'MI_{i}.properties.json'
+            mi_prop.write_text(json.dumps(dict(Type='MaterialInstanceConstant', Name=f'MI_{i}', Properties=dict(Parent=dict(ObjectPath='/Game/Test/M_Master.M_Master')))))
+            mi_json = root / f'MI_{i}.json'
+            mi_json.write_text(json.dumps(dict(Textures={}, Parameters=dict(Colors={}, Scalars={}, Switches={}))))
+            stem = f'shootergame/content/test/mi_{i}'
+            self.index['props'][stem] = dict(path=str(mi_prop))
+            self.index['json'][stem] = dict(path=str(mi_json))
+        reads = []
+        real_read = mk_assemble.read_json
+        def spy(path):
+            reads.append(str(path))
+            return real_read(path)
+        with mock.patch.object(mk_assemble, 'read_json', spy):
+            mats = Materials(self.index)
+            rows = [mats.resolve(f'ShooterGame/Content/Test/MI_{i}.uasset') for i in range(4)]
+        self.assertTrue(all(r['blend'] == 'BLEND_Masked' and r['clip'] == 0.4 and r['chain_complete'] for r in rows))
+        self.assertEqual(reads.count(str(master)), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

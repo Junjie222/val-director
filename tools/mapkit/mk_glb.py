@@ -22,7 +22,7 @@ class Glb:
         if struct.unpack_from('<I', data, 16)[0] != 0x4E4F534A:
             raise ValueError('first chunk is not JSON')
         self.json_bytes = length
-        self.doc = json.loads(bytes(data[20:20 + length]))
+        self.doc = json.loads(data[20:20 + length] if isinstance(data, (bytes, bytearray)) else bytes(data[20:20 + length]))
         at = 20 + length
         self.blob = b''
         if at + 8 <= len(data):
@@ -48,19 +48,23 @@ class Glb:
         start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
         stride = v.get('byteStride') or width * size
         if stride % size or start % size:
-            fmt = '<' + code * width  # unaligned layout: struct per element
+            unpack_from = struct.Struct('<' + code * width).unpack_from  # unaligned layout: struct per element
             values = array(code)
             for i in range(count):
-                values.extend(struct.unpack_from(fmt, self.blob, start + i * stride))
+                values.extend(unpack_from(self.blob, start + i * stride))
         else:
             span = (count - 1) * stride + width * size if count else 0
             view = self.blob[start:start + span]
-            raw = bytes(view) + b'\0' * ((-len(view)) % size)
             flat = array(code)
-            flat.frombytes(raw)
+            rem = (-len(view)) % size
+            if rem == 0:
+                flat.frombytes(view)
+            else:
+                flat.frombytes(bytes(view) + b'\0' * rem)
             step = stride // size
             if step == width:
-                values = flat[:count * width]
+                need = count * width
+                values = flat if len(flat) == need else flat[:need]
             else:
                 values = array(code, bytes(size * count * width))
                 for c in range(width):
@@ -80,8 +84,9 @@ class GlbWriter:
         self.bin = bytearray()
 
     def view(self, data, target=None):
-        while len(self.bin) % 4:
-            self.bin.append(0)
+        pad = (-len(self.bin)) & 3
+        if pad:
+            self.bin.extend(b'\0' * pad)
         row = dict(buffer=0, byteOffset=len(self.bin), byteLength=len(data))
         if target is not None:
             row['target'] = target
@@ -94,10 +99,21 @@ class GlbWriter:
         arr = values if isinstance(values, array) and values.typecode == 'f' else array('f', values)
         if len(arr) == 0 or len(arr) % width:
             raise ValueError('empty or ragged float accessor')
-        row = dict(bufferView=self.view(arr.tobytes(), 34962), componentType=5126, count=len(arr) // width, type=kind)
+        with memoryview(arr).cast('B') as raw:
+            bv = self.view(raw, 34962)
+        row = dict(bufferView=bv, componentType=5126, count=len(arr) // width, type=kind)
         if bounds:
-            row['min'] = [min(arr[c::width]) for c in range(width)]
-            row['max'] = [max(arr[c::width]) for c in range(width)]
+            if bounds is True:
+                mins, maxs = [], []
+                for c in range(width):
+                    col = arr[c::width]
+                    mins.append(min(col))
+                    maxs.append(max(col))
+                row['min'] = mins
+                row['max'] = maxs
+            else:
+                row['min'] = list(bounds[0])
+                row['max'] = list(bounds[1])
         self.doc['accessors'].append(row)
         return len(self.doc['accessors']) - 1
 
@@ -105,7 +121,9 @@ class GlbWriter:
         arr = values if isinstance(values, array) and values.typecode == 'I' else array('I', values)
         if len(arr) == 0 or len(arr) % 3:
             raise ValueError('empty or non-triangle index accessor')
-        self.doc['accessors'].append(dict(bufferView=self.view(arr.tobytes(), 34963), componentType=5125, count=len(arr), type='SCALAR'))
+        with memoryview(arr).cast('B') as raw:
+            bv = self.view(raw, 34963)
+        self.doc['accessors'].append(dict(bufferView=bv, componentType=5125, count=len(arr), type='SCALAR'))
         return len(self.doc['accessors']) - 1
 
     def image(self, png_bytes, name):
@@ -113,18 +131,22 @@ class GlbWriter:
         return len(self.doc['images']) - 1
 
     def encode(self):
-        while len(self.bin) % 4:
-            self.bin.append(0)
-        self.doc['buffers'] = [dict(byteLength=len(self.bin))]
+        pad = (-len(self.bin)) & 3
+        if pad:
+            self.bin.extend(b'\0' * pad)
+        bin_len = len(self.bin)
+        self.doc['buffers'] = [dict(byteLength=bin_len)]
         for key in ('textures', 'images', 'samplers', 'materials'):
             if not self.doc[key]:
                 del self.doc[key]
         encoded = json.dumps(self.doc, separators=(',', ':'), allow_nan=False).encode('utf-8')
-        while len(encoded) % 4:
-            encoded += b' '
-        total = 12 + 8 + len(encoded) + 8 + len(self.bin)
-        return (struct.pack('<III', 0x46546C67, 2, total) + struct.pack('<II', len(encoded), 0x4E4F534A) + encoded +
-                struct.pack('<II', len(self.bin), 0x004E4942) + bytes(self.bin)), len(encoded)
+        jpad = (-len(encoded)) & 3
+        if jpad:
+            encoded += b' ' * jpad
+        json_len = len(encoded)
+        total = 12 + 8 + json_len + 8 + bin_len
+        return b''.join((struct.pack('<IIIII', 0x46546C67, 2, total, json_len, 0x4E4F534A),
+                         encoded, struct.pack('<II', bin_len, 0x004E4942), self.bin)), json_len
 
 
 # ---- UE <-> glTF transforms (same conventions as environment-coverage-pass assemble_comprehensive_art.py)
@@ -142,7 +164,14 @@ def quat_matrix(q, t, s):
 
 
 def matmul(a, b):
-    return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+    b0, b1, b2, b3 = b[0], b[1], b[2], b[3]
+    return [
+        [r[0] * b0[0] + r[1] * b1[0] + r[2] * b2[0] + r[3] * b3[0],
+         r[0] * b0[1] + r[1] * b1[1] + r[2] * b2[1] + r[3] * b3[1],
+         r[0] * b0[2] + r[1] * b1[2] + r[2] * b2[2] + r[3] * b3[2],
+         r[0] * b0[3] + r[1] * b1[3] + r[2] * b2[3] + r[3] * b3[3]]
+        for r in a
+    ]
 
 
 def transpose(m):
@@ -150,7 +179,13 @@ def transpose(m):
 
 
 def apply(m, p):
-    return [m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2] + m[i][3] for i in range(3)]
+    r0, r1, r2 = m[0], m[1], m[2]
+    x, y, z = p[0], p[1], p[2]
+    return [
+        r0[0] * x + r0[1] * y + r0[2] * z + r0[3],
+        r1[0] * x + r1[1] * y + r1[2] * z + r1[3],
+        r2[0] * x + r2[1] * y + r2[2] * z + r2[3],
+    ]
 
 
 def det3(m):
@@ -161,9 +196,13 @@ def det3(m):
 def ue_to_gltf_node(world):
     """UE world matrix (cm, Z-up, column-vector rows) -> glTF node matrix (metres, Y-up), column-major list of 16.
     Swap = permutation (x, z, y); rotation part P R P, translation P t / 100."""
-    p = [0, 2, 1]
-    m = [[world[p[i]][p[j]] for j in range(3)] + [world[p[i]][3] * .01] for i in range(3)] + [[0.0, 0.0, 0.0, 1.0]]
-    return [m[r][c] for c in range(4) for r in range(4)]
+    r0, r1, r2 = world[0], world[1], world[2]
+    return [
+        r0[0], r2[0], r1[0], 0.0,
+        r0[2], r2[2], r1[2], 0.0,
+        r0[1], r2[1], r1[1], 0.0,
+        r0[3] * .01, r2[3] * .01, r1[3] * .01, 1.0,
+    ]
 
 
 def gltf_node_to_ue(matrix16):

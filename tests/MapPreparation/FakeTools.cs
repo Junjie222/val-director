@@ -228,6 +228,26 @@ static class FakeTools
   check("Pausing keeps the finished parts",first.Stopped&&!first.Completed&&string.Join(' ',paused.Select(s=>s.State))=="Done Done Paused Needed Needed"&&Has("maps")&&Has("characters")&&!Has("cosmetics")&&progress==1);
   var again=new List<string>();var (done,last)=await MapPreparationMatch.RunAsync(Look,(s,p,t)=>{again.Add(s.NativePackage);return service.RunAsync(s,p,t);},_=>{},CancellationToken.None);if(!last.Completed)Console.WriteLine(last.Message);
   check("Going on makes only what is left",last.Completed&&last.Message=="Everything for this match is ready."&&again.SequenceEqual(["/Game/Cosmetics","/Game/Effects","/Game/Audio"])&&done.All(s=>s.State is MatchStepState.Ready or MatchStepState.Done)&&Directory.GetDirectories(Path.Combine(work,".map-preparation")).Length==5);
+  // Optional step selection (fast-start): map and agents are core; skins, abilities and sounds can be skipped cleanly.
+  check("Map and agents are core; skins, abilities and sounds are optional",!MapPreparationMatch.IsOptional("map")&&!MapPreparationMatch.IsOptional("agents")&&MapPreparationMatch.IsOptional("skins")&&MapPreparationMatch.IsOptional("effects")&&MapPreparationMatch.IsOptional("sounds"));
+  var mapOnlyFacts=facts with{AgentsReady=true};var mapOnlySteps=MapPreparationMatch.Steps(mapOnlyFacts);
+  check("Skipping optional parts updates summary and never skips core parts",
+   MapPreparationMatch.Summary(mapOnlySteps,s=>!MapPreparationMatch.IsOptional(s))=="1 part to prepare, about 350 MB. (3 optional parts skipped — you can add them later.)"&&
+   MapPreparationMatch.Summary(mapOnlySteps,_=>false)=="1 part to prepare, about 350 MB. (3 optional parts skipped — you can add them later.)"&&
+   MapPreparationMatch.Summary(MapPreparationMatch.Steps(facts with{MapReady=true,AgentsReady=true,EffectsReady=true,SoundsReady=true}),s=>s.Key!="skins")=="Ready to open. (1 optional part skipped — you can add it later.)");
+  var fastRan=new List<string>();var (fastSteps,fastResult)=await MapPreparationMatch.RunAsync(()=>MapPreparationMatch.Steps(mapOnlyFacts),(s,_,_)=>{fastRan.Add(s.NativePackage);return Task.FromResult(new MapPreparationResult(true,"Ready",null,null));},_=>{},CancellationToken.None,include:s=>!MapPreparationMatch.IsOptional(s));
+  check("Fast-start runs only core steps and completes without failing or pausing skipped optional parts",
+   fastRan.SequenceEqual([Map])&&fastResult.Completed&&fastResult.Skipped&&fastResult.Message=="Ready to open. (3 optional parts skipped — you can add them later.)"&&
+   fastSteps[0].State==MatchStepState.Done&&fastSteps[1].State==MatchStepState.Ready&&fastSteps.Skip(2).All(s=>s.State==MatchStepState.Needed));
+  var partialRan=new List<string>();var (partialSteps,partialResult)=await MapPreparationMatch.RunAsync(()=>MapPreparationMatch.Steps(facts),(s,_,_)=>{partialRan.Add(s.NativePackage);return Task.FromResult(new MapPreparationResult(true,"Ready",null,null));},_=>{},CancellationToken.None,include:s=>s.Key=="skins");
+  check("Partial optional selection runs core plus chosen optional parts only",
+   partialRan.SequenceEqual([Map,"/Game/Characters","/Game/Cosmetics"])&&partialResult.Completed&&partialResult.Message=="Ready to open. (2 optional parts skipped — you can add them later.)"&&
+   partialSteps[2].State==MatchStepState.Done&&partialSteps[3].State==MatchStepState.Needed&&partialSteps[4].State==MatchStepState.Needed);
+  var coreFailRan=new List<string>();var (_,coreFailResult)=await MapPreparationMatch.RunAsync(()=>MapPreparationMatch.Steps(mapOnlyFacts),(s,_,_)=>{coreFailRan.Add(s.NativePackage);return Task.FromResult(new MapPreparationResult(false,"disk full",null,null));},_=>{},CancellationToken.None,include:s=>!MapPreparationMatch.IsOptional(s));
+  check("Core failure during fast-start fails cleanly without blaming skipped optional parts",
+   coreFailRan.SequenceEqual([Map])&&!coreFailResult.Completed&&!coreFailResult.Skipped&&coreFailResult.Message=="Not made: Corrode: disk full.");
+  var failedAgentsWithOptional=MapPreparationMatch.Steps(facts with{MapReady=true,Obstacles=new Dictionary<string,MatchObstacle>{["agents"]=new("Without Alpha. No mesh.")}});
+  check("CanTryAgain respects optional selection",!MapPreparationMatch.CanTryAgain(failedAgentsWithOptional)&&MapPreparationMatch.CanTryAgain(failedAgentsWithOptional,s=>!MapPreparationMatch.IsOptional(s)));
  }
  sealed record GamePaths(string Folder){internal string Executable=>Path.Combine(Folder,"ShooterGame","Binaries","Win64","VALORANT-Win64-Shipping.exe");internal string Paks=>Path.Combine(Folder,"ShooterGame","Content","Paks");}
 }

@@ -4,11 +4,41 @@ namespace ValorantMvm;
 // per-user boundary owns preparation attempts, receipts and generated packs.
 static class PreparationStorage
 {
+ internal static string ChoiceFile => Path.Combine(LinkPaths.Local, "VALORANT Movie Maker", "workspace-location.txt");
+ internal static string? SavedChoice()
+ {
+  try
+  {
+   if (!File.Exists(ChoiceFile)) return null;
+   var saved = File.ReadAllText(ChoiceFile).Trim();
+   return string.IsNullOrWhiteSpace(saved) ? null : saved;
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+ }
+ internal static void SaveChoice(string appRoot, string? folder)
+ {
+  if (string.IsNullOrWhiteSpace(folder))
+  {
+   try { if (File.Exists(ChoiceFile)) File.Delete(ChoiceFile); }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new IOException("Could not reset the working folder: " + error.Message, error); }
+   return;
+  }
+  var resolved = LocalPath(folder);
+  Disjoint(resolved, appRoot);
+  Directory.CreateDirectory(resolved);
+  var dir = Path.GetDirectoryName(ChoiceFile)!;
+  Directory.CreateDirectory(dir);
+  var temp = ChoiceFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+  File.WriteAllText(temp, resolved);
+  File.Move(temp, ChoiceFile, true);
+ }
  internal static string ResolveRoot(string appRoot, string? configured = null, string? localApplicationData = null)
  {
   configured ??= Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT");
-  var root = LocalPath(string.IsNullOrWhiteSpace(configured)
-   ? Path.Combine(localApplicationData ?? LinkPaths.Local, "VALORANT Movie Maker", "workspace") : configured);
+  var chosen = !string.IsNullOrWhiteSpace(configured) ? configured
+   : localApplicationData is null && SavedChoice() is { } saved ? saved
+   : Path.Combine(localApplicationData ?? LinkPaths.Local, "VALORANT Movie Maker", "workspace");
+  var root = LocalPath(chosen);
   Disjoint(root, appRoot); return root;
  }
  internal static string LocalPath(string path)

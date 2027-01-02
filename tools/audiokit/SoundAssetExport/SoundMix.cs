@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 // The parts of an export that need no game reader: mixing the layers of a clip, writing it, and listing the events of a sound bank.
 static class SoundMix
@@ -16,24 +17,68 @@ static class SoundMix
         }
         if (frames > Rate * 120L) throw new InvalidDataException("A clip is too long."); var output = new float[frames * channels];
         foreach (var (sound, gain, start, step, count) in plan)
-            for (var c = 0; c < channels; c++)
+        {
+            var s = sound.Samples; var n = sound.Channels;
+            if (step == 1)
             {
-                var from = Math.Min(c, sound.Channels - 1); var s = sound.Samples; var n = sound.Channels;
-                for (long i = 0; i < count; i++)
+                if (channels == n)
                 {
-                    float v; if (step == 1) v = s[i * n + from];
-                    else { var at = i * step; var k = (int)at; var t = (float)(at - k); float a = At(k - 1), b = At(k), d = At(k + 1), e = At(k + 2); v = b + .5f * t * (d - a + t * (2 * a - 5 * b + 4 * d - e + t * (3 * (b - d) + e - a))); float At(int f) => f >= 0 && f < sound.Frames ? s[f * n + from] : 0; }
-                    output[(start + i) * channels + c] += v * gain;
+                    var dstBase = start * channels;
+                    var totalSamples = count * channels;
+                    for (long k = 0; k < totalSamples; k++) output[dstBase + k] += s[k] * gain;
+                }
+                else
+                {
+                    for (var c = 0; c < channels; c++)
+                    {
+                        var from = Math.Min(c, n - 1);
+                        for (long i = 0; i < count; i++) output[(start + i) * channels + c] += s[i * n + from] * gain;
+                    }
                 }
             }
+            else
+            {
+                var soundFrames = sound.Frames;
+                for (var c = 0; c < channels; c++)
+                {
+                    var from = Math.Min(c, n - 1);
+                    for (long i = 0; i < count; i++)
+                    {
+                        var at = i * step; var k = (int)at; var t = (float)(at - k);
+                        float a = At(k - 1), b = At(k), d = At(k + 1), e = At(k + 2);
+                        var v = b + .5f * t * (d - a + t * (2 * a - 5 * b + 4 * d - e + t * (3 * (b - d) + e - a)));
+                        output[(start + i) * channels + c] += v * gain;
+                        float At(int f) => f >= 0 && f < soundFrames ? s[f * n + from] : 0;
+                    }
+                }
+            }
+        }
         // The silent end of a sound that plays once is not kept.
-        var end = output.Length; while (!whole && end > channels && Math.Abs(output[end - 1]) < 1e-5f) end--; end = (end + channels - 1) / channels * channels; return new(output[..end], channels, Rate);
+        var end = output.Length; while (!whole && end > channels && Math.Abs(output[end - 1]) < 1e-5f) end--; end = (end + channels - 1) / channels * channels;
+        return new(end == output.Length ? output : output[..end], channels, Rate);
+    }
+    static void WriteHeader(Span<byte> b, Sound sound)
+    {
+        var dataBytes = sound.Samples.Length * 4;
+        "RIFF"u8.CopyTo(b); BinaryPrimitives.WriteInt32LittleEndian(b[4..], 36 + dataBytes); "WAVEfmt "u8.CopyTo(b[8..]); BinaryPrimitives.WriteInt32LittleEndian(b[16..], 16); BinaryPrimitives.WriteInt16LittleEndian(b[20..], 3);
+        BinaryPrimitives.WriteInt16LittleEndian(b[22..], (short)sound.Channels); BinaryPrimitives.WriteInt32LittleEndian(b[24..], sound.Rate); BinaryPrimitives.WriteInt32LittleEndian(b[28..], sound.Rate * sound.Channels * 4); BinaryPrimitives.WriteInt16LittleEndian(b[32..], (short)(sound.Channels * 4)); BinaryPrimitives.WriteInt16LittleEndian(b[34..], 32);
+        "data"u8.CopyTo(b[36..]); BinaryPrimitives.WriteInt32LittleEndian(b[40..], dataBytes);
     }
     internal static byte[] Wave(Sound sound)
     {
-        var bytes = new byte[44 + sound.Samples.Length * 4]; var b = bytes.AsSpan(); "RIFF"u8.CopyTo(b); BinaryPrimitives.WriteInt32LittleEndian(b[4..], bytes.Length - 8); "WAVEfmt "u8.CopyTo(b[8..]); BinaryPrimitives.WriteInt32LittleEndian(b[16..], 16); BinaryPrimitives.WriteInt16LittleEndian(b[20..], 3);
-        BinaryPrimitives.WriteInt16LittleEndian(b[22..], (short)sound.Channels); BinaryPrimitives.WriteInt32LittleEndian(b[24..], sound.Rate); BinaryPrimitives.WriteInt32LittleEndian(b[28..], sound.Rate * sound.Channels * 4); BinaryPrimitives.WriteInt16LittleEndian(b[32..], (short)(sound.Channels * 4)); BinaryPrimitives.WriteInt16LittleEndian(b[34..], 32);
-        "data"u8.CopyTo(b[36..]); BinaryPrimitives.WriteInt32LittleEndian(b[40..], sound.Samples.Length * 4); for (var i = 0; i < sound.Samples.Length; i++) BinaryPrimitives.WriteSingleLittleEndian(b[(44 + i * 4)..], sound.Samples[i]); return bytes;
+        var bytes = new byte[44 + sound.Samples.Length * 4]; var b = bytes.AsSpan();
+        WriteHeader(b, sound);
+        if (BitConverter.IsLittleEndian) MemoryMarshal.AsBytes(sound.Samples.AsSpan()).CopyTo(b[44..]);
+        else for (var i = 0; i < sound.Samples.Length; i++) BinaryPrimitives.WriteSingleLittleEndian(b[(44 + i * 4)..], sound.Samples[i]);
+        return bytes;
+    }
+    internal static void WriteWave(Stream stream, Sound sound)
+    {
+        if (!BitConverter.IsLittleEndian) { stream.Write(Wave(sound)); return; }
+        Span<byte> header = stackalloc byte[44];
+        WriteHeader(header, sound);
+        stream.Write(header);
+        stream.Write(MemoryMarshal.AsBytes(sound.Samples.AsSpan()));
     }
     // The ids of the events a bank holds: its objects of type 4.
     internal static List<uint> EventIds(byte[] bank)

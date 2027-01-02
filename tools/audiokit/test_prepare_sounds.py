@@ -383,5 +383,21 @@ class PrepareTests(unittest.TestCase):
         with mock.patch.object(kit.mk_common, 'valorant_running', lambda: False), mock.patch.object(kit.subprocess, 'run', spy): code, lines = kit.with_key(tool, ['a', 'b'], KEY)
         self.assertEqual((code, lines[0]), (0, 'got (key)')); self.assertNotIn(KEY, ' '.join(seen[0]))
 
+    def test_media_add_folder_matches_full_reload_and_effects_under_tracks_updates(self):
+        b1, b2 = self.root / 'f1', self.root / 'f2'
+        (b1 / 'banks').mkdir(parents=True); (b2 / 'sounds').mkdir(parents=True)
+        (b1 / 'banks' / '7.bnk').write_bytes(self.banks['7.bnk'])
+        (b1 / 'banks' / '8.bnk').write_bytes(self.banks['8.bnk'])
+        (b2 / 'sounds' / '201.wem').write_bytes(b'partwhole')
+        inc = kit.Media(self.root, [b1]); inc.add_folder(b2)
+        full = kit.Media(self.root, [b1, b2])
+        self.assertEqual((inc.places, inc.starts, inc.homes), (full.places, full.starts, full.homes))
+        self.assertEqual(inc.layers([('Play_Shot', 0.0)], kit.FIRST), full.layers([('Play_Shot', 0.0)], kit.FIRST))
+        self.assertEqual(inc.layers([('Play_Streamed', 0.0)], kit.FIRST), full.layers([('Play_Streamed', 0.0)], kit.FIRST))
+        eff = kit.Effects(PACKAGES[:2])
+        self.assertEqual(eff.under(AK, r'FXC_'), [AK + 'FXC_AK_Fire.uasset'])
+        eff.packages |= {EXTRA[6]['Path']: EXTRA[6]}
+        self.assertEqual(eff.under(AK, r'FXC_'), sorted([AK + 'FXC_AK_Fire.uasset', EXTRA[6]['Path']]))
+
 
 if __name__ == '__main__': unittest.main()

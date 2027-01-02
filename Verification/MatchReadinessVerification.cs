@@ -42,8 +42,20 @@ public static class MatchReadinessVerification
    ready.LookAgain();Settle(()=>ready.Mark(Card('a')).CanStart,"After it was prepared it can be started");Require(Volatile.Read(ref told)>before,"The list hears about it");
    var next=new MatchReadiness(file,_=>(MatchReady.Needed,"new game version"));Require(next.Mark(Card('a')).CanStart&&next.Mark(Card('b')).CanStart,"The next start knows the complete ones at once, also after a game update");
    Settle(()=>next.Mark(Card('c')).Prepared==false,"One that was only let through is looked at again");
-   next.Remember(Sha('c'));Require(next.Mark(Card('c')).CanStart&&new MatchReadiness(file,_=>(MatchReady.Needed,"")).Mark(Card('c')).CanStart,"A preparation that tried every part is not asked for again");
-   File.WriteAllText(file,"{broken");Require(new MatchReadiness(file,_=>(MatchReady.Allowed,"")).Mark(Card('a')).Prepared is null,"A damaged list of matches is started over");
+   next.Remember(Sha('c'));Require(next.Mark(Card('c')).CanStart&&!next.HasOptionalParts(Sha('c'))&&new MatchReadiness(file,_=>(MatchReady.Needed,"")).Mark(Card('c')).CanStart,"A preparation that tried every part is not asked for again");
+   // Fast-start unlock: skipping optional parts unlocks the match immediately while keeping optional parts discoverable across restarts.
+   var fastState=MatchReady.Needed;var fastChanges=0;
+   var fast=new MatchReadiness(file,_=>(fastState,"3 optional parts"));fast.Changed+=()=>Interlocked.Increment(ref fastChanges);
+   fast.Remember(Sha('0'),optionalSkipped:true);
+   Require(fast.Mark(Card('0')).CanStart&&fast.IsKept(Sha('0'))&&fast.HasOptionalParts(Sha('0'))&&!fast.HasOptionalParts(Sha('c')),"Fast-start unlocks immediately and marks optional parts pending");
+   var reloaded=new MatchReadiness(file,_=>(fastState,"3 optional parts"));
+   Require(reloaded.Mark(Card('0')).CanStart&&reloaded.HasOptionalParts(Sha('0'))&&!reloaded.HasOptionalParts(Sha('c')),"Fast-start optional-parts mark persists across restart");
+   var beforeFastClear=Volatile.Read(ref fastChanges);fastState=MatchReady.Complete;fast.LookAgain();
+   Settle(()=>!fast.HasOptionalParts(Sha('0'))&&Volatile.Read(ref fastChanges)>beforeFastClear,"Completing optional parts clears the pending mark on LookAgain");
+   Require(!new MatchReadiness(file,_=>(MatchReady.Needed,"")).HasOptionalParts(Sha('0'))&&new MatchReadiness(file,_=>(MatchReady.Needed,"")).Mark(Card('0')).CanStart,"Cleared optional-parts mark persists while match stays unlocked");
+   fast.Remember(Sha('1'),optionalSkipped:true);Require(fast.HasOptionalParts(Sha('1')),"Another fast-start match tracks optional parts");
+   fast.Remember(Sha('1'));Require(!fast.HasOptionalParts(Sha('1'))&&!new MatchReadiness(file,_=>(MatchReady.Needed,"")).HasOptionalParts(Sha('1')),"Remembering a full preparation clears optional-parts pending immediately");
+   File.WriteAllText(file,"{broken");var broken=new MatchReadiness(file,_=>(MatchReady.Allowed,""));Require(broken.Mark(Card('a')).Prepared is null&&!broken.HasOptionalParts(Sha('0')),"A damaged list of matches is started over");
    var usual=FirstStart.Folder;
    try
    {

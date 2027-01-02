@@ -145,14 +145,17 @@ def file_name(path): return S + path[6:] + '.uasset'
 
 class PrepareEffectsTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | bodies() | guns(); self.agents = ('Alpha', 'Beta')
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.batch_calls = []; self.failing = {}; self.stop_at = None; self.rss_abort_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | bodies() | guns(); self.agents = ('Alpha', 'Beta')
         for name in ('progress', 'log'): patch = mock.patch.object(kit, name, lambda text: None); patch.start(); self.addCleanup(patch.stop)
         for name, value in (('AT_ONCE', 1), ('free_memory', lambda: 1 << 40), ('SECONDS_BETWEEN_STARTS', 0.0), ('TURN', f'Local\\mvm-test-{id(self)}')):  # never the real mutex
             patch = mock.patch.object(mk_common, name, value); patch.start(); self.addCleanup(patch.stop)
 
-    def native(self, tool, arguments, minutes):
-        job, folder = json.loads(Path(arguments[0]).read_text(encoding='utf-8')), Path(arguments[1]); name = '/'.join(folder.parts[-2:]); self.calls.append((str(tool), name))
+    def _run_one_native(self, tool, job_path, folder):
+        job = json.loads(Path(job_path).read_text(encoding='utf-8')); folder = Path(folder); name = '/'.join(folder.parts[-2:]); self.calls.append((str(tool), name))
         if self.stop_at == name: raise kit.Stopped('VALORANT was started.')
+        if self.rss_abort_at == name:
+            self.rss_abort_at = None
+            return 97, ['GUARD: own process RSS limit', 'exit=97']
         folder.mkdir(parents=True)
         said = self.failing.get(name); said = (said.pop(0) if said else None) if isinstance(said, list) else said  # a list: one answer for each try
         if said: return 1, [said, 'exit=1']
@@ -171,6 +174,27 @@ class PrepareEffectsTests(unittest.TestCase):
             if not error: target.write_text(json.dumps({'Package': path, **document}), encoding='utf-8')
             rows.append({'Package': path, 'Kind': document['Kind'], 'File': None if error else f'packages/{stem}.json', 'Files': files, 'Error': error})
         (folder / 'export-results.json').write_text(json.dumps({'Schema': 'mvm-effect-export-1', 'Failed': False, 'Classes': classes, 'Unreadable': [], 'Enums': self.enums, 'Packages': rows}), encoding='utf-8'); return 0, ['exit=0']
+
+    def native(self, tool, arguments, minutes):
+        if arguments[0] == '--batch':
+            batch_path = Path(arguments[1])
+            manifest = json.loads(batch_path.read_text(encoding='utf-8'))
+            self.assertEqual(manifest['schema'], 'mvm-exporter-batch/1')
+            entries = manifest['jobs']
+            self.batch_calls.append([('/'.join(Path(e['out']).parts[-2:])) for e in entries])
+            results, lines, exit_code = [], [], 0
+            for idx, entry in enumerate(entries, 1):
+                code, out_lines = self._run_one_native(tool, entry['job'], entry['out'])
+                if code == 97:
+                    return 97, lines + out_lines
+                err = None if code == 0 else out_lines[0]
+                if code != 0: exit_code = 1
+                results.append({'index': idx, 'job': entry['job'], 'out': entry['out'], 'exitCode': code, 'passed': code == 0, 'seconds': 0.01, 'error': err})
+                lines.append(f'BATCH_DONE {idx}/{len(entries)} {entry["out"]}')
+            Path(str(batch_path) + '.results.json').write_text(json.dumps({'schema': 'mvm-exporter-batch-results/1', 'batch': str(batch_path), 'containersUnchanged': True, 'exitCode': exit_code, 'fatalError': None, 'jobs': results}), encoding='utf-8')
+            lines.append(f'exit={exit_code}')
+            return exit_code, lines
+        return self._run_one_native(tool, arguments[0], arguments[1])
 
     def run_kit(self, wanted='Alpha'):
         kit.prepare(kit.Run(self.root / 'work', self.native), self.root / 'pack', VERSION, 'animation', 'effect', wanted)
@@ -489,6 +513,39 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_names_that_differ_in_letter_case_are_the_same_package(self):
         self.run_kit(); source = Source([self.root / 'work/agents/Alpha/classes']); self.assertEqual(source.name(A + 'vfx/ps_glow.0'), A + 'VFX/PS_Glow'); self.assertEqual(package_of('/Game/A/B.12'), '/Game/A/B')
         bundle = Bundle(source); self.assertEqual(bundle.particle(A + 'vfx/PS_GLOW'), A + 'VFX/PS_Glow'); self.assertEqual(list(bundle.particles), [A + 'VFX/PS_Glow'])
+
+    def test_multi_agent_run_batches_classes_and_clips_into_single_mounts(self):
+        manifest = self.run_kit('Alpha,Beta')
+        self.assertEqual(manifest['made'], ['Alpha', 'Beta', '_Common'])
+        self.assertIn(['_Common/classes', 'Alpha/classes', 'Beta/classes'], self.batch_calls)
+
+    def test_mid_batch_stop_preserves_finished_agents_on_resume(self):
+        self.stop_at = 'Beta/classes'
+        with self.assertRaises(kit.Stopped): self.run_kit('Alpha,Beta')
+        self.stop_at = None; before = len(self.calls)
+        manifest = self.run_kit('Alpha,Beta')
+        self.assertEqual(manifest['made'], ['Alpha', 'Beta', '_Common'])
+        resumed = [name for _, name in self.calls[before:]]
+        self.assertNotIn('_Common/classes', resumed)
+        self.assertNotIn('Alpha/classes', resumed)
+        self.assertIn('Beta/classes', resumed)
+
+    def test_mid_batch_rss_abort_preserves_finished_and_splits_remaining(self):
+        self.agents = ('Alpha', 'Beta', 'Gamma')
+        self.rss_abort_at = 'Beta/classes'
+        manifest = self.run_kit('Alpha,Beta,Gamma')
+        self.assertEqual(manifest['made'], ['Alpha', 'Beta', 'Gamma', '_Common'])
+        # _Common and Alpha finished before Beta hit RSS abort, so they were NOT repeated!
+        names = [name for _, name in self.calls]
+        self.assertEqual(names.count('_Common/classes'), 1)
+        self.assertEqual(names.count('Alpha/classes'), 1)
+
+    def test_batch_chunking_splits_large_agent_lists(self):
+        self.agents = ('Alpha', 'Beta', 'Gamma')
+        with mock.patch.object(kit, 'CLASSES_BATCH_CHUNK', 2):
+            manifest = self.run_kit('Alpha,Beta,Gamma')
+        self.assertEqual(manifest['made'], ['Alpha', 'Beta', 'Gamma', '_Common'])
+        self.assertEqual(self.batch_calls[:2], [['_Common/classes', 'Alpha/classes'], ['Beta/classes', 'Gamma/classes']])
 
 
 if __name__ == '__main__': unittest.main()

@@ -1,4 +1,7 @@
+import hashlib
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +13,7 @@ import time
 
 import mk_common
 from mk_common import Stopped, run_locked
+import mk_export
 from mk_export import export, index_exports
 
 
@@ -268,3 +272,237 @@ class ExportRecoveryTests(unittest.TestCase):
                     mk_backdrop.run_job(work, 'Test', [{'kind': 'static_mesh', 'path': self.package}])
                 self.assertEqual(native.call_count, 1)
                 self.assertIn(msg, str(err.exception))
+
+
+class NativeGuardTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for name, value in (('TURN', f'Local\\mvm-guard-test-{id(self)}'),):
+            change = patch.object(mk_common, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows-only native guard')
+    def test_native_guard_runs_directly_and_records_telemetry(self):
+        env = {'MVM_TASK5': str(self.root), 'MVM_FREE_DISK_FLOOR': '1', 'MVM_USE_PS_GUARD': ''}
+        with patch.dict(os.environ, env), patch('mk_common.valorant_running', return_value=False):
+            code, lines = run_locked(sys.executable, ['-c', 'import sys; print("hello-out"); print("hello-err", file=sys.stderr)'], 1)
+        self.assertEqual(code, 0)
+        self.assertIn('hello-out', lines)
+        self.assertIn('hello-err', lines)
+        records = list((self.root / 'run-records').glob('*.json'))
+        self.assertEqual(len(records), 1)
+        rec = json.loads(records[0].read_text(encoding='utf-8'))
+        self.assertEqual(rec['ExitCode'], 0)
+        self.assertIsNone(rec['AbortReason'])
+        self.assertGreater(rec['PeakWorkingSetBytes'], 0)
+        self.assertGreater(rec['MinimumAvailablePhysicalBytes'], 0)
+        self.assertTrue(Path(rec['Stdout']).is_file())
+        self.assertTrue(Path(rec['Stderr']).is_file())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows-only native guard')
+    def test_native_guard_enforces_ram_disk_rss_timeout_game_and_mutex(self):
+        base_env = {'MVM_TASK5': str(self.root), 'MVM_FREE_DISK_FLOOR': '1', 'MVM_WAIT_SECONDS': '0', 'MVM_USE_PS_GUARD': ''}
+        # Low RAM before start
+        with patch.dict(os.environ, base_env), patch('mk_common.valorant_running', return_value=False), \
+             patch('mk_common.free_memory', return_value=100 * 1024 * 1024):
+            with self.assertRaisesRegex(Stopped, 'free memory'):
+                run_locked(sys.executable, ['-c', 'pass'], 1)
+        # Low disk space before start
+        with patch.dict(os.environ, dict(base_env, MVM_FREE_DISK_FLOOR=str(1 << 60))), \
+             patch('mk_common.valorant_running', return_value=False):
+            with self.assertRaisesRegex(Stopped, 'free space'):
+                run_locked(sys.executable, ['-c', 'pass'], 1)
+        # Process RSS limit returns (97, lines) without raising Stopped
+        with patch.dict(os.environ, dict(base_env, MVM_MEMORY_LIMIT_BYTES='1')), \
+             patch('mk_common.valorant_running', return_value=False):
+            code, lines = run_locked(sys.executable, ['-c', 'import time; time.sleep(5)'], 1)
+        self.assertEqual(code, 97)
+        self.assertTrue(any('own process RSS limit' in line for line in lines))
+        # Hard timeout returns (97, lines)
+        with patch.dict(os.environ, dict(base_env, MVM_TIMEOUT_SECONDS='1')), \
+             patch('mk_common.valorant_running', return_value=False):
+            code, lines = run_locked(sys.executable, ['-c', 'import time; time.sleep(10)'], 1)
+        self.assertEqual(code, 97)
+        self.assertTrue(any('hard deadline' in line for line in lines))
+        # VALORANT started while running kills process and raises Stopped
+        calls = [0]
+        def game_starts():
+            calls[0] += 1
+            return calls[0] > 4
+        with patch.dict(os.environ, base_env), patch('mk_common.valorant_running', side_effect=game_starts):
+            with self.assertRaisesRegex(Stopped, 'Close the game'):
+                run_locked(sys.executable, ['-c', 'import time; time.sleep(10)'], 1)
+        # Mutex held by another thread times out and raises Stopped
+        ready, release = threading.Event(), threading.Event()
+        def hold():
+            with mk_common.Turn(5):
+                ready.set()
+                release.wait(5)
+        t = threading.Thread(target=hold)
+        t.start()
+        ready.wait(5)
+        try:
+            with patch.dict(os.environ, dict(base_env, MVM_GUARD_TURN='')), \
+                 patch('mk_common.valorant_running', return_value=False):
+                with self.assertRaisesRegex(Stopped, 'still working'):
+                    run_locked(sys.executable, ['-c', 'pass'], 1)
+        finally:
+            release.set()
+            t.join(5)
+
+    def test_missing_run_locked_still_fails(self):
+        with patch.object(mk_common, 'RUN_LOCKED', self.root / 'missing-run-locked.ps1'):
+            with self.assertRaisesRegex(SystemExit, 'MVM_RUN_LOCKED'):
+                run_locked(sys.executable, [], 1)
+
+
+class SharedExportCacheTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.cache = self.root / 'shared-cache'
+        self.usmap = self.root / 'build.usmap'
+        self.usmap.write_bytes(b'usmap-v1')
+        self.exporter = self.root / 'AgentAssetExport.exe'
+        self.exporter.write_bytes(b'exporter-v1')
+        self.bundle = self.root / 'bundle'
+        self.bundle.mkdir()
+        for name, value in (('AT_ONCE', 1), ('free_memory', lambda: 1 << 40), ('SECONDS_BETWEEN_STARTS', 0.0),
+                            ('TURN', f'Local\\mvm-cache-test-{id(self)}'), ('USMAP', self.usmap),
+                            ('AGENT_EXPORT', self.exporter), ('BUNDLE', self.bundle)):
+            change = patch.object(mk_common, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+
+    def _make_map_dir(self, name):
+        d = self.root / name
+        (d / 'plan' / 'jobs').mkdir(parents=True)
+        (d / 'export').mkdir()
+        return d
+
+    def _write_job(self, map_dir, name, items):
+        (map_dir / 'plan' / 'jobs' / f'{name}.json').write_text(
+            json.dumps({'schema': 'agent-asset-export-job/1', 'name': name, 'items': items}), encoding='utf-8')
+
+    def _fake_export(self, job_path, folder):
+        job_doc = json.loads(Path(job_path).read_text(encoding='utf-8'))
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        items_out, outputs = [], []
+        for item in job_doc['items']:
+            pkg = item['path']
+            stem = pkg.removesuffix('.uasset')
+            kind = item.get('kind', 'static_mesh')
+            if kind == 'static_mesh':
+                rel = f'export/{stem}.glb'
+                out_file = folder / rel
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                payload = f'glb:{pkg}'.encode()
+                out_file.write_bytes(payload)
+                outputs.append({'Path': rel, 'Sha256': hashlib.sha256(payload).hexdigest(), 'Bytes': len(payload)})
+                items_out.append({'Kind': kind, 'Path': pkg, 'Passed': True})
+            elif kind == 'material_instance':
+                tex_pkg = f'{stem}_D'
+                mat_rel = f'export/{stem}.json'
+                tex_rel = f'export/{tex_pkg}.png'
+                prop_rel = f'materials/{stem}.properties.json'
+                mat_payload = json.dumps({'Textures': {'Albedo': f'/Game/{tex_pkg.removeprefix("ShooterGame/Content/")}.T'}}).encode()
+                tex_payload = f'png:{tex_pkg}'.encode()
+                prop_payload = json.dumps({'Type': 'MaterialInstanceConstant'}).encode()
+                for rel, payload in ((mat_rel, mat_payload), (tex_rel, tex_payload), (prop_rel, prop_payload)):
+                    out_file = folder / rel
+                    out_file.parent.mkdir(parents=True, exist_ok=True)
+                    out_file.write_bytes(payload)
+                    outputs.append({'Path': rel, 'Sha256': hashlib.sha256(payload).hexdigest(), 'Bytes': len(payload)})
+                items_out.append({'Kind': kind, 'Path': pkg, 'Passed': True, 'MaterialChains': [pkg]})
+        (folder / 'provenance.json').write_text(json.dumps({
+            'Schema': 'agent-asset-export-provenance/1',
+            'ExitCode': 0,
+            'FatalError': None,
+            'ContainersUnchanged': True,
+            'ItemCount': len(items_out),
+            'ItemsPassed': len(items_out),
+            'OutputBytes': sum(o['Bytes'] for o in outputs),
+            'OutputCount': len(outputs),
+            'Items': items_out,
+            'Outputs': sorted(outputs, key=lambda o: o['Path']),
+        }), encoding='utf-8')
+        return 0, []
+
+    def test_cross_map_full_and_partial_cache_hits_and_invalidation(self):
+        shared_mesh = {'kind': 'static_mesh', 'path': 'ShooterGame/Content/Environment/Shared/Crate.uasset', 'materials': False, 'materialProperties': False}
+        shared_mat = {'kind': 'material_instance', 'path': 'ShooterGame/Content/Environment/Shared/M_Crate.uasset', 'textures': True, 'inherited': True}
+        unique_mesh = {'kind': 'static_mesh', 'path': 'ShooterGame/Content/Environment/MapB/Wall.uasset', 'materials': False, 'materialProperties': False}
+
+        map_a = self._make_map_dir('map-a')
+        self._write_job(map_a, 'map-a-mesh-000', [shared_mesh])
+        self._write_job(map_a, 'map-a-mat-000', [shared_mat])
+
+        exported_items = []
+        def fake_native(_, args, timeout):
+            doc = json.loads(Path(args[0]).read_text(encoding='utf-8'))
+            exported_items.append([i['path'] for i in doc['items']])
+            return self._fake_export(args[0], args[1])
+
+        env = {'MVM_SHARED_EXPORT_CACHE': str(self.cache), 'MVM_SHARED_CACHE_OFF': ''}
+        with patch.dict(os.environ, env), patch('mk_export.run_native', side_effect=fake_native) as native:
+            self.assertTrue(export(map_a))
+        self.assertEqual(native.call_count, 2)
+
+        # Map B has 100% cache hit on materials and partial hit (1 cached + 1 new) on meshes
+        map_b = self._make_map_dir('map-b')
+        self._write_job(map_b, 'map-b-mat-000', [shared_mat])
+        self._write_job(map_b, 'map-b-mesh-000', [shared_mesh, unique_mesh])
+        exported_items.clear()
+        with patch.dict(os.environ, env), patch('mk_export.run_native', side_effect=fake_native) as native:
+            self.assertTrue(export(map_b))
+        # Mat job was 100% cached (0 spawns); mesh job ran ONLY unique_mesh!
+        self.assertEqual(native.call_count, 1)
+        self.assertEqual(exported_items, [[unique_mesh['path']]])
+        idx = index_exports(map_b, 'map-b-')
+        self.assertIn(shared_mesh['path'], idx['passed'])
+        self.assertIn(unique_mesh['path'], idx['passed'])
+        self.assertIn(shared_mat['path'], idx['passed'])
+        self.assertIn('shootergame/content/environment/shared/crate', idx['glb'])
+        self.assertIn('shootergame/content/environment/mapb/wall', idx['glb'])
+        self.assertIn('shootergame/content/environment/shared/m_crate', idx['json'])
+        self.assertIn('shootergame/content/environment/shared/m_crate_d', idx['png'])
+        self.assertIn('shootergame/content/environment/shared/m_crate', idx['props'])
+
+        # Updating USMAP invalidates cache key -> forces fresh export
+        self.usmap.write_bytes(b'usmap-v2')
+        map_c = self._make_map_dir('map-c')
+        self._write_job(map_c, 'map-c-mesh-000', [shared_mesh])
+        with patch.dict(os.environ, env), patch('mk_export.run_native', side_effect=fake_native) as native:
+            self.assertTrue(export(map_c))
+        self.assertEqual(native.call_count, 1)
+
+        # Corrupting a cached blob fails SHA-256 verification -> falls back to exporter
+        build_key = mk_export._shared_cache_build_key()
+        for blob in (self.cache / build_key / 'blobs').iterdir():
+            blob.write_bytes(b'corrupted-data')
+        map_d = self._make_map_dir('map-d')
+        self._write_job(map_d, 'map-d-mesh-000', [shared_mesh])
+        with patch.dict(os.environ, env), patch('mk_export.run_native', side_effect=fake_native) as native:
+            self.assertTrue(export(map_d))
+        self.assertEqual(native.call_count, 1)
+
+        # MVM_SHARED_CACHE_OFF=1 disables cache completely
+        map_e = self._make_map_dir('map-e')
+        self._write_job(map_e, 'map-e-mesh-000', [shared_mesh])
+        with patch.dict(os.environ, dict(env, MVM_SHARED_CACHE_OFF='1')), patch('mk_export.run_native', side_effect=fake_native) as native:
+            self.assertTrue(export(map_e))
+        self.assertEqual(native.call_count, 1)
+
+    def test_auto_discovers_shared_cache_under_map_preparation(self):
+        prep = self.root / '.map-preparation'
+        attempt = prep / 'map-rook-pass'
+        attempt.mkdir(parents=True)
+        with patch.dict(os.environ, {'MVM_SHARED_EXPORT_CACHE': '', 'MVM_SHARED_CACHE_OFF': '', 'MVM_TASK5': str(attempt)}):
+            cache_root, key = mk_export._shared_cache_dir()
+        self.assertIsNotNone(cache_root)
+        self.assertEqual(cache_root, prep / 'shared-cache' / key)

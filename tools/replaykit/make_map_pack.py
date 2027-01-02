@@ -406,7 +406,7 @@ def attach_native_compatibility(out, evidence_file, codename):
     basis=evidence.get('native_property_proof')
     need(isinstance(basis,str) and basis.strip() and len(basis.encode('utf-16-le'))//2<=32768,'native property proof is missing or oversized')
     chain=evidence.get('property_chain')
-    need(isinstance(chain,list) and 1<=len(chain)<=64,'native property chain is missing or oversized')
+    need(isinstance(chain,list) and 1<=len(chain)<=512,'native property chain is missing or oversized')
     for edge in chain:
         need(isinstance(edge,dict) and isinstance(edge.get('source'),dict),'native property source is missing')
         origin=edge['source'];name=origin.get('file');pin=origin.get('sha256');pointer=edge.get('json_pointer')

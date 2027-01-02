@@ -22,8 +22,10 @@ Exit 75: something outside the run was in the way; the same command goes on late
 
 Reads MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED and MVM_SOUND_EXPORT. It does not launch the game, use the network or write inside
 the installation. The clips are game-derived data for this PC only."""
-import argparse, ctypes, hashlib, json, os, re, subprocess, sys
+import argparse, bisect, ctypes, hashlib, json, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 for kit in ('audiokit', 'agentkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
@@ -112,7 +114,9 @@ def gun_class(gun):
 
 class Effects:
     """What each effect and animation of the game names, by package path."""
-    def __init__(self, packages): self.packages, self.failed = {row['Path']: row for row in packages if 'Error' not in row}, {row['Path'] for row in packages if 'Error' in row}
+    def __init__(self, packages):
+        self.packages, self.failed = {row['Path']: row for row in packages if 'Error' not in row}, {row['Path'] for row in packages if 'Error' in row}
+        self._sorted_paths, self._sorted_len = [], -1
 
     def named(self, path):
         """[(sound event, seconds from the start)] of one package. A notify of an animation has its own time, anything else starts at once."""
@@ -200,8 +204,19 @@ class Effects:
         return found
 
     def under(self, folder, pattern):
+        if self._sorted_len != len(self.packages):
+            self._sorted_paths = sorted(self.packages)
+            self._sorted_len = len(self.packages)
         fits = re.compile(pattern, re.I)
-        return [path for path in sorted(self.packages) if path.startswith(folder) and fits.search(path[len(folder):])]
+        paths = self._sorted_paths
+        i = bisect.bisect_left(paths, folder)
+        n = len(folder)
+        out = []
+        while i < len(paths) and paths[i].startswith(folder):
+            path = paths[i]
+            if fits.search(path[n:]): out.append(path)
+            i += 1
+        return out
 
 
 def wanted_clips(effects):
@@ -414,22 +429,35 @@ def group_of(clip):
     parts = place[1].split('/')[2:]; return '-'.join(parts[:3] if parts[:2] in (['Equippables', 'Melee'], ['Equippables', 'Totems']) else parts[:2])
 
 
+def _io_workers(count): return min(8, max(1, os.cpu_count() or 4), count)
+
+
 class Media:
     """Where each recorded sound lies in the work folder: whole inside a bank, or as a file of its own."""
     def __init__(self, out, folders):
         self.out, self.banks, self.places, self.starts, self.homes = out, [], {}, {}, {}
-        for folder in folders:
-            for path in sorted(folder.rglob('*.bnk')):
-                try: bank = wwise.Bank(path.read_bytes())
-                except wwise.BankError as problem: log(f'{path.name} left out: {problem}'); continue
-                self.banks.append(bank); played = [item for kind, item in bank.items.values() if kind == wwise.SOUND]
-                loose = {item['media']: item['size'] for item in played if item['stream'] == EMBEDDED and item['size'] > 0 and item['media'] not in bank.media}
-                for key in (key for key, (kind, _) in bank.items.items() if kind == wwise.EVENT): self.homes.setdefault(key, {}).update(loose)
-                streamed = {item['media'] for item in played if item['stream'] != EMBEDDED}
-                for media, (offset, size) in bank.media.items(): (self.starts if media in streamed else self.places).setdefault(media, {'file': self.name(path), 'offset': offset, 'size': size})
-                bank.data = b''
-        for folder in folders:
-            for path in sorted(folder.rglob('*.wem')): self.places[int(path.stem)] = {'file': self.name(path), 'offset': 0, 'size': path.stat().st_size}
+        self._merged, self._readers = SimpleNamespace(items={}), {}
+        for folder in folders: self.add_folder(folder)
+
+    def add_folder(self, folder):
+        bnk_paths = sorted(folder.rglob('*.bnk'))
+        if len(bnk_paths) >= 16:
+            with ThreadPoolExecutor(max_workers=_io_workers(len(bnk_paths))) as pool: raw_banks = list(pool.map(Path.read_bytes, bnk_paths))
+        else: raw_banks = [path.read_bytes() for path in bnk_paths]
+        merged = self._merged.items
+        for path, raw in zip(bnk_paths, raw_banks):
+            try: bank = wwise.Bank(raw)
+            except wwise.BankError as problem: log(f'{path.name} left out: {problem}'); continue
+            self.banks.append(bank)
+            for k, v in bank.items.items(): merged.setdefault(k, v)
+            played = [item for kind, item in bank.items.values() if kind == wwise.SOUND]
+            loose = {item['media']: item['size'] for item in played if item['stream'] == EMBEDDED and item['size'] > 0 and item['media'] not in bank.media}
+            for key in (key for key, (kind, _) in bank.items.items() if kind == wwise.EVENT): self.homes.setdefault(key, {}).update(loose)
+            streamed = {item['media'] for item in played if item['stream'] != EMBEDDED}
+            for media, (offset, size) in bank.media.items(): (self.starts if media in streamed else self.places).setdefault(media, {'file': self.name(path), 'offset': offset, 'size': size})
+            bank.data = b''
+        for path in sorted(folder.rglob('*.wem')): self.places[int(path.stem)] = {'file': self.name(path), 'offset': 0, 'size': path.stat().st_size}
+        self._readers.clear()
 
     def name(self, path): return path.relative_to(self.out).as_posix()
 
@@ -445,10 +473,13 @@ class Media:
     def layers(self, parts, state, most=VARIANTS, looped=None):
         """[one list of layers for each variant], or the reason there is none. A variant that lacks a recorded sound is passed over. looped: only the
         sounds that go on until they are stopped (True), or only the others (False)."""
-        reader, trees = wwise.Event(self.banks, {VIEW: state}, NEARBY), []
+        reader = self._readers.get(state)
+        if reader is None: reader = self._readers[state] = wwise.Event([self._merged], {VIEW: state}, NEARBY)
+        trees = []
         for event, seconds in parts:
-            if reader.find(wwise.name_id(event))[0] != wwise.EVENT: return f'{event} is in no readable sound bank.', set()
-            trees += [(seconds + delay, gain, cents, tree) for delay, gain, cents, tree in reader.trees(wwise.name_id(event))]
+            eid = wwise.name_id(event)
+            if reader.find(eid)[0] != wwise.EVENT: return f'{event} is in no readable sound bank.', set()
+            trees += [(seconds + delay, gain, cents, tree) for delay, gain, cents, tree in reader.trees(eid)]
         if not trees: return None, set()
         made, lost = [], set()
         for choice in range(max(wwise.variants(tree) for *_, tree in trees)):
@@ -485,8 +516,9 @@ def shared(ready):
     first = {}; return {f'{name}-{n}': first.setdefault(json.dumps(layers, sort_keys=True), f'{name}-{n}') for name, made in ready.items() for n, layers in enumerate(made)}
 
 
-def render_job(ready, media):
-    same = shared(ready); rows = [{'name': f'{name}-{n}', 'layers': layers} for name, made in ready.items() for n, layers in enumerate(made) if same[f'{name}-{n}'] == f'{name}-{n}']
+def render_job(ready, media, same=None):
+    same = shared(ready) if same is None else same
+    rows = [{'name': f'{name}-{n}', 'layers': layers} for name, made in ready.items() for n, layers in enumerate(made) if same[f'{name}-{n}'] == f'{name}-{n}']
     used = {layer['sound'] for row in rows for layer in row['layers']}
     return {'schema': 'sound-render-job/1', 'sounds': {sound: media.places[int(sound)] for sound in sorted(used, key=int)}, 'clips': rows}
 
@@ -496,11 +528,11 @@ def asked_for(clip):
     return clip['place'][3] if clip['place'][0] == 'weapons' else clip['place'][1]
 
 
-def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES, first=()):
+def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES, first=(), same=None):
     """The names of the clips of effects and skins beyond the size a set may have. The spike and kills are few and always in it. What the open match uses comes
     next, then shots, effects and voice lines in the order of the list."""
     order = {'weapons': 0, 'effects': 1, 'lines': 2}
-    size = {row['Clip']: row.get('Channels', 0) * row.get('Frames', 0) * 4 for row in results if 'Error' not in row}; same = shared(ready); used, counted, out = 0, set(), set()
+    size = {row['Clip']: row.get('Channels', 0) * row.get('Frames', 0) * 4 for row in results if 'Error' not in row}; same = shared(ready) if same is None else same; used, counted, out = 0, set(), set()
     for name in sorted((name for name, clip in clips.items() if 'most' in clip), key=lambda name: (-1,) if clips[name]['place'][0] in ('spike', 'kills') else (asked_for(clips[name]) not in first, order[clips[name]['place'][0]])):
         own = {same[f'{name}-{side}-{n}'] for side in ('first', 'third') for n in range(len(ready.get(f'{name}-{side}', [])))} - counted; more = sum(size.get(label, 0) for label in own)
         if used + more > most: out.add(name)
@@ -508,9 +540,9 @@ def over_budget(clips, ready, results, most=MAX_EXTRA_BYTES, first=()):
     return out
 
 
-def catalog(clips, ready, results, source):
+def catalog(clips, ready, results, source, same=None):
     """The app's list. A clip that could not be rendered is left out; a sound without any clip is not in the list at all."""
-    good = {row['Clip'] for row in results if 'Error' not in row}; same = shared(ready); found = {'schema': CATALOG, 'sample_rate': 48000, 'weapons': {}, 'movement': {}, 'provenance': source}
+    good = {row['Clip'] for row in results if 'Error' not in row}; same = shared(ready) if same is None else same; found = {'schema': CATALOG, 'sample_rate': 48000, 'weapons': {}, 'movement': {}, 'provenance': source}
     for name, clip in clips.items():
         sides = {side: [f'clips/{same[clip_]}.wav' for clip_ in (f'{name}-{side}-{n}' for n in range(len(ready.get(f'{name}-{side}', [])))) if same[clip_] in good] for side in ('first', 'third')}
         if not any(sides.values()): continue
@@ -580,30 +612,35 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
     sizes = media.sizes(clips, lost - media.starts.keys())
     if starts or sizes:
         if problem := run.export(tool, run.job(folder / 'rest.job.json', {'schema': 'sound-source-job/1', 'starts': starts, 'sizes': sizes, **({'entries': media.name(places)} if (places := folder / 'banks' / 'entries.json').is_file() else {})}), folder / 'rest'): notes.append(problem)
-        folders.append(folder / 'rest'); media = Media(run.out, folders); ready, problems, lost = plan(clips, media)
+        folders.append(folder / 'rest'); media.add_folder(folder / 'rest'); ready, problems, lost = plan(clips, media)
     if key and (problems or lost):
         progress('Opening the missing sounds with your archive key')
         # First the banks of the events that were not found, then the recorded sounds those banks name.
         for step in ('key-banks', 'key-sounds'):
-            files = sorted({f'{event}.bnk' for clip in clips.values() for side in ('first', 'third') for event, _ in clip[side] if wwise.Event(media.banks).find(wwise.name_id(event))[0] is None}) if step == 'key-banks' else [f'{sound}.wem' for sound in sorted(lost)]
+            files = sorted({f'{event}.bnk' for clip in clips.values() for side in ('first', 'third') for event, _ in clip[side] if media._merged.items.get(wwise.name_id(event), (None, None))[0] is None}) if step == 'key-banks' else [f'{sound}.wem' for sound in sorted(lost)]
             if not files: continue
             if not (folder / step / 'finished').is_file():
                 move_aside(folder / step); code, said = opener(tool, [run.job(folder / f'{step}.job.json', {'schema': 'sound-source-job/1', 'files': files}), folder / step, run.out], key)
                 if code == 0: (folder / step / 'finished').write_text('', encoding='ascii')
                 else: notes.append(next((line.strip() for line in reversed(said) if line.strip()), 'The archive key opened nothing.')[:300]); break
-            folders.append(folder / step); media = Media(run.out, folders); ready, problems, lost = plan(clips, media)
+            folders.append(folder / step); media.add_folder(folder / step); ready, problems, lost = plan(clips, media)
     if not ready: raise SystemExit('No gun sound could be read from the installed game: ' + (notes or [*problems.values(), 'nothing was found'])[0])
 
     progress('Making the gun sounds')
-    run.need(tool, run.job(folder / 'render.job.json', render_job(ready, media)), folder / 'render', 'The gun sounds could not be made')
-    rows = read_json(folder / 'render' / 'export-results.json')['Items']; failed = {row['Clip']: row['Error'] for row in rows if 'Error' in row}; failed |= {label: failed[made] for label, made in shared(ready).items() if made in failed}
+    same_clips = shared(ready)
+    run.need(tool, run.job(folder / 'render.job.json', render_job(ready, media, same=same_clips)), folder / 'render', 'The gun sounds could not be made')
+    rows = read_json(folder / 'render' / 'export-results.json')['Items']; failed = {row['Clip']: row['Error'] for row in rows if 'Error' in row}; failed |= {label: failed[made] for label, made in same_clips.items() if made in failed}
+    failed_by_clip = {}
+    for label, error in failed.items():
+        base, sep, _ = label.rpartition('-')
+        if sep and (base.endswith('-first') or base.endswith('-third')): failed_by_clip.setdefault(base.rpartition('-')[0], error)
     source = {'game_version': version, 'method': 'bank levels, delays and variants; listener close by; distance, direction and the choice of variant are added by the app', 'with_key': bool(key) and any(name.name.startswith('key-') for name in folders)}
-    full = over_budget(clips, ready, rows, first=frozenset((wanted or {}).get('first') or ())); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source)
+    full = over_budget(clips, ready, rows, first=frozenset((wanted or {}).get('first') or ())); problems |= {name: FULL for name in full}; listed = catalog({name: clip for name, clip in clips.items() if name not in full}, ready, rows, source, same=same_clips)
     said = set()
     for name, clip in clips.items():
         kind, what = clip['place'][0], clip['place'][1]
         if 'most' in clip:
-            reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith((f'{name}-first-', f'{name}-third-'))), None)
+            reason = problems.get(name) or failed_by_clip.get(name)
             if kind in ('lines', 'spike', 'kills'):
                 if kind == 'lines' and what not in listed.get('lines', {}): rest['lacking'][what] = reason or NO_RECORDING
                 elif kind != 'lines' and not any(what in listed.get(kind, {}) and step in listed[kind][what] for step in clip['place'][2:] or ('first',)): rest['unfound'][' '.join((kind.removesuffix('s') + ('' if kind == 'spike' else ' sound'), *clip['place'][1:]))] = reason or NO_RECORDING
@@ -614,7 +651,7 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
             if reason and kind == 'effects' and what not in listed.get('effects', {}): rest['lacking'][what] = reason
             continue
         part = clip['place'][-1] if kind == 'weapons' and len(clip['place']) > 2 else 'shots' if kind == 'weapons' else f'hit {what}' if kind == 'hits' else ' '.join((what, *clip['place'][3:]))
-        reason = problems.get(name) or next((error for label, error in failed.items() if label.startswith(f'{name}-first-') or label.startswith(f'{name}-third-')), None)
+        reason = problems.get(name) or failed_by_clip.get(name)
         if reason: missing.append({'gun': what if kind == 'weapons' else None, 'part': part, 'reason': reason})
     if rest:
         # An effect can name an event that plays no recorded sound at all. Everything that was asked for is answered.
@@ -628,13 +665,16 @@ def make(run, folder, library, tool, version, key=None, opener=with_key, wanted=
         for (gun, level), actions in rest['plain'].items(): listed['weapons'].setdefault(gun, {}).setdefault('skins', {}).setdefault(level, {})['plain'] = actions
     if not listed['weapons']: raise SystemExit('No gun sound could be made: ' + next(iter(failed.values()), 'nothing was found'))
     move_aside(library); library.mkdir(parents=True); (library / 'clips').mkdir()
-    from prepare_characters import link
-    for path in sorted((folder / 'render' / 'clips').glob('*.wav')): link(path, library / 'clips' / path.name)
     write_json(library / 'catalog.json', listed)
     used = {clip for clip in re.findall(r'clips/[A-Za-z0-9_\-]+\.wav', json.dumps(listed))}
-    for path in sorted((library / 'clips').glob('*.wav')):
-        if f'clips/{path.name}' not in used: path.unlink()
-    files = [{'path': path.relative_to(library).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(library.rglob('*')) if path.is_file()]
+    from prepare_characters import link
+    for path in sorted((folder / 'render' / 'clips').glob('*.wav')):
+        if f'clips/{path.name}' in used: link(path, library / 'clips' / path.name)
+    file_paths = [path for path in sorted(library.rglob('*')) if path.is_file()]
+    def _file_entry(path): return {'path': path.relative_to(library).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)}
+    if len(file_paths) >= 8:
+        with ThreadPoolExecutor(max_workers=_io_workers(len(file_paths))) as pool: files = list(pool.map(_file_entry, file_paths))
+    else: files = [_file_entry(path) for path in file_paths]
     manifest = {'schema': SCHEMA, 'game_version': version, 'made': sorted(gun for gun, row in listed['weapons'].items() if row.get('first') or row.get('third')), 'left_out': missing, 'events': events, 'notes': notes, 'files': files, 'kit': KIT, 'wanted': wanted, 'full': sorted({asked_for(clips[name]) for name in full}), 'effects': sorted(listed.get('effects', {})),
                 'scope': 'Shots, reloads, drawn guns, footsteps and hits' + (', and the sounds of the recorded effects and skins that were asked for: abilities, the spike, kills and voice lines. No music.' if wanted else ' of the default guns. No skins, abilities or music.')}
     write_json(library / 'sounds-manifest.json', manifest)

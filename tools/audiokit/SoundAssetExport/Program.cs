@@ -15,6 +15,7 @@
 // It never launches the game, uses the network or writes inside the installation; the game must be closed.
 // Exit: 0 finished (single clips or files may be listed as failed), 1 nothing could be made, 2 arguments or refusal.
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -60,6 +61,11 @@ static class Exporter
 {
     const int MaxItems = 20_000;
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    static readonly Regex NameRegex = new(@"\A[A-Za-z0-9_\-]+\z", RegexOptions.Compiled);
+    static readonly Regex FileNameRegex = new(@"\A[A-Za-z0-9_\-]+\.(bnk|wem)\z", RegexOptions.Compiled);
+    static readonly Regex NotifyRegex = new(@"[:.]([A-Za-z0-9_\-]+)'\z", RegexOptions.Compiled);
+    static readonly Regex AkEventRegex = new(@"\AAkAudioEvent'(?:.*[:.])?([A-Za-z0-9_\-]+)'\z", RegexOptions.Compiled);
+    static readonly Regex ImportNameRegex = new(@"\A[A-Za-z0-9_\-]{1,128}\z", RegexOptions.Compiled);
     static string Output = "", Root = "";
 
     static string Sha(string path) { using var s = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant(); }
@@ -69,7 +75,7 @@ static class Exporter
         var path = Path.GetFullPath(Path.Combine(folder, relative));
         return !Path.IsPathRooted(relative) && path.StartsWith(folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? path : throw new InvalidDataException("A file in the job lies outside its folder.");
     }
-    static string Name(JsonElement value) => value.GetString() is { Length: > 0 and <= 128 } name && Regex.IsMatch(name, @"\A[A-Za-z0-9_\-]+\z") ? name : throw new InvalidDataException("A name in the job is not valid.");
+    static string Name(JsonElement value) => value.GetString() is { Length: > 0 and <= 128 } name && NameRegex.IsMatch(name) ? name : throw new InvalidDataException("A name in the job is not valid.");
     static string Game(JsonElement value)
     {
         var path = value.GetString() ?? ""; return path.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) && path.Length <= 400 && !path.Contains('\\') && !path.Split('/').Any(p => p is "" or "." or "..") ? path : throw new InvalidDataException("A game path in the job is not valid.");
@@ -128,15 +134,21 @@ static class Exporter
                 foreach (var export in exports)
                 {
                     if (export is UStruct type && export.ExportType.EndsWith("GeneratedClass", StringComparison.Ordinal)) parent = type.SuperStruct?.ResolvedObject?.GetPathName();
-                    var json = JToken.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(export));
+                    var serialized = Newtonsoft.Json.JsonConvert.SerializeObject(export);
+                    var hasEvent = serialized.Contains("AkAudioEvent'", StringComparison.Ordinal);
+                    var hasNotifies = serialized.Contains("\"Notifies\"", StringComparison.Ordinal);
+                    var hasLinks = links is not null && (serialized.Contains("\"ObjectPath\"", StringComparison.Ordinal) || serialized.Contains("\"AssetPathName\"", StringComparison.Ordinal));
+                    if (!hasEvent && !hasNotifies && !hasLinks) continue;
+                    var json = JToken.Parse(serialized);
                     // An animation says when each of its notifies runs; the notify, an object of its own, names the sound.
-                    if (json.SelectToken("Properties.Notifies") is JArray notifies)
-                        foreach (var n in notifies) if (Regex.Match(n.SelectToken("Notify.ObjectName")?.ToString() ?? "", @"[:.]([A-Za-z0-9_\-]+)'\z") is { Success: true } called) marks.Add(new { Object = called.Groups[1].Value, Seconds = Math.Round(n.Value<double?>("LinkValue") ?? 0, 4) });
-                    foreach (var token in json.SelectTokens("..ObjectName"))
-                        if (Regex.Match(token.ToString(), @"\AAkAudioEvent'(?:.*[:.])?([A-Za-z0-9_\-]+)'\z") is { Success: true } match) found.Add(new { Object = export.Name, Type = export.ExportType, Property = token.Path, Event = match.Groups[1].Value, Package = ((token.Parent?.Parent as JObject)?["ObjectPath"])?.ToString() });
-                    if (links is not null)
+                    if (hasNotifies && json.SelectToken("Properties.Notifies") is JArray notifies)
+                        foreach (var n in notifies) if (NotifyRegex.Match(n.SelectToken("Notify.ObjectName")?.ToString() ?? "") is { Success: true } called) marks.Add(new { Object = called.Groups[1].Value, Seconds = Math.Round(n.Value<double?>("LinkValue") ?? 0, 4) });
+                    if (hasEvent)
+                        foreach (var token in json.SelectTokens("..ObjectName"))
+                            if (AkEventRegex.Match(token.ToString()) is { Success: true } match) found.Add(new { Object = export.Name, Type = export.ExportType, Property = token.Path, Event = match.Groups[1].Value, Package = ((token.Parent?.Parent as JObject)?["ObjectPath"])?.ToString() });
+                    if (hasLinks)
                         foreach (var token in json.SelectTokens("..ObjectPath").Concat(json.SelectTokens("..AssetPathName")))
-                            if (token.ToString() is { Length: > 1 and <= 300 } target && target[0] == '/' && links.IsMatch(token.Path)) named.Add(new { Object = export.Name, Property = token.Path, Package = PackageOf(target) });
+                            if (token.ToString() is { Length: > 1 and <= 300 } target && target[0] == '/' && links!.IsMatch(token.Path)) named.Add(new { Object = export.Name, Property = token.Path, Package = PackageOf(target) });
                 }
                 rows.Add(new { Path = path, Parent = parent, Events = found, Marks = marks, Links = named, Imports = imports ? Imported(package) : Array.Empty<string>() }); made++;
             }
@@ -151,7 +163,7 @@ static class Exporter
     {
         var found = new SortedSet<string>(StringComparer.Ordinal); if (package is not IoPackage io) return [];
         foreach (var index in io.ImportMap)
-            try { if (io.ResolveObjectIndex(index) is { } used && (used.Class?.Name.Text == "AkAudioEvent" || used.GetPathName().Contains("/WwiseAudio/Events/", StringComparison.OrdinalIgnoreCase)) && Regex.IsMatch(used.Name.Text, @"\A[A-Za-z0-9_\-]{1,128}\z")) found.Add(used.Name.Text); }
+            try { if (io.ResolveObjectIndex(index) is { } used && (used.Class?.Name.Text == "AkAudioEvent" || used.GetPathName().Contains("/WwiseAudio/Events/", StringComparison.OrdinalIgnoreCase)) && ImportNameRegex.IsMatch(used.Name.Text)) found.Add(used.Name.Text); }
             catch (Exception e) when (e is not IOException) { /* what cannot be resolved is no sound event this tool can name */ }
         return [.. found];
     }
@@ -178,8 +190,8 @@ static class Exporter
             var pakPaths = Directory.GetFiles(paks, "*.pak").Order(StringComparer.OrdinalIgnoreCase).ToArray();
             var perPak = new (Places? Own, List<object> Rows, int Made)[pakPaths.Length];
             var sync = new object();
-            var claimed = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-            var degree = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+            var claimed = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            var degree = Math.Clamp(Environment.ProcessorCount, 2, 8);
             Parallel.For(0, pakPaths.Length, new ParallelOptions { MaxDegreeOfParallelism = degree }, idx =>
             {
                 var path = pakPaths[idx];
@@ -194,11 +206,11 @@ static class Exporter
                     foreach (var entry in before.TryGetValue(pak.Name, out var known_) && known_.Bytes == current.Bytes && known_.Written == current.Written ? pak.Walk(known_.At) : pak.Walk())
                     {
                         current.At.Add(entry.Offset); entries++; if (entry.Encrypted) { encrypted++; continue; } if (entry.Unpacked < Known || entry.Method > 0 && !pak.Method(entry).Equals("Oodle", StringComparison.OrdinalIgnoreCase)) continue;
-                        byte[] head; try { head = pak.Content(entry, Unpack, 1); } catch (Exception e) when (e is not IOException) { continue; }
+                        byte[] head; try { head = pak.Head(entry, Unpack, Known); } catch (Exception e) when (e is not IOException) { continue; }
                         if (head.Length < Known) continue;
                         if (head.AsSpan(0, 4).SequenceEqual("RIFF"u8))
                         {
-                            sounds++; if (known.Contains(entry.Unpacked)) spots.Add((entries, entry.Unpacked, entry)); if (!starts.TryGetValue(Convert.ToHexString(head.AsSpan(0, Known)), out var start) || entry.Unpacked < start.Start.Length || claimed.ContainsKey(start.Id)) continue;
+                            sounds++; if (known.Contains(entry.Unpacked)) spots.Add((entries, entry.Unpacked, entry)); if (starts.Count == 0 || !starts.TryGetValue(Convert.ToHexString(head.AsSpan(0, Known)), out var start) || entry.Unpacked < start.Start.Length || claimed.ContainsKey(start.Id)) continue;
                             var sound = pak.Content(entry, Unpack); if (!sound.AsSpan(0, start.Start.Length).SequenceEqual(start.Start)) continue;
                             if (!claimed.TryAdd(start.Id, 0)) continue;
                             Write($"sounds/{start.Id}.wem", sound); pakMade++; pakRows.Add(new { Sound = start.Id, Archive = pak.Name, Bytes = sound.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(sound)) });
@@ -241,7 +253,7 @@ static class Exporter
     const int Known = 64;
     // Where the entries of an archive begin, for the next job that reads the same file.
     sealed record Places(long Bytes, long Written, List<long> At);
-    static string Name2(JsonElement value) => value.GetString() is { Length: > 0 and <= 128 } name && Regex.IsMatch(name, @"\A[A-Za-z0-9_\-]+\.(bnk|wem)\z") ? name : throw new InvalidDataException("A file name in the job is not valid.");
+    static string Name2(JsonElement value) => value.GetString() is { Length: > 0 and <= 128 } name && FileNameRegex.IsMatch(name) ? name : throw new InvalidDataException("A file name in the job is not valid.");
 
     // Files by name: the archive's list is encrypted, so the person's own key opens it. The key stays in this function.
     static int Named(string[] files, string paks, string mapping, List<object> rows)
@@ -261,47 +273,87 @@ static class Exporter
         return made;
     }
 
-    // The clips are drawn in up to four stretches at a time. Each keeps its own decoded sounds only as long as one of its clips needs them.
+    sealed class RefCount { public int Remaining; }
+    static readonly int RenderThreads = int.TryParse(Environment.GetEnvironmentVariable("MVM_SOUND_THREADS"), out var set) ? Math.Clamp(set, 1, 16) : Math.Clamp(Environment.ProcessorCount, 2, 12);
+    // Clips are rendered in parallel with a shared reference-counted decode cache so each Wwise sound is decoded once and evicted as soon as its last clip finishes.
     static (int, List<object>) Render(JsonElement job)
     {
-        var clips = List(job, "clips"); var sounds = job.GetProperty("sounds"); var files = new System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>>(StringComparer.OrdinalIgnoreCase);
-        var parts = Math.Clamp(Math.Min(RenderThreads, clips.Length / 16), 1, 4); var done = new (int Made, List<object> Rows)[parts];
-        var threads = Enumerable.Range(0, parts).Select(n => new Thread(() => done[n] = Render(clips[(clips.Length * n / parts)..(clips.Length * (n + 1) / parts)], sounds, files)) { Priority = ThreadPriority.BelowNormal }).ToArray();
-        foreach (var thread in threads) thread.Start(); foreach (var thread in threads) thread.Join();
-        if (done.Any(d => d.Rows is null)) throw new InvalidDataException("A part of the clips could not be made.");
-        return (done.Sum(d => d.Made), [.. done.SelectMany(d => d.Rows)]);
-    }
-    static readonly int RenderThreads = int.TryParse(Environment.GetEnvironmentVariable("MVM_SOUND_THREADS"), out var set) ? set : 4;
-    static (int, List<object>) Render(JsonElement[] clips, JsonElement sounds, System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<byte[]>> files)
-    {
-        var decoded = new Dictionary<string, (Sound? Sound, string? Problem)>(); var rows = new List<object>(); var made = 0;
-        var last = new Dictionary<string, int>(); for (var i = 0; i < clips.Length; i++) foreach (var layer in clips[i].GetProperty("layers").EnumerateArray()) last[layer.GetProperty("sound").GetString()!] = i;
+        var clips = List(job, "clips"); var sounds = job.GetProperty("sounds");
+        if (clips.Length == 0) return (0, []);
+        var names = new string[clips.Length];
+        var clipLayers = new JsonElement[clips.Length][];
+        var clipSoundIds = new string[clips.Length][];
+        var refCounts = new Dictionary<string, RefCount>(StringComparer.Ordinal);
         for (var i = 0; i < clips.Length; i++)
         {
-            var name = Name(clips[i].GetProperty("name")); var layers = clips[i].GetProperty("layers").EnumerateArray().ToArray();
+            names[i] = Name(clips[i].GetProperty("name"));
+            var layers = clips[i].GetProperty("layers").EnumerateArray().ToArray();
+            clipLayers[i] = layers;
+            var unique = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var layer in layers)
+            {
+                var id = layer.GetProperty("sound").GetString()!;
+                if (unique.Add(id))
+                {
+                    if (!refCounts.TryGetValue(id, out var box)) refCounts[id] = box = new RefCount();
+                    box.Remaining++;
+                }
+            }
+            clipSoundIds[i] = [.. unique];
+        }
+        var clipsDir = Inside(Output, "clips");
+        Directory.CreateDirectory(clipsDir);
+        var files = new ConcurrentDictionary<string, Lazy<byte[]>>(StringComparer.OrdinalIgnoreCase);
+        var decoded = new ConcurrentDictionary<string, Lazy<(Sound? Sound, string? Problem)>>(StringComparer.Ordinal);
+        var rows = new object[clips.Length];
+        var made = 0;
+        var degree = Math.Clamp(RenderThreads, 1, Math.Max(1, clips.Length));
+        Parallel.For(0, clips.Length, new ParallelOptions { MaxDegreeOfParallelism = degree }, i =>
+        {
+            var name = names[i];
+            var layers = clipLayers[i];
             try
             {
                 if (layers.Length is < 1 or > 64) throw new InvalidDataException("A clip has no layers or too many.");
-                var mix = SoundMix.Mix(layers.Select(l => (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble())).ToArray(), layers.Any(l => l.TryGetProperty("loop", out var loop) && loop.ValueKind == JsonValueKind.True)); var peak = mix.Samples.Max(Math.Abs);
-                Write($"clips/{name}.wav", SoundMix.Wave(mix)); made++; rows.Add(new { Clip = name, mix.Channels, mix.Frames, Peak = Math.Round(peak, 6), Layers = layers.Length });
+                var inputs = new (Sound Sound, double Gain, double Delay, double Cents)[layers.Length];
+                var whole = false;
+                for (var k = 0; k < layers.Length; k++)
+                {
+                    var l = layers[k];
+                    inputs[k] = (Load(l.GetProperty("sound").GetString()!), l.GetProperty("gain").GetDouble(), l.GetProperty("delay").GetDouble(), l.GetProperty("cents").GetDouble());
+                    if (l.TryGetProperty("loop", out var loop) && loop.ValueKind == JsonValueKind.True) whole = true;
+                }
+                var mix = SoundMix.Mix(inputs, whole);
+                var peak = 0f;
+                var samples = mix.Samples;
+                for (var s = 0; s < samples.Length; s++) { var a = Math.Abs(samples[s]); if (a > peak) peak = a; }
+                var path = Inside(Output, $"clips/{name}.wav");
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536)) SoundMix.WriteWave(file, mix);
+                Interlocked.Increment(ref made);
+                rows[i] = new { Clip = name, mix.Channels, mix.Frames, Peak = Math.Round(peak, 6), Layers = layers.Length };
             }
-            catch (Exception e) { rows.Add(new { Clip = name, Error = e.GetBaseException().Message }); }
-            foreach (var id in last.Where(l => l.Value == i).Select(l => l.Key).ToArray()) { decoded.Remove(id); last.Remove(id); }
-        }
-        return (made, rows);
+            catch (Exception e) { rows[i] = new { Clip = name, Error = e.GetBaseException().Message }; }
+            finally
+            {
+                foreach (var id in clipSoundIds[i])
+                    if (Interlocked.Decrement(ref refCounts[id].Remaining) == 0) decoded.TryRemove(id, out _);
+            }
+        });
+        return (made, [.. rows]);
 
         Sound Load(string id)
         {
-            if (!decoded.TryGetValue(id, out var known))
+            var known = decoded.GetOrAdd(id, key => new Lazy<(Sound? Sound, string? Problem)>(() =>
             {
                 try
                 {
-                    if (!sounds.TryGetProperty(id, out var place)) throw new InvalidDataException("the job does not say where it is"); var file = place.GetProperty("file").GetString()!; var bytes = files.GetOrAdd(file, f => new(() => File.ReadAllBytes(Inside(Root, f)))).Value;
-                    known = (WwiseSound.Decode(bytes.AsMemory(place.GetProperty("offset").GetInt32(), place.GetProperty("size").GetInt32())), null);
+                    if (!sounds.TryGetProperty(key, out var place)) throw new InvalidDataException("the job does not say where it is");
+                    var file = place.GetProperty("file").GetString()!;
+                    var bytes = files.GetOrAdd(file, f => new(() => File.ReadAllBytes(Inside(Root, f)), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+                    return (WwiseSound.Decode(bytes.AsMemory(place.GetProperty("offset").GetInt32(), place.GetProperty("size").GetInt32())), null);
                 }
-                catch (Exception e) { known = (null, e.GetBaseException().Message); }
-                decoded[id] = known;
-            }
+                catch (Exception e) { return (null, e.GetBaseException().Message); }
+            }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
             return known.Sound ?? throw new InvalidDataException($"Sound {id}: {known.Problem}");
         }
     }

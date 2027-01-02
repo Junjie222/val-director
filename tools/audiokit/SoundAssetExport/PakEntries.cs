@@ -1,5 +1,6 @@
 // Walks the entries of one .pak file from the header in front of each entry. The archive's own list of names is encrypted and is not
 // opened; an encrypted entry is passed over. So an entry is known by its content only: a sound bank by the id in its first bytes.
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 
@@ -33,6 +34,11 @@ sealed class PakEntries : IDisposable
         for (var got = 0; got < size;) { var read = RandomAccess.Read(handle, bytes.AsSpan(got), at + got); if (read == 0) throw new EndOfStreamException(); got += read; }
         return bytes;
     }
+    void ReadInto(long at, Span<byte> dest)
+    {
+        if (Seen(at, dest.Length) is { Length: > 0 } seen) { seen.CopyTo(dest); return; }
+        for (var got = 0; got < dest.Length;) { var read = RandomAccess.Read(handle, dest[got..], at + got); if (read == 0) throw new EndOfStreamException(); got += read; }
+    }
     // The bytes when they are in memory, or empty. Asking for some behind them reads on from there; asking for some in front leaves them as they are.
     ReadOnlySpan<byte> Seen(long at, int size)
     {
@@ -56,14 +62,19 @@ sealed class PakEntries : IDisposable
     // SHA-1 of the stored bytes, so only an entry whose bytes fit it counts.
     PakEntry? Whole(PakEntry? found, long at)
     {
-        if (found is not { Size: <= MaxEntry } entry) return null; var hash = Read(at + 28, 20); if (Fits(entry.Size)) return entry;
-        var padded = (entry.Size + 15) & ~15L; return entry.Encrypted && padded != entry.Size && entry.Data + padded <= End && Fits(padded) ? entry : null;
-        bool Fits(long size)
+        if (found is not { Size: <= MaxEntry } entry) return null; Span<byte> hash = stackalloc byte[20]; ReadInto(at + 28, hash); if (Fits(entry.Size, hash)) return entry;
+        var padded = (entry.Size + 15) & ~15L; return entry.Encrypted && padded != entry.Size && entry.Data + padded <= End && Fits(padded, hash) ? entry : null;
+        bool Fits(long size, ReadOnlySpan<byte> expected)
         {
-            Span<byte> own = stackalloc byte[20]; if (size <= ahead.Length && Seen(entry.Data, (int)size) is { Length: > 0 } whole) { SHA1.HashData(whole, own); return own.SequenceEqual(hash); }
+            Span<byte> own = stackalloc byte[20]; if (size <= ahead.Length && Seen(entry.Data, (int)size) is { Length: > 0 } whole) { SHA1.HashData(whole, own); return own.SequenceEqual(expected); }
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA1); var from = entry.Data;
-            while (size > 0) { var part = (int)Math.Min(1 << 20, size); sha.AppendData(Read(from, part)); from += part; size -= part; }
-            return sha.GetHashAndReset().AsSpan().SequenceEqual(hash);
+            var chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(1 << 20, size));
+            try
+            {
+                while (size > 0) { var part = (int)Math.Min(chunk.Length, size); ReadInto(from, chunk.AsSpan(0, part)); sha.AppendData(chunk.AsSpan(0, part)); from += part; size -= part; }
+            }
+            finally { ArrayPool<byte>.Shared.Return(chunk); }
+            return sha.GetHashAndReset().AsSpan().SequenceEqual(expected);
         }
     }
     // A header starts with eight zero bytes. Inside padding the same header also seems to begin up to seven bytes early, each time with 256 times the
@@ -85,18 +96,27 @@ sealed class PakEntries : IDisposable
     }
     internal PakEntry? At(long at)
     {
-        if (at < 0 || at + Header > End) return null; var h = Read(at, (int)Math.Min(Header + 4096, End - at)).AsSpan(); var size = BinaryPrimitives.ReadInt64LittleEndian(h[8..]); var unpacked = BinaryPrimitives.ReadInt64LittleEndian(h[16..]); var method = BinaryPrimitives.ReadInt32LittleEndian(h[24..]);
+        if (at < 0 || at + Header > End) return null;
+        var headLen = (int)Math.Min(Header + 4096, End - at);
+        var seen = Seen(at, headLen);
+        var h = seen.Length > 0 ? seen : Read(at, headLen).AsSpan();
+        var size = BinaryPrimitives.ReadInt64LittleEndian(h[8..]); var unpacked = BinaryPrimitives.ReadInt64LittleEndian(h[16..]); var method = BinaryPrimitives.ReadInt32LittleEndian(h[24..]);
         if (BinaryPrimitives.ReadInt64LittleEndian(h) != 0 || size <= 0 || unpacked <= 0 || method < 0 || method >= methods.Length || method > 0 && methods[method].Length == 0 || size > End - at) return null;
         var next = 48; (long, long)[] blocks = [];
         if (method > 0)
         {
-            var count = BinaryPrimitives.ReadInt32LittleEndian(h[48..]); if (count is < 1 or > MaxBlocks) return null; next = 52; var length = count * 16; if (next + length + 5 > h.Length) { if (at + next + length + 5 > End) return null; h = Read(at, next + length + 5); }
+            var count = BinaryPrimitives.ReadInt32LittleEndian(h[48..]); if (count is < 1 or > MaxBlocks) return null; next = 52; var length = count * 16; if (next + length + 5 > h.Length) { if (at + next + length + 5 > End) return null; var ext = Seen(at, next + length + 5); h = ext.Length > 0 ? ext : Read(at, next + length + 5); }
             blocks = new (long, long)[count]; for (var i = 0; i < count; i++) { blocks[i] = (BinaryPrimitives.ReadInt64LittleEndian(h[(next + i * 16)..]), BinaryPrimitives.ReadInt64LittleEndian(h[(next + i * 16 + 8)..])); if (blocks[i].Item2 <= blocks[i].Item1 || i > 0 && blocks[i].Item1 < blocks[i - 1].Item2) return null; }
             next += length;
         }
         var flags = h[next]; var block = BinaryPrimitives.ReadInt32LittleEndian(h[(next + 1)..]); next += 5; if ((flags & ~3) != 0 || size > End - at - next) return null;
         if (method == 0 ? size != unpacked && (flags & 1) == 0 || block != 0 : block is < 1 or > 1 << 24 || blocks[0].Item1 != next || blocks[^1].Item2 > next + size + 16 || unpacked > (long)block * blocks.Length || unpacked <= (long)block * (blocks.Length - 1)) return null;
         return new(at, at + next, size, unpacked, method, blocks, (flags & 1) != 0, block);
+    }
+    internal byte[] Head(PakEntry entry, Func<byte[], int, string, byte[]> unpack, int maxBytes)
+    {
+        if (entry.Encrypted) throw new InvalidDataException("An encrypted entry is not opened."); if (entry.Unpacked > MaxEntry) throw new InvalidDataException("An entry is too large.");
+        return entry.Method == 0 ? Read(entry.Data, (int)Math.Min(entry.Size, maxBytes)) : Content(entry, unpack, 1);
     }
     // The first bytes of an entry, or all of it. `unpack` turns (packed bytes, unpacked size, method name) into the unpacked bytes.
     internal byte[] Content(PakEntry entry, Func<byte[], int, string, byte[]> unpack, int blocks = int.MaxValue)

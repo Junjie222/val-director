@@ -127,19 +127,24 @@ sealed class MatchReading(Func<ReplayPack?> find, DemoInfo? demo = null, ReplayP
 // the installed game could not give whole says why and can be tried again.
 sealed class MatchPreparationWindow : Window
 {
- sealed class StepRow(TextBlock name, TextBlock text, TextBlock percent, Border bar, Border track)
+ const string FastStartReadyMessage = "Ready to open. You can close this window and press New project, or check the remaining parts to prepare them later.";
+ sealed class StepRow(Pressable box, Action<bool> paintBox, TextBlock name, TextBlock text, TextBlock percent, Border bar, Border track)
  {
+  internal readonly Pressable Box = box;
+  internal readonly Action<bool> PaintBox = paintBox;
   internal readonly TextBlock Name = name, Text = text, Percent = percent;
   internal readonly Border Bar = bar, Track = track;
   internal double Fraction;
  }
- readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"), elapsed = MapPreparationWindow.Note("");
- readonly Pressable run, locate, copyDetails, openLogs, close; readonly TextBlock runLabel, copyLabel;
+ readonly StackPanel rows = new(); readonly TextBlock status = MapPreparationWindow.Note("Looking at what this match needs…"), elapsed = MapPreparationWindow.Note(""), cachePath = MapPreparationWindow.Note("");
+ readonly Pressable run, quickSkip, locate, changeCache, copyDetails, openLogs, close; readonly TextBlock runLabel, quickSkipLabel, copyLabel;
  readonly Func<GameInstall?, string?, MatchFacts> read; readonly Func<Action<string>, CancellationToken, Task<string?>>? settle;
  readonly string matchTitle; readonly string? match;
  readonly Dictionary<string, StepRow> shown = [];
+ readonly HashSet<string> excluded = new(StringComparer.Ordinal);
  GameInstall? game; string? build, lastRunError; volatile string? lastDetailsDirectory; IReadOnlyList<MatchStep> lastSteps = [];
  CancellationTokenSource? running; Stopwatch? runWatch; DispatcherTimer? elapsedTimer; bool closeAfterPause, closed;
+ static MatchReadiness Readiness => MatchReadiness.ForChecks ?? MatchReadiness.Live;
 
  internal MatchPreparationWindow(Window owner, DemoInfo demo) : this(owner, demo.Title, new MatchReading(() => demo.Sha256 is { } sha ? ReplayPacks.ForSha(sha) : null, demo)) { match = demo.Sha256; }
  internal MatchPreparationWindow(Window? owner, string match, MatchReading reading) : this(owner, match, (game, build) => reading.Facts(game?.Folder ?? "", build, game is not null), reading.SettleAsync) { }
@@ -148,22 +153,117 @@ sealed class MatchPreparationWindow : Window
   matchTitle = title; this.read = read; this.settle = settle; Owner = owner; Title = "Prepare this match"; Width = 640; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
   Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 12; InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   var page = new StackPanel { Margin = new Thickness(28) };
-  page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(title); name.Margin = new Thickness(0, 0, 0, 18); page.Children.Add(name);
+  page.Children.Add(new TextBlock { Text = "Prepare this match", FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = TextB, Margin = new Thickness(0, 0, 0, 3) }); var name = MapPreparationWindow.Note(title); name.Margin = new Thickness(0, 0, 0, 14); page.Children.Add(name);
+  changeCache = MapPreparationWindow.Push("Change…", false, out _); changeCache.Margin = new Thickness(12, 0, 0, 0); changeCache.VerticalAlignment = VerticalAlignment.Center;
+  DockPanel.SetDock(changeCache, Dock.Right);
+  cachePath.FontSize = 11.5; cachePath.Foreground = DimB; cachePath.TextWrapping = TextWrapping.NoWrap; cachePath.TextTrimming = TextTrimming.CharacterEllipsis;
+  var cacheHint = new TextBlock { Text = "Cache folder (reused across all future replays)", FontSize = 11.5, Foreground = MutedB, Margin = new Thickness(0, 0, 0, 2) };
+  var cacheBox = new Border { Background = PanelB, BorderBrush = LineB, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 16), Child = new DockPanel { Children = { changeCache, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { cacheHint, cachePath } } } } };
+  page.Children.Add(cacheBox);
+  RefreshCacheLine();
   page.Children.Add(rows);
   elapsed.Margin = new Thickness(12, 0, 0, 0); elapsed.Foreground = DimB; elapsed.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(elapsed, Dock.Right);
   page.Children.Add(new DockPanel { Margin = new Thickness(0, 18, 0, 18), Children = { elapsed, status } });
   locate = MapPreparationWindow.Push("Locate VALORANT…", true, out _); locate.Visibility = Visibility.Collapsed;
   run = MapPreparationWindow.Push("Prepare", true, out runLabel); run.IsEnabled = false;
+  quickSkip = MapPreparationWindow.Push("Map only", false, out quickSkipLabel); quickSkip.Visibility = Visibility.Collapsed;
   copyDetails = MapPreparationWindow.Push("Copy details", false, out copyLabel); copyDetails.Visibility = Visibility.Collapsed;
   openLogs = MapPreparationWindow.Push("Open logs", false, out _); openLogs.Visibility = Visibility.Collapsed;
   close = MapPreparationWindow.Push("Close", false, out _);
-  page.Children.Add(new WrapPanel { Children = { locate, run, copyDetails, openLogs, close } });
+  page.Children.Add(new WrapPanel { Children = { locate, run, quickSkip, copyDetails, openLogs, close } });
+  changeCache.Click += async () => await ChangeCacheAsync();
   locate.Click += async () => await LocateGameAsync();
-  run.Click += async () => { if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; } else await RunAsync(); };
+  run.Click += async () =>
+  {
+   if (running is { } now) { now.Cancel(); run.IsEnabled = false; status.Text = "Pausing…"; }
+   else if (CanFastUnlock(lastSteps)) FastUnlock();
+   else await RunAsync();
+  };
+  quickSkip.Click += ToggleAllOptional;
   copyDetails.Click += CopyDetails;
   openLogs.Click += OpenLogs;
   close.Click += Close; Closing += Leaving; Closed += (_, _) => { closed = true; elapsedTimer?.Stop(); }; Loaded += async (_, _) => await LookAsync();
   Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+ }
+ static bool IsOptionalSelectable(MatchStep step) =>
+  MapPreparationMatch.IsOptional(step) &&
+  step.Selection is not null &&
+  step.State is MatchStepState.Needed or MatchStepState.Paused or MatchStepState.Failed;
+ bool IsIncluded(MatchStep step) => !MapPreparationMatch.IsOptional(step) || !excluded.Contains(step.Key);
+ bool HasSkippedOptional(IReadOnlyList<MatchStep> steps) => steps.Any(s => IsOptionalSelectable(s) && excluded.Contains(s.Key));
+ bool CanFastUnlock(IReadOnlyList<MatchStep> steps) =>
+  running is null &&
+  match is { } sha &&
+  !Readiness.IsKept(sha) &&
+  HasSkippedOptional(steps) &&
+  steps.Count > 0 &&
+  steps.Where(IsIncluded).All(s => s.State is MatchStepState.Ready or MatchStepState.Done) &&
+  ReplayPacks.ForSha(sha) is not null;
+ void FastUnlock()
+ {
+  if (match is not { } sha || ReplayPacks.ForSha(sha) is null) return;
+  Readiness.Remember(sha, optionalSkipped: true);
+  status.Text = FastStartReadyMessage;
+  Offer(lastSteps);
+ }
+ void ToggleOptional(string key)
+ {
+  if (running is not null) return;
+  if (!excluded.Add(key)) excluded.Remove(key);
+  RefreshSelection();
+ }
+ void ToggleAllOptional()
+ {
+  if (running is not null) return;
+  var selectable = lastSteps.Where(IsOptionalSelectable).ToArray();
+  if (selectable.Length == 0) return;
+  if (selectable.Any(s => !excluded.Contains(s.Key)))
+   foreach (var step in selectable) excluded.Add(step.Key);
+  else
+   foreach (var step in selectable) excluded.Remove(step.Key);
+  RefreshSelection();
+ }
+ void RefreshSelection()
+ {
+  Show(lastSteps);
+  status.Text = MapPreparationMatch.Summary(lastSteps, IsIncluded);
+  Offer(lastSteps);
+ }
+ void RefreshCacheLine()
+ {
+  var folder = PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
+  if (folder is null) { cachePath.Text = "Unavailable — choose a folder on a local drive"; cachePath.ToolTip = null; return; }
+  var free = "";
+  try
+  {
+   var root = Path.GetPathRoot(folder);
+   if (!string.IsNullOrEmpty(root))
+   {
+    var gb = new DriveInfo(root).AvailableFreeSpace / 1073741824d;
+    free = $"  ·  {gb:0.0} GB free";
+   }
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+  cachePath.Text = folder + free;
+  cachePath.ToolTip = folder;
+  changeCache.IsEnabled = running is null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT"));
+ }
+ async Task ChangeCacheAsync()
+ {
+  if (running is not null) return;
+  var current = PreparationStorage.AvailableRoot(AppContext.BaseDirectory);
+  var dialog = new OpenFolderDialog { Title = "Choose where prepared maps, agents, skins and abilities are cached", InitialDirectory = current is not null && Directory.Exists(current) ? current : "" };
+  if (dialog.ShowDialog(this) != true) return;
+  try
+  {
+   PreparationStorage.SaveChoice(AppContext.BaseDirectory, dialog.FolderName);
+   ReplayPacks.Rediscover();
+   RefreshCacheLine();
+   status.Text = "Cache folder updated. Checking what this match needs…";
+   await LookAsync();
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
+  { status.Text = "Could not use that folder: " + error.Message; }
  }
  async Task LocateGameAsync()
  {
@@ -181,46 +281,68 @@ sealed class MatchPreparationWindow : Window
   {
    var steps = await Task.Run(() => { game = GameInstallFinder.Find(); build = game is null ? null : MatchReadiness.BuildOf(game.Executable); return MapPreparationMatch.Steps(read(game, build)); });
    if (closed) return;
-   lastRunError = null; Show(steps); status.Text = MapPreparationMatch.Summary(steps); Offer(steps);
+   lastRunError = null; Show(steps); status.Text = MapPreparationMatch.Summary(steps, IsIncluded); Offer(steps);
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.Security.SecurityException) { lastRunError = error.Message; status.Text = "This match could not be checked: " + error.Message; Offer(lastSteps); }
  }
  async Task RunAsync()
  {
   using var stop = new CancellationTokenSource(); running = stop; lastRunError = null;
-  locate.Visibility = Visibility.Collapsed; copyDetails.Visibility = openLogs.Visibility = Visibility.Collapsed;
+  changeCache.IsEnabled = false;
+  locate.Visibility = Visibility.Collapsed; quickSkip.Visibility = Visibility.Collapsed; copyDetails.Visibility = openLogs.Visibility = Visibility.Collapsed;
   runLabel.Text = "Pause"; status.Text = "Preparing. VALORANT has to stay closed.";
+  Show(lastSteps);
   runWatch = Stopwatch.StartNew(); elapsed.Text = "Elapsed 0:00";
   elapsedTimer?.Stop();
   elapsedTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
   elapsedTimer.Tick += (_, _) => { if (runWatch is { } watch) elapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); };
   elapsedTimer.Start();
+  var skippedSnapshot = excluded.ToHashSet(StringComparer.Ordinal);
+  bool Include(MatchStep step) => !MapPreparationMatch.IsOptional(step) || !skippedSnapshot.Contains(step.Key);
   try
   {
    var service = new MapPreparationService(MapPreparationWindow.Options());
    var (steps, result) = await Task.Run(() => MapPreparationMatch.RunAsync(() => MapPreparationMatch.Steps(read(game, build)),
     (selection, progress, token) => service.RunAsync(selection, p => { if (p.DetailsDirectory is { } dir) lastDetailsDirectory = dir; progress(p); }, token),
-    steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle));
+    steps => Dispatcher.BeginInvoke(() => Show(steps)), stop.Token, again: true, settle, include: Include));
    if (result.DetailsDirectory is { } detailsDir) lastDetailsDirectory = detailsDir;
-   running = null; Show(steps); status.Text = result.Message; Offer(steps);
-   if (!result.Stopped && match is { } sha && ReplayPacks.ForSha(sha) is not null) MatchReadiness.Live.Remember(sha);
+   running = null; Show(steps);
+   var hasSkippedOptional = HasSkippedOptional(steps);
+   if (!result.Stopped && (!hasSkippedOptional || result.Completed) && match is { } sha && ReplayPacks.ForSha(sha) is not null)
+    Readiness.Remember(sha, optionalSkipped: hasSkippedOptional);
+   status.Text = result.Completed && hasSkippedOptional ? FastStartReadyMessage : result.Message;
+   Offer(steps);
    if (result.Stopped) runLabel.Text = "Resume";
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or Win32Exception)
-  { running = null; lastRunError = error.Message; status.Text = "The preparation could not go on: " + error.Message; runLabel.Text = "Resume"; run.IsEnabled = true; Offer(lastSteps); }
+  { running = null; lastRunError = error.Message; status.Text = "The preparation could not go on: " + error.Message; Show(lastSteps); Offer(lastSteps); runLabel.Text = "Resume"; run.IsEnabled = true; }
   finally
   {
    elapsedTimer?.Stop(); if (runWatch is { } watch) { watch.Stop(); elapsed.Text = "Elapsed " + FormatElapsed(watch.Elapsed); }
-   running = null; if (closeAfterPause) Close();
+   running = null; RefreshCacheLine(); if (closeAfterPause) Close();
   }
  }
  void Offer(IReadOnlyList<MatchStep> steps)
  {
-  var again = MapPreparationMatch.CanTryAgain(steps);
-  runLabel.Text = again ? "Try again" : "Prepare";
-  run.IsEnabled = again || steps.Any(s => s.State is MatchStepState.Paused or MatchStepState.Needed);
+  var again = MapPreparationMatch.CanTryAgain(steps, IsIncluded);
+  var hasWork = steps.Any(s => IsIncluded(s) && s.State is MatchStepState.Paused or MatchStepState.Needed);
+  var paused = steps.Any(s => IsIncluded(s) && s.State == MatchStepState.Paused);
+  var canUnlock = !hasWork && !again && CanFastUnlock(steps);
+  runLabel.Text = canUnlock ? "Unlock match" : again ? "Try again" : paused ? "Resume" : "Prepare";
+  run.IsEnabled = running is null && (again || hasWork || canUnlock);
   locate.Visibility = running is null && game is null ? Visibility.Visible : Visibility.Collapsed;
-  var failed = steps.Any(s => s.State == MatchStepState.Failed) || lastRunError is not null;
+  var optional = steps.Where(IsOptionalSelectable).ToArray();
+  if (running is null && optional.Length > 0)
+  {
+   var anyChecked = optional.Any(s => !excluded.Contains(s.Key));
+   var mapOnly = steps.Any(s => s.Key == "map" && s.State is MatchStepState.Needed or MatchStepState.Paused) &&
+    !steps.Any(s => s.Key == MapPreparationAssets.Characters.Word && s.State is MatchStepState.Needed or MatchStepState.Paused);
+   quickSkipLabel.Text = anyChecked ? (mapOnly ? "Map only" : "Skip optional") : "Include optional";
+   quickSkip.ToolTip = anyChecked ? "Skip skins, abilities, and sounds so you can open the match faster" : "Check all optional parts (skins, abilities, sounds)";
+   quickSkip.Visibility = Visibility.Visible;
+  }
+  else quickSkip.Visibility = Visibility.Collapsed;
+  var failed = steps.Any(s => IsIncluded(s) && s.State == MatchStepState.Failed) || lastRunError is not null;
   copyDetails.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
   openLogs.Visibility = failed && ResolveLogsDirectory() is not null ? Visibility.Visible : Visibility.Collapsed;
  }
@@ -238,7 +360,7 @@ sealed class MatchPreparationWindow : Window
   if (lastSteps.Count > 0)
   {
    lines.Add("");
-   foreach (var step in lastSteps) lines.Add($"{step.Name} ({step.State}): {step.Text}");
+   foreach (var step in lastSteps) lines.Add($"{step.Name} ({(IsOptionalSelectable(step) && excluded.Contains(step.Key) ? "Skipped" : step.State)}): {step.Text}");
   }
   try
   {
@@ -276,6 +398,30 @@ sealed class MatchPreparationWindow : Window
   var total = Math.Max(0, (int)span.TotalSeconds);
   return total >= 3600 ? $"{total / 3600}:{total % 3600 / 60:00}:{total % 60:00}" : $"{total / 60}:{total % 60:00}";
  }
+ static (Pressable Box, Action<bool> Paint) MakeCheckbox(Action toggle)
+ {
+  var isChecked = true;
+  var fill = Live(Accent);
+  var border = Live(0x0B5BB8);
+  var check = new TextBlock { Text = "\uE73E", FontFamily = Glyphs, FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Solid(White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Style = new Style(typeof(TextBlock)) };
+  var box = new Pressable
+  {
+   Width = 15, Height = 15, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1),
+   Background = fill, BorderBrush = border, VerticalAlignment = VerticalAlignment.Center,
+   Margin = new Thickness(0, 1, 8, 0), Child = check
+  };
+  void Paint()
+  {
+   fill.Color = isChecked ? Rgb(box.Down ? 0x0B5BB8 : box.Hot ? 0x2A86F0 : Accent) : Rgb(box.Down ? Header : box.Hot ? RaisedHi : Well);
+   border.Color = box.IsKeyboardFocused ? Rgb(isChecked ? White : Accent) : Rgb(isChecked ? 0x0B5BB8 : box.Hot ? Muted : LineHi);
+   check.Visibility = isChecked ? Visibility.Visible : Visibility.Collapsed;
+   box.ToolTip = isChecked ? "Optional — uncheck to skip for now" : "Skipped — check to prepare this part";
+  }
+  box.Restyle = _ => Paint();
+  box.Click += toggle;
+  Paint();
+  return (box, value => { isChecked = value; Paint(); });
+ }
  void Leaving(object? sender, CancelEventArgs args) { if (running is not { } now) return; args.Cancel = true; closeAfterPause = true; now.Cancel(); run.IsEnabled = close.IsEnabled = false; status.Text = "Pausing before closing…"; }
  internal void Show(IReadOnlyList<MatchStep> steps)
  {
@@ -284,27 +430,38 @@ sealed class MatchPreparationWindow : Window
   {
    if (!shown.TryGetValue(step.Key, out var row))
    {
-    var name = new TextBlock { Foreground = TextB, FontWeight = FontWeights.SemiBold, Width = 170, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 14, 0) };
+    var key = step.Key;
+    var (box, paintBox) = MakeCheckbox(() => ToggleOptional(key));
+    box.Visibility = Visibility.Collapsed;
+    var name = new TextBlock { Foreground = TextB, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Style = new Style(typeof(TextBlock)) };
+    DockPanel.SetDock(box, Dock.Left);
+    var nameCell = new DockPanel { Width = 186, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top, Children = { box, name } };
     var text = MapPreparationWindow.Note("");
     var percent = new TextBlock { Width = 44, TextAlignment = TextAlignment.Right, Foreground = MutedB, FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, Style = new Style(typeof(TextBlock)) };
     var bar = new Border { Background = AccentB, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Width = 0 };
     var track = new Border { Height = 4, Background = RaisedB, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 8, 0, 0), Child = bar };
-    row = new StepRow(name, text, percent, bar, track);
+    row = new StepRow(box, paintBox, name, text, percent, bar, track);
     track.SizeChanged += (_, _) => SizeBar(row);
-    DockPanel.SetDock(name, Dock.Left); DockPanel.SetDock(percent, Dock.Right);
-    rows.Children.Add(new StackPanel { Name = "Part_" + step.Key, Margin = new Thickness(0, 0, 0, 14), Children = { new DockPanel { Children = { name, percent, text } }, track } });
+    DockPanel.SetDock(nameCell, Dock.Left); DockPanel.SetDock(percent, Dock.Right);
+    rows.Children.Add(new StackPanel { Name = "Part_" + step.Key, Margin = new Thickness(0, 0, 0, 14), Children = { new DockPanel { Children = { nameCell, percent, text } }, track } });
     shown[step.Key] = row;
    }
-   row.Name.Text = step.Name; row.Text.Text = step.Text;
-   row.Name.Foreground = step.State == MatchStepState.Unavailable ? DimB : TextB;
-   row.Text.Foreground = step.State switch
+   var selectable = IsOptionalSelectable(step);
+   var skipped = selectable && excluded.Contains(step.Key);
+   row.Box.Visibility = selectable ? Visibility.Visible : Visibility.Collapsed;
+   row.Box.IsEnabled = selectable && running is null;
+   if (selectable) row.PaintBox(!skipped);
+   row.Name.Text = step.Name;
+   row.Text.Text = skipped ? (string.IsNullOrEmpty(step.Text) ? "Skipped for now" : "Skipped — " + step.Text) : step.Text;
+   row.Name.Foreground = step.State == MatchStepState.Unavailable || skipped ? DimB : TextB;
+   row.Text.Foreground = skipped ? DimB : step.State switch
    {
     MatchStepState.Failed => DangerB,
     MatchStepState.Ready or MatchStepState.Done => ReadyB,
     MatchStepState.Paused => AmberB,
     _ => MutedB
    };
-   row.Bar.Background = step.State switch
+   row.Bar.Background = skipped ? DimB : step.State switch
    {
     MatchStepState.Ready or MatchStepState.Done => ReadyB,
     MatchStepState.Working => AccentB,
@@ -313,14 +470,14 @@ sealed class MatchPreparationWindow : Window
     MatchStepState.Unavailable => DimB,
     _ => AccentB
    };
-   row.Fraction = step.State switch
+   row.Fraction = skipped ? 0 : step.State switch
    {
     MatchStepState.Ready or MatchStepState.Done => 1,
     MatchStepState.Working or MatchStepState.Paused => Math.Clamp(step.Progress, 0, 1),
     MatchStepState.Failed => step.Progress > 0 ? Math.Clamp(step.Progress, 0, 1) : 1,
     _ => 0
    };
-   row.Percent.Text = step.State switch
+   row.Percent.Text = skipped ? "" : step.State switch
    {
     MatchStepState.Working => $"{Math.Floor(row.Fraction * 100 + 1e-6):0}%",
     MatchStepState.Paused when row.Fraction > 0 => $"{Math.Floor(row.Fraction * 100 + 1e-6):0}%",

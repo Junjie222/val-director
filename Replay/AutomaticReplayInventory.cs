@@ -300,7 +300,7 @@ static class AutomaticReplayInventory
    if (Text(proof, "kind") is not ("source_native_metadata" or "source_replay_header")) return null;
    var propertyProof = Text(proof, "native_property_proof");
    if (string.IsNullOrWhiteSpace(propertyProof) || propertyProof.Length > 32768) return null;
-   if (!proof.TryGetProperty("property_chain", out var chain) || chain.ValueKind != JsonValueKind.Array || chain.GetArrayLength() is < 1 or > 64) return null;
+   if (!proof.TryGetProperty("property_chain", out var chain) || chain.ValueKind != JsonValueKind.Array || chain.GetArrayLength() is < 1 or > 512) return null;
    foreach (var property in chain.EnumerateArray())
    {
     if (property.ValueKind != JsonValueKind.Object || !property.TryGetProperty("source", out var source) || !Reference(source) ||

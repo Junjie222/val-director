@@ -316,8 +316,10 @@ sealed partial class LoaderWindow
   }
   if(!ok&&!demo.InspectionPending&&demo.NeedsTools)
    panel.Children.Add(At(Txt("This is not a problem with the replay itself. Director has not read it because the tools that read replays are not in this copy of the app.",12,MutedB,null,double.PositiveInfinity,true),0,6));
+  var hasOptional=start&&ok&&demo.Sha256 is {Length:>0} optSha&&readiness?.HasOptionalParts(optSha)==true;
   if(ok&&!start)panel.Children.Add(At(Txt(demo.Prepared is null?"Looking at what this match needs…":"Prepare this match before you start a project with it. "+demo.ToPrepare,12,MutedB,null,double.PositiveInfinity,true),0,10));
   else if(ok&&demo.Note is { } note)panel.Children.Add(At(Txt(note,12,MutedB,null,double.PositiveInfinity,true),0,10));
+  else if(hasOptional)panel.Children.Add(At(Txt("Ready to open. Skins, abilities, or sounds can still be prepared anytime.",12,MutedB,null,double.PositiveInfinity,true),0,10));
   if(ok&&demo.Layers.Count>0)
   {
    var layers=new WrapPanel{Margin=new(0,10,0,0)};
@@ -338,13 +340,17 @@ sealed partial class LoaderWindow
   if(demo.PreparationState is { } preparation)
   {
    var needs=preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;void Prepare()=>PrepareMatch(demo);
-   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start&&demo.Note is not null)Add(Secondary("Prepare this match",null,"chosen-prepare"),Prepare);
+   if(needs&&!ok)Add(Primary("Prepare this match","chosen-prepare"),Prepare);else if(start&&(demo.Note is not null||hasOptional))Add(Secondary(hasOptional?"Prepare skins & extras":"Prepare this match",null,"chosen-prepare"),Prepare);
    if(!ok&&preparation!=ReplayPreparationState.Ready)
    {
     if(estimate is {Active:false,Position:>1})Add(Secondary("Read next",null,"chosen-prioritize"),()=>AutomaticReplayImport.Prioritize(demo.Path));
     var ended=needs||preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion;
     Add(Secondary(ended?"Retry":"Cancel",null,"chosen-retry"),()=>{if(ended)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);});
    }
+  }
+  else if(hasOptional)
+  {
+   Add(Secondary("Prepare skins & extras",null,"chosen-prepare"),()=>PrepareMatch(demo));
   }
   if((ok||demo.NeedsAssets)&&demo.CanPrepareAgain&&demo.Sha256 is { } again)Add(ok?Secondary("Prepare again",null,"chosen-again"):Primary("Set up","chosen-again"),()=>AutomaticReplayImport.PrepareAgain(demo.Path,again));
   Add(Secondary("Open file location",null,"chosen-location"),()=>_=RevealAsync(demo.Path));

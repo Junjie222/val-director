@@ -30,6 +30,7 @@ internal static class Program
         if (args.Length != 6)
         {
             Console.Error.WriteLine("Usage: AgentAssetExport <bundle> <paks> <usmap> <job.json> <NEW-output> <output-root>");
+            Console.Error.WriteLine("       AgentAssetExport <bundle> <paks> <usmap> --batch <batch.json> <output-root>");
             Console.Error.WriteLine("       AgentAssetExport --validate-job <job.json> | --self-test");
             return 2;
         }
@@ -49,7 +50,7 @@ internal static class Program
 
     // External dependency types are first JIT-loaded after the bundle resolvers are registered.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<int> Start(string[] args) => Adapter.Run(args);
+    private static Task<int> Start(string[] args) => args[3] == "--batch" ? Adapter.RunBatch(args) : Adapter.Run(args);
 }
 
 internal static class JsonTools
@@ -57,6 +58,32 @@ internal static class JsonTools
     public static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     public static string Sha(string path) { using var stream = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(); }
     public static bool Under(string path, string root) => Path.GetFullPath(path).StartsWith(Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+}
+
+internal sealed record BatchJobEntry(string Job, string Out);
+internal static class BatchSpec
+{
+    public static BatchJobEntry[] Read(string path) => Parse(File.ReadAllText(path));
+    public static BatchJobEntry[] Parse(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        var root = document.RootElement;
+        if (root.GetProperty("schema").GetString() != "mvm-exporter-batch/1")
+            throw new InvalidDataException("Unknown batch schema.");
+        var entries = root.GetProperty("jobs").EnumerateArray().Select(entry =>
+        {
+            var job = entry.GetProperty("job").GetString();
+            var outDir = entry.GetProperty("out").GetString();
+            if (string.IsNullOrWhiteSpace(job) || string.IsNullOrWhiteSpace(outDir))
+                throw new InvalidDataException("Batch job entry requires non-empty 'job' and 'out' paths.");
+            return new BatchJobEntry(Path.GetFullPath(job), Path.GetFullPath(outDir));
+        }).ToArray();
+        if (entries.Length is < 1 or > 512)
+            throw new InvalidDataException("Batch must contain 1..512 jobs.");
+        if (entries.Select(e => e.Out).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Length)
+            throw new InvalidDataException("Duplicate batch output directories are refused.");
+        return entries;
+    }
 }
 
 internal sealed record JobItem(string Kind, string Path, bool Materials, bool MaterialProperties, bool Textures, bool Metadata, bool RebaseGeometry, bool Inherited = false);
@@ -143,7 +170,19 @@ internal static class JobSpec
         ValidatePackage("Engine/Content/EngineMaterials/DefaultDiffuse.uasset", allowEngineTexture: true);
         try { ValidatePackage("Engine/Content/EngineMaterials/DefaultDiffuse.uasset"); throw new Exception("Accepted unapproved engine diffuse."); } catch (InvalidDataException) { }
         try { ValidatePackage("Engine/Content/EngineMaterials/OtherNormal.uasset", allowEngineTexture: true); throw new Exception("Accepted arbitrary engine texture."); } catch (InvalidDataException) { }
-        Console.WriteLine("PASS: job kinds, geometry-only flags, explicit game/engine-shape boundary and parent reference conversion (no game assets read).");
+        // Batch manifest schema validation
+        var batch = BatchSpec.Parse("{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[{\"job\":\"a.json\",\"out\":\"out-a\"},{\"job\":\"b.json\",\"out\":\"out-b\"}]}");
+        if (batch.Length != 2) throw new Exception("Batch parse failed.");
+        foreach (var badBatch in new[] {
+            "{\"schema\":\"other\",\"jobs\":[{\"job\":\"a.json\",\"out\":\"out-a\"}]}",
+            "{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[]}",
+            "{\"schema\":\"mvm-exporter-batch/1\",\"jobs\":[{\"job\":\"a.json\",\"out\":\"out-a\"},{\"job\":\"b.json\",\"out\":\"out-a\"}]}"
+        })
+        {
+            try { BatchSpec.Parse(badBatch); throw new Exception("Accepted invalid batch: " + badBatch); }
+            catch (InvalidDataException) { }
+        }
+        Console.WriteLine("PASS: job kinds, geometry-only flags, explicit game/engine-shape boundary, batch manifest and parent reference conversion (no game assets read).");
         return 0;
     }
 }
@@ -162,9 +201,65 @@ internal sealed class ItemRow
     public List<string> Warnings { get; } = [];
 }
 
+internal sealed record BatchJobResult(int Index, string Job, string Out, int ExitCode, bool Passed, double Seconds, string? Error);
+
 internal static class Adapter
 {
+    private static readonly Dictionary<string, string> BatchPropertiesCache = new(StringComparer.OrdinalIgnoreCase);
     private static bool ValorantRunning() => NativeSafety.GameRunning();
+
+    private static (DefaultFileProvider Provider, List<ContainerStamp> Stamps, List<string> Encrypted, int Mounted, int Indexed) MountProvider(string paks, string mapping, string emptyRoot)
+    {
+        var stamps = new List<ContainerStamp>();
+        var encrypted = new List<string>();
+        // Every unencrypted IoStore container in the folder is checked and mounted; encrypted ones are left closed and recorded. No .pak files or encryption-key APIs are used.
+        foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            if (TryReadStamp(path, out var stamp) && stamp is not null) stamps.Add(stamp);
+            else encrypted.Add(Path.GetFileName(path));
+        }
+        if (!stamps.Any(s => s.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("REFUSED: missing readable global.utoc container.");
+        Directory.CreateDirectory(emptyRoot);
+        var provider = new DefaultFileProvider(emptyRoot, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            provider.OnDemandOptions = null;
+            provider.CustomEncryption = null;
+            provider.UseLazyPackageSerialization = false;
+            provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
+            provider.Initialize();
+            foreach (var stamp in stamps) provider.RegisterVfs(stamp.Path);
+            var mounted = provider.Mount();
+            if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0 || provider.GlobalData is null)
+                throw new InvalidDataException("REFUSED: unexpected encryption keys or missing global metadata.");
+            CUE4Parse_Conversion.Textures.TextureDecoder.UseAssetRipperTextureDecoder = true;
+            return (provider, stamps, encrypted, mounted, provider.Files.Count);
+        }
+        catch
+        {
+            provider.Dispose();
+            throw;
+        }
+    }
+
+    private static bool ContainersMetadataUnchanged(List<ContainerStamp> stamps)
+    {
+        if (stamps.Count == 0) return false;
+        foreach (var before in stamps)
+        {
+            var info = new FileInfo(before.Path);
+            var ucas = new FileInfo(Path.ChangeExtension(before.Path, ".ucas"));
+            if (!info.Exists || !ucas.Exists || info.Length != before.TocBytes || info.LastWriteTimeUtc != before.TocLastWriteUtc
+                || ucas.Length != before.UcasBytes || ucas.LastWriteTimeUtc != before.UcasLastWriteUtc)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ContainersShaUnchanged(List<ContainerStamp> stamps) =>
+        stamps.Count > 0 && stamps.All(before => TryReadStamp(before.Path, out var after) && before == after);
+
     public static async Task<int> Run(string[] args)
     {
         var started = DateTime.UtcNow;
@@ -176,7 +271,7 @@ internal static class Adapter
             root = Path.GetFullPath(args[5]);
             paks = Path.GetFullPath(args[1]); mapping = Path.GetFullPath(args[2]); jobPath = Path.GetFullPath(args[3]); output = Path.GetFullPath(args[4]);
             if (!Directory.Exists(root)) throw new InvalidDataException("Expected an existing explicit output root.");
-            foreach (var local in new[] { output }) if (!JsonTools.Under(local, root)) throw new InvalidDataException("Local path escaped repository: " + local);
+            if (!JsonTools.Under(output, root)) throw new InvalidDataException("Local path escaped repository: " + output);
             if (Directory.Exists(output) || File.Exists(output)) { Console.Error.WriteLine("Output exists; refusing"); return 2; }
             if (ValorantRunning()) { Console.Error.WriteLine("REFUSED: a VALORANT process is running"); return 3; }
             if (!NativeSafety.OutputAllowed(output, paks, Program.Bundle))
@@ -186,41 +281,196 @@ internal static class Adapter
         }
         catch (Exception error) { Console.Error.WriteLine("Invalid input: " + error.GetBaseException().Message); return 2; }
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
-        var rows = new List<ItemRow>();
+        Directory.CreateDirectory(output);
+        var mappingSha = JsonTools.Sha(mapping);
+        DefaultFileProvider? provider = null;
         var stamps = new List<ContainerStamp>();
         var encrypted = new List<string>();
-        var enumerated = false;
-        string? fatal = null;
-        var exitCode = 0;
         var mounted = -1;
         var indexed = -1;
-        var unchanged = false;
-        Directory.CreateDirectory(output);
+        var enumerated = false;
         try
         {
-            // Every unencrypted IoStore container in the folder is checked and mounted; encrypted ones are left closed and recorded. No .pak files or encryption-key APIs are used.
-            foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-            {
-                if (TryReadStamp(path, out var stamp) && stamp is not null) stamps.Add(stamp);
-                else encrypted.Add(Path.GetFileName(path));
-            }
-            if (!stamps.Any(s => s.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("REFUSED: missing readable global.utoc container.");
+            (provider, stamps, encrypted, mounted, indexed) = MountProvider(paks, mapping, Path.Combine(output, "empty-provider-root"));
             enumerated = true;
-            var empty = Path.Combine(output, "empty-provider-root");
-            Directory.CreateDirectory(empty);
-            using var provider = new DefaultFileProvider(empty, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
-            provider.OnDemandOptions = null;
-            provider.CustomEncryption = null;
-            provider.UseLazyPackageSerialization = false;
-            provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
-            provider.Initialize();
-            foreach (var stamp in stamps) provider.RegisterVfs(stamp.Path);
-            mounted = provider.Mount();
-            if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0 || provider.GlobalData is null) throw new InvalidDataException("REFUSED: unexpected encryption keys or missing global metadata.");
-            indexed = provider.Files.Count;
-            CUE4Parse_Conversion.Textures.TextureDecoder.UseAssetRipperTextureDecoder = true;
-            var ready = GC.GetTotalMemory(true); // what the opened archives hold for the whole run
+            var ready = GC.GetTotalMemory(true);
+            return await ExecuteJob(provider, root, mappingSha, jobPath, output, items, stamps, encrypted, mounted, indexed, ready, started, watch, fullShaCheck: true);
+        }
+        catch (Exception error)
+        {
+            var fatal = error.GetBaseException().Message;
+            var exitCode = fatal.Contains("REFUSED", StringComparison.Ordinal) || fatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1;
+            Console.Error.WriteLine(fatal);
+            var unchanged = enumerated && ContainersShaUnchanged(stamps);
+            if (!unchanged) { fatal += "; Source archive metadata changed or was not fully verified."; exitCode = 6; }
+            if (ValorantRunning()) { fatal += "; REFUSED: a VALORANT process is running at completion."; exitCode = 3; }
+            var rows = items.Select(item => new ItemRow { Kind = item.Kind, Path = item.Path, Passed = false, Error = fatal }).ToList();
+            WriteProvenance(output, root, mappingSha, jobPath, items, rows, stamps, encrypted, mounted, indexed, unchanged, started, watch.Elapsed.TotalSeconds, exitCode, fatal);
+            return exitCode;
+        }
+        finally
+        {
+            provider?.Dispose();
+        }
+    }
+
+    public static async Task<int> RunBatch(string[] args)
+    {
+        var batchWatch = Stopwatch.StartNew();
+        string root, paks, mapping, batchPath;
+        BatchJobEntry[] entries;
+        JobItem[][] parsedJobs;
+        try
+        {
+            root = Path.GetFullPath(args[5]);
+            paks = Path.GetFullPath(args[1]);
+            mapping = Path.GetFullPath(args[2]);
+            batchPath = Path.GetFullPath(args[4]);
+            if (!Directory.Exists(root)) throw new InvalidDataException("Expected an existing explicit output root.");
+            if (!Directory.Exists(paks) || !File.Exists(mapping)) throw new InvalidDataException("Missing archive directory or mapping file.");
+            if (!File.Exists(batchPath)) throw new InvalidDataException("Batch manifest file does not exist: " + batchPath);
+            if (ValorantRunning()) { Console.Error.WriteLine("REFUSED: a VALORANT process is running"); return 3; }
+            entries = BatchSpec.Read(batchPath);
+            foreach (var entry in entries)
+            {
+                if (!JsonTools.Under(entry.Out, root)) throw new InvalidDataException("Local path escaped repository: " + entry.Out);
+                if (Directory.Exists(entry.Out) || File.Exists(entry.Out)) { Console.Error.WriteLine("Output exists; refusing: " + entry.Out); return 2; }
+                if (!NativeSafety.OutputAllowed(entry.Out, paks, Program.Bundle))
+                { Console.Error.WriteLine("REFUSED: output must be outside the game install and dependency bundle without reparse points"); return 4; }
+            }
+            parsedJobs = entries.Select(e => JobSpec.Read(e.Job)).ToArray();
+        }
+        catch (Exception error) { Console.Error.WriteLine("Invalid input: " + error.GetBaseException().Message); return 2; }
+
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        var mappingSha = JsonTools.Sha(mapping);
+        var emptyRoot = Path.Combine(root, ".mvm-empty-provider-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N"));
+        DefaultFileProvider? provider = null;
+        var stamps = new List<ContainerStamp>();
+        var encrypted = new List<string>();
+        var mounted = -1;
+        var indexed = -1;
+        var enumerated = false;
+        double mountSeconds = 0;
+        var jobResults = new List<BatchJobResult>(entries.Length);
+        string? batchFatal = null;
+        int batchExit = 0;
+        bool anyJobFailed = false;
+
+        try
+        {
+            var mountWatch = Stopwatch.StartNew();
+            (provider, stamps, encrypted, mounted, indexed) = MountProvider(paks, mapping, emptyRoot);
+            enumerated = true;
+            mountSeconds = mountWatch.Elapsed.TotalSeconds;
+            var ready = GC.GetTotalMemory(true);
+
+            for (var i = 0; i < entries.Length; i++)
+            {
+                if (ValorantRunning())
+                {
+                    batchFatal = "REFUSED: a VALORANT process started during batch export";
+                    batchExit = 3;
+                    Console.Error.WriteLine(batchFatal);
+                    break;
+                }
+                if (!ContainersMetadataUnchanged(stamps))
+                {
+                    batchFatal = "Source archive metadata changed during batch export.";
+                    batchExit = 6;
+                    Console.Error.WriteLine(batchFatal);
+                    break;
+                }
+                var entry = entries[i];
+                var jobStarted = DateTime.UtcNow;
+                var jobWatch = Stopwatch.StartNew();
+                Directory.CreateDirectory(entry.Out);
+                var jobExit = await ExecuteJob(provider, root, mappingSha, entry.Job, entry.Out, parsedJobs[i], stamps, encrypted, mounted, indexed, ready, jobStarted, jobWatch, fullShaCheck: false);
+                var jobError = jobExit == 0 ? null : $"job exited with code {jobExit}";
+                jobResults.Add(new BatchJobResult(i + 1, entry.Job, entry.Out, jobExit, jobExit == 0, Math.Round(jobWatch.Elapsed.TotalSeconds, 3), jobError));
+                Console.WriteLine($"BATCH_DONE {i + 1}/{entries.Length} {entry.Out}");
+                Console.Out.Flush();
+
+                if (jobExit is 3 or 6)
+                {
+                    batchExit = jobExit;
+                    batchFatal = jobExit == 3 ? "REFUSED: a VALORANT process started during export" : "Source archive metadata changed during export.";
+                    break;
+                }
+                if (jobExit != 0) anyJobFailed = true;
+
+                if (GC.GetTotalMemory(false) >= ready + 128L * 1024 * 1024)
+                {
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            batchFatal = error.GetBaseException().Message;
+            batchExit = batchFatal.Contains("REFUSED", StringComparison.Ordinal) || batchFatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1;
+            Console.Error.WriteLine(batchFatal);
+        }
+        finally
+        {
+            provider?.Dispose();
+            try { if (Directory.Exists(emptyRoot)) Directory.Delete(emptyRoot, true); } catch { }
+        }
+
+        var unchanged = false;
+        try
+        {
+            unchanged = enumerated && ContainersShaUnchanged(stamps);
+            if (!unchanged)
+            {
+                batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + "Source archive metadata changed or was not fully verified.";
+                batchExit = 6;
+            }
+        }
+        catch (Exception error)
+        {
+            batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + error.GetBaseException().Message;
+            batchExit = 6;
+        }
+        if (ValorantRunning())
+        {
+            batchFatal = (batchFatal is null ? "" : batchFatal + "; ") + "REFUSED: a VALORANT process is running at completion.";
+            batchExit = 3;
+        }
+        if (batchExit == 0 && anyJobFailed) batchExit = 1;
+
+        for (var i = jobResults.Count; i < entries.Length; i++)
+            jobResults.Add(new BatchJobResult(i + 1, entries[i].Job, entries[i].Out, batchExit, false, 0, batchFatal ?? "Not processed after fatal batch error."));
+
+        var resultsPath = batchPath + ".results.json";
+        if (JsonTools.Under(resultsPath, root) || Path.GetDirectoryName(resultsPath) == Path.GetDirectoryName(batchPath))
+        {
+            File.WriteAllText(resultsPath, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-exporter-batch-results/1",
+                batch = batchPath,
+                mountSeconds = Math.Round(mountSeconds, 3),
+                totalSeconds = Math.Round(batchWatch.Elapsed.TotalSeconds, 3),
+                containersUnchanged = unchanged,
+                exitCode = batchExit,
+                fatalError = batchFatal,
+                jobs = jobResults.Select(r => new { index = r.Index, job = r.Job, @out = r.Out, exitCode = r.ExitCode, passed = r.Passed, seconds = r.Seconds, error = r.Error }).ToArray()
+            }, JsonTools.Indented));
+        }
+        return batchExit;
+    }
+
+    private static async Task<int> ExecuteJob(DefaultFileProvider provider, string root, string mappingSha, string jobPath, string output, JobItem[] items,
+        List<ContainerStamp> stamps, List<string> encrypted, int mounted, int indexed, long ready, DateTime started, Stopwatch watch, bool fullShaCheck)
+    {
+        var rows = new List<ItemRow>();
+        string? fatal = null;
+        var exitCode = 0;
+        var unchanged = false;
+        try
+        {
             foreach (var item in items)
             {
                 if (ValorantRunning()) { fatal = "REFUSED: a VALORANT process started during export"; exitCode = 3; break; }
@@ -235,23 +485,35 @@ internal static class Adapter
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
             }
         }
-        catch (Exception error) { fatal = error.GetBaseException().Message; exitCode = fatal.Contains("REFUSED", StringComparison.Ordinal) || fatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1; Console.Error.WriteLine(fatal); }
+        catch (Exception error)
+        {
+            fatal = error.GetBaseException().Message;
+            exitCode = fatal.Contains("REFUSED", StringComparison.Ordinal) || fatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1;
+            Console.Error.WriteLine(fatal);
+        }
         try
         {
-            unchanged = enumerated && stamps.Count > 0 && stamps.All(before => TryReadStamp(before.Path, out var after) && before == after);
+            unchanged = fullShaCheck ? ContainersShaUnchanged(stamps) : ContainersMetadataUnchanged(stamps);
             if (!unchanged) { fatal = (fatal is null ? "" : fatal + "; ") + "Source archive metadata changed or was not fully verified."; exitCode = 6; }
         }
         catch (Exception error) { fatal = (fatal is null ? "" : fatal + "; ") + error.GetBaseException().Message; exitCode = 6; }
         if (ValorantRunning()) { fatal = (fatal is null ? "" : fatal + "; ") + "REFUSED: a VALORANT process is running at completion."; exitCode = 3; }
         foreach (var item in items.Skip(rows.Count)) rows.Add(new ItemRow { Kind = item.Kind, Path = item.Path, Passed = false, Error = fatal ?? "Not processed after a fatal error." });
+        WriteProvenance(output, root, mappingSha, jobPath, items, rows, stamps, encrypted, mounted, indexed, unchanged, started, watch.Elapsed.TotalSeconds, exitCode, fatal);
+        return exitCode;
+    }
+
+    private static void WriteProvenance(string output, string root, string mappingSha, string jobPath, JobItem[] items, List<ItemRow> rows,
+        List<ContainerStamp> stamps, List<string> encrypted, int mounted, int indexed, bool unchanged, DateTime started, double seconds, int exitCode, string? fatal)
+    {
         var outputs = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)
             .Select(path => new OutputRow(Path.GetRelativePath(output, path).Replace('\\', '/'), JsonTools.Sha(path), new FileInfo(path).Length))
             .OrderBy(row => row.Path, StringComparer.Ordinal).ToArray();
         var provenance = new
         {
             Schema = "agent-asset-export-provenance/1", Adapter = "mapkit-local-offline-20261023", StartedUtc = started, FinishedUtc = DateTime.UtcNow,
-            Seconds = watch.Elapsed.TotalSeconds, ExitCode = exitCode, FatalError = fatal, ItemCount = items.Length, ItemsPassed = rows.Count(row => row.Passed),
-            OutputBytes = outputs.Sum(row => row.Bytes), OutputCount = outputs.Length, Job = jobPath, JobSha256 = JsonTools.Sha(jobPath), MappingSha256 = JsonTools.Sha(mapping),
+            Seconds = seconds, ExitCode = exitCode, FatalError = fatal, ItemCount = items.Length, ItemsPassed = rows.Count(row => row.Passed),
+            OutputBytes = outputs.Sum(row => row.Bytes), OutputCount = outputs.Length, Job = jobPath, JobSha256 = JsonTools.Sha(jobPath), MappingSha256 = mappingSha,
             RepositoryRoot = root, Bundle = Program.Bundle, MountedContainers = mounted, ProviderPaths = indexed, Containers = stamps, EncryptedContainersLeftClosed = encrypted, ContainersUnchanged = unchanged,
             Items = rows, Outputs = outputs, NetworkEnabled = false, AdditionalDownloads = 0, GameLaunched = false, EncryptionKeysUsed = 0,
             MaxDegreeOfParallelism = FastPictures.AtOnce, PerObjectTimeoutSeconds = 90, GarbageCollectionBetweenItems = "every 160 MB",
@@ -259,7 +521,6 @@ internal static class Adapter
         };
         File.WriteAllText(Path.Combine(output, "provenance.json"), JsonSerializer.Serialize(provenance, JsonTools.Indented));
         Console.WriteLine($"items {provenance.ItemsPassed}/{items.Length}; output {provenance.OutputBytes} bytes; exit {exitCode}");
-        return exitCode;
     }
 
     private static bool TryReadStamp(string path, out ContainerStamp? stamp)
@@ -292,9 +553,17 @@ internal static class Adapter
         var path = Destination(output, "materials/" + packagePath[..^7] + ".properties.json");
         if (!File.Exists(path))
         {
-            var json = PropertiesJson(obj);
-            if (json.Length > 16 * 1024 * 1024) throw new InvalidDataException("Per-object property metadata budget exceeded.");
-            File.WriteAllText(path, json);
+            if (BatchPropertiesCache.TryGetValue(packagePath, out var cached) && File.Exists(cached))
+            {
+                FastPictures.LinkOrCopy(cached, path);
+            }
+            else
+            {
+                var json = PropertiesJson(obj);
+                if (json.Length > 16 * 1024 * 1024) throw new InvalidDataException("Per-object property metadata budget exceeded.");
+                File.WriteAllText(path, json);
+                BatchPropertiesCache[packagePath] = path;
+            }
         }
         return path;
     }
@@ -322,15 +591,17 @@ internal static class Adapter
     private static Task ConvertObject(UObject obj, string output, bool materials, bool rebaseGeometry = false) => ConvertObjects([obj], output, materials, rebaseGeometry);
     private static async Task ConvertObjects(IReadOnlyList<UObject> objects, string output, bool materials, bool rebaseGeometry = false)
     {
+        var exportDir = Path.Combine(output, "export");
         var session = new ExportSession { MaxDegreeOfParallelism = FastPictures.AtOnce };
-        foreach (var obj in objects) { if (materials || obj is UTexture) FastPictures.AddTo(session, obj, Path.Combine(output, "export")); session.Add(obj); }
+        foreach (var obj in objects) { if (materials || obj is UTexture) FastPictures.AddTo(session, obj, exportDir); session.Add(obj); }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90 * objects.Count));
-        var results = await session.RunAsync(Path.Combine(output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, meshQuality: EMeshQuality.Highest,
+        var results = await session.RunAsync(exportDir, new ExportOptions(meshFormat: EMeshFormat.Gltf2, meshQuality: EMeshQuality.Highest,
             naniteMeshFormat: rebaseGeometry ? ENaniteMeshFormat.NoNanite : DefaultNaniteFormat,
             textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: materials, exportMorphTargets: false), ct: timeout.Token);
         if (results.Count == 0) throw new InvalidDataException("Converter produced no result for " + objects[0].Name);
         var failed = results.Where(result => !result.Success).ToArray();
         if (failed.Length != 0) throw new InvalidDataException(string.Join("; ", failed.Select(result => result.Error?.GetBaseException().Message ?? "conversion failed: " + result.ObjectPath)));
+        FastPictures.RecordResults(exportDir, results);
         session.Clear();
     }
 

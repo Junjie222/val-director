@@ -1,7 +1,10 @@
 // Decodes the game's Wwise sounds (Wwise Vorbis and plain PCM) to float samples, following the public Vorbis I specification.
 // Wwise leaves out the Ogg container, the standard headers and the code books; the books come from packed_codebooks_aoTuV_603.bin
 // (see CODEBOOKS-LICENSE.txt). Any other codec is refused by name.
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 
 sealed record Sound(float[] Samples, int Channels, int Rate) { internal int Frames => Samples.Length / Channels; }
 
@@ -29,7 +32,16 @@ static class WwiseSound
         if (tag == 0xFFFF && format.Length == 0x42) return new Vorbis(f, data, channels, rate).Decode(MaxFrames);
         if (tag is 1 or 0xFFFE && U16(f, 14) == 16)
         {
-            var samples = new float[data.Length / 2 / channels * channels]; for (var i = 0; i < samples.Length; i++) samples[i] = BinaryPrimitives.ReadInt16LittleEndian(data.Span[(i * 2)..]) / 32768f;
+            var samples = new float[data.Length / 2 / channels * channels];
+            if (BitConverter.IsLittleEndian)
+            {
+                var src = MemoryMarshal.Cast<byte, short>(data.Span[..(samples.Length * 2)]);
+                for (var i = 0; i < samples.Length; i++) samples[i] = src[i] / 32768f;
+            }
+            else
+            {
+                for (var i = 0; i < samples.Length; i++) samples[i] = BinaryPrimitives.ReadInt16LittleEndian(data.Span[(i * 2)..]) / 32768f;
+            }
             return samples.Length > 0 ? new(samples, channels, rate) : throw new InvalidDataException("The sound is empty.");
         }
         throw new InvalidDataException($"This sound uses a codec this tool does not read (0x{tag:x4}).");
@@ -44,35 +56,55 @@ struct Bits(ReadOnlyMemory<byte> data)
     int at; internal bool Ended { get; private set; } internal readonly int Position => at;
     internal uint Read(int count)
     {
-        uint value = 0; var span = data.Span;
+        var span = data.Span;
         if (at + count > span.Length * 8) { Ended = true; at = span.Length * 8; return 0; }
-        for (var got = 0; got < count;) { var shift = at & 7; var take = Math.Min(8 - shift, count - got); value |= (uint)(span[at >> 3] >> shift & (1 << take) - 1) << got; got += take; at += take; }
-        return value;
+        var bytePos = at >> 3;
+        if (bytePos + 8 <= span.Length)
+        {
+            var value = (uint)(BinaryPrimitives.ReadUInt64LittleEndian(span[bytePos..]) >> (at & 7));
+            at += count;
+            return count == 32 ? value : value & ((1u << count) - 1);
+        }
+        uint result = 0;
+        for (var got = 0; got < count;) { var shift = at & 7; var take = Math.Min(8 - shift, count - got); result |= (uint)(span[at >> 3] >> shift & (1 << take) - 1) << got; got += take; at += take; }
+        return result;
     }
     internal bool Flag() => Read(1) != 0;
     // The next `count` bits without moving on; missing ones are zero.
     internal readonly uint Peek(int count)
     {
-        uint value = 0; var span = data.Span; var from = at;
-        for (var got = 0; got < count && from >> 3 < span.Length;) { var shift = from & 7; var take = Math.Min(8 - shift, count - got); value |= (uint)(span[from >> 3] >> shift & (1 << take) - 1) << got; got += take; from += take; }
-        return value;
+        var span = data.Span; var from = at; var bytePos = from >> 3;
+        if (bytePos + 8 <= span.Length)
+        {
+            var value = (uint)(BinaryPrimitives.ReadUInt64LittleEndian(span[bytePos..]) >> (from & 7));
+            return count == 32 ? value : value & ((1u << count) - 1);
+        }
+        uint result = 0;
+        for (var got = 0; got < count && from >> 3 < span.Length;) { var shift = from & 7; var take = Math.Min(8 - shift, count - got); result |= (uint)(span[from >> 3] >> shift & (1 << take) - 1) << got; got += take; from += take; }
+        return result;
     }
     internal void Skip(int count) { at += count; if (at > data.Length * 8) { Ended = true; at = data.Length * 8; } }
 }
 
 sealed class CodeBook
 {
-    const int Fast = 10;
-    internal int Dimensions { get; } internal int Entries { get; } readonly int[] fast = new int[1 << Fast]; readonly List<(uint Code, int Length, int Entry)> slow = []; readonly float[]? values;
+    const int Fast = 12;
+    internal int Dimensions { get; } internal int Entries { get; } readonly int[] fast = new int[1 << Fast]; readonly (uint Code, int Length, int Entry)[] slow; readonly float[]? values;
     static readonly byte[] library = Load();
+    static readonly int tableOffset = WwiseSound.I32(library, library.Length - 4);
+    static readonly CodeBook?[] libraryCache = new CodeBook?[(library.Length - tableOffset) / 4 - 1];
     static byte[] Load()
     {
         using var stream = typeof(CodeBook).Assembly.GetManifestResourceStream("codebooks") ?? throw new InvalidOperationException("The code books are missing from this build."); var bytes = new byte[stream.Length]; stream.ReadExactly(bytes); return bytes;
     }
     internal static CodeBook FromLibrary(int id)
     {
-        var table = WwiseSound.I32(library, library.Length - 4); if (id < 0 || id >= (library.Length - table) / 4 - 1) throw new InvalidDataException("The sound names an unknown code book.");
-        var from = WwiseSound.I32(library, table + id * 4); return new(new Bits(library.AsMemory(from, WwiseSound.I32(library, table + id * 4 + 4) - from)));
+        if ((uint)id >= (uint)libraryCache.Length) throw new InvalidDataException("The sound names an unknown code book.");
+        var cached = Volatile.Read(ref libraryCache[id]);
+        if (cached is not null) return cached;
+        var from = WwiseSound.I32(library, tableOffset + id * 4);
+        var created = new CodeBook(new Bits(library.AsMemory(from, WwiseSound.I32(library, tableOffset + id * 4 + 4) - from)));
+        return Interlocked.CompareExchange(ref libraryCache[id], created, null) ?? created;
     }
     CodeBook(Bits r)
     {
@@ -80,16 +112,17 @@ sealed class CodeBook
         if (r.Flag()) { var length = (int)r.Read(5) + 1; for (var entry = 0; entry < Entries; length++) { var run = (int)r.Read(Log(Entries - entry)); if (entry + run > Entries || length > 32) throw new InvalidDataException("A code book is damaged."); while (run-- > 0) lengths[entry++] = length; } }
         else { var size = (int)r.Read(3); var sparse = r.Flag(); for (var i = 0; i < Entries; i++) if (!sparse || r.Flag()) lengths[i] = (int)r.Read(size) + 1; }
         // Each code word is the lowest one still free at its length.
-        var free = new uint[33]; var used = lengths.Count(l => l > 0);
+        var free = new uint[33]; var used = lengths.Count(l => l > 0); var slowList = new List<(uint Code, int Length, int Entry)>();
         for (var i = 0; i < Entries; i++)
         {
             var length = lengths[i]; if (length == 0) continue; var word = free[length]; if (length < 32 && word >> length != 0) throw new InvalidDataException("A code book is damaged.");
             var code = 0u; for (var bit = 0; bit < length; bit++) if ((word >> bit & 1) != 0) code |= 1u << length - 1 - bit;
             if (used == 1) for (var at = 0; at < fast.Length; at++) fast[at] = i << 6 | length;
-            else if (length <= Fast) for (var at = (int)code; at < fast.Length; at += 1 << length) fast[at] = i << 6 | length; else slow.Add((code, length, i));
+            else if (length <= Fast) for (var at = (int)code; at < fast.Length; at += 1 << length) fast[at] = i << 6 | length; else slowList.Add((code, length, i));
             for (var j = length; j > 0; j--) { if ((free[j] & 1) != 0) { free[j] = j == 1 ? free[j] + 1 : free[j - 1] << 1; break; } free[j]++; }
             for (var j = length + 1; j < 33 && free[j] >> 1 == word; j++) { word = free[j]; free[j] = free[j - 1] << 1; }
         }
+        slow = [.. slowList];
         if (r.Flag())
         {
             float low = Real(r.Read(32)), step = Real(r.Read(32)); var bits = (int)r.Read(4) + 1; var sum = r.Flag(); var count = 1; while (Power(count + 1, Dimensions) <= Entries) count++;
@@ -177,22 +210,28 @@ sealed class Vorbis
             }
             var block = Block(ref r, n, mappings[modes[mode].Mapping]);
             int small = sizes[0], leftFrom = isLong && !leftLong ? (n - small) / 4 : 0, leftSize = isLong && !leftLong ? small / 2 : n / 2, rightFrom = isLong && !rightLong ? (3 * n - small) / 4 : n / 2, from = started ? leftFrom : n / 2;
+            var slope = started ? Slope(leftSize) : null;
             for (var c = 0; c < channels; c++)
             {
                 var now = block[c];
-                if (started) for (var i = 0; i < leftSize; i++) now[leftFrom + i] = now[leftFrom + i] * Slope(i, leftSize) + (beforeFrom + i < before![c].Length ? before[c][beforeFrom + i] * Slope(leftSize - 1 - i, leftSize) : 0);
+                if (started)
+                {
+                    var prev = before![c];
+                    for (var i = 0; i < leftSize; i++) now[leftFrom + i] = now[leftFrom + i] * slope![i] + (beforeFrom + i < prev.Length ? prev[beforeFrom + i] * slope![leftSize - 1 - i] : 0);
+                }
                 for (var i = from; i < rightFrom && written + i - from < total; i++) output[(written + i - from) * channels + c] = now[i];
             }
             written = Math.Min(total, written + rightFrom - from); before = block; beforeFrom = rightFrom; beforeLong = isLong; started = true;
         }
         if (!started) throw new InvalidDataException("The sound is empty."); return new(written == total ? output : output[..(written * channels)], channels, rate);
     }
-    readonly Dictionary<int, float[]> slopes = [];
-    float Slope(int i, int size)
+    static readonly ConcurrentDictionary<int, float[]> slopes = new();
+    static float[] Slope(int size) => slopes.GetOrAdd(size, static s =>
     {
-        if (!slopes.TryGetValue(size, out var s)) { s = new float[size]; for (var k = 0; k < size; k++) { var a = Math.Sin((k + .5) / size * Math.PI / 2); s[k] = (float)Math.Sin(Math.PI / 2 * a * a); } slopes[size] = s; }
-        return s[i];
-    }
+        var arr = new float[s];
+        for (var k = 0; k < s; k++) { var a = Math.Sin((k + .5) / s * Math.PI / 2); arr[k] = (float)Math.Sin(Math.PI / 2 * a * a); }
+        return arr;
+    });
     static readonly int[] ranges = [256, 128, 86, 64];
     float[][] Block(ref Bits r, int n, Mapping mapping)
     {
@@ -279,13 +318,26 @@ sealed class Transform
     static (double[], double[]) Turns(int count, Func<int, double> angle) => ([.. Enumerable.Range(0, count).Select(i => Math.Cos(angle(i)))], [.. Enumerable.Range(0, count).Select(i => Math.Sin(angle(i)))]);
     internal float[] Inverse(float[] spectrum)
     {
-        double[] re = new double[n], im = new double[n]; for (var k = 0; k < spectrum.Length; k++) { re[order[k]] = spectrum[k] * beforeRe[k]; im[order[k]] = spectrum[k] * beforeIm[k]; }
-        for (var size = 2; size <= n; size *= 2)
+        var pool = ArrayPool<double>.Shared;
+        var re = pool.Rent(n);
+        var im = pool.Rent(n);
+        try
         {
-            int half = size / 2, step = n / size;
-            for (var from = 0; from < n; from += size) for (int i = from, t = 0; i < from + half; i++, t += step)
-            { double xr = re[i + half] * turnRe[t] - im[i + half] * turnIm[t], xi = re[i + half] * turnIm[t] + im[i + half] * turnRe[t]; re[i + half] = re[i] - xr; im[i + half] = im[i] - xi; re[i] += xr; im[i] += xi; }
+            Array.Clear(re, 0, n);
+            Array.Clear(im, 0, n);
+            for (var k = 0; k < spectrum.Length; k++) { var o = order[k]; re[o] = spectrum[k] * beforeRe[k]; im[o] = spectrum[k] * beforeIm[k]; }
+            for (var size = 2; size <= n; size *= 2)
+            {
+                int half = size / 2, step = n / size;
+                for (var from = 0; from < n; from += size) for (int i = from, t = 0; i < from + half; i++, t += step)
+                { double xr = re[i + half] * turnRe[t] - im[i + half] * turnIm[t], xi = re[i + half] * turnIm[t] + im[i + half] * turnRe[t]; re[i + half] = re[i] - xr; im[i + half] = im[i] - xi; re[i] += xr; im[i] += xi; }
+            }
+            var output = new float[n]; for (var i = 0; i < n; i++) output[i] = (float)(re[i] * afterRe[i] - im[i] * afterIm[i]); return output;
         }
-        var output = new float[n]; for (var i = 0; i < n; i++) output[i] = (float)(re[i] * afterRe[i] - im[i] * afterIm[i]); return output;
+        finally
+        {
+            pool.Return(re);
+            pool.Return(im);
+        }
     }
 }

@@ -242,8 +242,8 @@ def validate_native_compatibility(manifest, base, package, code, replay_build=No
     need(bounded_string(evidence.get('native_property_proof'), 32768),
          'native compatibility native property proof is missing or oversized')
     chain = evidence.get('property_chain')
-    need(isinstance(chain, list) and 1 <= len(chain) <= 64,
-         'native compatibility property chain must contain 1..64 source properties')
+    need(isinstance(chain, list) and 1 <= len(chain) <= 512,
+         'native compatibility property chain must contain 1..512 source properties')
     for property in chain:
         need(isinstance(property, dict) and isinstance(property.get('source'), dict),
              'native compatibility property chain entry/source must be objects')

@@ -18,7 +18,8 @@ command goes on later. Exit 0 also when single skins were left out; 1 when none 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
 MVM_ANIMATION_EXPORT. It does not launch the game, use the network or write inside the installation. The folders are game-derived data
 for this PC only."""
-import argparse, json, os, shutil, sys, time
+import argparse, hashlib, json, os, shutil, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -29,7 +30,120 @@ import skinkit, stage_skin
 from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, side_by_side, write_json
 
 SCHEMA = 'mvm-cosmetics-report-1'
-CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 40, 1500  # the metadata exporter takes 256; the others keep one export short
+CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 180, 1500  # larger asset batches amortize CUE4Parse mounts
+_REAL_STAGE = stage_skin.stage
+
+
+class _ThreadSafeStore(stage_skin.Store):
+    """Thread-safe wrapper over stage_skin.Store for parallel skin staging without racing on Packer or pack/library."""
+    def __init__(self, asset_roots, clip_roots, library, lost):
+        super().__init__(asset_roots, clip_roots, library, lost)
+        self._file_lock = threading.Lock()
+        self._digest_lock = threading.Lock()
+        self._taken_lock = threading.Lock()
+        self._packer_lock = threading.Lock()
+        self._skel_locks = {}
+        self._lib_locks_guard = threading.Lock()
+        self._lib_locks = {}
+
+    def file(self, name, ending, folder='export'):
+        key = (name.lower(), ending, folder)
+        with self._file_lock:
+            if key in self.found:
+                return self.found[key]
+        found = next((path for root in self.assets for path in [root / folder / (stage_skin.CONTENT + name + ending)] if path.is_file()), None)
+        with self._file_lock:
+            self.found.setdefault(key, found)
+            return self.found[key]
+
+    def digest_of(self, source):
+        with self._digest_lock:
+            known = self.digests.get(source)
+        if known is not None:
+            return known
+        digest = stage_skin.kit.sha(source)
+        with self._digest_lock:
+            self.digests.setdefault(source, digest)
+            return self.digests[source]
+
+    def library_lock(self, name):
+        with self._lib_locks_guard:
+            lock = self._lib_locks.get(name)
+            if lock is None:
+                lock = self._lib_locks[name] = threading.Lock()
+            return lock
+
+    def sequence(self, skeleton, name):
+        key = (skeleton.lower(), name.lower())
+        with self._taken_lock:
+            if key in self.taken:
+                return self.taken[key]
+        prefix = stage_skin.clip_prefix(skeleton)
+        with self._packer_lock:
+            skel_lock = self._skel_locks.get(prefix)
+            if skel_lock is None:
+                skel_lock = self._skel_locks[prefix] = threading.Lock()
+            packer = self.packers.get(prefix)
+            if packer is None:
+                packer = self.packers[prefix] = stage_skin.Packer([root for root in self.clip_roots if root.name.startswith(prefix)])
+        with skel_lock:
+            with self._taken_lock:
+                if key in self.taken:
+                    return self.taken[key]
+            result = packer.take(name)
+            with self._taken_lock:
+                self.taken[key] = result
+            return result
+
+
+class _LockedFolder(stage_skin.Folder):
+    """Per-file locked shared-library writer with thread-unique partial filenames so parallel staging never collides."""
+    def put(self, source, ending):
+        data = source if isinstance(source, (bytes, bytearray)) else None
+        digest = hashlib.sha256(data).hexdigest() if data is not None else self.store.digest_of(source)
+        name = f'library/{digest}.{ending}'
+        if name in self.files:
+            return {'file': name, 'sha256': digest}
+        shared, target = self.store.library / f'{digest}.{ending}', self.path / name
+
+        def write(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.partial')
+            try:
+                if data is not None:
+                    partial.write_bytes(data)
+                else:
+                    shutil.copyfile(source, partial)
+                os.replace(partial, path)
+            finally:
+                if partial.exists():
+                    try:
+                        partial.unlink()
+                    except OSError:
+                        pass
+
+        with self.store.library_lock(name):
+            try:
+                if not shared.is_file():
+                    write(shared)
+                os.link(shared, target)
+            except OSError:
+                write(target)
+        self.files[name] = {'path': name, 'bytes': target.stat().st_size, 'sha256': digest}
+        return {'file': name, 'sha256': digest}
+
+
+class _LockedSkin(stage_skin.Skin):
+    def __init__(self, plan, store, path):
+        self.plan, self.store, self.folder, self.left_out, self.definitions = (
+            plan, store, _LockedFolder(store, path), list(plan['left_out']), {})
+
+
+def _stage_one(plan, store, folder, version):
+    if stage_skin.stage is not _REAL_STAGE:
+        return stage_skin.stage(plan, store, folder, version)
+    skin = _LockedSkin(plan, store, folder)
+    return skin.build_buddy(version) if plan['status'] == 'buddy' else skin.build(version)
 ROUNDS, BASES = 24, 8  # the steps of looking up classes, and of materials made from other materials
 CONTENT = skinkit.kit.CONTENT
 # Read in the first round of every run: the classes all skins derive from, so that fewer rounds are needed.
@@ -193,16 +307,43 @@ def prepare(run, pack, version, skins, buddies, character, animation):
                 if before: shutil.rmtree(long_path(before))
             elif plan['status'] == 'unreadable': report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or plan.get('source') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plan['reason']})
         lost = {**export_assets(run, useful, character), **export_clips(run, useful, animation)}
-        store = stage_skin.Store(finished(run.out / 'assets', 'batch-'), finished(run.out / 'clips', 'clips-'), pack / 'library', lost)
-        for number, plan in enumerate(useful, 1):
-            progress(f'Putting the skins together, {number} of {len(useful)}'); target = pack / plan['key']; at = time.monotonic()
+        store = _ThreadSafeStore(finished(run.out / 'assets', 'batch-'), finished(run.out / 'clips', 'clips-'), pack / 'library', lost)
+        workers = max(1, min(8, (os.cpu_count() or 2)))
+
+        def stage_worker(plan):
+            target = pack / plan['key']
+            at = time.monotonic()
             before = set_aside(target)
-            try: record = stage_skin.stage(plan, store, target, version)
+            try:
+                record = _stage_one(plan, store, target, version)
             except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
-                base.move_aside(target); before and before.rename(target); reason = str(error) if isinstance(error, ValueError) else f'its files have an unknown form ({type(error).__name__}: {error})'
-                report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plain_path(reason)[:300]}); log(f'{plan["key"]} left out: {reason}'); continue
-            if before: shutil.rmtree(long_path(before))
-            report['made'].append({'key': plan['key'], 'name': record['name'], 'megabytes': round(sum(row['bytes'] for row in record['files']) / 1e6, 1), 'seconds': round(time.monotonic() - at, 1), 'left_out': record['left_out']})
+                base.move_aside(target)
+                before and before.rename(target)
+                reason = str(error) if isinstance(error, ValueError) else f'its files have an unknown form ({type(error).__name__}: {error})'
+                return ('left_out', {'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plain_path(reason)[:300]}, f'{plan["key"]} left out: {reason}')
+            if before:
+                shutil.rmtree(long_path(before))
+            return ('made', {'key': plan['key'], 'name': record['name'], 'megabytes': round(sum(row['bytes'] for row in record['files']) / 1e6, 1), 'seconds': round(time.monotonic() - at, 1), 'left_out': record['left_out']}, None)
+
+        outcomes = [None] * len(useful)
+        if len(useful) <= 1 or workers == 1:
+            for number, plan in enumerate(useful, 1):
+                progress(f'Putting the skins together, {number} of {len(useful)}')
+                outcomes[number - 1] = stage_worker(plan)
+        else:
+            progress(f'Putting the skins together, 1 of {len(useful)}')
+            done_count = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_map = {pool.submit(stage_worker, plan): idx for idx, plan in enumerate(useful)}
+                for future in as_completed(future_map):
+                    idx = future_map[future]
+                    outcomes[idx] = future.result()
+                    done_count += 1
+                    progress(f'Putting the skins together, {done_count} of {len(useful)}')
+        for kind, entry, msg in outcomes:
+            if msg:
+                log(msg)
+            report[kind].append(entry)
         # Only this run writes the library, so what no finished skin holds is left over from an older one or from a skin that failed.
         if made_links(pack): stage_skin.sweep(pack / 'library')
     report['seconds'] = round(time.monotonic() - began, 1); write_json(pack / 'cosmetics-report.json', report, overwrite=True)

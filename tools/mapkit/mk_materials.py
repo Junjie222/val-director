@@ -42,6 +42,7 @@ import os
 import shutil
 import struct
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from mk_common import HERE, TASK5, game_ref_to_logical, log, map_identity, object_name, plain_path, read_json, sha256, write_json
@@ -51,10 +52,39 @@ TEXTOOL = Path(os.environ.get('MVM_TEXTOOL', str(HERE / 'TexTool' / 'bin' / 'Rel
 LAYER_FOLDERS = dict(mra='source-mra', normals='source-normals', alpha='source-alpha', textures='source-textures', colour='source-colour',
                      alpha_textures='source-alpha-textures', emissive='source-emissive')
 MATCH_LIMIT = 4.0
+_TEXTOOL_SHA_CACHE = {}
+
+
+def _io_workers(count):
+    return min(8, max(1, os.cpu_count() or 4), count)
+
+
+def _textool_dll_sha256():
+    dll = TEXTOOL.with_suffix('.dll')
+    st = dll.stat()
+    key = (str(dll), st.st_mtime_ns, st.st_size)
+    cached = _TEXTOOL_SHA_CACHE.get(key)
+    if cached is None:
+        cached = sha256(dll)
+        _TEXTOOL_SHA_CACHE[key] = cached
+    return cached
+
+
+def _sha256_many(paths, cache):
+    missing = [p for p in dict.fromkeys(paths) if str(p) not in cache]
+    if not missing:
+        return
+    if len(missing) >= 8:
+        with ThreadPoolExecutor(max_workers=_io_workers(len(missing))) as pool:
+            for p, h in zip(missing, pool.map(sha256, missing)):
+                cache[str(p)] = h
+    else:
+        for p in missing:
+            cache[str(p)] = sha256(p)
 
 
 def png_size(data):
-    return struct.unpack('>II', data[16:24]) if data[:8] == b'\x89PNG\r\n\x1a\n' else None
+    return struct.unpack_from('>II', data, 16) if data[:8] == b'\x89PNG\r\n\x1a\n' else None
 
 
 def link_or_copy(src, dst):
@@ -75,7 +105,7 @@ def textool(command, items, work, tag):
     job, report = work / f'{tag}-job.json', work / f'{tag}-report.json'
     if not TEXTOOL.exists():
         raise SystemExit(f'TexTool.exe missing: build it with {HERE / "TexTool" / "build.ps1"}')
-    text = json.dumps(dict(items=items, textool=sha256(TEXTOOL.with_suffix('.dll'))), indent=0, sort_keys=True)
+    text = json.dumps(dict(items=items, textool=_textool_dll_sha256()), indent=0, sort_keys=True)
     if report.exists() and job.exists() and job.read_text(encoding='utf-8') == text and all(Path(i['dst']).exists() for i in items if 'dst' in i):
         doc = read_json(report)
     else:
@@ -101,12 +131,24 @@ class Scene:
         length = struct.unpack_from('<I', data, 12)[0]
         doc = json.loads(data[20:20 + length])
         bin_at = 20 + length + 8
+        mv = memoryview(data)
+        raw_images = doc.get('images') or []
+        views = doc.get('bufferViews') or []
+        blobs = []
+        for im in raw_images:
+            v = views[im['bufferView']]
+            start = bin_at + v.get('byteOffset', 0)
+            blobs.append(mv[start:start + v['byteLength']])
+        if len(blobs) >= 32:
+            with ThreadPoolExecutor(max_workers=_io_workers(len(blobs))) as pool:
+                hashes = list(pool.map(lambda b: hashlib.sha256(b).hexdigest(), blobs))
+        else:
+            hashes = [hashlib.sha256(b).hexdigest() for b in blobs]
         self.images = []
-        for i, im in enumerate(doc.get('images') or []):
-            v = doc['bufferViews'][im['bufferView']]
-            blob = data[bin_at + v.get('byteOffset', 0):bin_at + v.get('byteOffset', 0) + v['byteLength']]
-            self.images.append(dict(index=i, name=im.get('name'), sha256=hashlib.sha256(blob).hexdigest(), size=png_size(blob), png=blob[:8] == b'\x89PNG\r\n\x1a\n',
-                                    color_type=blob[25] if blob[:8] == b'\x89PNG\r\n\x1a\n' else None))
+        for i, (im, blob, digest) in enumerate(zip(raw_images, blobs, hashes)):
+            is_png = blob[:8] == b'\x89PNG\r\n\x1a\n'
+            self.images.append(dict(index=i, name=im.get('name'), sha256=digest, size=png_size(blob), png=is_png,
+                                    color_type=blob[25] if is_png else None))
         self.materials = []
         for i, m in enumerate(doc.get('materials') or []):
             pbr = m.get('pbrMetallicRoughness') or {}
@@ -126,8 +168,16 @@ class Sources:
     def __init__(self, out, prefix):
         self.index = index_exports(out, prefix)
         self.by_basename = {}
+        self._props_cache = {}
         for stem, e in self.index['json'].items():
             self.by_basename.setdefault(stem.rsplit('/', 1)[-1], []).append(e)
+
+    def _read_props(self, path):
+        cached = self._props_cache.get(path)
+        if cached is None and path not in self._props_cache:
+            cached = read_json(path)
+            self._props_cache[path] = cached
+        return cached
 
     def material(self, name, package=None):
         """(entry, how) or (None, reason). entry = {path, sha256}."""
@@ -151,7 +201,7 @@ class Sources:
 
     def props(self, logical_stem):
         e = self.index['props'].get(logical_stem.lower())
-        return read_json(e['path']) if e else None
+        return self._read_props(e['path']) if e else None
 
     def inherited_scalar(self, mi_logical, name, depth=12):
         """Walks MI -> parent MIs -> base Material (CachedExpressionData defaults) for a scalar parameter.
@@ -161,7 +211,7 @@ class Sources:
             e = self.index['props'].get(stem.lower())
             if e is None:
                 return None, f'chain broken at {stem}', chain
-            p = read_json(e['path'])
+            p = self._read_props(e['path'])
             chain.append(dict(package=stem, properties=rel(e['path']), sha256=e['sha256']))
             if p.get('Type') == 'Material':
                 ced = p.get('CachedExpressionData') or {}
@@ -187,7 +237,7 @@ class Sources:
             e = self.index['props'].get(stem.lower())
             if e is None:
                 return None, f'chain broken at {stem}', chain
-            p = read_json(e['path'])
+            p = self._read_props(e['path'])
             chain.append(dict(package=stem, properties=rel(e['path']), sha256=e['sha256']))
             if p.get('Type') == 'Material':
                 ced = p.get('CachedExpressionData') or {}
@@ -242,6 +292,7 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
         f'{len(src.index["json"])} exported JSONs; provenance {"assembler evidence" if provenance else "TexTool match"}')
     # ---- per-name records
     rows = {}
+    matched = {}
     for name in sorted(scene.by_name):
         entries = scene.by_name[name]
         packages = {m['package'] for m in entries}
@@ -253,7 +304,15 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
             r['mi_reason'] = how
             rows[name] = r
             continue
-        mi = read_json(e['path'])
+        matched[name] = (r, e, how)
+    mi_paths = list(dict.fromkeys(e['path'] for _, e, _ in matched.values()))
+    if len(mi_paths) >= 16:
+        with ThreadPoolExecutor(max_workers=_io_workers(len(mi_paths))) as pool:
+            mi_docs = dict(zip(mi_paths, pool.map(read_json, mi_paths)))
+    else:
+        mi_docs = {p: read_json(p) for p in mi_paths}
+    for name, (r, e, how) in matched.items():
+        mi = mi_docs[e['path']]
         params = mi.get('Parameters') or {}
         r.update(mi=e['path'], mi_sha256=e['sha256'], mi_how=how, mi_logical=e['path'].replace('\\', '/').rsplit('/export/', 1)[1][:-5] if '/export/' in e['path'].replace('\\', '/') else None,
                  textures=mi.get('Textures') or {}, blend=params.get('BlendMode'), translucent=params.get('IsTranslucent', False),
@@ -542,9 +601,10 @@ def rel(path):
 
 def write_manifest(path, doc):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'x', encoding='utf-8', newline='\n') as f:
-        json.dump(doc, f, indent=1)
-    return dict(file=f'{path.parent.name}/{path.name}', sha256=sha256(path), count=len(doc['Bindings']))
+    payload = json.dumps(doc, indent=1).encode('utf-8')
+    with open(path, 'xb') as f:
+        f.write(payload)
+    return dict(file=f'{path.parent.name}/{path.name}', sha256=hashlib.sha256(payload).hexdigest(), count=len(doc['Bindings']))
 
 
 # ------------------------------------------------------------------------------------------------------------------ verify
@@ -576,19 +636,25 @@ def materials_verify(out, map_path, tag='materials'):
             if layer in ev['products']:
                 check(f'{layer}: manifest exists', False)
             return None
-        doc = read_json(path)
-        check(f'{layer}: manifest hash equals the evidence and SceneSha256 is the scene', sha256(path) == ev['products'][layer]['sha256'] and doc['SceneSha256'] == scene_sha)
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        sha_cache[str(path)] = digest
+        doc = json.loads(raw.decode('utf-8-sig'))
+        check(f'{layer}: manifest hash equals the evidence and SceneSha256 is the scene', digest == ev['products'][layer]['sha256'] and doc['SceneSha256'] == scene_sha)
         names = [b['Material'] for b in doc['Bindings']]
         check(f'{layer}: no duplicate material and count = {len(names)}', len(set(names)) == len(names) == ev['products'][layer]['count'])
         return doc
-    file_hashes = {}
+    file_hashes, sha_cache = {}, {}
 
     def files_ok(layer, doc, file_key, sha_key):
         folder = LAYER_FOLDERS[layer]
+        to_hash = [target / folder / b[file_key] for b in doc['Bindings'] if safe(folder, b[file_key])]
+        _sha256_many(to_hash, sha_cache)
         bad, conflicts = [], []
         for b in doc['Bindings']:
             f = b[file_key]
-            if not safe(folder, f) or sha256(target / folder / f) != b[sha_key]:
+            path = target / folder / f
+            if not safe(folder, f) or sha_cache.get(str(path)) != b[sha_key]:
                 bad.append(f)
             if file_hashes.setdefault(f, b[sha_key]) != b[sha_key]:
                 conflicts.append(f)
@@ -599,15 +665,28 @@ def materials_verify(out, map_path, tag='materials'):
         with open(path, 'rb') as f:
             return png_size(f.read(33))
 
+    def read_mi_bytes(path):
+        raw = path.read_bytes()
+        return hashlib.sha256(raw).hexdigest(), json.loads(raw.decode('utf-8-sig'))
+
     def mi_ok(layer, doc, rule):
         folder = LAYER_FOLDERS[layer]
+        safe_paths = list(dict.fromkeys(target / folder / b['MaterialFile'] for b in doc['Bindings'] if safe(folder, b['MaterialFile'])))
+        if len(safe_paths) >= 16:
+            with ThreadPoolExecutor(max_workers=_io_workers(len(safe_paths))) as pool:
+                loaded = dict(zip((str(p) for p in safe_paths), pool.map(read_mi_bytes, safe_paths)))
+        else:
+            loaded = {str(p): read_mi_bytes(p) for p in safe_paths}
+        for key, (digest, _) in loaded.items():
+            sha_cache[key] = digest
         bad = []
         for b in doc['Bindings']:
             path = target / folder / b['MaterialFile']
-            if not safe(folder, b['MaterialFile']) or sha256(path) != b['MaterialSha256']:
+            entry = loaded.get(str(path))
+            if entry is None or entry[0] != b['MaterialSha256']:
                 bad.append(b['Material'] + ' (hash)')
                 continue
-            mi = read_json(path)
+            mi = entry[1]
             why = rule(b, mi.get('Textures') or {}, mi.get('Parameters') or {})
             if why:
                 bad.append(f'{b["Material"]}: {why}')
@@ -686,14 +765,19 @@ def materials_verify(out, map_path, tag='materials'):
               dict(opaque_with_alpha_mi=len(opaque_alpha), in_alpha_layer=sum(1 for n in opaque_alpha if n in bound), unexplained=unexplained[:5]))
     em = target / 'source-emissive' / 'emissive.json'
     if em.exists():
-        doc = read_json(em)
-        check('emissive: hash equals the evidence', sha256(em) == ev['products']['emissive']['sha256'])
+        raw = em.read_bytes()
+        em_sha = hashlib.sha256(raw).hexdigest()
+        sha_cache[str(em)] = em_sha
+        doc = json.loads(raw.decode('utf-8-sig'))
+        check('emissive: hash equals the evidence', em_sha == ev['products']['emissive']['sha256'])
+        mask_paths = [target / 'source-emissive' / v['Mask'] for v in doc['Materials'].values() if v['Mode'] == 1 and safe('source-emissive', v['Mask'])]
+        _sha256_many(mask_paths, sha_cache)
         bad = []
         for n, v in doc['Materials'].items():
             mult = v['Mult']
             if v['Mode'] not in (1, 2, 3) or len(mult) != 3 or any(not (0 <= x <= 100) for x in mult):
                 bad.append(n)
-            if v['Mode'] == 1 and (not safe('source-emissive', v['Mask']) or sha256(target / 'source-emissive' / v['Mask']) != v['MaskSha256']):
+            if v['Mode'] == 1 and (not safe('source-emissive', v['Mask']) or sha_cache.get(str(target / 'source-emissive' / v['Mask'])) != v['MaskSha256']):
                 bad.append(n + ' mask')
         check('emissive: modes 1..3, Mult 0..100, masks hash-pinned (GpuPathTracer.LoadEmissive)', not bad, bad[:5])
     elif 'emissive' in ev['products']:
@@ -707,6 +791,7 @@ def materials_verify(out, map_path, tag='materials'):
             log('  FAILED', c['check'], c['detail'])
     if passed:
         layers, copy, files = {}, {}, {}
+        folder_files = []
         for layer, p in ev['products'].items():
             spec = dict(file=p['file'], sha256=p['sha256'])
             if layer != 'emissive':
@@ -715,7 +800,10 @@ def materials_verify(out, map_path, tag='materials'):
             folder = p['file'].split('/')[0]
             copy[folder + '/'] = str(target / folder)
             for f in sorted((target / folder).iterdir()):
-                files[f'{folder}/{f.name}'] = dict(bytes=f.stat().st_size, sha256=sha256(f))
+                folder_files.append((folder, f))
+        _sha256_many([f for _, f in folder_files], sha_cache)
+        for folder, f in folder_files:
+            files[f'{folder}/{f.name}'] = dict(bytes=f.stat().st_size, sha256=sha_cache[str(f)])
         write_json(handoff, dict(schema='mapkit-material-layers/1', map=map_path, scene_sha256=scene_sha, copy_into_pack=copy, layers=layers,
                    files_total=dict(count=len(files), bytes=sum(f['bytes'] for f in files.values())), files=files,
                    note='Hard-link (or copy) each folder into the map pack under the same name and merge `layers` into the pack manifest (mvm-map-pack-1). '
@@ -864,7 +952,8 @@ def mra_pairing(out, map_path, tag='materials', app=None, pack=None, prefix=None
         rows, counts = [], {}
         for b in doc['Bindings']:
             mi = manifest.parent / b['MaterialFile']
-            if sha256(mi) != b['MaterialSha256']:
+            raw = mi.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != b['MaterialSha256']:
                 raise SystemExit(f'{mi} does not match its pinned hash')
             stem, chain = stem_by_sha.get(b['MaterialSha256']), {}
 
@@ -872,7 +961,7 @@ def mra_pairing(out, map_path, tag='materials', app=None, pack=None, prefix=None
                 ref, source, files = src.inherited_texture(stem, name)
                 chain.update(source=source, chain=files)
                 return ref
-            kind, layer, want = mra_layer_pairing(read_json(mi).get('Textures'), inherited if stem else None)
+            kind, layer, want = mra_layer_pairing(json.loads(raw.decode('utf-8-sig')).get('Textures'), inherited if stem else None)
             counts[kind] = counts.get(kind, 0) + 1
             if kind == 'single-layer':
                 continue

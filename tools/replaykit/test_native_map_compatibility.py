@@ -153,9 +153,13 @@ class NativeCompatibilityTests(unittest.TestCase):
 
     def test_property_chain_is_required_bounded_and_has_pinned_source_pointer_and_value(self):
         valid = copy.deepcopy(self.evidence['property_chain'])
+        # Patch 13.11 has 18 unencrypted IoStore containers -> 15 + 3*18 = 69 edges.
+        self.evidence['property_chain'] = valid * 69
+        self.pin_evidence()
+        self.assertTrue(self.validate())
         cases = [None, [], {}, [dict(source=dict(file='source.json', sha256='X'*64), json_pointer='/P', value=PACKAGE)],
                  [dict(source=dict(file='source.json', sha256='0'*64), json_pointer='P', value=PACKAGE)],
-                 [dict(source=dict(file='source.json', sha256='0'*64), json_pointer='/P')], valid*65,
+                 [dict(source=dict(file='source.json', sha256='0'*64), json_pointer='/P')], valid*513,
                  [dict(source=dict(file='x'*32769, sha256='0'*64), json_pointer='/P', value=PACKAGE)],
                  [dict(source=dict(file='source\0.json', sha256='0'*64), json_pointer='/P', value=PACKAGE)],
                  [dict(source=dict(file='source.json', sha256='0'*64), json_pointer='/'+'x'*4096, value=PACKAGE)]]
